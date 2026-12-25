@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Drawer, Radio } from 'antd';
+import { Alert, Button, Drawer, Radio, Space } from 'antd';
 import { useDialog } from '../../cordis-shell/ShellContext';
 import { useConversation } from '../../cordis-shell/use-conversation';
 import type { ConversationStopParams } from '../../cordis-shell/dialogs/dsh-conversation-stop.dialog';
@@ -32,6 +32,7 @@ function ConversationHost({ target }: { target: SeatTarget }) {
   const box = useRef<HTMLDivElement>(null);
   const { conversation, problem } = useConversation(box, key, (dsh, container) => dsh.mountSeatConversation(container, target));
   const [stopping, setStopping] = useState(false);
+  const [reading, setReading] = useState(false);
   const [outcome, setOutcome] = useState<{ ok: boolean; text: string } | null>(null);
   /** 换了席位，上一个席位迟到的结果不显示 */
   const turn = useRef(0);
@@ -41,6 +42,10 @@ function ConversationHost({ target }: { target: SeatTarget }) {
     turn.current += 1;
     setStopping(false); setOutcome(null); setMode('queue');
   }, [key]);
+  async function refresh() {
+    setReading(true);
+    try { await conversation?.refresh(); } finally { setReading(false); }
+  }
   async function confirmStop() {
     if (!conversation || stopping) return;
     const mine = turn.current;
@@ -54,8 +59,11 @@ function ConversationHost({ target }: { target: SeatTarget }) {
       <div data-testid="conversation-seat" data-seat-id={seat_id}>席位 {seat}</div>
       {problem && <Alert showIcon type="warning" message={problem} data-testid="conversation-problem" />}
       {!conversation && !problem && <div role="status" data-testid="conversation-loading">正在加载对话界面…（第一次打开要下载一会儿）</div>}
-      <Button size="small" danger disabled={!conversation || stopping} data-testid="conversation-stop"
-        onClick={() => show({ confirm: confirmStop })}>停止当前轮</Button>
+      <Space>
+        <Button size="small" disabled={!conversation || reading} data-testid="seat-conversation-refresh" onClick={() => void refresh()}>刷新</Button>
+        <Button size="small" danger disabled={!conversation || stopping} data-testid="conversation-stop"
+          onClick={() => show({ confirm: confirmStop })}>停止当前轮</Button>
+      </Space>
       {outcome && <Alert showIcon type={outcome.ok ? 'success' : 'warning'} message={outcome.text} data-testid="conversation-action-result" />}
       <div ref={box} />
       <div>

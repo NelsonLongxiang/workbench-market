@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, askText, chatItems, firstUp, harnessText, inlineOnly, lastSaid, marksText, newMarks, nextRead, parseMarks, parts, partOf, PHRASES, plain, rowState, stateText, summary, unread, unsure, withPin, withSeen } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, askText, chatItems, firstUp, harnessText, inlineOnly, lastSaid, longText, marksText, newMarks, nextRead, parseMarks, parts, partOf, PHRASES, plain, rowState, stateText, summary, unread, unsure, withPin, withSeen } from '../web/src/sessions-view.ts';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -150,7 +150,7 @@ test('清单里那一句只写字：标题号、加粗、代码、链接、表�
 
 console.log('三、一句话是谁说的');
 const MARKET = 'WorkBench Market seat sessions';
-const say = (text, role = 'user') => chatItems([{ key: 'k', role, text, time: 5 }], '对账席')[0];
+const say = (text, role = 'user') => chatItems([{ key: 'k', role, text, time: 5 }])[0];
 /** 同一段话，节点保留换行和把换行压成空格两种样子都要认得 */
 const both = (text, check) => { check(say(text)); check(say(text.replace(/\s+/g, ' ').trim())); };
 test('属主从市场说的：写属主的名字，来历那行不混进正文', () => both(`[来源：属主授权的运维 CLI · ${MARKET} · 合成属主 · steer]\n先停一下`, (s) => {
@@ -185,16 +185,15 @@ test('定时提醒：正文是当初写的那段话，不是一坨 JSON；太长
   both('[SCHEDULE REMINDER]\nThis is a scheduled message from the user\nschedule_id_json: "a"\noccurrence_at: x\nreminder_prompt_json: "看一眼 \\"甲\\" 表"', (s) => assert.equal(s.text, '看一眼 "甲" 表'));
   assert.equal(say(batch.slice(0, 150)).text, batch.slice(0, 150));
 });
-test('回复写会话自己的名字；没有时间就不写时间', () => {
-  assert.deepEqual([say('做完了', 'assistant').who, say('做完了', 'assistant').time], ['对账席', 5]);
-  assert.equal(chatItems([{ key: 'k', role: 'assistant', text: 'x', time: 0 }], '甲')[0].time, undefined);
+test('它自己说的不写名字（窗口最上面就是它的名字）；没有时间就不写时间', () => {
+  assert.deepEqual([say('做完了', 'assistant').who, say('做完了', 'assistant').time], ['', 5]);
+  assert.equal(chatItems([{ key: 'k', role: 'assistant', text: 'x', time: 0 }])[0].time, undefined);
   assert.equal(say('[来源：看着像来历的一行] 其实是它自己写的', 'assistant').text, '[来源：看着像来历的一行] 其实是它自己写的');
 });
 test('系统塞的提示折起来，连着的收成一行，中间隔了话就分开', () => {
   const m = (key, role, text) => ({ key, role, text });
-  const items = chatItems([m('1', 'user', '<system-reminder> 现在几点 </system-reminder>'), m('2', 'user', '[A2A nudge] (ref 1) 看一下'), m('3', 'assistant', '好'), m('4', 'user', '<system-reminder> 又一条 </system-reminder>')], '甲');
-  assert.deepEqual(items.map((i) => [i.key, i.kind, i.label ?? i.text]), [['1', 'notes', '系统提示 2 条'], ['3', 'said', '好'], ['4', 'notes', '系统提示 1 条']]);
-  assert.equal(items[0].notes.length, 2);
+  const items = chatItems([m('1', 'user', '<system-reminder> 现在几点 </system-reminder>'), m('2', 'user', '[A2A nudge] (ref 1) 看一下'), m('3', 'assistant', '好'), m('4', 'user', '<system-reminder> 又一条 </system-reminder>')]);
+  assert.deepEqual(items.map((i) => [i.key, i.kind, i.notes?.length ?? i.text]), [['1', 'notes', 2], ['3', 'said', '好'], ['4', 'notes', 1]]);
 });
 test('宿主和插件自己塞的都折起来，不写成有人在说话：报时、换模型、改定时、压缩摘要、目标轮次、后台任务、防重复、定时注入、交接记录、对账、健康自检', () => {
   const host = [
@@ -210,8 +209,8 @@ test('宿主和插件自己塞的都折起来，不写成有人在说话：报�
     '[A2A reconciliation reminder]\n仅对账提醒，不是新任务', '[A2A cancel] (ref 2) 不用做了', '[superagent health] 健康自检：有一张单两小时没动',
   ];
   for (const text of host) for (const one of [text, text.replace(/\s+/g, ' ').trim()]) assert.equal(say(one).kind, 'notes', one.slice(0, 40));
-  const items = chatItems(host.map((text, i) => ({ key: String(i), role: 'user', text })), '甲');
-  assert.deepEqual([items.length, items[0].label, items[0].notes[1].text], [1, `系统提示 ${host.length} 条`, host[1]]);
+  const items = chatItems(host.map((text, i) => ({ key: String(i), role: 'user', text })));
+  assert.deepEqual([items.length, items[0].notes.length, items[0].notes[1].text], [1, host.length, host[1]]);
 });
 test('人写的、它自己写的照旧是一句话，提到这些词也不折', () => {
   for (const text of ['看一下 [model changed: 是什么意思', '定时改一下', '[A2A direct 那条你收到没有', 'Time sampled 这行是什么', 'background job 是什么', '⚙️ 定时注入关掉']) assert.deepEqual([say(text).kind, say(text).text], ['said', text]);
@@ -237,6 +236,10 @@ test('没有换行的只认行内写法；多久读一遍看在不在干活、�
   assert.equal(inlineOnly('## 结果 一共三条'), true);
   assert.equal(inlineOnly('## 结果\n一共三条'), false);
   assert.deepEqual([nextRead(true, Infinity), nextRead(false, 1_000), nextRead(false, 60_000)], [5_000, 5_000, 15_000]);
+});
+test('人和别的智能体发来的，超过八行或者四百字的先收起来', () => {
+  const lines = (n) => Array(n).fill('一行').join('\n');
+  assert.deepEqual([longText(lines(8)), longText(lines(9)), longText('字'.repeat(400)), longText('字'.repeat(401))], [false, true, false, true]);
 });
 
 console.log('四、只用鼠标');

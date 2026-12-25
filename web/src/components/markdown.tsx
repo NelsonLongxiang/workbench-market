@@ -1,4 +1,4 @@
-/** 站里画 Markdown 共用的两样：表格写法的解析，和图不取。技能的正文、会话里的话都用它 */
+/** 站里画 Markdown 共用的两样：表格写法的解析，和图不取。技能的正文用它 */
 import type { Options } from 'react-markdown';
 import { gfm } from 'micromark-extension-gfm';
 import { gfmFromMarkdown } from 'mdast-util-gfm';

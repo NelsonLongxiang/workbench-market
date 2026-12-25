@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 /**
- * #1107 D2 适配层：市场的席位会话读页 → `sessions` 服务 → 已发布的 `ui-conversation` 拼装器 → 两种纯文本节点。
- * 拼装器用的是安装下来的上游产物（`lib/client.js`），不是仿的；只有组件库打了桩（这里不渲染）。全部合成数据。
+ * #1107 D2 适配层：市场的席位会话读页 → `sessions` 服务 → 官方的拼装器（`ui-conversation`）和消息列表（`ui-chat`）。
+ * 两个都是安装下来的上游产物（`lib/client.js`），不是仿的：哪条算一句话、先后怎么排由它们自己定；这里不画，组件库打了桩。
+ * 最后一段核 dsh-theme.css：上游读的颜色、字号、间距都有着落。全部合成数据。
  */
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { UNTIMED } from '../web/src/cordis-shell/seat-conversation/events.ts';
 import { align, createSeatSessions } from '../web/src/cordis-shell/seat-conversation/sessions.ts';
-import { registerPlainTextNodes } from '../web/src/cordis-shell/seat-conversation/plain-text-nodes.ts';
 
 let passed = 0;
 let failed = 0;
@@ -21,24 +23,26 @@ const req = createRequire(join(resolve('web'), 'package.json'));
 const load = async (spec) => import(pathToFileURL(req.resolve(spec)).href);
 
 /** 照浏览器里的装载协议拿到上游产物的导出 */
-async function loadUiConversation() {
+async function loadClients(...ids) {
   const node = () => ({ setAttribute() {}, appendChild() {}, remove() {}, style: {}, dataset: {} });
-  let factory = null;
-  globalThis.window = { __ModuleLoader__: { load: (entry) => { if (entry.id === '@deepseek-ai/dsh-client-ui-conversation') factory = entry.factory; } } };
+  const factories = new Map();
+  globalThis.window = { __ModuleLoader__: { load: (entry) => factories.set(entry.id, entry.factory) } };
   globalThis.document = { createElement: node, querySelector: () => null, head: node() };
-  await load('@deepseek-ai/dsh-client-ui-conversation/client');
+  for (const id of ids) await load(`${id}/client`);
   const cjs = async (spec) => { const m = await load(spec); return m.default && typeof m.default === 'object' ? { ...m.default, ...m } : m; };
   const modules = {
     '@deepseek-ai/cordis': await load('@deepseek-ai/cordis'),
     '@deepseek-ai/dsh-client-store': await load('@deepseek-ai/dsh-client-store'),
     '@deepseek-ai/dsh-client-ui-slots': await load('@deepseek-ai/dsh-client-ui-slots'),
     '@deepseek-ai/dsh-client-ui-primitives': new Proxy({}, { get: (_t, k) => (k === '__esModule' ? false : () => null) }),
+    '@tanstack/react-virtual': await load('@tanstack/react-virtual'),
     react: await cjs('react'), 'react-dom': await cjs('react-dom'), 'react/jsx-runtime': await cjs('react/jsx-runtime'), zod: await load('zod'),
   };
-  return factory((spec) => { if (!(spec in modules)) throw new Error('unexpected require: ' + spec); return modules[spec]; });
+  const require = Object.assign((spec) => { if (!(spec in modules)) throw new Error('unexpected require: ' + spec); return modules[spec]; }, { asset: () => 'data:,' });
+  return ids.map((id) => factories.get(id)(require));
 }
 
-const { UiConversation } = await loadUiConversation();
+const [{ UiConversation }, Chat] = await loadClients('@deepseek-ai/dsh-client-ui-conversation', '@deepseek-ai/dsh-client-ui-chat');
 const { Context, Service } = await load('@deepseek-ai/cordis');
 
 const TOTAL = 6;
@@ -64,7 +68,14 @@ function fakeSource() {
   return source;
 }
 
-/** 起一份：Cordis 上下文 + 适配层 + 上游拼装器 + 两种节点 */
+const still = (value) => ({ getSnapshot: () => value, subscribe: () => () => {} });
+/** 消息列表装上时还要的服务：这里不画，也不登记界面，给空的 */
+const UNUSED = {
+  slots: { inject() {}, register: () => () => {}, registerFactory: () => () => {} }, locale: { register: () => () => {}, bind: () => (key) => key }, uiSession: { provide() {} },
+  configForms: { get: () => still({ value: undefined }) }, connection: { state: still(undefined) }, remote: {}, 'remote.session': {}, sidebarRight: {}, fileDrag: {}, uiWorkspace: {},
+};
+
+/** 起一份：Cordis 上下文 + 适配层 + 上游的拼装器和消息列表 */
 async function open(extra = {}) {
   const root = new Context();
   const datasource = fakeSource();
@@ -73,18 +84,23 @@ async function open(extra = {}) {
     name: 'wm.test.seat-conversation',
     apply(ctx) {
       const seat = createSeatSessions({ sessionId: 'seat-1', datasource, scope: ctx, ...extra });
+      for (const [name, value] of Object.entries({ sessions: seat.sessions, ...UNUSED })) ctx.provide(name, value);
       const ui = new UiConversation(ctx, seat.sessions);
-      registerPlainTextNodes(ui);
-      const chat = ui.binding('seat-1').target('chat');
-      chat.subscribe(() => {});
-      made = { seat, ui, chat };
+      made = { seat, ui, list: ctx.plugin({ name: 'wm.test.ui-chat', inject: Chat.inject, apply: Chat.apply }) };
     },
   });
   await fiber.await();
   assert.ok(made, '插件没装起来');
-  const texts = () => (made.chat.getSnapshot()?.nodes ?? []).map((n) => `${n.kind}:${n.kind === 'user' ? n.data.content[0].text : n.data.blocks[0].text}`);
-  return { ...made, root, datasource, texts, close: async () => { made.seat.dispose(); await fiber.dispose(); } };
+  await made.list.await();
+  const chat = made.ui.binding('seat-1').target('chat');
+  chat.subscribe(() => {});
+  /** 列表里从上到下的几条；每一轮前后那两条不写字的不算 */
+  const rows = () => { const now = chat.getSnapshot(); return (now?.order ?? []).map((key) => now.nodes.get(key)).filter((n) => !n.kind.startsWith('turn-')); };
+  const texts = () => rows().map((n) => `${n.kind}:${(n.data.blocks ?? n.data.content)[0].text}`);
+  return { ...made, root, datasource, rows, texts, snap: () => made.seat.binding.session.getSnapshot(), close: async () => { made.seat.dispose(); await fiber.dispose(); } };
 }
+/** 会话里有了的那几句，晚一帧才从清单里撤 */
+const frame = () => new Promise((r) => setTimeout(r, 5));
 const want = (from, to) => ENTRIES.slice(from, to).map((e) => `${e.role === 'user' ? 'user' : 'assistant-step'}:${e.text}`);
 
 console.log('一、读');
@@ -131,28 +147,50 @@ await test('没权限或席位没了：已经显示的内容清掉，状态是 e
   assert.match(snap.openError.message, /看不到这个席位/);
   await s.close();
 });
-await test('一时连不上：保留已经显示的内容，只报错', async () => {
+await test('一时连不上：已经显示的留着，写明原因，读到了就收起；一句都还没读到过的才算没打开', async () => {
   const s = await open();
+  const problem = { text: '暂时连不上市场', unavailable: false };
+  s.datasource.problem = problem;
   await s.seat.refresh();
-  s.datasource.problem = { text: '暂时连不上市场', unavailable: false };
+  assert.deepEqual([s.snap().openState, s.snap().openError?.message, s.snap().readError], ['error', '暂时连不上市场', null]);
+  s.datasource.problem = null;
+  await s.seat.refresh();
+  assert.deepEqual([s.snap().openState, s.snap().openError], ['open', null]);
+  s.datasource.problem = problem;
   await s.seat.refresh();
   assert.deepEqual(s.texts(), want(4, 6));
-  assert.equal(s.seat.binding.session.getSnapshot().openState, 'error');
+  assert.deepEqual([s.snap().openState, s.snap().readError?.message], ['open', '暂时连不上市场']);
+  s.datasource.problem = null;
+  await s.seat.refresh();
+  assert.equal(s.snap().readError, null);
   await s.close();
 });
-await test('读更早页还没回来时整窗重读：迟到的那页丢掉', async () => {
+await test('谁说的、宿主插的提示：一句话带着名字和来历，连着的几条提示合成一条', async () => {
   const s = await open();
+  const said = ['[来源：属主授权的运维 CLI · 运维席 · queue]\n看一下磁盘', '<system-reminder>几点了</system-reminder>', '[A2A nudge] 有一条回执没确认'];
+  s.datasource.readPage = async () => ({ messages: said.map((text, i) => ({ i, role: 'user', text })), from: 0, to: 3, total: 3, stale: false });
   await s.seat.refresh();
-  let release;
-  s.datasource.gate = new Promise((r) => { release = r; });
-  const older = s.seat.binding.session.loadOlder();
-  s.datasource.gate = null;
-  await s.seat.refresh();
-  release();
-  await older;
-  assert.deepEqual(s.texts(), want(4, 6));
-  assert.equal(s.seat.binding.session.getSnapshot().loadingOlder, false);
+  assert.deepEqual(s.texts(), ['user:看一下磁盘', 'context:<system-reminder>几点了</system-reminder>\n\n[A2A nudge] 有一条回执没确认']);
+  const [words, notes] = s.rows().map((n) => n.data.source);
+  assert.deepEqual([words.who, words.origin, notes.kind], ['运维席', '[来源：属主授权的运维 CLI · 运维席 · queue]', '2 条']);
   await s.close();
+});
+await test('读更早页还没回来时又重读了一遍：内容没断，那一页照接；整窗换掉了，迟到的那页就不要了', async () => {
+  for (const replaced of [false, true]) {
+    const s = await open();
+    await s.seat.refresh();
+    let release;
+    s.datasource.gate = new Promise((r) => { release = r; });
+    const older = s.seat.binding.session.loadOlder();
+    s.datasource.gate = null;
+    if (replaced) arrive(s, '换过日志以后的第一句');
+    await s.seat.refresh();
+    release();
+    await older;
+    assert.deepEqual(s.texts(), replaced ? ['user:换过日志以后的第一句'] : want(2, 6));
+    assert.deepEqual([s.snap().loadingOlder, s.snap().historyLoadStatus], [false, 'idle']);
+    await s.close();
+  }
 });
 
 /** 一份会长的会话：log 是全部消息，节点只看得到第 skip 条起的（日志太大时它只读末尾一段，编号从那一段头上算起） */
@@ -245,15 +283,55 @@ await test('对位只认每一条都一样：同一句话说了两遍，靠前�
   assert.equal(align([], [m(0, '甲')], 0), null);
   assert.equal(align(held, [], 0), null);
 });
-await test('消息带着时间；节点没给时间的是 0', async () => {
+await test('往前翻：读回来先放着，消息列表说接才接；放着的时候又来了新的，两头都在', async () => {
+  const s = await open(), { session } = s.seat.binding;
+  const chat = growing(s, 12);
+  await s.seat.refresh();
+  await session.loadOlder({ deferConsumption: true });
+  assert.deepEqual([s.snap().historyLoadStatus, s.snap().hasMore, heard(s)], ['pendingConsumption', true, range(8, 12)]);
+  const reads = s.datasource.calls.length;
+  await session.loadOlder({ deferConsumption: true });
+  assert.equal(s.datasource.calls.length, reads, '手上还有一页没接，不再去要');
+  chat.say(1);
+  await s.seat.refresh();
+  assert.equal(session.consumeOlder(), true);
+  assert.deepEqual([s.snap().historyLoadStatus, heard(s)], ['idle', range(5, 13)]);
+  assert.equal(session.consumeOlder(), false);
+  await s.close();
+});
+await test('放着的一页还没接，会话换了日志：那一页不要了', async () => {
+  const s = await open(), { session } = s.seat.binding;
+  const chat = growing(s, 12);
+  await s.seat.refresh();
+  await session.loadOlder({ deferConsumption: true });
+  chat.log.forEach((m, k) => { m.text = `合成长会话 ${k + 500}`; });
+  await s.seat.refresh();
+  assert.equal(session.consumeOlder(), false);
+  assert.deepEqual([s.snap().historyLoadStatus, heard(s)], ['idle', range(508, 512)]);
+  await s.close();
+});
+await test('往前翻没读到：写成没成，已经显示的不动，再点一次还能读', async () => {
+  const s = await open(), { session } = s.seat.binding;
+  await s.seat.refresh();
+  s.datasource.problem = { text: '节点没应答', unavailable: false };
+  await session.loadOlder({ deferConsumption: true });
+  assert.deepEqual([s.snap().historyLoadStatus, s.snap().loadingOlder, s.snap().hasMore, s.texts()], ['error', false, true, want(4, 6)]);
+  s.datasource.problem = null;
+  await session.loadOlder({ deferConsumption: true });
+  assert.equal(session.consumeOlder(), true);
+  assert.deepEqual(s.texts(), want(2, 6));
+  await s.close();
+});
+await test('消息带着时间；节点没给时间的：人说的没有，它说的带上记号，页面凭它不写成 1970 年', async () => {
   const s = await open();
   growing(s, 2);
   await s.seat.refresh();
-  assert.deepEqual(s.chat.getSnapshot().nodes.map((n) => n.data.time), [1_790_000_000_000, 1_790_000_000_001]);
+  const times = (one) => one.rows().map((n) => [n.data.time, (n.data.finalNode ?? n.data).messageId]);
+  assert.deepEqual(times(s), [[1_790_000_000_000, 'seat-1:0'], [1_790_000_000_001, 'seat-1:1']]);
   await s.close();
   const t = await open();
   await t.seat.refresh();
-  assert.deepEqual(t.chat.getSnapshot().nodes.map((n) => n.data.time), [0, 0]);
+  assert.deepEqual(times(t), [[undefined, `seat-1:4${UNTIMED}`], [0, `seat-1:5${UNTIMED}`]]);
   await t.close();
 });
 
@@ -351,8 +429,8 @@ await test('选了发送方式就按选的发（输入框自己总说排队）�
 });
 
 /** 发出去的话还没在会话里出现时列出来的那份清单 */
-const sentOf = (s) => (s.seat.sent?.getSnapshot() ?? []).map((m) => `${m.how}:${m.text}`);
-const say = (s, text, mode = 'queue') => s.seat.binding.session.prompt([{ type: 'text', text }], mode);
+const sentOf = (s) => s.snap().pendingSubmissions.map((m) => `${m.placement}:${m.text}`);
+const say = (s, text, mode = 'queue', id = undefined) => s.seat.binding.session.prompt([{ type: 'text', text }], mode, undefined, id);
 /** 让接口的下一次读多出几条用户消息（节点可能在正文前加一行代输入标记） */
 function arrive(s, ...texts) {
   const base = s.datasource.readPage;
@@ -360,14 +438,59 @@ function arrive(s, ...texts) {
   s.datasource.readPage = async (before) => (before === undefined ? { messages: added, from: TOTAL, to: TOTAL + added.length, total: TOTAL + added.length, stale: false } : base(before));
 }
 
-await test('发成功的话先列在清单里，标着排队还是发给当前轮；在会话里出现以后撤掉', async () => {
+await test('发成功的话先列出来，写明排队还是插话；在会话里出现以后换成会话里的那一条', async () => {
   const s = await open();
   await s.seat.refresh();
+  s.seat.setRunning(true);
   await say(s, '请对一下账'); await say(s, '先停一下', 'steer');
-  assert.deepEqual(sentOf(s), ['queue:请对一下账', 'steer:先停一下']);
+  assert.deepEqual(sentOf(s), ['queued:请对一下账', 'steering:先停一下']);
+  const { requestId } = s.snap().pendingSubmissions[1];
   arrive(s, '[代输入]\n先停一下');
   await s.seat.refresh();
-  assert.deepEqual(sentOf(s), ['queue:请对一下账']);
+  assert.equal(s.rows().at(-1).data.source.rpcId, requestId, '消息列表凭这个编号认出是同一句，中间不会画成两句');
+  await frame();
+  assert.deepEqual(sentOf(s), ['queued:请对一下账']);
+});
+await test('它闲着的时候说的不算排队，接在最后一句后面', async () => {
+  const s = await open();
+  await s.seat.refresh();
+  await say(s, '请对一下账');
+  assert.deepEqual(sentOf(s), ['transcript:请对一下账']);
+});
+await test('节点怎么答的，留到那句话出现为止；排上队的由那一行自己写；当场照办了的不列，答的那句留到下一次说', async () => {
+  const s = await open();
+  await s.seat.refresh();
+  s.datasource.send = async () => ({ ok: true, data: '已叫醒它。' });
+  await say(s, '甲');
+  assert.equal(s.snap().receipt, '已叫醒它。');
+  arrive(s, '甲');
+  await s.seat.refresh(true); await frame();
+  assert.deepEqual([s.snap().receipt, sentOf(s)], [null, []]);
+  s.datasource.send = async () => ({ ok: true, data: '已放行。', decision: true });
+  await say(s, '/放行');
+  await s.seat.refresh(true); await frame();
+  assert.deepEqual([s.snap().receipt, sentOf(s)], ['已放行。', []]);
+  s.seat.setRunning(true);
+  s.datasource.send = async () => ({ ok: true, data: '已加入队列。' });
+  await say(s, '乙');
+  assert.deepEqual([s.snap().receipt, sentOf(s)], [null, ['queued:乙']]);
+});
+await test('发成了才让输入框清掉草稿；没发成的留着字，好再发一次', async () => {
+  const s = await open(), { session } = s.seat.binding;
+  await s.seat.refresh();
+  const cleared = [];
+  const begin = (text) => session.beginSubmission({ onAccept: () => cleared.push(text) });
+  const works = s.datasource.send;
+  s.datasource.send = async () => ({ ok: false, text: '节点没应答', unavailable: false });
+  await say(s, '甲', 'queue', begin('甲').requestId);
+  assert.deepEqual(cleared, []);
+  s.datasource.send = works;
+  const { requestId } = begin('乙');
+  await say(s, '乙', 'queue', requestId);
+  assert.deepEqual([cleared, s.snap().pendingSubmissions.map((m) => m.requestId)], [['乙'], [requestId]]);
+  const left = begin('丙'); left.abandon();
+  await say(s, '丙', 'queue', left.requestId);
+  assert.deepEqual(cleared, ['乙'], '放弃了的不再去动输入框');
 });
 
 await test('同一句发两遍，会话里出现一次只撤一条；再读一遍同样的内容不会把另一条也撤掉', async () => {
@@ -375,16 +498,16 @@ await test('同一句发两遍，会话里出现一次只撤一条；再读一�
   await s.seat.refresh();
   await say(s, '继续'); await say(s, '继续');
   arrive(s, '继续');
-  await s.seat.refresh(); await s.seat.refresh();
-  assert.deepEqual(sentOf(s), ['queue:继续']);
+  await s.seat.refresh(); await s.seat.refresh(); await frame();
+  assert.deepEqual(sentOf(s), ['transcript:继续']);
 });
 
 await test('发之前就在会话里的同样的话不算数', async () => {
   const s = await open();
   await s.seat.refresh();
   await say(s, '合成第 4 条');
-  await s.seat.refresh();
-  assert.deepEqual(sentOf(s), ['queue:合成第 4 条']);
+  await s.seat.refresh(); await frame();
+  assert.deepEqual(sentOf(s), ['transcript:合成第 4 条']);
 });
 
 await test('没发成的不列；看不到会话了连清单一起清掉', async () => {
@@ -395,7 +518,7 @@ await test('没发成的不列；看不到会话了连清单一起清掉', async
   assert.deepEqual(sentOf(s), []);
   s.datasource.send = async () => ({ ok: true, data: 'ok' });
   await say(s, '乙');
-  assert.deepEqual(sentOf(s), ['queue:乙']);
+  assert.deepEqual(sentOf(s), ['transcript:乙']);
   s.datasource.problem = { text: '看不到了', unavailable: true };
   await s.seat.refresh();
   assert.deepEqual(sentOf(s), []);
@@ -405,7 +528,7 @@ await test('清单里记的是实际发出去的方式：选了「发给当前�
   const s = await open({ sendMode: () => 'steer' });
   await s.seat.refresh();
   await say(s, '插一句');
-  assert.deepEqual(sentOf(s), ['steer:插一句']);
+  assert.deepEqual(sentOf(s), ['steering:插一句']);
 });
 
 await test('停止走接口的 stop；改名、改队列、读附件如实说不支持', async () => {
@@ -440,6 +563,26 @@ await test('关掉以后：拿不到 binding，迟到的读结果不再写进来
   await s.seat.refresh();
   assert.equal((await s.seat.binding.session.cancel()).ok, false);
   assert.equal(s.datasource.calls.length, n);
+});
+
+console.log('四、颜色、字号、间距');
+await test('上游读的每个样式变量都有着落：它自己定义的，或者 dsh-theme.css 给的；dsh-theme.css 只用市场自己的那套', () => {
+  const css = (file) => readFileSync(join('web/src', file), 'utf8'), names = (text) => new Set([...text.matchAll(/^\s*(--[\w-]+):/gm)].map((m) => m[1]));
+  const theme = css('cordis-shell/dsh-theme.css'), given = names(theme), read = new Map();
+  for (const name of ['ui-chat', 'ui-conversation', 'ui-primitives', 'ui-context-menu', 'ui-session', 'ui-renderer', 'locale']) {
+    const dir = resolve(`web/node_modules/@deepseek-ai/dsh-client-${name}/lib`);
+    for (const file of readdirSync(dir, { recursive: true }).map(String).filter((f) => /\.(js|css)$/.test(f) && !f.includes('types'))) {
+      const source = readFileSync(join(dir, file), 'utf8');
+      // 写了备用值的（var(--x, …)）没给也画得出来，不算
+      for (const [, variable] of source.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)) read.set(variable, name);
+      for (const [, variable] of source.matchAll(/(--[\w-]+)\s*["'`]?\s*\]?\s*:|setProperty\(\s*["'`](--[\w-]+)/g)) given.add(variable);
+      for (const [, variable] of source.matchAll(/setProperty\(\s*["'`](--[\w-]+)/g)) given.add(variable);
+    }
+  }
+  assert.ok(read.size > 150, `只认出 ${read.size} 个变量：上游换了写法，这一条等于没查`);
+  assert.deepEqual([...read].filter(([variable]) => !given.has(variable)), []);
+  const tokens = names(css('tokens.css'));
+  assert.deepEqual([...theme.matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1]).filter((v) => !tokens.has(v) && !given.has(v)), []);
 });
 
 console.log(`\nseat-conversation-adapter-test: ${passed} 过 / ${failed} 败`);

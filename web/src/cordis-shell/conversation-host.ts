@@ -1,11 +1,11 @@
 /**
  * #1107 D2：DSH 对话界面的宿主。给一个容器和一个会话（席位会话、各节点上的会话），装一份独立的 Cordis 上下文：
  *
- * - 上游原样的 `ui-renderer`、`client-locale`、`ui-session`、`ui-context-menu`、`ui-conversation`；
+ * - 上游原样的 `ui-renderer`、`client-locale`、`ui-session`、`ui-context-menu`、`ui-conversation`（输入框）、`ui-chat`（消息列表）；
  * - 它们要的其它服务由市场给：`sessions` 是 seat-conversation/sessions.ts（接现有席位会话接口），
  *   远程通道、配置、文件上传、工作区这些没有对应物的给空实现；
  * - 一个只声明 `main` 插槽的最小外框（上游的整套应用框架不引）；
- * - 消息列表是 seat-conversation/ChatView.tsx 的过渡做法。
+ * - 上游留好的插口里放市场自己的几小块（seat-conversation/ChatParts.tsx），颜色和字号照 dsh-theme.css。
  *
  * 换会话＝dispose 后按新的再装一次。只由页面按需 import：这个文件往下的依赖都不进首屏。
  */
@@ -13,6 +13,7 @@ import { Context } from '@deepseek-ai/cordis';
 import { createSnapshotStore, defineStore, notifySubscribers } from '@deepseek-ai/dsh-client-store';
 import * as DshUiPrimitives from '@deepseek-ai/dsh-client-ui-primitives';
 import Schema from '@deepseek-ai/schemastery';
+import { defaultRangeExtractor, elementScroll, observeElementOffset, useVirtualizer } from '@tanstack/react-virtual';
 import * as React from 'react';
 import * as ReactDom from 'react-dom';
 import * as ReactDomClient from 'react-dom/client';
@@ -21,9 +22,9 @@ import { array, boolean, enum as zodEnum, number, object, string } from 'zod';
 
 import { createSeatConversationDataSource, type ConversationDataSource } from './conversation-datasource.ts';
 import { captureDshFactory, DSH_CORDIS, DSH_UI_SLOTS, loadDshUiRenderer } from './dsh-ui-renderer-loader.ts';
-import ChatView from './seat-conversation/ChatView.tsx';
+import './dsh-theme.css';
+import { AnswerText, LongText, SayLine, Untimed, Who } from './seat-conversation/ChatParts.tsx';
 import { createSeatSessions } from './seat-conversation/sessions.ts';
-import { registerPlainTextNodes } from './seat-conversation/plain-text-nodes.ts';
 import type { SeatTarget } from '../seat-session.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- 上游插件之间的服务类型不引进来（api 类包会带进 DSH 运行时） */
@@ -32,7 +33,7 @@ type Plugin = { name: string; inject?: any; apply: (ctx: any) => unknown };
 /** 开哪个会话、怎么读怎么说 */
 export interface ConversationOptions {
   readonly id: string;
-  /** 写在它说的话上面的名字 */
+  /** 会话叫什么。一句话都还没有的时候，写在输入框上面 */
   readonly name: string;
   readonly datasource: ConversationDataSource;
   /** 页面自己定时重读、告诉它在不在跑（席位会话的抽屉没有这些：给「刷新」，回车怎么发由人选） */
@@ -63,6 +64,7 @@ const SHARED: Record<string, unknown> = {
   '@deepseek-ai/dsh-client-ui-primitives': DshUiPrimitives,
   // 上游按 CommonJS 默认导入取它：整个模块就是默认值
   '@deepseek-ai/schemastery': Schema,
+  '@tanstack/react-virtual': { defaultRangeExtractor, elementScroll, observeElementOffset, useVirtualizer },
   react: React,
   'react-dom': ReactDom,
   'react-dom/client': ReactDomClient,
@@ -70,31 +72,53 @@ const SHARED: Record<string, unknown> = {
   zod: { z: { array, boolean, enum: zodEnum, number, object, string } },
 };
 
-async function plugin(id: string, importer: () => Promise<unknown>): Promise<Plugin> {
+/** `own`：只给这一个包换掉的模块 */
+async function plugin(id: string, importer: () => Promise<unknown>, own: Record<string, unknown> = {}): Promise<Plugin> {
   const factory = await captureDshFactory(id, importer);
-  const exports = factory((specifier) => {
-    if (!(specifier in SHARED)) throw new Error(`unexpected dependency requested by ${id}: ${specifier}`);
-    return SHARED[specifier];
-  }) as { inject?: unknown; apply?: Plugin['apply'] } | null;
+  const given = { ...SHARED, ...own };
+  const require = (specifier: string) => {
+    if (!(specifier in given)) throw new Error(`unexpected dependency requested by ${id}: ${specifier}`);
+    return given[specifier];
+  };
+  // 上游样式里的图片（在跑的时候那条鲸鱼）：这里装的不都是 DSH 的会话，不画
+  const exports = factory(Object.assign(require, { asset: () => 'data:,' })) as { inject?: unknown; apply?: Plugin['apply'] } | null;
   if (!exports || typeof exports.apply !== 'function') throw new Error(`${id}/client returned an incomplete module surface`);
   return { name: id, inject: exports.inject, apply: exports.apply };
 }
 
 const constant = <T>(value: T) => ({ getSnapshot: () => value, subscribe: () => () => {} });
 
-/** 市场没有对应物的服务：给最小的空实现，凡是会写东西的一律如实说不支持。enter：对话组件自己的设置（在干活时回车怎么发） */
+/** 消息列表怎么摆：每一轮都摊开，不收成「用了几步」 */
+const CHAT = { transcriptView: 'verbose', performanceUsage: 'compact' };
+
+/** 市场没有对应物的服务：给最小的空实现，凡是会写东西的一律如实说不支持。enter：输入框自己的设置（在干活时回车怎么发） */
 function standIns(enter: object) {
   const form = { ...constant({ value: undefined }), set: async () => {} };
   const refuse = async () => { throw new Error('席位会话不支持上传文件'); };
+  const forms: Record<string, object> = { 'ui-conversation': { ...form, ...enter }, 'ui-chat': { ...form, ...constant({ value: CHAT }) } };
   return {
-    configForms: { get: (name: string) => (name === 'ui-conversation' ? { ...form, ...enter } : form), developerTools: { enabled: constant(false) } },
+    configForms: { get: (name: string) => forms[name] ?? form, developerTools: { enabled: constant(false) } },
     remote: { $on: () => () => {} },
+    'remote.session': {},
+    connection: { state: constant(undefined) },
+    sidebarRight: { openResource: () => {}, openTab: () => {} },
+    fileDrag: { actions: { prepare: async () => undefined, reportFailure: () => {} } },
     remoteAccess: { source: () => constant(undefined), whenAccess: () => () => {} },
     fileUpload: { upload: refuse, uploadImage: refuse },
     uiWorkspace: { openWorkspace: () => {}, openSession: () => {} },
     // 快捷键不接管：市场页面有自己的
     shortcuts: { catalog: constant([]), describeBinding: () => ({ keys: [] }), registerFixed: () => () => {}, observeFixedInput: () => () => {} },
   };
+}
+
+/** DSH 的图标都写成「引用页面里那张图标表」，那张表由它的主题包放进页面。这里没有那个包，自己放；不放就是一个个空按钮 */
+function putIcons(): () => void {
+  const sheet = document.createElement('div');
+  sheet.hidden = true;
+  sheet.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg">${Object.entries(DshUiPrimitives.ICON_SYMBOLS)
+    .map(([id, svg]) => svg.replace(/^<svg /, `<symbol id="${id}" `).replace(/<\/svg>$/, '</symbol>')).join('')}</svg>`;
+  document.body.prepend(sheet);
+  return () => sheet.remove();
 }
 
 /** 只声明 `main`，把对话面板放进去 */
@@ -111,6 +135,8 @@ export async function mountConversation(container: HTMLElement, { id, name, data
   const uiSession = await plugin('@deepseek-ai/dsh-client-ui-session', () => import('@deepseek-ai/dsh-client-ui-session/client' as string));
   const contextMenu = await plugin('@deepseek-ai/dsh-client-ui-context-menu', () => import('@deepseek-ai/dsh-client-ui-context-menu/client' as string));
   const conversation = await plugin('@deepseek-ai/dsh-client-ui-conversation', () => import('@deepseek-ai/dsh-client-ui-conversation/client' as string));
+  const chat = await plugin('@deepseek-ai/dsh-client-ui-chat', () => import('@deepseek-ai/dsh-client-ui-chat/client' as string),
+    { '@deepseek-ai/dsh-client-ui-primitives': { ...DshUiPrimitives, MarkdownText: AnswerText } });
 
   const root = new Context() as any;
   const fibers: Array<{ dispose: () => Promise<void> }> = [];
@@ -144,42 +170,40 @@ export async function mountConversation(container: HTMLElement, { id, name, data
       },
     });
     await use(locale);
-    // 市场页面是中文的，不跟浏览器语言走。输入框里那句提示换掉：上游说的 / 指令和 @ 引用在这里都没有
+    // 市场页面是中文的，不跟浏览器语言走。换掉的几句：上游说的 / 指令和 @ 引用在这里都没有；列在队里的都是节点已经收下的；读不到时只说原因，不带代号
     await use({
       name: 'wm.seat.language',
       inject: ['locale'],
       apply(ctx: any) {
         ctx.effect(() => ctx.locale.addLanguage({ id: 'zh-market', label: '中文（工作台市场）', fallback: 'zh' }));
-        ctx.effect(() => ctx.locale.register('conversation', 'zh-market', { 'placeholder.default': '说一句' }));
+        ctx.effect(() => ctx.locale.register('conversation', 'zh-market', { 'placeholder.default': '说一句', 'queue.sending': '已加入队列' }));
+        ctx.effect(() => ctx.locale.register('chat', 'zh-market', { 'message.contextInjection': '系统提示', 'chat.loadError': '{message}', 'chat.toBottom': '回到最新' }));
         ctx.locale.setLocale('zh-market');
       },
     });
     await use(uiSession);
     await use(contextMenu);
     await use(conversation);
+    await use(chat);
     await use({
       name: 'wm.seat.view',
-      inject: ['slots', 'uiConversation'],
+      inject: ['slots'],
       apply(ctx: any) {
-        ctx.effect(() => registerPlainTextNodes(ctx.uiConversation));
+        ctx.effect(putIcons);
         // 对话组件要知道会话属于哪个工作区：市场没有工作区，给一个只装着这个会话的
         ctx.slots.provideRoot({
           hooks: { workspaces: constant({ phase: 'ready', items: [{ workspaceId: 'wm-seat', title: name, cwd: '', sessionIds: [id] }] }) },
           keyedHooks: { workspaceAccess: () => constant(undefined) },
         });
         ctx.slots.register({ name: 'root', children: { main: { kind: 'keyed', scope: 'root' } } }, Frame);
-        ctx.slots.inject('conversation.view', () => ctx.slots.register({
-          name: 'conversation.view',
-          id: 'chat',
-          order: 0,
-          label: () => '对话',
-          inject: (sessionId: string) => ({
-            hooks: { chat: ctx.uiConversation.binding(sessionId).target('chat'), sent: seat!.sent },
-            loadOlder: () => { void seat!.binding.session.loadOlder(); },
-            refresh: () => { void seat!.refresh(); },
-            name, live,
-          }),
-        }, ChatView));
+        /** 上游留好的插口；同一个口登记了两份，priority 小的那份画出来 */
+        const put = (name: string, how: object, part: unknown) => ctx.slots.inject(name, () => ctx.slots.register({ name, ...how }, part));
+        put('conversation.chat.user.before', { id: 'wm.who', select: ({ source }: { source?: { who?: string } | null }) => (source?.who ? source : null) }, Who);
+        put('conversation.user.text.node', { key: 'text' }, LongText);
+        put('conversation.chat.assistant-actions', { id: 'wm.untimed', order: 0 }, Untimed);
+        put('conversation.input.dock', { id: 'wm.say', order: 10 }, SayLine);
+        // 每条记录自成一轮，「用时几秒」没有意义
+        put('conversation.chat.node', { key: 'turn-process', priority: -1 }, () => null);
       },
     });
     unmount = root.get('uiRenderer').mount(container) as () => void;
