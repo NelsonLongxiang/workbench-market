@@ -25,8 +25,8 @@ const TRIGGER_FALLBACK = new Set(['busy', 'no-idle-signal', 'mode']);
  */
 export const ASK_FIRST_LINE = '【工作台市场·本人对自己的助理】你是我的助理。要动手改任何东西（写数据、改文件、发消息、提交、派单）之前，先在这里说清要做什么、会改哪些，等我回「同意」再做；只是查看或回答的，不用问。';
 
-/** said：只要两边说的话，中间做了什么不要 */
-export type SessionOperation = { kind: 'read'; page: PageAsked; said?: boolean }
+/** said：只要两边说的话，中间做了什么不要；steps：每句后面又做了几步也写上，只给属主 */
+export type SessionOperation = { kind: 'read'; page: PageAsked; said?: boolean; steps?: boolean }
   | { kind: 'steer' | 'queue'; text: string; requestId: string }
   | { kind: 'stop'; requestId: string };
 type SessionClient = ReturnType<typeof createUserClient>;
@@ -41,7 +41,7 @@ export async function actOnSession(client: SessionClient, id: string, op: Sessio
   if (op.kind === 'read') {
     const result = await client.read(id, op.page);
     if (!result.ok) return nodeFailure(result, secret);
-    return still() ?? sessionPage(result as unknown as JsonObject, op.page, op.said);
+    return still() ?? sessionPage(result as unknown as JsonObject, op.page, op);
   }
   if (op.kind === 'stop') {
     const result = await client.stop(id, { requestId: op.requestId });

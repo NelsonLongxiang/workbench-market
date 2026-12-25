@@ -4,10 +4,11 @@ export type SeatTarget = { host: string; team: string; seat: string; seat_id: st
 export type SeatAction = { action: 'steer' | 'queue'; text: string } | { action: 'stop' };
 /** 一件事里的一块：说的话、它想的（text）、一次调用（id、name、arguments）；别的（图、文件）只写是哪一种。cut：太长，只给了开头 */
 export interface SessionBlock { type: string; text?: string; id?: string; name?: string; arguments?: string; cut?: boolean }
-/** 会话里的一件事（server/src/services/session-page.ts）。seq 是它在记录里的位置：越往后越大，不会变，不连着。from：这句话节点记的是哪种来历；call：是哪次调用的结果 */
+/** 会话里的一件事（server/src/services/session-page.ts）。seq 是它在记录里的位置：越往后越大，不会变，不连着。from：这句话节点记的是哪种来历；call：是哪次调用的结果；
+ *  steps：只要两边说的话时，这句后面又调了几个工具（只给属主） */
 export interface SessionEvent {
   type: 'user/message' | 'assistant/message' | 'tool/result';
-  seq: number; time?: number; from?: string; call?: string; failed?: boolean; content: SessionBlock[];
+  seq: number; time?: number; from?: string; call?: string; failed?: boolean; steps?: number; content: SessionBlock[];
 }
 /** 从旧到新。next：还有更早的，从它往前读 */
 export interface SessionPage { events: SessionEvent[]; next?: number }

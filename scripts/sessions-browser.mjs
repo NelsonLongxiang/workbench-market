@@ -102,6 +102,7 @@ const LISTS = {
     { id: dsh(1), name: '巡检记录整理', joined: true, live: true, archived: false, status: 'running', queued: 1, mtimeMs: ago(2 * MIN) },
     { id: dsh(40), name: '点检排班', joined: true, live: true, archived: false, status: 'idle', waiting: [{ what: '班次怎么排：每人连上三天，还是隔天轮？', since: ago(170 * MIN) }], mtimeMs: ago(170 * MIN) },
     { id: dsh(41), name: '夜班交接记录', joined: true, live: false, archived: false, mtimeMs: ago(9 * HOUR) },
+    { id: dsh(42), name: '备件领用登记', joined: true, live: true, archived: false, status: 'idle', mtimeMs: ago(26 * HOUR) },
     { id: 'claude-code:c2', name: '采购比价', harness: 'claude-code', machine: office, state: 'working', can: [], waiting: [{ what: '两家报价差 8%：选便宜的，还是选交期短 6 天的？', since: ago(25 * MIN) }], said: { text: '两家都能做，差在交期。', at: ago(25 * MIN) }, mtimeMs: ago(25 * MIN), url: 'https://chat.synthetic.invalid/s/c2' },
     { ...same, can: ['read'] },
     { id: 'codex:x1', name: '接口文档补全', harness: 'codex', machine: office, state: 'lost', can: [], said: { text: '还差三个接口的出参说明。', at: ago(4 * HOUR) }, mtimeMs: ago(4 * HOUR) },
@@ -117,13 +118,17 @@ const rowsOf = (name) => (name === '乙' ? LISTS.乙 : LISTS[name].map((s) => {
   const { status, ...row } = s, last = short(s.id).findLast((e) => e.type === 'assistant/message' && words(e));
   return { ...row, harness: 'dsh', machine: { id: 'node-' + name, name: `合成车间${name}` }, state: status === 'running' ? 'working' : 'idle', can: ['read', 'say', ...(s.live ? ['stop'] : [])], said: { text: words(last), at: last.time } };
 }));
-/** 新版节点的一页：一件事一条，从末尾往前数；steps=none 只要两边说的话 */
+/** 算有人在说话的来历；别的是宿主自己塞的提示 */
+const SPEAKS = new Set(['user', 'user-question-reply', 'a2a-owner-proxy', 'a2a-relay', 'peer', 'schedule']);
+/** 新版节点的一页：一件事一条，从末尾往前数；steps=none 只要两边说的话，每句写着下一句以前又调了几个工具 */
 function eventsPage(all, { limit, chars, before = Infinity, steps }) {
+  const spoke = (e) => e.type !== 'tool/result' && !!words(e) && SPEAKS.has(e.data.source?.kind ?? 'user');
   const cut = (b) => { const k = b.arguments === undefined ? 'text' : 'arguments'; return b[k]?.length > chars ? { ...b, [k]: b[k].slice(0, chars), cut: true } : b; };
-  const upTo = all.filter((e) => e.seq < before && (steps !== 'none' || (e.type !== 'tool/result' && words(e)))), page = upTo.slice(-limit);
+  const upTo = all.filter((e) => e.seq < before && (steps !== 'none' || spoke(e))), page = upTo.slice(-limit);
+  const after = (e) => all.filter((x) => x.seq >= e.seq && x.seq < (upTo[upTo.indexOf(e) + 1]?.seq ?? before)).flatMap((x) => x.data.message?.content ?? []).filter((b) => b.type === 'tool-call').length;
   return { format: 'events', ...(page.length < upTo.length ? { next: page[0].seq } : {}), events: page.map((e) => {
     const from = e.data.message ?? e.data, content = from.content.filter((b) => steps !== 'none' || b.type === 'text').map(cut);
-    return { ...e, data: e.data.message ? { message: { ...from, content } } : { ...from, content } };
+    return { ...e, ...(steps === 'none' && after(e) ? { steps: after(e) } : {}), data: e.data.message ? { message: { ...from, content } } : { ...from, content } };
   }) };
 }
 /** 旧版节点的一页：两边说的话，按第几条编号。要了 lines=keep 才留换行，没要就压成一行（表格、列表就画不出来了） */
@@ -131,8 +136,9 @@ function wordsPage(all, { limit, lines, before }) {
   const said = all.filter(words), to = Math.min(Number(before ?? said.length), said.length), from = Math.max(0, to - limit);
   return { total: said.length, from, to, stale: false, entries: said.slice(from, to).map((e, i) => ({ i: from + i, role: e.type === 'user/message' ? 'user' : 'assistant', text: lines === 'keep' ? words(e) : words(e).replace(/\s+/g, ' ').trim(), time: e.time })) };
 }
-/** 没应答的节点；读不到的会话 */
+/** 没应答的节点；读不到的会话；节点的钟比真的快多少（页面的钟往前拨时一起拨） */
 const down = new Set(), mute = new Set();
+let ahead = 0;
 const answers = (name) => ({
   '/__dsh_a2a/user/sessions': () => (down.has(name) ? [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }]
     : [200, { ok: true, count: 0, truncated: false, sessions: rowsOf(name), machine: { id: 'node-' + name, name: `合成车间${name}` } }]),
@@ -142,29 +148,30 @@ const answers = (name) => ({
   },
   '/__dsh_a2a/user/session/prompt': ({ body }) => {
     if (down.has(name)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
-    const all = short(body.id), row = LISTS[name].find((s) => s.id === body.id), now = Date.now();
+    const all = short(body.id), row = LISTS[name].find((s) => s.id === body.id), now = Date.now() + ahead;
     if (body.mode === 'trigger' && row.status === 'running') return [409, { ok: false, code: 'busy', error: 'trigger requires an idle session' }];
     add(all, they(mark('WorkBench Market seat sessions', '合成属主', body.mode) + body.text, now)); row.mtimeMs = now;
     return [200, body.mode === 'trigger' ? { delivered: 'steered', woken: true } : { delivered: body.mode === 'steer' ? 'steered' : 'queued' }];
   },
   '/__dsh_a2a/user/session/stop': ({ body }) => {
     const row = LISTS[name].find((s) => s.id === body.id), was = row.status === 'running';
-    Object.assign(row, { status: 'idle', mtimeMs: Date.now() });
+    Object.assign(row, { status: 'idle', mtimeMs: Date.now() + ahead });
     return [200, { stopped: was }];
   },
 });
 const nodes = { 甲: fakeDshNode('jia', SCOPE, answers('甲')), 乙: fakeDshNode('yi', SCOPE, answers('乙')), 丙: fakeDshNode('bing', SCOPE, {}) };
 
-/** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么] }，回节点收到过的说和停，和乙节点被读过的会话 */
+/** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒 }，回节点收到过的说和停，和乙节点被读过的会话 */
 const ctl = createServer(async (req, res) => {
   let text = '';
   for await (const c of req) text += c;
   const ask = JSON.parse(text || '{}');
+  ahead = ask.ahead ?? ahead;
   if (ask.down) down.add(ask.down);
   if (ask.up) down.delete(ask.up);
   if (ask.mute) mute.add(dsh(ask.mute));
   if (ask.say) {
-    const [n, who, text, more] = ask.say, time = Date.now();
+    const [n, who, text, more] = ask.say, time = Date.now() + ahead;
     add(short(dsh(n)), who === 'back' ? back(text, more, time) : who === 'it' ? it(text, time, more) : they(text, time, more));
     Object.values(LISTS).flat().find((s) => s.id === dsh(n)).mtimeMs = time;
   }

@@ -535,10 +535,10 @@ with sync_playwright() as p:
             return None
         if session_state['mode'] == 'off':
             return fake(r, {'ok': False, 'code': 'outbound_off', 'error': '对外已断开'}, 503)
-        log = [('user', '合成旧消息'), ('assistant', '<b>合成最新消息</b>')] + [('user', t) for t in [session_state.get('echo')] if t]
-        # 带 before 给的是这一条之前的全部；不带就给最新的一条，写明从哪接着往前翻
+        log = [*session_state.get('older', []), ('user', '合成旧消息'), ('assistant', '<b>合成最新消息</b>')] + [('user', t) for t in [session_state.get('echo')] if t]
+        # 带 before 给的是这一条之前的全部；不带就给除了最早那一条以外的，写明从哪接着往前翻
         to = int(query['before'][0]) if 'before' in query else len(log)
-        start = 0 if 'before' in query else to - 1
+        start = 0 if 'before' in query else 1
         return fake(r, {'ok': True, **({'next': start} if start else {}), 'events': [{'type': log[i][0] + '/message', 'seq': i, 'content': [{'type': 'text', 'text': log[i][1]}], **({'from': 'user'} if log[i][0] == 'user' else {})} for i in range(start, to)]})
 
     pg.route('**/api/teams/seat-session*', on_session)
@@ -590,6 +590,8 @@ with sync_playwright() as p:
 
     # #1107 D2 第一片：本机开关打开时席位会话走 DSH 装载链。上面整段是开关缺省关时的行为
     session_state['mode'] = 'ready'
+    # 前面再垫两问两答：最新一页里就有完整的一轮，打开不用再往前补
+    session_state['older'] = [('user', '合成最早一问'), ('assistant', '合成早先一答'), ('user', '合成第二问'), ('assistant', '合成第二答')]
     page_errors = []
     on_page_error = lambda e: page_errors.append(str(e))
     # 「Failed to load resource」是夹具里没拦的接口回 401 的网络日志，和装载无关
@@ -607,16 +609,16 @@ with sync_playwright() as p:
         before_requests = len(requests)
         entrance.click()
         expect(messages.or_(problem).first).to_be_visible(timeout=20000)
-        check(f'D2 开关打开·{round_}：DSH 对话组件画出席位的最新消息（按纯文本），自研抽屉内容不出现',
-              problem.count() == 0 and messages.count() == 1 and '<b>合成最新消息</b>' in messages.inner_text() and messages.locator('b').count() == 0
+        check(f'D2 开关打开·{round_}：DSH 对话组件画出席位的最新消息和问它的那句（按纯文本），自研抽屉内容不出现',
+              problem.count() == 0 and messages.count() == 3 and '合成旧消息' in messages.nth(1).inner_text() and '<b>合成最新消息</b>' in messages.last.inner_text() and messages.locator('b').count() == 0
               and host.get_by_test_id('conversation-seat').get_attribute('data-seat-id') == 'synthetic-seat' and panel.count() == 0,
               problem.inner_text() if problem.count() else '')
         check(f'D2 开关打开·{round_}：打开只读一次最新页，用的是同一个席位键',
               requests[before_requests:] == [('read', {**{k: [v] for k, v in seat_key.items()}, 'limit': ['100'], 'chars': ['4000']})], str(requests[before_requests:]))
         if round_ == '第一次':
             host.locator('[data-chat-history] button').click()
-            expect(messages).to_have_count(2)
-            check('D2 读更早：从服务端给的地方接着读，接在前面', requests[-1][1].get('before') == ['1'] and '合成旧消息' in messages.first.inner_text())
+            expect(messages).to_have_count(6)
+            check('D2 读更早：从服务端给的地方接着读，接在前面', requests[-1][1].get('before') == ['1'] and '合成最早一问' in messages.first.inner_text())
             look = host.evaluate("""(h) => {
               const css = (s) => { const e = h.querySelector(s); return e ? getComputedStyle(e) : null; };
               const bg = (s) => css(s)?.backgroundColor;

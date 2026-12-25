@@ -15,10 +15,10 @@ import { useDialog } from '../cordis-shell/ShellContext';
 import { conversationDataSource } from '../cordis-shell/conversation-datasource';
 import type { ConversationStopParams } from '../cordis-shell/dialogs/dsh-conversation-stop.dialog';
 import { useConversation } from '../cordis-shell/use-conversation';
-import { getLastSaid, getNodes, getSessions, sessionChannel } from '../node-session';
+import { getNodes, getSessions, getTail, sessionChannel } from '../node-session';
 import type { SessionEvent, SessionProblem, SessionResult } from '../seat-session';
-import { addPhrase, allRows, askText, firstUp, harnessText, lastSaid, MARKS_KEY, marksText, movedAt, newMarks, nextRead, nodeText, parseMarks, parts, PHRASES, plain, rowState, standingOf, stateText, summary, unread, unsure, withPin, withSeen,
-  resting, type Look, type Marks, type NodeList, type NodeRow, type Row } from '../sessions-view';
+import { addPhrase, allRows, askText, firstUp, harnessText, letGo, MARKS_KEY, marksText, movedAt, newMarks, nextRead, parseMarks, parts, PHRASES, placesOf, plain, rowState, standingOf, stateText, summary, tailOf, unread, unsure, withPin, withSeen,
+  withTail, resting, type Look, type Marks, type NodeList, type NodeRow, type Row, type Tail } from '../sessions-view';
 import { useRepeat } from '../use-repeat';
 
 const ago = (ms?: number) => (ms ? <RelTime value={new Date(ms).toISOString()} /> : null);
@@ -48,24 +48,24 @@ function useMarks() {
   return [marks, change, known] as const;
 }
 
-/** 去会话里看到的最后一句：at 是看的时候清单上的时刻，again 是没读到、几时再试 */
-type Found = Record<string, { at?: number; said?: Row['said']; again?: number }>;
-/** 记下一个会话最后说的；这次没读到它说话，就留着上次的 */
-const put = (all: Found, { key, at }: Row, said: Row['said']): Found => {
+/** 去会话里看到的它停在哪：at 是看的时候清单上的时刻，again 是没读到、几时再试 */
+type Found = Record<string, Tail & { at?: number; again?: number }>;
+/** 记下一个会话停在哪；这次没读到它说话，最后一句就留着上次的 */
+const put = (all: Found, { key, at }: Row, { said, left }: Tail): Found => {
   const was = all[key];
-  return was && was.at === at && (!said || was.said?.at === said.at) ? all : { ...all, [key]: { at, said: said ?? was?.said } };
+  return was && was.at === at && (!said || was.said?.at === said.at) && was.left?.at === left?.at ? all : { ...all, [key]: { at, said: said ?? was?.said, left } };
 };
 
-/** 清单没带最后一句的，去会话里看一眼补上：只看你上次看过以后变过的，三个三个来；记录没再变就不重看，没读到的过一分钟再试 */
-function useSaid(rows: Row[], marks: Marks) {
+/** 清单没说清停在哪的，去会话里看一眼补上：三个三个来；记录没再变就不重看，没读到的过一分钟再试 */
+function useTails(rows: Row[], marks: Marks) {
   const [found, setFound] = useState<Found>({});
-  const note = useCallback((r: Row, said: Row['said']) => setFound((all) => put(all, r, said)), []);
-  const todo = rows.filter((r) => unsure(r, marks) && found[r.key]?.at !== r.at);
+  const note = useCallback((r: Row, tail: Tail) => setFound((all) => put(all, r, tail)), []);
+  const todo = rows.filter((r) => unsure(r) && found[r.key]?.at !== r.at);
   useRepeat(async (signal) => {
     const left = todo.filter((r) => (found[r.key]?.again ?? 0) < Date.now()), got: ((all: Found) => Found)[] = [];
     const next = async () => {
       for (let r = left.shift(); r && !signal.aborted; r = left.shift()) {
-        const at = r, answer = await getLastSaid(r.node, r.id, signal);
+        const at = r, answer = await getTail(r.node, r.id, signal);
         got.push(answer.ok ? (all) => put(all, at, answer.data) : (all) => ({ ...all, [at.key]: { ...all[at.key], again: Date.now() + 60_000 } }));
       }
     };
@@ -74,7 +74,7 @@ function useSaid(rows: Row[], marks: Marks) {
     if (!signal.aborted && got.length) setFound((all) => got.reduce((now, add) => add(now), all));
   }, 1_000, todo.length > 0);
   return {
-    rows: useMemo(() => rows.map((r) => (r.said || !found[r.key]?.said ? r : { ...r, said: found[r.key].said })), [rows, found]),
+    rows: useMemo(() => rows.map((r) => withTail(r, found[r.key], marks)), [rows, found, marks]),
     /** 还有没看过第一遍的 */
     asking: todo.some((r) => !found[r.key]?.again), note,
   };
@@ -104,7 +104,7 @@ export default function Sessions() {
 
   const [marks, change, known] = useMarks();
   // 看没看过是按人记的：还没问清是谁，先不列，免得把看过的当没看过、替人开错一个
-  const { rows, asking, note } = useSaid(useMemo(() => (known ? allRows(lists ?? []) : []), [known, lists]), marks);
+  const { rows, asking, note } = useTails(useMemo(() => (known ? allRows(lists ?? []) : []), [known, lists]), marks);
   const reading = !problem && (!known || lists === null || lists.some((l) => l.sessions === null && !l.problem));
   const node = params.get('node') ?? '', id = params.get('s') ?? '';
   const found = rows.find((r) => r.id === id && r.node === node) ?? rows.find((r) => r.id === id);
@@ -112,11 +112,12 @@ export default function Sessions() {
   const last = useRef<Row | undefined>(undefined);
   if (found) last.current = found;
   const row = found ?? (last.current?.id === id ? last.current : undefined);
-  const [undo, setUndo] = useState<{ n: number; seen: Marks['seen'] } | null>(null);
+  /** 刚才记成看过了、不用管了的，还能撤回 */
+  const [undo, setUndo] = useState<{ text: string; seen: Marks['seen'] } | null>(null);
   const pick = useCallback((r: Row) => { setUndo(null); setParams({ node: r.node, s: r.id }, { replace: true }); }, [setParams]);
   useEffect(() => {
     const first = id || reading ? undefined : firstUp(rows, marks);
-    // 等你的马上开；没看过的，等每个都问清楚了再挑最近的
+    // 在问你的马上开；没答完的、没看过的，等每个都看清楚了再挑
     if (first && (first.waiting?.length || !asking)) pick(first);
   }, [id, reading, asking, rows, marks, pick]);
 
@@ -129,24 +130,30 @@ export default function Sessions() {
   const upTo = (r: Row, time = 0) => ({ [r.key]: Math.max(time, r.said?.at ?? 0, r.at ?? 0) });
   const onRead = useCallback<OnRead>((r, events) => {
     change((m) => withSeen(m, upTo(r, events.at(-1)?.time)));
-    if (r.can.includes('read')) note(r, lastSaid(events));
+    const tail = r.can.includes('read') && tailOf(events);
+    if (tail) note(r, tail);
   }, [change, note]);
   const allSeen = (group: Row[]) => {
     open.current.stay = false;
-    setUndo({ n: group.filter((r) => unread(r, marks)).length, seen: marks.seen });
+    setUndo({ text: `${group.filter((r) => unread(r, marks)).length} 个记成看过了`, seen: marks.seen });
     change((m) => withSeen(m, Object.assign({}, ...group.map((r) => upTo(r)))));
+  };
+  const dismiss = ({ key, left }: Row) => {
+    setUndo({ text: '不再放在「等你」里', seen: marks.seen });
+    change((m) => withSeen(m, letGo(key, left!.at)));
   };
   const unsee = () => { if (undo) change((m) => ({ ...m, seen: undo.seen })); setUndo(null); };
 
   return <WmPage className="wm-ss" subTitle={rows.length ? summary(rows, look) : '各台机器上的会话：看它最近做了什么，直接说一句。'}>
     {problem && <Alert showIcon type="warning" message={problem.text} data-testid="sessions-problem" />}
     {!problem?.unavailable && <div className="wm-ss-two">
-      <section className="wm-box" aria-label="会话清单"><List lists={lists} rows={rows} look={look} reading={reading} picked={row?.key} onPick={pick} onAllSeen={allSeen} undone={undo?.n} onUndo={unsee} /></section>
+      <section className="wm-box" aria-label="会话清单"><List lists={lists} rows={rows} look={look} reading={reading} picked={row?.key} onPick={pick} onAllSeen={allSeen} undone={undo?.text} onUndo={unsee} /></section>
       <section className="wm-box" aria-label="这个会话" data-testid="session-window">
-        {row ? <Window key={row.key} row={row} pinned={marks.pins.includes(row.key)} onPin={(on) => change((m) => withPin(m, row.key, on))} onRead={onRead} onActed={() => {
-          const at = lists?.find((l) => l.node.id === row.node)?.node;
-          if (at) void readNode(at, page.current.signal);
-        }} />
+        {row ? <Window key={row.key} row={row} pinned={marks.pins.includes(row.key)} onPin={(on) => change((m) => withPin(m, row.key, on))} onRead={onRead} onLetGo={() => dismiss(row)}
+          onStopped={() => change((m) => withSeen(m, letGo(row.key, Math.max(Date.now(), row.at ?? 0))))} onActed={() => {
+            const at = lists?.find((l) => l.node.id === row.node)?.node;
+            if (at) void readNode(at, page.current.signal);
+          }} />
           : reading || asking ? <Skeleton active className="wm-ss-pad" />
             : <p className="wm-ss-pad wm-ss-quiet">{id ? '清单里没有这个会话了，可能已经归档。' : '没有会话在等你，说完的你也都看过了。点左边一个，看它最近做了什么。'}</p>}
       </section>
@@ -156,12 +163,12 @@ export default function Sessions() {
 
 function List({ lists, rows, look, reading, picked, onPick, onAllSeen, undone, onUndo }: {
   lists: NodeList[] | null; rows: Row[]; look: Look; reading: boolean; picked?: string; onPick: (r: Row) => void;
-  /** 「都看过了」；undone：刚才这样记了几个，还能撤回 */
-  onAllSeen: (group: Row[]) => void; undone?: number; onUndo: () => void;
+  /** 「都看过了」；undone：刚才点了什么，还能撤回 */
+  onAllSeen: (group: Row[]) => void; undone?: string; onUndo: () => void;
 }) {
   const [where, setWhere] = useState<string>();
   const [find, setFind] = useState('');
-  const machines = [...new Set(rows.map((r) => r.where))].sort((a, b) => a.localeCompare(b, 'zh'));
+  const machines = [...new Map(rows.map((r) => [r.where, r.place]))].sort(([a], [b]) => a.localeCompare(b, 'zh', { numeric: true })), places = placesOf(lists ?? []);
   const site = where && rows.find((r) => r.where === where && r.site)?.site;
   const groups = parts(where ? rows.filter((r) => r.where === where) : rows, { ...look, find });
   const top = groups.filter((g) => g.part === 'pinned' || g.part === 'waiting');
@@ -170,8 +177,8 @@ function List({ lists, rows, look, reading, picked, onPick, onAllSeen, undone, o
     const list = <ul>{mine.map((r) => <li key={r.key}>
       <button type="button" className={r.key === picked ? 'wm-ss-row wm-wi-row on' : 'wm-ss-row wm-wi-row'} aria-current={r.key === picked} data-testid="session-row" onClick={() => onPick(r)}>
         <span className="wm-ss-name"><b>{r.name}</b>{ago(movedAt(r))}</span>
-        <span className="wm-ss-quiet">{about(r, rowState(r, part, look))}</span>
-        {r.waiting?.length ? <span className="wm-ss-ask">{askText(r.waiting[0])}</span> : r.said && <span className="wm-ss-said">{plain(r.said.text)}</span>}
+        <span className="wm-ss-quiet" title={r.place}>{about(r, rowState(r, part, look))}</span>
+        {r.waiting?.length ? <span className="wm-ss-ask">{askText(r.waiting[0])}</span> : r.left ? <span className="wm-ss-ask">问的是：{plain(r.left.ask)}</span> : r.said && <span className="wm-ss-said">{plain(r.said.text)}</span>}
       </button>
     </li>)}</ul>;
     // 三天没动的收成一行；在找、或者开着的就在里面时摊开
@@ -182,23 +189,25 @@ function List({ lists, rows, look, reading, picked, onPick, onAllSeen, undone, o
   };
   return <>
     <div className="wm-ss-find">
-      <Select allowClear placeholder="全部机器" aria-label="哪台机器" value={where} onChange={setWhere} options={machines.map((m) => ({ value: m, label: m }))} data-testid="sessions-machine" />
+      <Select allowClear placeholder="全部机器" aria-label="哪台机器" value={where} onChange={setWhere} options={machines.map(([value, title]) => ({ value, label: value, title }))} data-testid="sessions-machine" />
       {site && <Button href={site} target="_blank" rel="noopener noreferrer" title="在新标签页打开这台的 DSH 网页">打开这台</Button>}
       <Input allowClear placeholder="按名字找" aria-label="找会话" value={find} onChange={(e) => setFind(e.target.value)} data-testid="sessions-find" />
     </div>
     <div className="wm-ss-scroll">
       {top.map(group)}
-      {undone !== undefined && <div className="wm-ss-part" role="status" data-testid="sessions-undo">{undone} 个记成看过了<Button type="link" size="small" onClick={onUndo}>撤回</Button></div>}
+      {undone && <div className="wm-ss-part" role="status" data-testid="sessions-undo">{undone}<Button type="link" size="small" onClick={onUndo}>撤回</Button></div>}
       {groups.slice(top.length).map(group)}
       {reading && <Skeleton active title={false} className="wm-ss-pad" data-testid="sessions-reading" />}
       {!reading && !groups.length && <p className="wm-ss-quiet">{find.trim() || where ? '没有找到，换个条件再看。' : lists?.length ? '这些机器上没有会话。' : '还没有登记节点。'}</p>}
-      {lists?.filter((l) => l.problem).map((l) => <p key={l.node.id} className="wm-ss-quiet" data-testid="session-node-problem">{nodeText(l)}：{l.problem}{l.sessions ? '上面是上次读到的。' : ''}</p>)}
+      {lists?.filter((l) => l.problem).map((l) => <p key={l.node.id} className="wm-ss-quiet" title={places.get(l.node.id)!.place} data-testid="session-node-problem">{places.get(l.node.id)!.where}：{l.problem}{l.sessions ? '上面是上次读到的。' : ''}</p>)}
       {lists?.some((l) => l.truncated) && <p className="wm-ss-quiet">有的机器会话太多，只列了最近的。</p>}
     </div>
   </>;
 }
 
-function Window({ row, pinned, onPin, onRead, onActed }: { row: Row; pinned: boolean; onPin: (on: boolean) => void; onRead: OnRead; onActed: () => void }) {
+/** onActed：对它说了、停了；onStopped：停成了。自己停的，没答完也不放进「等你」；onLetGo：没答完的不用管了 */
+interface Acts { onRead: OnRead; onActed: () => void; onStopped: () => void }
+function Window({ row, pinned, onPin, onLetGo, onRead, ...acts }: Acts & { row: Row; pinned: boolean; onPin: (on: boolean) => void; onLetGo: () => void }) {
   const [stop, setStop] = useState<(() => void) | null>(null);
   // 在这里打不开的，它最后说的就摆在窗口里：摆出来就算看过
   const opens = row.can.includes('read');
@@ -208,16 +217,17 @@ function Window({ row, pinned, onPin, onRead, onActed }: { row: Row; pinned: boo
   return <>
     <header className="wm-ss-head">
       <h2>{row.name}</h2>
-      <span className="wm-ss-quiet" data-testid="session-state">{about(row, stateText(row))}</span>
+      <span className="wm-ss-quiet" title={row.place} data-testid="session-state">{about(row, stateText(row))}</span>
       <div className="wm-ss-acts">
         <Button onClick={() => onPin(!pinned)} data-testid="session-pin">{pinned ? '不再钉住' : '钉在最上面'}</Button>
         {row.url ? <Button href={row.url} target="_blank" rel="noopener noreferrer">去它自己的界面</Button>
           : row.site && <Button href={row.site} target="_blank" rel="noopener noreferrer" title={`打开后按名字找：${row.name}`}>在 DSH 打开</Button>}
+        {row.left && <Button onClick={onLetGo} title="不再放在「等你」里" data-testid="session-let-go">不用管了</Button>}
         {stop && row.state === 'working' && row.can.includes('stop') && <Button danger onClick={stop} data-testid="session-stop">停下这一轮</Button>}
       </div>
     </header>
     {row.waiting?.map((w, i) => <Alert key={i} banner type="warning" message={<>{askText(w)} {ago(w.since)}</>} data-testid="session-waiting" />)}
-    {opens ? <Conversation row={row} onRead={onRead} onActed={onActed} onStop={setStop} />
+    {opens ? <Conversation row={row} onRead={onRead} {...acts} onStop={setStop} />
       : <div className="wm-ss-pad" data-testid="session-said">
         {row.said ? <><p className="wm-ss-quiet">它最后说的 · {ago(row.said.at)}</p><p className="wm-ss-words">{row.said.text}</p></> : null}
         <p className="wm-ss-quiet">这是 {harnessText(row.harness)} 的会话，在这里还打不开，先看到这些。</p>
@@ -225,7 +235,7 @@ function Window({ row, pinned, onPin, onRead, onActed }: { row: Row; pinned: boo
   </>;
 }
 
-function Conversation({ row, onRead, onActed, onStop }: { row: Row; onRead: OnRead; onActed: () => void; onStop: (stop: (() => () => void) | null) => void }) {
+function Conversation({ row, onRead, onActed, onStopped, onStop }: Acts & { row: Row; onStop: (stop: (() => () => void) | null) => void }) {
   const { message } = App.useApp();
   const { show, close } = useDialog<ConversationStopParams>('dsh-conversation-stop');
   useEffect(() => () => close(), [close]);
@@ -234,8 +244,9 @@ function Conversation({ row, onRead, onActed, onStop }: { row: Row; onRead: OnRe
   const working = row.state === 'working', says = row.can.includes('say');
   const [how, setHow] = useState<'queue' | 'steer'>('queue');
   /** 说成了一句、停了一轮、窗口又读了一遍：清单里它的状态也马上再读，标题上写的和窗口里看到的是同一刻的 */
-  const acted = useRef(onActed), latest = useRef(row);
+  const acted = useRef(onActed), stopped = useRef(onStopped), latest = useRef(row);
   acted.current = onActed;
+  stopped.current = onStopped;
   latest.current = row;
   const { conversation, problem } = useConversation(box, row.key, async (dsh, container) => {
     const source = conversationDataSource(sessionChannel(row.node, row.id));
@@ -252,6 +263,7 @@ function Conversation({ row, onRead, onActed, onStop }: { row: Row; onRead: OnRe
         send: async (text, mode, signal) => done(await source.send(text, mode, signal)),
         stop: async (signal) => {
           const r = done(await source.stop(signal));
+          if (r.ok) stopped.current();
           if (!signal.aborted) void message[r.ok ? 'info' : 'warning'](r.ok ? r.data : r.text);
           return r;
         },

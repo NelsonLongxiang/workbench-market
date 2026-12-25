@@ -61,8 +61,9 @@ function older({ from, to, entries }: JsonObject, before = Infinity): JsonObject
   return { events, ...(from > 0 ? { next: from } : {}) };
 }
 
-/** said：只要两边说的话。节点该照办，多给了也不交出去：看得到席位会话的不止属主 */
-export function sessionPage(answer: JsonObject, { before, chars = 500 }: PageAsked, said = false): UserResult<JsonObject> {
+/** said：只要两边说的话。节点该照办，多给了也不交出去：看得到席位会话的不止属主。
+ *  steps：节点只给说的话时，会写上每一句后面又调了几个工具；这个数也只给属主 */
+export function sessionPage(answer: JsonObject, { before, chars = 500 }: PageAsked, { said = false, steps = false } = {}): UserResult<JsonObject> {
   const refused = fail(502, 'seat_session_node_response', '节点返回了无效会话页');
   const old = 'entries' in answer, page = old ? older(answer, before) : answer;
   if (!Array.isArray(page.events) || page.events.length > MAX_EVENTS) return refused;
@@ -80,6 +81,7 @@ export function sessionPage(answer: JsonObject, { before, chars = 500 }: PageAsk
       event.content = (event.content as JsonObject[]).filter((block) => block.type !== 'reasoning' && block.type !== 'tool-call');
       if (!(event.content as JsonObject[]).length) continue;
     }
+    if (steps && place(raw.steps) && raw.steps) event.steps = raw.steps;
     events.push(event);
   }
   const first = (page.events[0] as JsonObject | undefined)?.seq as number | undefined, { next } = page;

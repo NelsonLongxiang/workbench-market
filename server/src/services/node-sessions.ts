@@ -57,7 +57,7 @@ function rowOf(raw: unknown): JsonObject | null {
     harness: clip(raw.harness, 40) ?? 'dsh',
     // 在干活的会话一定在内存里；收起来的（live 为 false）一叫就醒，等于空着
     state: clip(raw.state, 40) ?? (raw.live === true && raw.status === 'running' ? 'working' : 'idle'),
-    // here 只给上线前就开着、还没刷新的页面看：没有它，那种页面会说哪个都打不开。下一批去掉
+    // here 只给第 76 批上线前就开着、一直没刷新的页面看：没有它，那种页面会说哪个都打不开。2026-12-29 起去掉
     can, here: own, why: clip(raw.why, 40), machine, ...(waiting.length ? { waiting } : {}),
     ...(said ? { said: { text: said, at: instant((raw.said as JsonObject).at) } } : {}),
     queued: Number.isSafeInteger(raw.queued) && (raw.queued as number) > 0 ? raw.queued : undefined,

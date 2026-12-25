@@ -220,6 +220,15 @@ try {
     assert.deepEqual(one.requests.at(-1).query, { id: session, chars: '10', format: 'events', lines: 'keep', steps: 'none' });
     assert.deepEqual([got.json.events.map((e) => [e.type, e.content.map((b) => b.type)]), lengths(got), got.json.next], [[['user/message', ['text', 'image']], ['assistant/message', ['text']]], [[10, true], [undefined, undefined], [10, true]], 700]);
   });
+  await check('只要两边说的话时，节点写着每句后面又做了几步：交给属主；写得不成样子的不要，那一页照给', async () => {
+    const steps = async (...given) => {
+      one.page = { ...PAGE, events: PAGE.events.slice(0, 2).map((e, i) => ({ ...e, steps: given[i] })) };
+      const got = await srv.call('GET', at('peer_01', session, '&steps=none'), owner);
+      return [got.status, ...got.json.events.map((e) => ('steps' in e ? e.steps : null))];
+    };
+    assert.deepEqual([await steps(undefined, 3), await steps(1, 0), await steps('3', -1), await steps(1.5, null)], [[200, null, 3], [200, 1, null], [200, null, null], [200, null, null]]);
+    one.page = PAGE;
+  });
   await check('还是旧版本的节点：两边说的话照样看得到，换行还在，还有更早的能接着翻；它的编号整段挪了，同一句话的位置不变', async () => {
     const [first, second] = [{ role: 'user', text: twoLines(asked), time: 1_790_000_000_000 }, { role: 'assistant', text: twoLines(said), time: 1_790_000_000_000 }];
     const shown = [{ type: 'user/message', seq: 1_790_000_000_000, time: first.time, content: [words(first.text)] }, { type: 'assistant/message', seq: 1_790_000_000_001, time: first.time, content: [words(second.text)] }];
