@@ -85,6 +85,8 @@ if (framedByMarket(window as unknown as Parameters<typeof framedByMarket>[0])) {
               Table: { headerBg: T.colors['table-header-bg'], headerColor: T.colors['text-secondary'], headerSplitColor: 'transparent', rowHoverBg: T.colors['row-hover'], rowSelectedBg: T.colors['primary-subtle'], rowSelectedHoverBg: T.colors['primary-subtle'] },
               // 卡片照模板的面板（1.3.0）：表头 52 高，标题 16px
               Card: { headerHeight: 52, headerFontSize: parseInt(T.typography.subtitle.fontSize, 10) },
+              // 选几点的那几列，一格也不小于 32
+              DatePicker: { timeCellHeight: parseInt(T.components['button-small'].height, 10) },
               // 按钮照模板：13px 加粗、不带投影
               Button: { contentFontSize: parseInt(T.typography.control.fontSize, 10), fontWeight: T.typography.control.fontWeight, primaryShadow: 'none', defaultShadow: 'none', dangerShadow: 'none' },
             },

@@ -17,6 +17,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 import { updateBenchTableCell } from '../api';
 import { cellKey, cellSaveFailure, draftText, editableColumn, editableNames, numberScale, precheckValue, readDraft, rowId, rowsById, sameValue, tableEditable, tableGoesReadOnly, type EditableColumn } from '../bench-cell-edit';
 import type { TableContext } from '../bench-table-view';
+import { DAY, TIME } from '../date-pick';
 import type { BlockColumn, BlockData } from './blocks-view';
 import type { TableEdit } from './Table';
 
@@ -259,7 +260,7 @@ function Editor({ column, open, under, say }: { column: EditableColumn; open: Op
             options={column.values ? Object.entries(column.values).map(([value, name]) => { const s = say(value); return { value, label: s && s !== value ? s : name || value }; }) : YES_NO}
             onChange={(v?: string) => give(v === undefined ? null : column.type === 'boolean' ? v === 'true' : v, going.current)} />
           : column.type === 'date' || isTime
-            ? <DatePicker {...pick} showTime={isTime} defaultValue={first ? dayjs(first) : null} onChange={(d: Dayjs | null) => give(stored(d), going.current)}
+            ? <DatePicker {...pick} {...(isTime ? TIME : DAY)} defaultValue={first ? dayjs(first) : null} onChange={(d: Dayjs | null) => give(stored(d), going.current)}
               onCalendarChange={(d) => { picked.current = { value: stored(Array.isArray(d) ? d[0] : d) }; }} />
             : tall ? <Input.TextArea {...typed} autoSize={{ minRows: 2, maxRows: 10 }} />
               : <Input {...typed} suffix={numberScale(column).suffix || undefined} inputMode={isNumber(column) ? 'decimal' : undefined} />}

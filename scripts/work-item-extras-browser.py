@@ -143,7 +143,14 @@ with sync_playwright() as p:
     # 建立人改期限
     edit = pg.locator('[data-testid=work-item-due-edit]')
     check('建立人：期限后面有「改」', edit.count() == 1 and edit.inner_text().strip() == '改')
-    edit.click(); pg.wait_for_selector('[data-testid=work-item-due-editor]')
+    edit.click(); pg.wait_for_selector('[data-testid=work-item-due-editor]'); pg.wait_for_timeout(300)
+    quick, saver = pg.get_by_test_id('work-item-due-quick').locator('button'), pg.get_by_test_id('work-item-due-save')
+    tomorrow = pg.evaluate("() => { const d = new Date(Date.now() + 864e5); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, '0')).join('-'); }")
+    names, off = quick.all_inner_texts(), saver.is_disabled()
+    small = pg.evaluate(open('scripts/lib/mouse-targets.js', encoding='utf-8').read(), '[data-testid=work-item-due-editor]')
+    quick.filter(has_text='明天').click(); until(pg, lambda: pg.locator('[data-testid=work-item-due-editor] input').input_value() == tomorrow)
+    check('改期限：今天、明天、下周五直接点，点了就填好、「保存」可以点了；点得中的都不小于 32 见方', names[:2] == ['今天', '明天'] and '下周五' in names and off and not saver.is_disabled() and small == []
+          and pg.locator('[data-testid=work-item-due-editor] input').input_value() == tomorrow and quick.filter(has_text='明天').get_attribute('aria-pressed') == 'true', (names, off, small, pg.locator('[data-testid=work-item-due-editor] input').input_value(), tomorrow))
     inp = pg.locator('[data-testid=work-item-due-editor] input'); inp.click(); inp.fill('2099-12-01'); inp.press('Enter')
     soft(lambda: pg.wait_for_function(PICKED, timeout=10000))
     n = len(due_posts); pg.locator('[data-testid=work-item-due-save]').click()

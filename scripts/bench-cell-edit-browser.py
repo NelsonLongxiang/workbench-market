@@ -140,6 +140,11 @@ with sync_playwright() as p:
     check('日期：手打、回车也存，焦点回到这一格', saved(23, 'due', '2026-12-26') and at() == ['[23]due', None], [row(23)['due'], at()])
     cell(23, 'seen').click(); pg.locator('.ant-picker-cell[title="2026-12-25"]').click(); pg.locator('.ant-picker-ok button').click()
     check('时间：选好点确定就存，焦点回到这一格', saved(23, 'seen', '2026-12-25T02:00:00.000Z') and at() == ['[23]seen', None], [row(23)['seen'], at()])
+    n = len(sent); quick = lambda name: pg.locator('.ant-picker-dropdown:visible .ant-picker-presets li', has_text=name)
+    cell(18, 'due').click(); quick('明天').click(); day = pg.evaluate("() => { const d = new Date(Date.now() + 864e5); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, '0')).join('-'); }")
+    check('日期：点一下「明天」就存，焦点回到这一格', saved(18, 'due', day) and at() == ['[18]due', None], [row(18)['due'], day, at()])
+    cell(18, 'seen').click(); quick('现在').click(); late = lambda: abs(pg.evaluate('(t) => Date.now() - Date.parse(t)', row(18)['seen'])) < 60000
+    check('时间：点一下「现在」就存，不用再点确定；两样各发一次', until(late) and until(lambda: at() == ['[18]seen', None]) and len(sent) == n + 2, [row(18)['seen'], at(), sent[n:]])
     cell(22, 'due').click(); pg.locator('.ant-picker-dropdown').last.wait_for(); pg.keyboard.press('ControlOrMeta+a'); pg.keyboard.type('2026-12-28'); pg.get_by_role('heading', name='合成改格').click()
     check('日期手打完去点别处：存上，框收了', saved(22, 'due', '2026-12-28') and editors() == 0, [row(22)['due'], at()])
     cell(21, 'due').click(); pg.locator('.ant-picker-dropdown').last.wait_for(); pg.keyboard.press('ControlOrMeta+a'); pg.keyboard.type('2026-12-30'); cell(20, 'memo').click()

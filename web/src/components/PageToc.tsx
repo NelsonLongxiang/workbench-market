@@ -1,8 +1,8 @@
 /** #1099 块锚点、本页目录、复制本块链接、回到顶部（数据视图页和报告页共用）。滚动的是页面里的 .wm-bp-body，不是整个窗口。 */
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { App, Button, Tooltip } from 'antd';
-import { LinkOutlined, VerticalAlignTopOutlined } from '@ant-design/icons';
+import { Button, Typography } from 'antd';
+import { CheckOutlined, LinkOutlined, VerticalAlignTopOutlined } from '@ant-design/icons';
 import { activeTocKey, anchorFromHash, anchorUrl, showBackToTop, type TocEntry } from '../page-toc-view';
 
 /** 块的外框从这里拿自己的锚点（数据视图里由 jr/registry.tsx 按块给；驾驶舱面板不给） */
@@ -38,21 +38,14 @@ export function useAnchorJump(ready: boolean, scope: string) {
   }, [ready, hash, scope]);
 }
 
-/** 块标题旁的「复制本块链接」 */
-export function CopyAnchorButton({ anchor }: { anchor: string }) {
-  const { message } = App.useApp();
-  const copy = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    const url = anchorUrl(window.location.origin, window.location.pathname, window.location.search, anchor);
-    try { await navigator.clipboard.writeText(url); void message.success('已复制这一块的链接'); }
-    catch { void message.warning(`没能写进剪贴板，请手动复制：${url}`); }
-  };
-  return (
-    <Tooltip title="复制本块链接">
-      <Button type="text" size="small" className="wm-anchor-copy" icon={<LinkOutlined />} aria-label="复制本块链接" onClick={(e) => void copy(e)} data-testid="copy-anchor" data-anchor={anchor} />
-    </Tooltip>
-  );
-}
+/** 块标题旁的「复制本块链接」。地址等点的时候再拼：那时筛的是什么，链接里就带什么。
+ *  复制用 antd 的：按 http 访问时浏览器不给 navigator.clipboard，它走的那条路两种都行 */
+export const CopyAnchorButton = ({ anchor }: { anchor: string }) => (
+  <Typography.Text className="wm-anchor-copy" data-testid="copy-anchor" data-anchor={anchor} copyable={{
+    text: () => anchorUrl(window.location.origin, window.location.pathname, window.location.search, anchor),
+    icon: [<LinkOutlined key="copy" />, <CheckOutlined key="copied" />], tooltips: ['复制本块链接', '已复制这一块的链接'],
+  }} />
+);
 
 /** 本页目录：右侧一列，随滚动区固定；点了平滑跳过去并改地址里的 #，滚动时高亮当前所在的块 */
 export function PageToc({ entries }: { entries: TocEntry[] }) {

@@ -6,10 +6,11 @@
   · 类型管理：标识跟着名称填好；内置的、还有台在用的不给「删除」；
   · 管理工作台：没开定期巡检时写「几天前测过，通不通」，不逐行写「巡检已关」；全部列在 1366 宽里放得下；
   · 设置：一次只看一块，点哪块地址跟着变，刷新还在那一块；巡检的几个数都是点着选，照选的保存；
-  · 凭据库不在这个地址上看时：另配了地址的给一个按钮直接过去，没配的说清楚为什么看不到。
+  · 凭据库不在这个地址上看时：另配了地址的给一个按钮直接过去，没配的说清楚为什么看不到；能看时，密码遮着也复制得成。
 数据全是合成的。"""
 import json, re, sys
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
+from copy_button import copied_by
 cfg = json.load(open(sys.argv[1]))
 M = cfg['base']
 ok = fail = 0
@@ -125,5 +126,11 @@ with sync_playwright() as p:
     pg.unroute('**/api/vault/status'); pg.route('**/api/vault/status', fake({**away, 'host': 'vault.synthetic.test'})); pg.reload(); go = pg.get_by_test_id('vault-elsewhere-go'); go.wait_for()
     port = M.rsplit(':', 1)[1]; size = go.bounding_box()
     check('另配了地址：一个按钮直接过去，协议和端口照现在的', go.get_attribute('href') == f'http://vault.synthetic.test:{port}/vault' and size['height'] >= 32 and size['width'] >= 32, (go.get_attribute('href'), size))
+    entry = {'id': 'syn-entry', 'title': '合成·登录条目', 'kind': 'login', 'username': 'syn-user', 'passwordHistoryCount': 0}
+    pg.unroute('**/api/vault/status'); pg.route('**/api/vault/status', fake({'exists': True, 'unlocked': True, 'path': 'synthetic-vault', 'upstream': 'test'}))
+    pg.route(re.compile(r'/api/vault/entries(\?|$)'), fake({'entries': [entry], 'stats': {'total': 1, 'byKind': {'login': 1}, 'byTag': {}, 'withTotp': 0, 'trashCount': 0, 'favoriteCount': 0, 'expired': 0}}))
+    pg.route('**/api/vault/entries/syn-entry', fake({**entry, 'password': 'synthetic value 1'})); pg.context.grant_permissions(['clipboard-read'])
+    pg.reload(); pg.get_by_text('合成·登录条目', exact=True).click(); secret = pg.locator('.ant-drawer .ant-descriptions-row', has_text='密码').first; secret.wait_for()
+    check('按 http 打开，密码不显示出来也复制得成', copied_by(pg, secret.locator('.ant-typography-copy')) == 'synthetic value 1' and 'synthetic value 1' not in pg.locator('body').inner_text(), secret.inner_text())
     pg.close(); b.close()
 print(f'\nadmin-pages-browser: {ok} 过 / {fail} 败'); sys.exit(1 if fail else 0)

@@ -30,6 +30,15 @@ export function dueLabel(due: string, today: string): string {
   return days > 0 ? `${due}（还有 ${days} 天）` : `${due}（过了 ${-days} 天）`;
 }
 
+/** 改期限时一点就选好的几个日子。过去了的、和前面重了的不列；一周从星期一算起 */
+export function dueChoices(today: string): { key: string; label: string }[] {
+  const t = new Date(`${today}T00:00:00Z`), friday = 4 - (t.getUTCDay() + 6) % 7;
+  const after = (days: number) => new Date(t.getTime() + days * 86_400_000).toISOString().slice(0, 10);
+  const monthEnd = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
+  const all = [['今天', today], ['明天', after(1)], ['这周五', after(friday)], ['下周五', after(friday + 7)], ['月底', monthEnd]];
+  return all.filter(([, key], i) => key >= today && all.findIndex((x) => x[1] === key) === i).map(([label, key]) => ({ key, label }));
+}
+
 /** 期限过了几天（今天减期限，按日期算）；算不出是 null */
 function daysPast(due: string, today: string): number | null {
   const d = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${due}T00:00:00Z`)) / 86_400_000);

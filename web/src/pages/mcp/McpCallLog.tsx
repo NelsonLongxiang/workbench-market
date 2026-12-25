@@ -6,6 +6,7 @@ import dayjs from 'dayjs';
 import { Alert, Button, Checkbox, DatePicker, Empty, Select, Space, Table, Tag, Typography } from 'antd';
 import { apiFetch } from '../../admin-token';
 import { parseServerTime } from '../../components/RelTime';
+import { SINCE } from '../../date-pick';
 import { callAsked, CALLS_PAGE, callErrorText, callFrom, callLogHref, callQuery, callsUrl, type CallOrigin } from '../../mcp-gateways-view';
 
 interface McpCall extends CallOrigin { id: number; at: string; session_name: string; method: string; tool: string; ok: number; error: string; duration_ms: number }
@@ -45,7 +46,7 @@ export default function McpCallLog({ active, sessions, tools, turn }: { active: 
         <Select className="wm-w-240" showSearch allowClear aria-label="哪个会话" placeholder="全部会话" value={want.session || undefined} onChange={(v) => put({ session: v ?? '' })}
           options={options(sessions.map((s) => s.name), want.session).map((o) => (gone.has(o.value) ? { ...o, label: `${o.value}（已吊销）` } : o))} />
         <Select className="wm-w-240" showSearch allowClear aria-label="哪个工具" placeholder="全部工具" value={want.tool || undefined} onChange={(v) => put({ tool: v ?? '' })} options={options(tools, want.tool)} />
-        <DatePicker showTime aria-label="从哪个时刻往前" placeholder="从现在往前" value={want.until ? dayjs(want.until) : null} onChange={(d) => put({ until: d ? d.toISOString() : '' })} disabledDate={(d) => d.isAfter(dayjs(), 'day')} />
+        <DatePicker {...SINCE} aria-label="从哪个时刻往前" placeholder="从现在往前" value={want.until ? dayjs(want.until) : null} onChange={(d) => put({ until: d ? d.toISOString() : '' })} disabledDate={(d) => d.isAfter(dayjs(), 'day')} />
         <Checkbox checked={want.failed} onChange={(e) => put(e.target.checked ? { failed: '1' } : { failed: '', error: '' })}>只看没办成的</Checkbox>
         {want.error ? <Tag closable className="wm-wrap-any" data-testid="mcp-call-reason" onClose={(e) => { e.preventDefault(); put({ error: '' }); }}>原因：{callErrorText(want.error)}</Tag> : null}
         {any ? <Link to={callLogHref({})} className="wm-tap" data-testid="mcp-call-clear">去掉条件</Link> : null}

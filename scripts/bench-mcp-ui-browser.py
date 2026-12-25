@@ -281,6 +281,8 @@ with sync_playwright() as p:
     check('一条都没有：说清是从头到尾找过了', bar().endswith('&failed=1') and '从头到尾找过了，没有对得上的' in log.inner_text() and more.count() == 0, (bar(), log.inner_text()[-80:]))
     press(pg.get_by_test_id('mcp-call-clear')); wait_rows(50); press(log.locator('.ant-picker')); soft(lambda: log.locator('.ant-picker input').fill('2020-01-01 00:00:00')); pg.keyboard.press('Enter'); wait_rows(0)
     check('从某个时刻往前：真的按那个时刻去找', 'until=20' in bar() and '没有对得上的' in log.inner_text(), (bar(), log.inner_text()[-80:]))
+    press(pg.get_by_test_id('mcp-call-clear')); wait_rows(50); press(log.locator('.ant-picker')); press(pg.locator('.ant-picker-dropdown:visible .ant-picker-presets li', has_text='一周前')); wait_rows(0)
+    check('一点就选好：点「一周前」就照那个时刻去找，不用打字', 'until=20' in bar() and '没有对得上的' in log.inner_text(), (bar(), log.inner_text()[-80:]))
     press(pg.get_by_test_id('mcp-call-clear')); wait_rows(50)
     asked = []
     def part(r):

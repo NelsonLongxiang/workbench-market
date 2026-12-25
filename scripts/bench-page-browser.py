@@ -11,6 +11,7 @@ import json, os, re, sys
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
+from copy_button import copied_by
 cfg = json.load(open(sys.argv[1]))
 M, CARD = cfg['base'], cfg['card']
 SHOT = os.environ.get('BENCH_PAGE_SHOT')
@@ -38,7 +39,7 @@ ENTRY3 = {**ENTRY, 'version': 7, 'title': '合成巡检总览·三', 'views': [E
 MANY = {**ENTRY, 'views': ENTRY['views'] + [{'key': f'vk-x{i}', 'title': f'合成视角{i}'} for i in range(38)]}
 SITE = {'name': 'site', 'kind': 'search', 'label': '区域'}
 OWNER = {'name': 'owner', 'kind': 'search', 'label': '负责人'}
-FORM = {'type': 'form', 'title': '登记一次巡检', 'span': 6, 'columns': [{'name': 'site', 'type': 'text', 'label': '区域', 'required': True}, {'name': 'n', 'type': 'integer', 'label': '件数'}], 'submit_label': '登记'}
+FORM = {'type': 'form', 'title': '登记一次巡检', 'span': 6, 'columns': [{'name': 'site', 'type': 'text', 'label': '区域', 'required': True}, {'name': 'n', 'type': 'integer', 'label': '件数'}, {'name': 'day', 'type': 'date', 'label': '哪天'}, {'name': 'at', 'type': 'datetime', 'label': '几点'}], 'submit_label': '登记'}
 XSS = '<script>window.__xss=1</script><img src=x onerror="window.__xss=2">'
 RECORDS = {'type': 'records', 'title': '下一动作', 'title_col': 't', 'badges': ['st'], 'fields': ['who', 'purpose'], 'details': ['note'], 'date_col': 'day',
            'links': [{'col': 'url', 'label': '查看依据'}, {'col': 'url2', 'label': '打开资料'}, {'view': 'vk-rows', 'params': {'site': 'who'}, 'label': '看明细'}], 'value_labels': {'st': {'open': {'text': '进行中', 'tone': 'warning'}}}, 'page_size': 5, 'span': 12,
@@ -207,7 +208,7 @@ def until(pg, pred, timeout_ms=10000):
 
 with sync_playwright() as p:
     b = p.chromium.launch()
-    ctx = b.new_context(viewport={'width': 1440, 'height': 900})
+    ctx = b.new_context(viewport={'width': 1440, 'height': 900}, permissions=['clipboard-read'])
     # 切回标签页重新取入口有 30 秒节流：测试里把页面的 Date.now 往后拨（window.__wmShift 毫秒），不真等
     ctx.add_init_script("(() => { const real = Date.now.bind(Date); window.__wmShift = 0; Date.now = () => real() + window.__wmShift; })()")
     ctx.add_cookies([{'name': 'session_id', 'value': cfg['alpha_session'], 'url': M}])
@@ -323,6 +324,18 @@ with sync_playwright() as p:
     until(pg, lambda: len(log['form']) > 0 and len(log['render']) > n2)  # 等交表单的请求记下了、整页的重新取数也发出去了（不固定睡）
     check('请求带视图、第几块（从 0 数）、版本、填的值', log['form'][-1:] == [{'view': 'vk-board', 'block': 5, 'version': 5, 'values': {'site': '南区', 'n': 3}}], log['form'])
     check('交上去了：说「已经交上去了」，整页按现在的视图重新取了一次', '已经交上去了' in form.inner_text() and len(log['render']) > n2 and log['render'][-1] == ('vk-board', {}), log['render'][n2:])
+    form.locator('textarea').fill('北区'); sent = len(log['form'])
+    for i, name in enumerate(('昨天', '现在')):
+        form.locator('.ant-picker').nth(i).click(); pg.locator('.ant-picker-dropdown:visible:not(.ant-slide-up-leave) .ant-picker-presets li', has_text=name).click()
+    form.locator('button[type=submit]').click(); until(pg, lambda: len(log['form']) > sent)
+    got, now = log['form'][-1]['values'], datetime.now(timezone.utc)
+    check('日期和时刻：点一下「昨天」「现在」就填好，不用打字，也不用再点确定', got.get('day') == pg.evaluate("() => { const d = new Date(Date.now() - 864e5); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, '0')).join('-'); }")
+          and abs((datetime.fromisoformat(got.get('at', '2000-01-01T00:00:00.000Z').replace('Z', '+00:00')) - now).total_seconds()) < 120, got)
+    pg.set_viewport_size({'width': 1093, 'height': 614}); form.locator('.ant-picker').nth(1).click(); pg.wait_for_timeout(500)
+    room = pg.evaluate("() => { const r = document.querySelector('.ant-picker-dropdown:not(.ant-picker-dropdown-hidden)').getBoundingClientRect(); return [r.left, r.top, innerWidth - r.right, innerHeight - r.bottom].map(Math.round); }")
+    small = pg.evaluate(open('scripts/lib/mouse-targets.js', encoding='utf-8').read(), '.ant-picker-dropdown:not(.ant-picker-dropdown-hidden)')
+    check('125% 缩放（1093×614）：选时刻的那一块在窗口里（顶多顶上那 4 像素空边贴出去），每一处都点得中', min(room) >= -4 and small == [], [room, small])
+    pg.keyboard.press('Escape'); pg.set_viewport_size({'width': 1440, 'height': 900})
     # 交上去的应答还在路上，人已经换到别的视图：回来以后按眼前这份重新取，不把上一份盖回来
     late = []; pg.route(re.compile(r'/api/bench-views/[^/]+/form$'), lambda r: late.append(r))
     form.locator('textarea').fill('南区'); form.locator('button[type=submit]').click(); until(pg, lambda: len(late) == 1)
@@ -556,6 +569,8 @@ with sync_playwright() as p:
         if len(held) >= 2: break
         pg.wait_for_timeout(20)
     check('第二次取数带着两个筛选', len(held) >= 2 and held[-1][2] == {'site': '北区', 'owner': '合成甲'}, [h[2] for h in held])
+    link = copied_by(pg, pg.locator('[data-bb=table] [data-testid=copy-anchor] button')); q = parse_qs(urlparse(link).query)
+    check('数还没回来就复制本块链接：带的是眼前选的这两个筛选，不是画这一块时的', [q.get('p.site'), q.get('p.owner')] == [['北区'], ['合成甲']], link)
     mode['render'] = 'ok'
     for route, view, params in held: fake(route, view_result(view, params))
     held.clear()
@@ -751,12 +766,9 @@ with sync_playwright() as p:
     except Exception: pass
     cur = pg.locator('[data-testid=page-toc] a[aria-current=true]')
     check('点目录条目：地址换成这一块的 #键，这一条高亮', pg.evaluate('() => location.hash') == f'#{plan}' and cur.count() == 1 and cur.inner_text().strip() == '改巡检计划', (pg.evaluate('() => location.hash'), cur.all_inner_texts()))
-    pg.evaluate("() => { window.__copied = null; navigator.clipboard.writeText = (t) => { window.__copied = t; return Promise.resolve(); }; }")
-    pg.locator('[data-testid=copy-anchor][data-anchor=b3]').click()
-    try: pg.wait_for_function('() => window.__copied !== null', timeout=5000)
-    except Exception: pass
+    copied = copied_by(pg, pg.locator('[data-testid=copy-anchor][data-anchor=b3] button'))
     want = pg.evaluate("() => location.origin + location.pathname + location.search + '#b3'")
-    check('块标题旁「复制本块链接」：复制的是当前地址（保留视图）加 #b3；统计卡没有这个按钮', pg.evaluate('() => window.__copied') == want and pg.locator('[data-bb=stat] [data-testid=copy-anchor]').count() == 0, (pg.evaluate('() => window.__copied'), want))
+    check('块标题旁「复制本块链接」：按 http 打开也复制得成，是当前地址（保留视图）加 #b3；统计卡没有这个按钮', copied == want and pg.locator('[data-bb=stat] [data-testid=copy-anchor]').count() == 0, (copied, want))
     ps = ctx.new_page(); ps.route('**/api/bench-views/**', on_bv); ps.set_viewport_size({'width': 1440, 'height': 420}); ps.set_default_timeout(10000)
     ps.goto(f'{M}/use/{CARD}?v=vk-board'); ps.wait_for_selector('[data-bb=table][data-bb-state=ready]'); ps.wait_for_selector('[data-testid=page-toc]')
     act = lambda: (ps.locator('[data-testid=page-toc] a[aria-current=true]').all_inner_texts() or [''])[0].strip()
