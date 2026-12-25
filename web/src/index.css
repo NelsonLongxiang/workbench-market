@@ -359,12 +359,13 @@ body .ant-empty-image { display: none; }
 .wm-bp-tabs { display: flex; align-items: center; gap: var(--wm-space-1); flex-wrap: nowrap; overflow-x: auto; min-width: 0; scrollbar-width: none; }
 .wm-bp-tabs::-webkit-scrollbar { display: none; }
 .wm-bp-tabs .wm-ck-tab { flex: none; white-space: nowrap; }
-/* #1099 块锚点、本页目录、回到顶部 */
-.wm-toc-layout { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: var(--wm-space-4); align-items: start; }
+/* #1099 块锚点、本页目录、回到顶部。数据视图的目录在顶栏一个按钮里，宽度都留给内容；报告正文限宽，目录在它右边一列 */
+body .wm-toc-menu .ant-dropdown-menu { max-width: 360px; max-height: calc(100vh - 120px); overflow-y: auto; }
+body .wm-toc-menu .ant-dropdown-menu-title-content { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wm-toc-layout { display: grid; grid-template-columns: minmax(0, 880px) 200px; gap: var(--wm-space-4); align-items: start; }
 .wm-toc-main { min-width: 0; }
-.wm-toc-narrow { grid-template-columns: minmax(0, 880px) 200px; }
 /* 窄屏放不下目录：留着它，正文只剩一半宽，表格只看得到操作列 */
-@media (max-width: 767px) { .wm-toc-layout, .wm-toc-narrow { grid-template-columns: minmax(0, 1fr); } .wm-toc-layout > .wm-toc { display: none; } }
+@media (max-width: 767px) { .wm-toc-layout { grid-template-columns: minmax(0, 1fr); } .wm-toc-layout > .wm-toc { display: none; } }
 .wm-toc { position: sticky; top: 0; max-height: calc(100vh - 160px); overflow-y: auto; padding: var(--wm-space-2) 0; font-size: var(--wm-font-size-caption); }
 .wm-toc-title { color: var(--wm-color-text-secondary); padding: 0 var(--wm-space-2) var(--wm-space-1); }
 .wm-toc ul { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--wm-color-border); }

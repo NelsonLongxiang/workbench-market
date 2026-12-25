@@ -772,6 +772,10 @@ with sync_playwright() as p:
 
     print('十二、块锚点、本页目录、页签条（#1099）')
     mode['render'] = 'ok'; mode['entry'] = 'ok'
+    # 点开顶栏的「本页目录」：返回 [各条, 标着正在看的那条]，菜单留开着
+    def toc_open(p):
+        p.get_by_test_id('page-toc').click(); m = p.locator('.wm-toc-menu:not(.ant-dropdown-hidden) .ant-dropdown-menu'); m.wait_for(); p.wait_for_timeout(300)
+        return [x.inner_text().strip() for x in m.get_by_test_id('page-toc-item').all()], [x.inner_text().strip() for x in m.locator('.ant-dropdown-menu-item-selected').all()]
     pg.goto(f'{M}/use/{CARD}?v=vk-board#b4'); pg.wait_for_selector('[data-bb=table][data-bb-state=ready]')
     try: pg.wait_for_function("() => document.getElementById('b4')?.classList.contains('wm-anchor-flash')", timeout=5000)
     except Exception: pass
@@ -779,30 +783,35 @@ with sync_playwright() as p:
       const r = el.getBoundingClientRect(); return { kind: el.dataset.bb, inView: r.top >= m.top - 2 && r.top < m.bottom - 40, flash: el.classList.contains('wm-anchor-flash') }; }""")
     check('打开带 #b4 的链接：第 5 块（巡检记录）有这个锚点，定位到看得见的地方并高亮', bool(jump) and jump['kind'] == 'table' and jump['inView'] and jump['flash'], jump)
     pg.wait_for_timeout(300)
-    on = pg.locator('[data-testid=page-toc] a[aria-current=true]').all_inner_texts()
-    check('跳到的块靠近页底、滚不到顶：目录高亮的仍是它（巡检记录），不被「滚到底」抢成最后一条', on == ['巡检记录'], on)
+    toc, on = toc_open(pg)
+    check('跳到的块靠近页底、滚不到顶：目录里标着的仍是它（巡检记录），不被「滚到底」抢成最后一条', on == ['巡检记录'], on)
     # 期望照这次取数的合成应答算（有标题的块按次序；块键是它在应答里的序号）
     vb = view_result('vk-board', {})['blocks']
     exp_toc = [b['title'] for b in vb if b.get('title')]
     plan = 'b' + str(next(i for i, b in enumerate(vb) if b.get('title') == '改巡检计划'))
-    toc = [x.inner_text().strip() for x in pg.locator('[data-testid=page-toc] a').all()]
-    check('超过 3 块：右侧有本页目录，条目是有标题的块（筛选栏没标题不进）', len(vb) > 3 and toc == exp_toc and '' not in toc, (toc, exp_toc))
-    pg.locator('[data-testid=page-toc] a', has_text='改巡检计划').click()
+    check('超过 3 块：顶栏有「本页目录」，点开是有标题的块（筛选栏没标题不进）', len(vb) > 3 and toc == exp_toc and '' not in toc, (toc, exp_toc))
+    small = pg.evaluate(open('scripts/lib/mouse-targets.js', encoding='utf-8').read(), '.wm-toc-menu'); check('目录里每一条都不小于 32×32', small == [], small)
+    pg.get_by_test_id('page-toc-item').filter(has_text='改巡检计划').click()
     try: pg.wait_for_function(f"() => location.hash === '#{plan}'", timeout=5000)
     except Exception: pass
-    cur = pg.locator('[data-testid=page-toc] a[aria-current=true]')
-    check('点目录条目：地址换成这一块的 #键，这一条高亮', pg.evaluate('() => location.hash') == f'#{plan}' and cur.count() == 1 and cur.inner_text().strip() == '改巡检计划', (pg.evaluate('() => location.hash'), cur.all_inner_texts()))
+    pg.wait_for_timeout(600); at = pg.evaluate('() => location.hash'); _, cur = toc_open(pg)
+    check('点目录里的一条：地址换成这一块的 #键；再点开，标着的是它', at == f'#{plan}' and cur == ['改巡检计划'], (at, cur))
+    pg.keyboard.press('Escape'); pg.get_by_test_id('page-toc').click(); pg.wait_for_timeout(300)
+    wide = {}
+    for w, h in [(1093, 614), (1366, 768), (1920, 940)]:
+        pg.set_viewport_size({'width': w, 'height': h}); pg.wait_for_timeout(200)
+        wide[w] = pg.evaluate("() => { const m = document.querySelector('.wm-bp-body'), b = m.getBoundingClientRect(), g = document.querySelector('.wm-dash-grid').getBoundingClientRect(); return [Math.round(g.left - b.left), Math.round(b.left + m.clientWidth - g.right)]; }")
+    pg.set_viewport_size({'width': 1440, 'height': 900})
+    check('有目录的视图：内容照样铺满，左右各留 24px', all(x == [24, 24] for x in wide.values()), wide)
     copied = copied_by(pg, pg.locator('[data-testid=copy-anchor][data-anchor=b3] button'))
     want = pg.evaluate("() => location.origin + location.pathname + location.search + '#b3'")
     check('块标题旁「复制本块链接」：按 http 打开也复制得成，是当前地址（保留视图）加 #b3；统计卡没有这个按钮', copied == want and pg.locator('[data-bb=stat] [data-testid=copy-anchor]').count() == 0, (copied, want))
     ps = ctx.new_page(); ps.route('**/api/bench-views/**', on_bv); ps.set_viewport_size({'width': 1440, 'height': 420}); ps.set_default_timeout(10000)
     ps.goto(f'{M}/use/{CARD}?v=vk-board'); ps.wait_for_selector('[data-bb=table][data-bb-state=ready]'); ps.wait_for_selector('[data-testid=page-toc]')
-    act = lambda: (ps.locator('[data-testid=page-toc] a[aria-current=true]').all_inner_texts() or [''])[0].strip()
-    first = act()
-    ps.evaluate("() => { const m = document.querySelector('.wm-bp-body'); m.scrollTop = m.scrollHeight; }")
-    try: ps.wait_for_function("() => document.querySelector('[data-testid=page-toc] a[aria-current=true]')?.textContent === '改巡检计划'", timeout=5000)
-    except Exception: pass
-    check('滚动时目录高亮跟着走：在顶上是第一条，滚到底是最后一条', first == '本月巡检' and act() == '改巡检计划', (first, act()))
+    _, first = toc_open(ps); ps.get_by_test_id('page-toc').click(); ps.wait_for_timeout(300)
+    ps.evaluate("() => { const m = document.querySelector('.wm-bp-body'); m.scrollTop = m.scrollHeight; }"); ps.wait_for_timeout(200)
+    _, last = toc_open(ps); box = ps.locator('.wm-toc-menu .ant-dropdown-menu').bounding_box(); ps.get_by_test_id('page-toc').click(); ps.wait_for_timeout(300)
+    check('打开目录时标着正看到的那一块：在顶上是第一条，滚到底是最后一条；窗口很矮时菜单也在窗口里', first == ['本月巡检'] and last == ['改巡检计划'] and box['y'] >= 0 and box['y'] + box['height'] <= 420, (first, last, box))
     try: ps.wait_for_selector('[data-testid=back-to-top]', timeout=5000)
     except Exception: pass
     check('滚过一屏出现「回到顶部」', ps.locator('[data-testid=back-to-top]').count() == 1)
@@ -810,8 +819,8 @@ with sync_playwright() as p:
     try: ps.wait_for_function("() => document.querySelector('.wm-bp-body').scrollTop === 0", timeout=5000)
     except Exception: pass
     ps.set_viewport_size({'width': 390, 'height': 844}); ps.wait_for_timeout(200)
-    nar = ps.evaluate("() => { const t = document.querySelector('[data-bb=table]').getBoundingClientRect(), n = document.querySelector('[data-testid=page-toc]'); return [Math.round(t.width), n ? getComputedStyle(n).display : 'none', document.documentElement.scrollWidth - innerWidth]; }")
-    check('390 宽：目录收起，表格占满整行，不横向溢出', nar[0] >= 330 and nar[1] == 'none' and nar[2] <= 0, nar); ps.set_viewport_size({'width': 1440, 'height': 420}); ps.wait_for_timeout(100)
+    nar = ps.evaluate("() => [Math.round(document.querySelector('[data-bb=table]').getBoundingClientRect().width), document.documentElement.scrollWidth - innerWidth]")
+    check('390 宽：表格占满整行，不横向溢出', nar[0] >= 330 and nar[1] <= 0, nar); ps.set_viewport_size({'width': 1440, 'height': 420}); ps.wait_for_timeout(100)
     check('点「回到顶部」：回到页首，按钮收起', ps.evaluate("() => document.querySelector('.wm-bp-body').scrollTop") == 0 and ps.locator('[data-testid=back-to-top]').count() == 0)
     ps.close()
     mode['entry'] = 'many'

@@ -1,8 +1,8 @@
 /** #1099 块锚点、本页目录、复制本块链接、回到顶部（数据视图页和报告页共用）。滚动的是页面里的 .wm-bp-body，不是整个窗口。 */
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Button, Typography } from 'antd';
-import { CheckOutlined, LinkOutlined, VerticalAlignTopOutlined } from '@ant-design/icons';
+import { Button, Dropdown, Typography } from 'antd';
+import { CheckOutlined, DownOutlined, LinkOutlined, VerticalAlignTopOutlined } from '@ant-design/icons';
 import { activeTocKey, anchorFromHash, anchorUrl, showBackToTop, type TocEntry } from '../page-toc-view';
 
 /** 块的外框从这里拿自己的锚点（数据视图里由 jr/registry.tsx 按块给；驾驶舱面板不给） */
@@ -47,7 +47,32 @@ export const CopyAnchorButton = ({ anchor }: { anchor: string }) => (
   }} />
 );
 
-/** 本页目录：右侧一列，随滚动区固定；点了平滑跳过去并改地址里的 #，滚动时高亮当前所在的块 */
+/** 滚动区里现在看到的是哪一块 */
+function seenIn(sc: HTMLElement, entries: TocEntry[]): string | null {
+  const base = sc.getBoundingClientRect().top;
+  const tops = entries.flatMap((e) => { const el = anchorElement(e.key); return el ? [{ key: e.key, top: el.getBoundingClientRect().top - base }] : []; });
+  return activeTocKey(tops, 80, sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 2 && sc.scrollTop > 0, sc.clientHeight, anchorFromHash(window.location.hash));
+}
+/** 平滑滚到那一块，闪一下，地址里的 # 换成它 */
+function goTo(key: string) {
+  const el = anchorElement(key);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}#${encodeURIComponent(key)}`);
+  flash(el);
+}
+
+/** 数据视图的本页目录：顶栏上一个按钮，点开选一块跳过去，宽度都留给内容（属主 2026-12-25「我发现视图没有把宽度完全展开」）。打开时标出正看着哪一块 */
+export function TocMenu({ entries }: { entries: TocEntry[] }) {
+  const [seen, setSeen] = useState<string | null>(null);
+  if (!entries.length) return null;
+  return <Dropdown trigger={['click']} placement="bottomRight" rootClassName="wm-toc-menu" onOpenChange={(open) => { const sc = scrollerOf(anchorElement(entries[0].key)); if (open && sc) setSeen(seenIn(sc, entries)); }}
+    menu={{ selectable: true, selectedKeys: seen ? [seen] : [], onClick: ({ key }) => goTo(key), items: entries.map((e) => ({ key: e.key, title: e.title, label: <span data-testid="page-toc-item">{e.title}</span> })) }}>
+    <Button type="text" size="small" data-testid="page-toc">本页目录 <DownOutlined /></Button>
+  </Dropdown>;
+}
+
+/** 报告的本页目录：正文右侧一列，随滚动区固定，滚动时高亮当前所在的一节 */
 export function PageToc({ entries }: { entries: TocEntry[] }) {
   const ref = useRef<HTMLElement>(null);
   const [active, setActive] = useState<string | null>(entries[0]?.key ?? null);
@@ -55,23 +80,12 @@ export function PageToc({ entries }: { entries: TocEntry[] }) {
   useEffect(() => {
     const sc = scrollerOf(ref.current);
     if (!sc) return;
-    const spy = () => {
-      const base = sc.getBoundingClientRect().top;
-      const tops = entries.flatMap((e) => { const el = anchorElement(e.key); return el ? [{ key: e.key, top: el.getBoundingClientRect().top - base }] : []; });
-      setActive(activeTocKey(tops, 80, sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 2 && sc.scrollTop > 0, sc.clientHeight, anchorFromHash(window.location.hash)));
-    };
+    const spy = () => setActive(seenIn(sc, entries));
     spy();
     sc.addEventListener('scroll', spy, { passive: true });
     return () => sc.removeEventListener('scroll', spy);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys]);
-  const go = (key: string) => {
-    const el = anchorElement(key);
-    if (!el) return;
-    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}#${encodeURIComponent(key)}`);
-    setActive(key); flash(el);
-  };
   return (
     <nav ref={ref} className="wm-toc" aria-label="本页目录" data-testid="page-toc">
       <div className="wm-toc-title">本页目录</div>
@@ -79,7 +93,7 @@ export function PageToc({ entries }: { entries: TocEntry[] }) {
         {entries.map((e) => (
           <li key={e.key} className={`wm-toc-l${Math.min(e.level, 3)}`}>
             <a href={`#${encodeURIComponent(e.key)}`} aria-current={active === e.key ? 'true' : undefined} className={active === e.key ? 'on' : undefined}
-              onClick={(ev) => { ev.preventDefault(); go(e.key); }} data-key={e.key}>{e.title}</a>
+              onClick={(ev) => { ev.preventDefault(); goTo(e.key); setActive(e.key); }} data-key={e.key}>{e.title}</a>
           </li>
         ))}
       </ul>
@@ -106,8 +120,8 @@ export function BackToTop() {
   );
 }
 
-/** 正文加右侧目录的两栏；没有目录条目时原样只放正文 */
-export function TocLayout({ entries, narrow, children }: { entries: TocEntry[]; /** 正文自己限宽（报告）：目录贴着正文放，不甩到页面最右 */ narrow?: boolean; children: React.ReactNode }) {
+/** 报告：正文自己限宽，目录贴着正文放在右边；没有目录条目时原样只放正文 */
+export function TocLayout({ entries, children }: { entries: TocEntry[]; children: React.ReactNode }) {
   if (!entries.length) return <>{children}</>;
-  return <div className={narrow ? 'wm-toc-layout wm-toc-narrow' : 'wm-toc-layout'}><div className="wm-toc-main">{children}</div><PageToc entries={entries} /></div>;
+  return <div className="wm-toc-layout"><div className="wm-toc-main">{children}</div><PageToc entries={entries} /></div>;
 }
