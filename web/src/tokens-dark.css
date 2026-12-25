@@ -1,0 +1,44 @@
+/* 由 scripts/gen-design-tokens.mjs 从 DESIGN.md v1.5.0 生成，勿手改；改 token 请改 DESIGN.md 后重新生成。
+   深色只换颜色和投影，名字和 tokens.css 一样；<html data-theme="dark"> 时生效（web/src/theme.ts）。
+   只给市场自己的页面用，不经 /design/ 对外提供；打印不在 screen 里，照旧浅色。 */
+@media screen {
+  :root[data-theme=dark] {
+    color-scheme: dark;
+    --wm-color-primary: #4FC3B0;
+    --wm-color-primary-hover: #72D8C6;
+    --wm-color-on-primary: #051C18;
+    --wm-color-primary-subtle: #183731;
+    --wm-color-text: #E5E8EC;
+    --wm-color-text-secondary: #A6ADB7;
+    --wm-color-text-disabled: #6F757D;
+    --wm-color-page: #151517;
+    --wm-color-surface: #1E1E22;
+    --wm-color-raised: #27272B;
+    --wm-color-border: #323338;
+    --wm-color-border-strong: #4A4B53;
+    --wm-color-focus: #51A6E6;
+    --wm-color-table-header-bg: #242428;
+    --wm-color-row-hover: #2C2C31;
+    --wm-color-success: #51C3AD;
+    --wm-color-success-text: #51C3AD;
+    --wm-color-success-bg: #1A372E;
+    --wm-color-warning: #F19D6E;
+    --wm-color-warning-text: #F19D6E;
+    --wm-color-warning-bg: #482B1C;
+    --wm-color-danger: #F58477;
+    --wm-color-danger-text: #F58477;
+    --wm-color-danger-bg: #4B231F;
+    --wm-color-info: #8BB2F1;
+    --wm-color-info-bg: #21314F;
+    --wm-color-neutral: #A6B2C5;
+    --wm-color-neutral-bg: #30343B;
+    --wm-color-nav-bg: #1E1E22;
+    --wm-color-nav-text: #A6ADB7;
+    --wm-color-nav-text-active: #4FC3B0;
+    --wm-color-nav-item-active-bg: #183731;
+    --wm-shadow-0: none;
+    --wm-shadow-1: 0 2px 4px rgba(0, 0, 0, 0.24);
+    --wm-shadow-2: 0 4px 12px rgba(0, 0, 0, 0.45);
+    --wm-shadow-3: 0 18px 80px rgba(0, 0, 0, 0.65);
+  }
+}

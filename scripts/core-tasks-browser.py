@@ -5,18 +5,18 @@
   · 4 从全景出发，最多点 5 下；3 每一下按人的平均速度估，写出大约几秒；
   · 6 要点的东西一直看得见：不用悬停、右键、双击；要往下滚才看得见的，记成一次滚动；
   · 8 从全景往里最多两级；
-  · 每点一下之前、办完以后，眼前的字和图标都看得清（scripts/lib/text-contrast.js），弹窗、菜单、提示都在内。
+  · 每点一下之前、办完以后，眼前的字和图标都看得清（scripts/lib/text-contrast.js），弹窗、菜单、提示都在内；窄的那一档用深色走。
 环境变量 WM_SHOT=<目录>：每点一下之前拍一张，拿来看人在那一步看见什么。"""
 import json, os, re, sys, time, traceback
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
+from theme_look import PALE
 
 cfg = json.load(open(sys.argv[1]))
 M, (W, H), SHOT = cfg['base'], cfg.get('size', [1366, 768]), os.environ.get('WM_SHOT')
 MOST = 5
 # 人点一下大约多久：想一下 1.35、移过去 1.1、按一下 0.2 秒（Card、Moran、Newell 1983 的按键级估算）；滚一次算同样多
 ONE = 2.65
-PALE = open('scripts/lib/text-contrast.js', encoding='utf-8').read()
 # 淡入淡出的走完了没有（一直转的加载图标不算）：走到一半量，字是淡的
 CALM = "() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)"
 HANDS = "for (const [on, what] of [['pointerdown', 'tap'], ['keydown', 'key']]) addEventListener(on, (e) => { if (e.isTrusted) window.wmHand(what); }, true);"
@@ -33,6 +33,7 @@ class Walk:
         self.watch(pg)
         pg.goto(M + '/'); pg.get_by_test_id('home-summary').wait_for()
         pg.wait_for_function("() => !document.querySelector('.ant-skeleton')")
+        assert pg.evaluate("document.documentElement.dataset.theme") == ('dark' if H < 700 else None), '深浅没跟着设的走'
         self.paths, self.t0 = ['/'], time.monotonic()
     def watch(self, pg):
         self.pg = pg
@@ -95,6 +96,7 @@ def main(p):
     wrong = selftest(b)
     ctx = b.new_context(viewport={'width': W, 'height': H}, locale='zh-CN', timezone_id='Asia/Shanghai')
     ctx.add_cookies([{'name': 'session_id', 'value': cfg['owner'], 'url': M}])
+    if H < 700: ctx.add_init_script("localStorage.setItem('wm.theme', 'dark')")
     get = lambda path: ctx.request.get(M + path).json()
     item = lambda key: get(f"/api/work-items/{cfg['items'][key]}")
     state = lambda key: item(key)['item']['state']

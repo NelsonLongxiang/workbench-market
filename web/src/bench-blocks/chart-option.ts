@@ -3,7 +3,7 @@
  * 纯函数（token 由调用方给），不引用别的文件：单测直接用 Node 加载。
  */
 export type ChartTokens = {
-  series: string[]; /** 并出来的「其他」用的中性色 */ muted: string; /** 按值着色的三种语义色 */ tones: { danger: string; warning: string; success: string }; text: string; textSecondary: string; border: string; surface: string; fontFamily: string; fontSize: number;
+  series: string[]; /** 并出来的「其他」用的中性色 */ muted: string; /** 按值着色的三种语义色 */ tones: { danger: string; warning: string; success: string }; text: string; textSecondary: string; border: string; surface: string; /** 提示框的底 */ raised: string; fontFamily: string; fontSize: number;
 };
 type Model = { categories: string[]; series: { name: string; values: (number | null)[] }[]; merged?: boolean };
 type Slice = { name: string; value: number };
@@ -13,7 +13,7 @@ const base = (t: ChartTokens) => ({
   textStyle: { fontFamily: t.fontFamily, fontSize: t.fontSize, color: t.textSecondary },
   animationDuration: 200,
   tooltip: {
-    backgroundColor: t.surface, borderColor: t.border, borderWidth: 1, padding: [6, 10],
+    backgroundColor: t.raised, borderColor: t.border, borderWidth: 1, padding: [6, 10],
     textStyle: { color: t.text, fontFamily: t.fontFamily, fontSize: t.fontSize },
     extraCssText: 'box-shadow: var(--wm-shadow-2); border-radius: var(--wm-radius-md);',
   },

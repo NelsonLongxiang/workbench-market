@@ -6,6 +6,14 @@
     <!-- 嵌台防护认这个标记：嵌进驾驶舱的框里要是出现它，说明嵌到了市场自己（web/src/embed-guard.ts） -->
     <meta name="wm-surface" content="market" />
     <title>工作台市场 · workbench-market</title>
+    <!-- 选了深色的（web/src/theme.ts 记在 wm.theme），第一笔画出来之前就落到 <html> 上，刷新不闪白；打印照旧浅色 -->
+    <script>
+      try {
+        var t = localStorage.getItem('wm.theme');
+        if (t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark';
+      } catch (e) { /* 浏览器不让读就用浅色 */ }
+    </script>
+    <style media="screen">html[data-theme=dark] { color-scheme: dark; }</style>
   </head>
   <body>
     <div id="root"></div>

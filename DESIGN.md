@@ -1,7 +1,7 @@
 ---
 name: workbench-market
-version: 1.4.0
-description: 工作台 design token 标准——市场前端、SOP 执行页与自产台共用的唯一事实源（仅浅色）；1.1.0 起取值跟 PM-OA 项目模板
+version: 1.5.0
+description: 工作台 design token 标准——市场前端、SOP 执行页与自产台共用的唯一事实源；1.1.0 起取值跟 PM-OA 项目模板，1.5.0 起市场前端另有一套深色
 colors:
   # 品牌（1.1.0 起跟 PM-OA 项目模板：青绿主色、石板蓝灰正文，属主 2026-12-19）
   primary: "#007466"          # 主按钮、链接、选中态；白字 5.69:1、page 底 5.25:1
@@ -15,6 +15,7 @@ colors:
   # 面与线
   page: "#F3F6F9"             # 页面底
   surface: "#FFFFFF"          # 卡片、表格、抽屉、弹窗
+  raised: "{colors.surface}"  # 浮在它们上面的：下拉、气泡卡、日历、提示；浅色和 surface 同色，深色再亮一档
   border: "#DCE5EA"           # 默认分隔线/卡片边
   border-strong: "#CBD8E0"    # 输入框边、次要按钮边（非文字，仅作线）
   focus: "#1379B8"            # 键盘焦点框，3px 实线；白底 4.71:1（非文字）
@@ -40,6 +41,44 @@ colors:
   nav-text: "{colors.text-secondary}"           # nav-bg（白）上 5.50:1
   nav-text-active: "{colors.primary}"           # nav-bg（白）上 5.69:1、选中浅底上 5.21:1
   nav-item-active-bg: "{colors.primary-subtle}"
+# 深色（1.5.0，属主 2026-12-25「尽快先上深色模式」）：名字和上面的 colors、elevation 一样，只换值；没写的照上面的引用走（nav-*）。
+# 模板没有深色，这一套由浅色推出来：绿、橙、红、蓝的色相不变，只调深浅；底和字用中性深灰，不用纯黑纯白。
+# 只给市场前端用。打印、登录页、SOP 执行页、自产台照旧浅色。下面写的对比度由 scripts/design-tokens-smoke.mjs 逐对重算
+dark:
+  colors:
+    primary: "#4FC3B0"          # 卡片上 7.73:1、下拉上 6.92:1；按钮上写深字 on-primary 8.24:1
+    primary-hover: "#72D8C6"    # 深色里悬停往亮处走
+    on-primary: "#051C18"       # 亮绿、亮橙、亮红的底上都写这个深色
+    primary-subtle: "#183731"
+    text: "#E5E8EC"             # 页面底 14.84:1、卡片 13.52:1
+    text-secondary: "#A6ADB7"   # 卡片 7.34:1、下拉 6.58:1、行悬停 6.14:1
+    text-disabled: "#6F757D"
+    page: "#151517"
+    surface: "#1E1E22"
+    raised: "#27272B"
+    border: "#323338"
+    border-strong: "#4A4B53"
+    focus: "#51A6E6"            # 下拉上 5.63:1
+    table-header-bg: "#242428"
+    row-hover: "#2C2C31"
+    success: "#51C3AD"
+    success-text: "#51C3AD"     # success-bg 其上 5.99:1
+    success-bg: "#1A372E"
+    warning: "#F19D6E"
+    warning-text: "#F19D6E"     # warning-bg 其上 5.98:1
+    warning-bg: "#482B1C"
+    danger: "#F58477"
+    danger-text: "#F58477"      # danger-bg 其上 5.42:1
+    danger-bg: "#4B231F"
+    info: "#8BB2F1"             # info-bg 其上 6.02:1
+    info-bg: "#21314F"
+    neutral: "#A6B2C5"          # neutral-bg 其上 5.83:1
+    neutral-bg: "#30343B"
+  elevation:
+    "0": none
+    "1": "0 2px 4px rgba(0, 0, 0, 0.24)"
+    "2": "0 4px 12px rgba(0, 0, 0, 0.45)"
+    "3": "0 18px 80px rgba(0, 0, 0, 0.65)"
 typography:
   family-sans: "'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif"   # 模板字体：Windows 用 Segoe UI 与微软雅黑，其余系统落到 system-ui
   family-mono: "'Cascadia Mono', 'Cascadia Code', Consolas, 'Courier New', monospace"
@@ -88,7 +127,7 @@ components:
   tag-danger:       { backgroundColor: "{colors.danger-bg}", textColor: "{colors.danger-text}", rounded: "{rounded.sm}", typography: "{typography.caption-strong}" }
 ---
 
-# 工作台 Design Token 标准（v1.3.0）
+# 工作台 Design Token 标准
 
 ## Overview
 
@@ -100,7 +139,7 @@ components:
 | SOP 执行页（`server/src/sop-runner.ts` 服务端渲染） | 页内注入同一份 `--wm-*` 变量 | 自带 11 个硬编码色 |
 | 自产台（他人开发、经市场门户打开） | 链接市场提供的 `tokens.css`，只用 `--wm-*` 变量名 | 无约定，各台自定 |
 
-裁定（属主 2026-11-01，同日定稿 v1.0.0）：覆盖以上三面；**只做浅色**；**只写规范、CI 不拦**，靠评审把关。
+裁定（属主 2026-11-01，同日定稿 v1.0.0）：覆盖以上三面；**只写规范、CI 不拦**，靠评审把关。当时定的「只做浅色」2026-12-25 起改了，见下面的 1.5.0。
 
 **1.1.0（属主 2026-12-19：「整体风格和样式都需要跟模版保持一致」）**：取值改跟 PM-OA 项目模板——青绿主色 `#007466`、石板蓝灰正文、`Segoe UI`／微软雅黑、卡片圆角 12、按钮和输入框 36 高、键盘焦点 3px 蓝框。只改值、新增几项 token（`primary-hover`、`focus`、`caption-strong`、`body-sm`、`control`、`spacing.5`），没有改名删名，所以仍是 1.x，自产台引用的 `tokens@1.css` 照常可用。外壳与页面版式（页眉、页面大标题、灰底上的白卡片、计数格、清单加详情）另按模板分步改，见 `docs/04-界面与交互设计.md`。
 
@@ -110,9 +149,11 @@ components:
 
 **1.4.0（属主 2026-12-24 的 OA 产品设计规范：只做桌面端、只用鼠标就能走完）**：新增 `button-small`，小号按钮、下拉、页码统一 32 高（原来 27）。只加不改名。鼠标目标的规则见 Components，整份规范见 `docs/04-界面与交互设计.md` 的 4.6。
 
+**1.5.0（属主 2026-12-25：「尽快先上深色模式」）**：市场前端多一套深色，侧栏底部三个按钮「浅色 / 深色 / 跟随系统」一点就换，默认浅色，记在这台电脑的浏览器里。front matter 的 `dark` 一组和浅色同名、只换值，所以样式和组件不用分两份写。新增一个名字 `raised`（下拉、气泡卡、日历、提示的底），浅色里和 `surface` 同色。浅色的取值一个没动。打印一律浅色；SOP 执行页、登录页、自产台暂时只有浅色，嵌在市场里的外站页面也照浅色显示。
+
 agent 经市场 MCP 工具 `design_standard` 直接读取本标准（`part=tokens` 取结构化 token，`section` 按标题取章节），读的就是本文件与 PATTERNS.md 的现行版本。
 
-菜单与目录、页面骨架、SOP 交付空间、任务清单与列表、数据看板的规则见 [`design-system/workbench-market/PATTERNS.md`](design-system/workbench-market/PATTERNS.md)。「只做浅色」：内容区和侧栏都是浅色，侧栏导航用 `nav-*` token。12-19 外壳一度照模板改成顶部页眉（#1606），属主当天定「工作台市场 需要的是左侧边栏菜单和目录」，改回左侧栏：白底，内容区仍照模板。
+菜单与目录、页面骨架、SOP 交付空间、任务清单与列表、数据看板的规则见 [`design-system/workbench-market/PATTERNS.md`](design-system/workbench-market/PATTERNS.md)。内容区和侧栏同一套深浅，侧栏导航用 `nav-*` token。12-19 外壳一度照模板改成顶部页眉（#1606），属主当天定「工作台市场 需要的是左侧边栏菜单和目录」，改回左侧栏：白底，内容区仍照模板。
 
 风格基调 1.1.0 起跟 PM-OA 项目模板（卡片式、青绿强调、清单加详情）；离线字体决定（零 webfont）沿用 `design-system/workbench-market/MASTER.md`。MASTER.md 中与本文件冲突的部分（深色底配色表、`.btn-*`/`.card` 示例 CSS、营销页 Page Pattern、GSAP 滚动动效）以本文件为准。
 
@@ -123,7 +164,9 @@ agent 经市场 MCP 工具 `design_standard` 直接读取本标准（`part=token
 - 1.1.0 状态四类对应模板：已完成 `success`、要跟进 `warning`（模板的橙褐色，主值与 `warning-text` 同值）、出错 `danger`、待复核 `info`（蓝，不再等于主色；链接仍跟主色走）。
 - 状态标签前带模板的 14px 图标（组件第二片，样式表实现，不改令牌）：已完成画圆圈勾，要跟进和出错画三角，进行中和待复核画钟；图标跟着字色走。自带图标的标签不再加。
 - 键盘焦点统一 3px `focus` 实线框（模板），按钮的框向里收；不用主色画焦点。
-- 所有写字组合都已算过对比度，见 front matter 注释；新增组合必须 ≥ 4.5:1（大字 ≥ 3:1）。
+- 所有写字组合都已算过对比度，见 front matter 注释；新增组合必须 ≥ 4.5:1（大字 ≥ 3:1）。浅色、深色都要够，两套由 `scripts/design-tokens-smoke.mjs` 一起算。
+- 深色不另写样式：用 `--wm-*` 变量的自己会换。非取色值不可的地方（antd 主题、图表的画布）用 `web/src/theme.ts` 的 `useTokens()`，不要在模块顶上把 `DESIGN_TOKENS.colors` 记成常量，那样换了深色它不动。
+- 卡片、弹窗、抽屉是 `surface`，浮在它们上面的下拉、气泡卡、日历、提示是 `raised`，分别用，深色里才分得出层次（弹窗和抽屉下面压着遮罩，不用再亮一档）。
 
 ## Typography
 
@@ -142,7 +185,7 @@ agent 经市场 MCP 工具 `design_standard` 直接读取本标准（`part=token
 
 ## Elevation
 
-三档：`1` 卡片静态，`2` 悬停和下拉，`3` 弹窗。不叠加、不自造阴影。
+三档：`1` 卡片静态，`2` 悬停和下拉，`3` 弹窗。不叠加、不自造阴影。深色里阴影看不出来，浮层靠 `raised` 的底和 `border-strong` 的一道细边分开。
 
 ## Shapes
 

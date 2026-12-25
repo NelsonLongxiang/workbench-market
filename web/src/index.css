@@ -650,6 +650,13 @@ body .wm-anchor-copy .ant-typography-copy { margin-block: 0; color: inherit; }
    右边是灰底页面，页面里照 PM-OA 项目模板放页头和白卡片。侧栏白底、右侧一道细线，和模板白色页眉同色 ---------- */
 html, body, #root { height: 100%; }
 body { background: var(--wm-color-page); }
+/* 深色（tokens-dark.css、theme.ts）：用变量的自己会换，这里只放例外。嵌进来的别的系统、图片照旧浅色显示：
+   它们的字和透明底是按白底做的；Canvas 在 color-scheme: light 下就是白 */
+:root[data-theme=dark] :is(.wm-use-frame, .wm-panel-body iframe, .wm-img, .wm-rp-img) { color-scheme: light; background: Canvas; }
+/* 浏览器自带的占位字颜色在深色底上看不清 */
+:root[data-theme=dark] .wm-input::placeholder { color: var(--wm-color-text-secondary); }
+/* OA 共享切换器的按钮写死了白底，在深色侧栏里最亮的就是它；点开的那一层是公共端的，照旧浅色 */
+:root[data-theme=dark] .oa-switcher-mount .oa-switcher-trigger { background: var(--wm-color-raised); border-color: var(--wm-color-border-strong); color: var(--wm-color-text); }
 .wm-app { display: grid; grid-template-columns: 248px 1fr; height: 100vh; }
 .wm-side {
   display: flex; flex-direction: column; gap: var(--wm-space-1); min-height: 0; overflow-y: auto;
@@ -671,8 +678,12 @@ body { background: var(--wm-color-page); }
 .wm-brand b { font-size: var(--wm-font-size-subtitle); font-weight: var(--wm-font-weight-title); }
 .wm-switch { display: flex; margin: 0 var(--wm-space-2) var(--wm-space-3); padding: 2px; gap: 2px; border-radius: var(--wm-radius-md); background: var(--wm-color-page); font-size: var(--wm-font-size-caption); }
 .wm-switch > * { flex: 1; text-align: center; padding: 4px 0; border-radius: var(--wm-radius-md); color: var(--wm-color-nav-text); text-decoration: none; }
-.wm-switch-on { background: var(--wm-color-surface); color: var(--wm-color-text); font-weight: var(--wm-font-weight-body-strong); }
+.wm-switch-on { background: var(--wm-color-raised); color: var(--wm-color-text); font-weight: var(--wm-font-weight-body-strong); }
 .wm-switch-to:hover { color: var(--wm-color-text); }
+/* 侧栏底部的「浅色 / 深色 / 跟随系统」 */
+.wm-theme { margin: 0; }
+.wm-theme > button { min-height: 32px; border: 0; font-family: inherit; font-size: inherit; white-space: nowrap; cursor: pointer; }
+.wm-theme > .wm-switch-to { background: none; }
 /* 品牌方块照模板：主色底、32 见方 */
 .wm-logo {
   width: 32px; height: 32px; border-radius: var(--wm-radius-md); display: grid; place-items: center; flex: none;

@@ -35,10 +35,10 @@
   --dsw-alias-bg-mask-1: color-mix(in srgb, var(--wm-color-text) 45%, transparent);
   --dsw-specific-bubble: var(--wm-color-primary-subtle);
   --dsw-specific-input-major: var(--wm-color-surface);
-  --dsw-specific-menu: var(--wm-color-surface);
+  --dsw-specific-menu: var(--wm-color-raised);
   --dsw-specific-selector: var(--wm-color-page);
-  --dsw-menu-surface-fill: var(--wm-color-surface);
-  --dsw-alias-menu-group-header-fill: var(--wm-color-surface);
+  --dsw-menu-surface-fill: var(--wm-color-raised);
+  --dsw-alias-menu-group-header-fill: var(--wm-color-raised);
   --dsw-menu-backdrop-filter: none;
   --dsw-mask-blur: none;
   /* 线 */
@@ -74,7 +74,7 @@
   --dsw-alias-button-primary-hover: var(--wm-color-primary-hover);
   --dsw-alias-button-info-fill: var(--wm-color-primary);
   --dsw-alias-button-info-hover: var(--wm-color-primary-hover);
-  --dsw-alias-button-floating-fill: var(--wm-color-surface);
+  --dsw-alias-button-floating-fill: var(--wm-color-raised);
   --dsw-alias-button-floating-hover: var(--wm-color-row-hover);
   --dsw-alias-button-ghost-active-fill: var(--wm-color-primary-subtle);
   --dsw-alias-button-ghost-active-border: var(--wm-color-primary);
@@ -165,4 +165,15 @@
   --dsw-radius-panel: var(--wm-radius-lg);
   --ds-ease-in-out: var(--wm-motion-easing);
   --ds-transition-duration: var(--wm-motion-base);
+}
+/* 深色：遮罩仍然往暗处压；提示、弹出的卡片用浮层的底和正文色，不翻成一块亮的 */
+:root[data-theme=dark] {
+  --dsw-alias-bg-mask-1: color-mix(in srgb, var(--wm-color-page) 70%, transparent);
+  --dsw-alias-tooltip-bg: var(--wm-color-raised);
+  --dsw-alias-tooltip-label: var(--wm-color-text);
+  --dsw-alias-toast-bg: var(--wm-color-raised);
+  --dsw-alias-toast-label: var(--wm-color-text);
+  --dsw-alias-toast-action: var(--wm-color-primary);
+  --dsw-alias-hovercard-bg: var(--wm-color-raised);
+  --dsw-alias-hovercard-label-primary: var(--wm-color-text);
 }

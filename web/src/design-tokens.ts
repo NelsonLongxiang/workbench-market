@@ -1,6 +1,6 @@
-/** 由 scripts/gen-design-tokens.mjs 从 DESIGN.md v1.4.0 生成，勿手改；改 token 请改 DESIGN.md 后重新生成。 */
+/** 由 scripts/gen-design-tokens.mjs 从 DESIGN.md v1.5.0 生成，勿手改；改 token 请改 DESIGN.md 后重新生成。 */
 export const DESIGN_TOKENS = {
-  "version": "1.4.0",
+  "version": "1.5.0",
   "colors": {
     "primary": "#007466",
     "primary-hover": "#005D53",
@@ -11,6 +11,7 @@ export const DESIGN_TOKENS = {
     "text-disabled": "#94A3B8",
     "page": "#F3F6F9",
     "surface": "#FFFFFF",
+    "raised": "#FFFFFF",
     "border": "#DCE5EA",
     "border-strong": "#CBD8E0",
     "focus": "#1379B8",
@@ -199,6 +200,48 @@ export const DESIGN_TOKENS = {
         "lineHeight": "20px",
         "fontWeight": 600
       }
+    }
+  },
+  "dark": {
+    "colors": {
+      "primary": "#4FC3B0",
+      "primary-hover": "#72D8C6",
+      "on-primary": "#051C18",
+      "primary-subtle": "#183731",
+      "text": "#E5E8EC",
+      "text-secondary": "#A6ADB7",
+      "text-disabled": "#6F757D",
+      "page": "#151517",
+      "surface": "#1E1E22",
+      "raised": "#27272B",
+      "border": "#323338",
+      "border-strong": "#4A4B53",
+      "focus": "#51A6E6",
+      "table-header-bg": "#242428",
+      "row-hover": "#2C2C31",
+      "success": "#51C3AD",
+      "success-text": "#51C3AD",
+      "success-bg": "#1A372E",
+      "warning": "#F19D6E",
+      "warning-text": "#F19D6E",
+      "warning-bg": "#482B1C",
+      "danger": "#F58477",
+      "danger-text": "#F58477",
+      "danger-bg": "#4B231F",
+      "info": "#8BB2F1",
+      "info-bg": "#21314F",
+      "neutral": "#A6B2C5",
+      "neutral-bg": "#30343B",
+      "nav-bg": "#1E1E22",
+      "nav-text": "#A6ADB7",
+      "nav-text-active": "#4FC3B0",
+      "nav-item-active-bg": "#183731"
+    },
+    "elevation": {
+      "0": "none",
+      "1": "0 2px 4px rgba(0, 0, 0, 0.24)",
+      "2": "0 4px 12px rgba(0, 0, 0, 0.45)",
+      "3": "0 18px 80px rgba(0, 0, 0, 0.65)"
     }
   }
 } as const;

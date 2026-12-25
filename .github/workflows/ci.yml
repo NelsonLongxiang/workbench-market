@@ -930,8 +930,10 @@ jobs:
         run: node scripts/workbench-vars-smoke.mjs && node scripts/workbench-const-owner-smoke.mjs
       - name: MCP design_standard 只读读取设计标准（模块+实例·网关开关两态）
         run: node scripts/design-standard-smoke.mjs
-      - name: design token 管线（#315：产物与 DESIGN.md 同步·引用解析·主题与侧栏不写死色值）
+      - name: design token 管线（#315：产物与 DESIGN.md 同步·引用解析·主题与侧栏不写死色值·深浅两套逐对重算对比度）
         run: node scripts/design-tokens-smoke.mjs
+      - name: 界面深浅的判断（默认浅色·跟随系统·别的标签页换了跟着换·打印一律浅色·页头抢先判断的那段和页面判得一样）
+        run: node --disable-warning=ExperimentalWarning scripts/theme-unit.mjs
       - name: SOP 定义只读接口（#318：published 公开·draft/deprecated 仅管理员·不带步骤正文·冷版本 404）
         run: node scripts/sop-definition-smoke.mjs
       - name: 自产台/SOP 台卡片健康核实台本身（不存在或未上架记 down）与 sop_run_get 时间字段

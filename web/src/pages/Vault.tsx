@@ -7,7 +7,6 @@ import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { DeleteOutlined, EditOutlined, UndoOutlined, EyeInvisibleOutlined, EyeOutlined, LockOutlined, PlusOutlined, StarFilled, ThunderboltOutlined, UnlockOutlined } from '@ant-design/icons';
 import { VAULT_KINDS, VaultError, vaultApi, type MasterCheck, type Strength, type VaultEntry, type VaultEvent, type VaultHealth, type VaultKind, type VaultStats, type VaultStatus, type VaultSummary } from '../vault-api';
 import { adminActive, subscribeAdminToken } from '../admin-token';
-import { DESIGN_TOKENS as T } from '../design-tokens';
 import { paging } from '../paging';
 import WmPage from '../components/WmPage';
 import RowActions from '../components/RowActions';
@@ -36,8 +35,7 @@ const FIELD_LABEL: Partial<Record<keyof VaultEntry, string>> = {
 };
 const SECRET_FIELDS = new Set<keyof VaultEntry>(['password', 'privateKey', 'apiKey', 'secret', 'accessToken', 'refreshToken', 'otpSecret', 'cardNumber', 'cardCvv']);
 const MULTILINE = new Set<keyof VaultEntry>(['privateKey', 'accessToken', 'refreshToken']);
-const C = T.colors;
-const STRENGTH_COLOR: Record<Strength['verdict'], string> = { weak: C['danger-text'], fair: C['warning-text'], strong: C.success, 'very strong': C['success-text'] };
+const STRENGTH_COLOR: Record<Strength['verdict'], string> = { weak: 'var(--wm-color-danger-text)', fair: 'var(--wm-color-warning-text)', strong: 'var(--wm-color-success)', 'very strong': 'var(--wm-color-success-text)' };
 const STRENGTH_TONE: Record<Strength['verdict'], string> = { weak: 'wm-tone-danger', fair: 'wm-tone-warning', strong: 'wm-tone-success', 'very strong': 'wm-tone-success' };
 const STRENGTH_LABEL: Record<Strength['verdict'], string> = { weak: '弱', fair: '一般', strong: '强', 'very strong': '很强' };
 const ACTION_LABEL: Record<string, string> = { add: '新增', update: '修改', delete: '移入回收站', restore: '恢复', purge: '永久删除', read: '查看密钥', totp: '取验证码', search: '检索', switch: '切换库', merge: '合并', rollback: '回滚密码' };
@@ -580,7 +578,7 @@ function HealthTab({ onError, onOpen }: { onError: (e: unknown) => void; onOpen:
   const [h, setH] = useState<VaultHealth | null>(null);
   useEffect(() => { vaultApi.health().then(setH).catch(onError); }, [onError]);
   if (!h) return <Spin />;
-  const color = h.verdict === 'good' ? C['success-text'] : h.verdict === 'fair' ? C['warning-text'] : C['danger-text'];
+  const color = `var(--wm-color-${h.verdict === 'good' ? 'success' : h.verdict === 'fair' ? 'warning' : 'danger'}-text)`;
   const tone = h.verdict === 'good' ? 'wm-tone-success' : h.verdict === 'fair' ? 'wm-tone-warning' : 'wm-tone-danger';
   const list = (title: string, items: VaultSummary[], hint: string) => (
     <Card size="small" title={`${title}（${items.length}）`} extra={<Typography.Text type="secondary" className="wm-caption">{hint}</Typography.Text>}>

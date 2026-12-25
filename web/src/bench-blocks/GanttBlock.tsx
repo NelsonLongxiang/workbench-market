@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Descriptions, Drawer, Segmented, Table } from 'antd';
-import { DESIGN_TOKENS as T } from '../design-tokens';
+import { useTokens, type Tokens } from '../theme';
 import { BlockFrame, type BlockFrameProps } from './Frame';
 import { useTick } from './use-tick';
 import { FLASH_MS, diagnosticText, partialText } from './DagBlock';
@@ -16,8 +16,7 @@ export interface GanttBlockProps extends BlockFrameProps {
   graphMeta?: { filtered?: boolean } | null;
 }
 
-const TOK: GanttTokens = { bar: T.colors.primary, done: T.colors.success, danger: T.colors.danger, track: T.colors['primary-subtle'], line: T.colors['border-strong'], marker: T.colors.text };
-const FONT = parseInt(T.typography.caption.fontSize, 10);
+const ganttTokens = (T: Tokens): GanttTokens => ({ bar: T.colors.primary, done: T.colors.success, danger: T.colors.danger, track: T.colors['primary-subtle'], line: T.colors['border-strong'], marker: T.colors.text });
 
 type Picked = { seriesName?: string; dataIndex?: number };
 function GanttCanvas({ option, idAt, onPick, onHover, label }: { option: GanttChartOption; idAt: (index: number) => string | null; onPick: (id: string) => void; onHover: (id: string | null) => void; label: string }) {
@@ -82,8 +81,9 @@ export function GanttBlock({ spec, graphMeta, ...frame }: GanttBlockProps) {
     return () => clearTimeout(t);
   }, [model]);
   const labelOf = (col: string) => frame.data?.columns.find((c) => c.name === col)?.label || col;
-  const option = useMemo(() => ganttChartOption(lay, { tokens: TOK, font: FONT, colors: { text: T.colors.text, secondary: T.colors['text-secondary'], border: T.colors.border, danger: T.colors.danger }, highlight, flash, red: model.red, now }),
-    [lay, model, highlight, flash, now]);
+  const T = useTokens();
+  const option = useMemo(() => ganttChartOption(lay, { tokens: ganttTokens(T), font: parseInt(T.typography.caption.fontSize, 10), colors: { text: T.colors.text, secondary: T.colors['text-secondary'], border: T.colors.border, danger: T.colors.danger }, highlight, flash, red: model.red, now }),
+    [lay, model, highlight, flash, now, T]);
   const table = useMemo(() => {
     const at = new Map(model.nodes.map((n) => [n.id, n]));
     const v = (id: string, col: string) => { const x = at.get(id)?.row?.[col]; return x === null || x === undefined ? '' : String(x); };

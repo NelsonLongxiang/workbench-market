@@ -22,6 +22,29 @@ ok('组件规格也导出（antd 主题从这里取按钮、输入框高度）',
 ok('契约示例变量齐全', ['--wm-color-text-secondary', '--wm-font-size-body', '--wm-line-height-body', '--wm-space-3', '--wm-radius-lg', '--wm-shadow-2', '--wm-motion-base', '--wm-font-sans'].every((v) => css.includes(v + ':')));
 ok('tokens.css 带版本号', css.includes(`--wm-version: "${t.version}"`));
 
+// —— 深色（属主 2026-12-25）——
+const night = out['web/src/tokens-dark.css'].replace(/\/\*[^]*?\*\//g, '');
+const nightNames = [...night.matchAll(/(--wm-[\w-]+):/g)].map((m) => m[1]);
+ok('tokens-dark.css：颜色一个不少，名字都是 tokens.css 里有的；只在屏幕上、只在 data-theme=dark 时生效，打印照旧浅色', Object.keys(t.colors).every((k) => nightNames.includes(`--wm-color-${k}`))
+  && nightNames.every((n) => css.includes(`${n}:`)) && /^\s*@media screen \{\s*:root\[data-theme=dark\] \{[^{}]*\}\s*\}\s*$/.test(night) && !css.includes('data-theme'));
+// 对比度照 WCAG 重算（和 scripts/lib/text-contrast.js 同一个公式），深浅两套同一张清单：字 4.5:1，键盘焦点的框 3:1
+const lum = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((s, c, i) => s + c * [0.2126, 0.7152, 0.0722][i], 0);
+const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+const FACES = ['page', 'surface', 'raised', 'table-header-bg', 'row-hover', 'primary-subtle', 'neutral-bg'];
+const PAIRS = [
+  ...['text', 'text-secondary'].flatMap((ink) => FACES.map((on) => [ink, on, 4.5])),
+  ...['primary', 'primary-hover', 'danger-text', 'warning-text', 'success-text', 'info'].flatMap((ink) => ['page', 'surface', 'raised', 'row-hover'].map((on) => [ink, on, 4.5])),
+  ['primary', 'primary-subtle', 4.5], ['nav-text', 'nav-bg', 4.5], ['nav-text-active', 'nav-item-active-bg', 4.5], ['text', 'nav-item-active-bg', 4.5],
+  ['success-text', 'success-bg', 4.5], ['warning-text', 'warning-bg', 4.5], ['danger-text', 'danger-bg', 4.5], ['info', 'info-bg', 4.5], ['neutral', 'neutral-bg', 4.5],
+  ...['success-bg', 'warning-bg', 'danger-bg', 'info-bg'].map((on) => ['text', on, 4.5]),
+  ...['primary', 'primary-hover', 'success', 'warning', 'danger', 'info'].map((on) => ['on-primary', on, 4.5]),
+  ...['page', 'surface', 'raised'].map((on) => ['focus', on, 3]),
+];
+for (const [name, colors] of [['浅色', t.colors], ['深色', t.dark.colors]]) {
+  const low = PAIRS.map(([ink, on, need]) => [ink, on, contrast(colors[ink], colors[on]), need]).filter(([, , got, need]) => !(got >= need)).map(([ink, on, got, need]) => `${ink} 在 ${on} 上 ${got.toFixed(2)}，要 ${need}`);
+  ok(`${name}：${PAIRS.length} 对字和底都看得清`, low.length === 0, low.join('；'));
+}
+
 const tmp = 'tmp/design-tokens-fixture';
 rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp, { recursive: true });
 const design = readFileSync('DESIGN.md', 'utf8');
@@ -31,13 +54,20 @@ const o2 = render(t2);
 ok('改 DESIGN.md 一处颜色：tokens.css 与 design-tokens.ts 同步变化（引用它的 nav-text-active 也跟着变）', o2['web/src/tokens.css'].includes('--wm-color-primary: #123456;') && o2['web/src/tokens.css'].includes('--wm-color-nav-text-active: #123456;') && o2['web/src/design-tokens.ts'].includes('"primary": "#123456"'));
 writeFileSync(join(tmp, 'DESIGN.md'), design.replace('nav-text-active: "{colors.primary}"', 'nav-text-active: "{colors.nope}"'));
 ok('坏引用 → 报错点名', /colors\.nope/.test(err(() => loadTokens(tmp))?.message ?? ''));
+const trial = (from, to) => { if (design.split(from).length !== 2) return `样本没改动：${from}`; writeFileSync(join(tmp, 'DESIGN.md'), design.replace(from, to)); return err(() => loadTokens(tmp))?.message ?? '没报错'; };
+const [nameLine] = /^ {4}page: .*\n/m.exec(design) ?? ['没找到'];
+const said = [trial(nameLine, ''), trial(nameLine, nameLine.replace('page:', 'paeg:'))];
+ok('深色漏了一个名字、写错一个名字 → 报错点名', /dark\.colors 缺 page/.test(said[0]) && /浅色没有的名字：paeg/.test(said[1]), said.join(' | '));
 writeFileSync(join(tmp, 'DESIGN.md'), '# 无 front matter\n');
 ok('缺 front matter → 报错', /front matter/.test(err(() => loadTokens(tmp))?.message ?? ''));
 rmSync(tmp, { recursive: true, force: true });
 
 const main = readFileSync('web/src/main.tsx', 'utf8');
 const theme = main.slice(main.indexOf('theme={{'), main.indexOf('<AntApp>'));
-ok('main.tsx 主题不写死色值、取自 DESIGN_TOKENS', !/['"]#[0-9a-f]{3,8}['"]/i.test(theme) && theme.includes('T.colors.primary') && main.includes("import './tokens.css'"));
+ok('main.tsx 主题不写死色值，跟着深浅换（useTokens）', !/['"]#[0-9a-f]{3,8}['"]/i.test(theme) && theme.includes('T.colors.primary') && main.includes('const T = useTokens();') && main.includes("import './tokens.css'") && main.includes("import './tokens-dark.css'"));
+// 放在模块最外面的常量只在载入时取一次，换了深浅还是旧颜色：除了主题自己和单独拿出去看的报告，前端别处不直接拿 DESIGN_TOKENS
+const frozen = globSync('web/src/**/*.{ts,tsx}').filter((f) => /\bDESIGN_TOKENS\b/.test(readFileSync(f, 'utf8')) && !/(design-tokens|theme)\.ts$|report-template\//.test(f));
+ok('用到颜色取值的都经 useTokens，不直接拿 DESIGN_TOKENS', frozen.length === 0, frozen.join('、'));
 // 状态色三档都映射（DESIGN.md「状态色分三档」）：漏一个（原来漏了 warning）antd 就用它自己的默认色
 const STATUS = [['Success', 'success'], ['Warning', 'warning'], ['Error', 'danger']];
 const missing = STATUS.flatMap(([a, d]) => [[`color${a}:`, `T.colors.${d}`], [`color${a}Text:`, `T.colors['${d}-text']`], [`color${a}Bg:`, `T.colors['${d}-bg']`]])
