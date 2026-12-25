@@ -1,7 +1,7 @@
 /** 设置页「个人令牌」（#1063）：签发（名字、能做的事、台、有效期）、原文只显示一次、清单看最近使用、撤销。
  *  原文只放在这个组件的状态里：不进地址、不进本地存储、不打日志；点「我已保存」或离开页面就没了。 */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Card, Checkbox, Input, Modal, Radio, Select, Space, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Checkbox, Input, Modal, Radio, Skeleton, Space, Table, Tag, Typography } from 'antd';
 import { KeyOutlined } from '@ant-design/icons';
 import { listBenchViews } from '../api';
 import { issuePersonalToken, listPersonalTokens, revokePersonalToken, type SourceResult } from '../personal-tokens-api';
@@ -11,6 +11,8 @@ import {
 } from '../personal-tokens-view';
 import { useDialog } from '../cordis-shell/ShellContext';
 import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan';
+import PickFew from './PickFew';
+import { useRecent } from './Recent';
 
 type BenchOption = { slug: string; title: string };
 type IssueParams = {
@@ -166,7 +168,8 @@ export function PersonalTokenIssueDialog({ state, dialog }: {
 }
 
 function PersonalTokenIssueForm({ benches, scopes, limits, issuing, taken, requestIssue, onIssued, onClose }: IssueParams & { onClose: () => void }) {
-  const [draft, setDraft] = useState(() => newDraft(limits, taken));
+  const [draft, setDraft] = useState(() => newDraft(limits, taken, scopes));
+  const recent = useRecent();
   const [issueErr, setIssueErr] = useState<string | null>(null);
   const active = useRef(false);
   useLayoutEffect(() => {
@@ -178,6 +181,8 @@ function PersonalTokenIssueForm({ benches, scopes, limits, issuing, taken, reque
     onClose();
   };
   const draftErr = draftProblem(draft, limits);
+  /** 最近开过的排在前面，按打开的先后 */
+  const recentAt = (b: { slug: string; title: string }) => (recent ?? []).findIndex((x) => x.name === b.title || x.path.split('/')[2] === b.slug);
 
   const issue = async () => {
     if (draftErr || issuing) return;
@@ -195,23 +200,25 @@ function PersonalTokenIssueForm({ benches, scopes, limits, issuing, taken, reque
   };
 
   return (
-    <Modal open title="签发个人令牌" okText="签发" cancelText="算了" onCancel={closeForm} onOk={issue} destroyOnClose
-      okButtonProps={{ disabled: !!draftErr, loading: issuing, 'data-testid': 'pt-issue' }}>
+    <Modal open title="签发个人令牌" width={640} onCancel={closeForm} destroyOnClose footer={[
+      ...(draftErr ? [<Typography.Text key="say" type="secondary" className="wm-foot-say" data-testid="pt-draft-problem">{draftErr}</Typography.Text>] : []),
+      <Button key="cancel" onClick={closeForm}>算了</Button>,
+      <Button key="ok" type="primary" disabled={!!draftErr} loading={issuing} onClick={() => void issue()} data-testid="pt-issue">签发</Button>,
+    ]}>
       <Space direction="vertical" className="wm-w-full">
         {issueErr && <Alert type="warning" showIcon message={issueErr} data-testid="pt-issue-err" />}
-        <span>名字</span>
-        <Input data-testid="pt-draft-name" value={draft.name} maxLength={NAME_MAX} placeholder={NAME_HINT} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+        <span>哪几个台{needsBench(draft.scopes) ? '' : '（只有报告维度时可以不选）'}</span>
+        {benches ? <PickFew many options={benches.map((b) => ({ value: b.slug, label: b.title }))} first={benches.filter((b) => recentAt(b) >= 0).sort((a, b) => recentAt(a) - recentAt(b)).map((b) => b.slug)}
+          value={draft.benches} onChange={(v) => setDraft({ ...draft, benches: v })} label="哪几个台" rest="别的台" testId="pt-draft-benches" /> : <Skeleton.Button active size="small" />}
         <span>能做的事</span>
         <Checkbox.Group data-testid="pt-draft-scopes" value={draft.scopes} onChange={(v) => setDraft({ ...draft, scopes: v as string[] })}
           options={scopes.map((s) => ({ value: s.key, label: s.description ? s.label + '（' + s.description + '）' : s.label }))} />
-        <span>台</span>
-        <Select mode="multiple" className="wm-w-full" data-testid="pt-draft-benches" loading={!benches} value={draft.benches}
-          placeholder={needsBench(draft.scopes) ? '选台（按台的作用域必选）' : '只有报告维度时可以不选台'} onChange={(v) => setDraft({ ...draft, benches: v })} options={(benches ?? []).map((b) => ({ value: b.slug, label: b.title }))} />
         <span>有效期</span>
         <Radio.Group data-testid="pt-draft-days" value={draft.days} onChange={(e) => setDraft({ ...draft, days: Number(e.target.value) })} options={dayChoices(limits).map((d) => ({ value: d, label: `${d} 天` }))} />
         <Checkbox data-testid="pt-draft-assistant" checked={draft.assistant} onChange={(e) => setDraft({ ...draft, assistant: e.target.checked })}>交给团队助理代办</Checkbox>
         {draft.assistant && <Typography.Text type="secondary" data-testid="pt-draft-assistant-note">{ASSISTANT_NOTE}</Typography.Text>}
-        {draftErr && <Typography.Text type="secondary" data-testid="pt-draft-problem">{draftErr}</Typography.Text>}
+        <span>名字</span>
+        <Input data-testid="pt-draft-name" value={draft.name} maxLength={NAME_MAX} placeholder={NAME_HINT} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
       </Space>
     </Modal>
   );

@@ -398,7 +398,7 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
   // 非人主体解析
   const parsed = nonHumanAccessOf({
     ai_staff: [
-      { id: 'mcp:1', session_id: 1, name: '小助', kind: 'seat', responsibility_kind: 'named', status: 'active', responsible_principal: 'user:lead-a', responsible_name: '负责人甲', responsible_active: true, unassigned: false, market_tools: ['workbench_list'], bench_grants: [{ bench: 'demo-app', bench_title: '演示台', tools: ['dataset_query', 'app_data_list'] }], pending_requests: 1, last_used_at: '' },
+      { id: 'mcp:1', session_id: 1, name: '小助', kind: 'seat', responsibility_kind: 'named', status: 'active', responsible_principal: 'user:lead-a', responsible_name: '负责人甲', responsible_active: true, unassigned: false, market_tools: ['workbench_list'], bench_grants: [{ bench: 'demo-app', bench_title: '演示台', tools: ['dataset_query', 'app_odd_list'] }], pending_requests: 1, last_used_at: '' },
       { id: 'mcp:2', session_id: 2, name: '孤儿会话', kind: 'seat', responsibility_kind: 'legacy', status: 'active', responsible_principal: null, responsible_name: null, responsible_active: null, unassigned: true, market_tools: [], bench_grants: [], pending_requests: 0, last_used_at: '' },
     ],
     external_nodes: [{ id: 'node:peer-a', name: 'peer-a', peer_zone: 'peer-a', host: 'peer-a', seat_count: 2, needs_review: false, reported_at: '2030-01-01', responsible_principal: null, responsible_name: null, unassigned: true }],
@@ -476,7 +476,7 @@ ok('其他主体表：挂着人的写那个人的名字，不加提醒标签',
   const three = { ...first, bench_grants: ['甲台', '乙台', '丙台'].map(bench_title => ({ ...first.bench_grants[0], bench: bench_title, bench_title })) };
   ok('台多的只写头两个和一共几个', text(colOf('bench_grants').render(undefined, three)).startsWith('甲台、乙台 等 3 个台'), text(colOf('bench_grants').render(undefined, three)));
   const benchCell = aiTable.props.expandable.expandedRowRender(first);
-  ok('AI 员工在台上能做的事写中文，代号放在悬停里；没收录的照原样写代号', text(benchCell).includes('演示台：查数据；app_data_list') && nodes(benchCell).some(n => n.props?.title === 'dataset_query、app_data_list'), text(benchCell));
+  ok('AI 员工能用的市场工具、在台上能做的事都写中文，代号放在悬停里；没收录的照原样写代号', text(benchCell).includes('市场工具：看有哪些工作台') && text(benchCell).includes('演示台：查数据；app_odd_list') && nodes(benchCell).some(n => n.props?.title === 'dataset_query、app_odd_list'), text(benchCell));
   const reported = nodeTable.props.columns.find(c => c.dataIndex === 'reported_at').render('2030-01-01T04:20:03.050Z');
   ok('外部节点最近上报的时间交给 RelTime 写（不把带 T、Z 的原文给人看）', reported.type === 'RelTime' && reported.props.value === '2030-01-01T04:20:03.050Z');
 }

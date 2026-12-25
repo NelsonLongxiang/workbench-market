@@ -81,6 +81,8 @@ with sync_playwright() as p:
     check('「全部」里一类一段：标题写类别和一共几个，段里只有这一类，卡片上不挂标签', heads == [[k, str(n), 1] for k, n in (('工作台', len(wbs)), ('流程', len(sops)), ('技能', len(skills))) if n] and pg.locator('[data-testid=mkt-card] .wm-mkt-tag').count() == 0, heads)
     details = pg.evaluate("[...document.querySelectorAll('.wm-mkt-cell')].map(c=>[c.querySelector('[data-testid=mkt-card]').dataset.kind, c.querySelector('[data-testid=mkt-detail]')?.getAttribute('href')||''])")
     check('工作台卡片右上角有「详情」入口去 /market/wb/<id>，流程卡片没有；卡片本身照旧去打开', sorted(h for k, h in details if k == '工作台') == sorted(f'/market/wb/{w["id"]}' for w in wbs) and all(h == '' for k, h in details if k != '工作台'), details)
+    runs = pg.evaluate("[...document.querySelectorAll('.wm-mkt-cell')].map(c=>{const a=c.querySelector('[data-testid=mkt-run]');return [c.querySelector('[data-testid=mkt-card]').dataset.kind, a&&[a.getAttribute('href'),a.target,a.innerText]]})")
+    check('流程卡片上有「执行」：直接开执行页 /sop/<slug>/，开在新窗口；别的种类没有', sorted(r for k, r in runs if k == '流程') == sorted([f'/sop/{s["slug"]}/', '_blank', '执行'] for s in sops) and all(r is None for k, r in runs if k != '流程'), runs)
     descs = pg.evaluate("[...document.querySelectorAll('[data-testid=mkt-card]')].map(e=>e.querySelector('.wm-mkt-desc')?.innerText.trim()||'')")
     missing_descs = pg.locator('.wm-mkt-desc-none').all_inner_texts()
     # #1288：缺说明的提示分两种——工作台卡标黄并点名四件事（文案以「待补说明」开头），流程/技能/连接器保持中性占位「待补说明」

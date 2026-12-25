@@ -5,7 +5,8 @@
   四、驳回一条：不写理由不能点，写了才驳回；办过的里看得到驳回理由；
   五、对话框开着时这条被别处先批了：照服务端说（409），对话框不关；之后待批清单空了，MCP 网关页那一栏也空了；
   六、调用记录：没办成的按会话、工具、原因归成一行，次数多的在前，页签上写着总数；刷新、换成近 7 天、读不到、一次都没有各是什么样；不是管理员的看不到；
-  七、一条条的调用：从会话、从没办成的那一行、从网址都直接到；按会话、工具、时刻、没办成的找，一页一页往前翻；没找到、没找完、读不到、应答晚到各是什么样；从「等你拍板」点过来只列那一条申请。"""
+  七、一条条的调用：从会话、从没办成的那一行、从网址都直接到；按会话、工具、时刻、没办成的找，一页一页往前翻；没找到、没找完、读不到、应答晚到各是什么样；从「等你拍板」点过来只列那一条申请；
+  八、改授权：同类工具一行，点一下换一挡。存下来的和服务端逐个对：只动点的那一行，管理类要单独给，摆出来的服务端都收，只给到一张台的不会给成所有台；点错了能撤回，没存上说清楚。"""
 import json, sys
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout, expect
 
@@ -316,5 +317,42 @@ with sync_playwright() as p:
     ctx.close(); ctx = ctx_for(cfg['session_alpha']); pg = ctx.new_page(); pg.set_default_timeout(8000); sent = []; pg.on('request', lambda r: sent.append(r.url) if '/api/mcp/calls' in r.url else None)
     pg.goto(f'{M}/mcp-gateways?tab=calls&session=sess-busy'); log = pg.get_by_test_id('mcp-call-log'); soft(lambda: log.get_by_text('需要管理员').wait_for()); pg.wait_for_timeout(200)
     check('不是管理员：说清要管理员，不去取，也不露一行', '需要管理员' in log.inner_text() and log.locator('tbody tr[data-row-key]').count() == 0 and sent == [], (log.inner_text()[-60:], sent))
+    ctx.close()
+
+    print('八、改授权：一行一挡')
+    ctx = b.new_context(viewport={'width': 1366, 'height': 768}); pg = ctx.new_page(); pg.set_default_timeout(8000)
+    lv = cfg['levels']; held, left, mine, more = lv['held'], lv['held'][:3], lv['mine'], lv['more']
+    def rest(path): return ctx.request.get(M + path, headers=admin).json()
+    def stored(): return next(x['grants'] for x in rest('/api/mcp/sessions') if x['id'] == lv['id'])
+    tools = rest('/api/mcp/tools'); sort = {t['name']: t['category'] for t in tools}
+    can = {t['name'] for t in tools if not (t.get('always_allowed') or t.get('delegated_only') or t.get('bench_scoped'))}
+    box, note = pg.locator('.ant-modal').filter(has_text='授权编辑：sess-levels'), pg.locator('.ant-message-notice')
+    lines, diff, save = box.locator('[data-testid=grant-row]'), box.get_by_test_id('grant-diff'), box.get_by_test_id('grant-save')
+    def edit(): pg.locator('[data-testid=mcp-grants-edit][data-name=sess-levels]').first.click(); lines.first.wait_for(); painted(pg)
+    def level(key): return box.locator(f'[data-testid=grant-row][data-row="{key}"]').get_attribute('data-level')
+    def give(key, l): box.get_by_test_id(f'grant-{key}-{l}').click()
+    def done(text): soft(lambda: note.filter(has_text=text).first.wait_for()); soft(lambda: box.wait_for(state='hidden'))
+    def keep():
+        with pg.expect_response(lambda r: r.request.method == 'PUT' and r.url.endswith('/grants')) as got: save.click()
+        return got.value.status
+    enter('/mcp-gateways'); edit(); odd = box.get_by_test_id('grant-strays').locator('[data-token]')
+    check('打开就看得到它现在在哪一挡：没动不能存；早就下线的单列在「名单里还有」', stored() == held and save.is_disabled() and diff.inner_text() == '还没有改动' and level('skill') == 'none' and level('sop') == level('card') == 'some'
+          and level(f'card-{mine}') == 'some' and [x.get_attribute('data-token') for x in odd.all()] == [held[3]], (stored(), diff.inner_text(), [level(k) for k in ('skill', 'sop', 'card', f'card-{mine}')]))
+    rows_ = [x.get_attribute('data-row') for x in lines.all()]; give('skill', 'read'); early = stored()
+    look = {t for t in can if sort[t] == 'read' and t.startswith('skill')}; code = keep(); done('存好了'); now = stored()
+    check('只动一行：存下来多出来的正好是那一行只读的几个，原来有的先后不变；点了还没存时一个没动；早就下线的服务端剔掉，说出来', early == held and code == 200 and len(look) > 0 and now[:3] == left and set(now[3:]) == look and note.filter(has_text='已剔除 1 个').count() == 1, (code, now, look))
+    pg.get_by_test_id('undo-last').click(); done('撤回了')
+    check('点错了：点「撤回」就回到改之前那一份（剔掉的不再带，带上服务端会整个拒）', stored() == left, stored())
+    edit(); give('every', 'write'); keep(); done('存好了'); now = stored()
+    check('「全部一起」给到「能改」：没有一个管理类的，原来给过的管理类也收回；只给到那张台的不动', {sort[t] for t in now if '@' not in t} == {'read', 'write'} and 'sop_publish' not in now and [t for t in now if '@' in t] == [left[2]] and {t for t in now if '@' not in t} == {t for t in can if sort[t] != 'admin'}, now)
+    edit(); [next(x for x in (box.get_by_test_id(f'grant-{k}-{l}') for l in ('all', 'write', 'read')) if x.count()).click() for k in rows_ if k != 'every' and not k.startswith('card-')]
+    code = keep(); done('存好了'); now = stored()
+    check('每一组都给到头：服务端一个不拒，正好是能给一个会话的那些；台上的、不用给的、只凭委托的都没摆出来', code == 200 and {t for t in now if '@' not in t} == can and 20 < len(can) < len(tools) - 20, (code, sorted(can ^ {t for t in now if '@' not in t}), len(can), len(tools)))
+    edit(); give('every', 'none'); box.get_by_test_id('grant-card-add').get_by_text('合成·再加的台').click(); at = level(f'card-{more}'); keep(); done('存好了'); now = stored()
+    check('接着又存了几次：只留最近一次的「撤回」，免得点回更早的一份、把后来改的也冲掉', pg.get_by_test_id('undo-last').count() == 1, pg.get_by_test_id('undo-last').count())
+    check('只给到一张台：每一个都带着这张台的编号，没有一个给成所有台；加上就是「只看」', at == 'read' and left[2] in now and len(now) > 1 and all(t.endswith(f'@{more}') and sort[t.split('@')[0]] == 'read' for t in now if t != left[2]), (at, now))
+    pg.route('**/api/mcp/sessions/*/grants', lambda r: r.fulfill(status=409, json={'error': '合成：没存上'})); was = stored(); soft(lambda: expect(note).to_have_count(0, timeout=12000)); edit(); give('design', 'read'); keep(); soft(lambda: note.filter(has_text='保存失败：合成：没存上').first.wait_for())
+    check('没存上：照服务端的话说，窗口留着、点过的留着，没有「撤回」；它能用的一个没变', [x.strip() for x in note.all_inner_texts()] == ['保存失败：合成：没存上'] and box.is_visible() and level('design') == 'read' and save.is_enabled() and stored() == was, (note.all_inner_texts(), stored(), level('design')))
+    pg.unroute('**/api/mcp/sessions/*/grants'); give('design', 'none'); check('点回原来那一挡：又是「还没有改动」，不能存', diff.inner_text() == '还没有改动' and save.is_disabled(), diff.inner_text())
     ctx.close(); b.close()
 print(f'\nbench-mcp-ui-browser: {ok} 过 / {fail} 败'); sys.exit(1 if fail else 0)

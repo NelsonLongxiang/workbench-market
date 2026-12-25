@@ -116,19 +116,12 @@ def reload_done(pg, mark, timeout_ms=10000):
     try: pg.wait_for_function(RELOAD_DONE, arg=mark, timeout=timeout_ms)
     except PWTimeout: return pg.evaluate("(mark) => window.__wmNet.slice(mark).map((e) => e.path + ':' + e.stage)", mark)
     painted(pg); return None
-OPEN_WITH_OPTIONS = "() => [...document.querySelectorAll('.ant-select-dropdown')].some((d) => !d.classList.contains('ant-select-dropdown-hidden') && d.offsetHeight > 0 && d.querySelector('.ant-select-item-option'))"
-DROPDOWN_STATE = """(aid) => ({
-  dropdowns: [...document.querySelectorAll('.ant-select-dropdown')].map((d) => ({ hidden: d.classList.contains('ant-select-dropdown-hidden'), height: d.offsetHeight, options: [...d.querySelectorAll('.ant-select-item-option')].map((o) => o.innerText), empty: d.innerText.includes('没有可选的人') })),
-  expanded: document.querySelector('[data-testid=area-card][data-area="' + aid + '"] [role=combobox]')?.getAttribute('aria-expanded') ?? null,
-  order: [...document.querySelectorAll('[data-testid=area-card]')].map((e) => e.dataset.area).join(),
-  focus: document.activeElement?.getAttribute('data-testid') || document.activeElement?.tagName || null })"""
 def pick_options(pg, aid):
-    """点开某个领域「指定负责人」的下拉，等下拉真开出来、里面有选项再读选项（只点一次，不重试，免得盖住页面的问题）。
-    开不出来返回 (None, 当时的状态)：调用方把状态写进断言，CI 上红了能看出是没开、开了是空的、还是被关掉了"""
-    card(pg, aid).locator('[data-testid=area-lead-pick]').click()
-    try: pg.wait_for_function(OPEN_WITH_OPTIONS, timeout=10000)
-    except PWTimeout: return None, pg.evaluate(DROPDOWN_STATE, aid)
-    return pg.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option').all_inner_texts(), None
+    """点开「指定负责人」以后，那一排可以点的人。没摆出来返回 (None, 这张卡片当时写着什么)：调用方把它写进断言，CI 上红了看得出是没开还是没人"""
+    try: card(pg, aid).locator('[data-testid=area-lead-pick] .wm-pick').first.wait_for(timeout=10000)
+    except PWTimeout: return None, card(pg, aid).inner_text()
+    return card(pg, aid).locator('[data-testid=area-lead-pick] .wm-pick').all_inner_texts(), None
+def pick(pg, aid, name): card(pg, aid).locator('[data-testid=area-lead-pick] .wm-pick', has_text=name).click()
 def open_page(b, **st):
     state.clear(); state.update({'areas': [dict(a) for a in AREAS], 'can': OWNER}, **st); sent.clear()
     for k in list(LEADS): LEADS[k] = [dict(x) for x in LEADS[k]] if k == 'syn-fin' else []
@@ -211,8 +204,10 @@ with sync_playwright() as p:
         buy = card(pg, 'syn-buy')
         buy.locator('[data-testid=area-lead-open]').click()
         opts, why = pick_options(pg, 'syn-buy')
-        check('可选的人：包括属主本人，只列在用的人', opts is not None and sorted(opts) == sorted(['合成甲', '合成乙', '合成丙']), opts if why is None else why)
-        pg.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option', has_text='合成甲').click()
+        save = buy.locator('[data-testid=area-lead-save]')
+        check('可选的人直接摆出来，点一下就选上：包括属主本人，只列在用的人；没选之前「指定并放行」不能点', opts is not None and sorted(opts) == sorted(['合成甲', '合成乙', '合成丙']) and save.is_disabled(), opts if why is None else why)
+        pick(pg, 'syn-buy', '合成乙'); pick(pg, 'syn-buy', '合成甲')
+        check('只能选一个：再点别人就换过去', buy.locator('[data-testid=area-lead-pick] [aria-pressed=true]').all_inner_texts() == ['合成甲'] and save.is_enabled())
         net_mark = pg.evaluate('() => window.__wmNet.length')
         sent.clear(); buy.locator('[data-testid=area-lead-save]').click()
         # 等三步都发出去了（起草 → 提交 → 放行，放行那一条记下来了），再等「已放行」的提示和重读后的「在用」
@@ -238,8 +233,8 @@ with sync_playwright() as p:
         buy = card(pg, 'syn-buy')
         buy.locator('[data-testid=area-lead-open]').click()
         opts, why = pick_options(pg, 'syn-buy')
-        check('放行被拒那一轮：下拉开出来，有合成丙可选', opts is not None and '合成丙' in opts, opts if why is None else why)
-        pg.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option', has_text='合成丙').click()
+        check('放行被拒那一轮：摆出来的人里有合成丙', opts is not None and '合成丙' in opts, opts if why is None else why)
+        pick(pg, 'syn-buy', '合成丙')
         buy.locator('[data-testid=area-lead-save]').click(); pg.wait_for_selector('[data-testid=area-lead-err]')
         err = buy.locator('[data-testid=area-lead-err]')
         check('放行被拒（凭据是系统管理员设的）：说已起草并提交、放行没成、为什么，给去「谁能做什么」的链接', '已起草并提交，但放行没成' in err.inner_text() and '系统管理员设的' in err.inner_text()
@@ -249,18 +244,17 @@ with sync_playwright() as p:
         ctx, pg = open_page(b)
         buy = card(pg, 'syn-buy')
         buy.locator('[data-testid=area-lead-open]').click(); pick_options(pg, 'syn-buy')
-        pg.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option', has_text='合成甲').click()
+        pick(pg, 'syn-buy', '合成甲')
         state['principals_fail'] = True; sent.clear(); buy.locator('[data-testid=area-lead-save]').click()
         until(pg, lambda: any(x['path'] == '/api/principals' for x in sent))  # 放行后重读，主体清单这一次读不到
         soft(lambda: pg.wait_for_function("() => document.querySelector('[data-testid=area-card][data-area=syn-buy] [data-testid=area-status]')?.innerText === '在用'", timeout=10000))
         fin = card(pg, 'syn-fin')
         fin.locator('[data-testid=area-lead-open]').click()
-        # 提示出来的那一下卡片会往下挤，等画完再点下拉，不然可能点空（本机压着跑时红过一次）
+        # 提示出来的那一下卡片会往下挤，等画完再看
         soft(lambda: fin.locator('[data-testid=area-lead-candidates-err]').wait_for(timeout=10000)); painted(pg)
         opts, why = pick_options(pg, 'syn-fin')
         hint = fin.locator('[data-testid=area-lead-candidates-err]')
-        check('重读时主体清单读不到：下拉仍是上次读到的候选（合成丙），不变成「没有可选的人」；卡片上提示候选人没读到、再试一次', opts == ['合成丙'] and hint.count() == 1 and '再试一次' in hint.inner_text(), (opts if why is None else why, hint.count()))
-        pg.keyboard.press('Escape')
+        check('重读时主体清单读不到：摆着的仍是上次读到的候选（合成丙），不变成「没有可选的人」；卡片上提示候选人没读到、再试一次', opts == ['合成丙'] and hint.count() == 1 and '再试一次' in hint.inner_text(), (opts if why is None else why, hint.count()))
         state['principals_fail'] = False; sent.clear()
         fin.locator('[data-testid=area-lead-candidates-retry]').click()
         until(pg, lambda: any(x['path'] == '/api/principals' for x in sent))

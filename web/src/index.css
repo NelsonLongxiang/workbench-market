@@ -1085,7 +1085,6 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
   .wm-areas-label { display: inline; }
   .wm-areas-act { justify-self: start; }
 }
-.wm-area-select { min-width: 200px; }
 .wm-areas-empty-icon { font-size: var(--wm-font-size-display); color: var(--wm-color-text-secondary); }
 @media (max-width: 1100px) { .wm-team-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 720px) { .wm-team-grid, .wm-team-claims { grid-template-columns: minmax(0, 1fr); } }
@@ -1443,9 +1442,32 @@ summary.wm-ss-part { display: list-item; padding-block: var(--wm-space-2); list-
 .wm-pick[aria-pressed=true] { background: var(--wm-color-primary-subtle); border-color: var(--wm-color-primary); color: var(--wm-color-primary); }
 /* 一次只看一块：一排写着数的按钮（components/Parts.tsx） */
 .wm-parts { display: flex; flex-wrap: wrap; gap: var(--wm-space-2); margin-bottom: var(--wm-space-3); }
-.ant-space-item > .wm-parts { margin-bottom: 0; } /* Space 自己留了间隔 */
+.ant-space-item > .wm-parts, .ant-popover .wm-parts { margin-bottom: 0; } /* Space 自己留了间隔；弹出来的小框有内边距 */
 .wm-pick .anticon { position: absolute; left: 5px; top: 50%; transform: translateY(-50%); font-size: var(--wm-font-size-caption); }
 .wm-pick:disabled { color: var(--wm-color-text-disabled); cursor: not-allowed; }
+
+/* 从几个里挑（components/PickFew）：摆不下的收在最后那个下拉里 */
+.wm-few-rest { min-width: 120px; }
+/* 弹窗底下，按钮左边的一句：还差什么、改了多少 */
+.wm-foot-say { float: left; max-width: 60%; line-height: 36px; text-align: start; }
+/* 办好了那句话后面的「撤回」（undo-message） */
+.wm-undo { display: inline-flex; align-items: center; }
+
+/* ---------- 改授权（pages/mcp/McpGrantsEditorDialog）：一类工具一行，右边几挡各占一列、上下对齐，竖着扫一眼就知道各给到哪 ---------- */
+.wm-gr { border-top: 1px solid var(--wm-color-border); }
+.wm-gr-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--wm-space-1) var(--wm-space-4); padding: var(--wm-space-2) 0; border-bottom: 1px solid var(--wm-color-border); }
+.wm-gr-what { display: flex; flex-direction: column; min-width: 0; }
+.wm-gr-row > .wm-parts { display: grid; grid-template-columns: repeat(4, 64px) 92px; margin-bottom: 0; }
+.wm-gr-row > .wm-parts > .wm-pick { grid-row: 1; padding-inline: 0; white-space: nowrap; }
+.wm-gr-row [data-part=none] { grid-column: 1; }
+.wm-gr-row [data-part=read] { grid-column: 2; }
+.wm-gr-row [data-part=write] { grid-column: 3; }
+.wm-gr-row [data-part=all] { grid-column: 4; }
+.wm-gr-row [data-part=some] { grid-column: 5; }
+.wm-gr-list { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 0 var(--wm-space-4); }
+.wm-gr-add { display: flex; flex-direction: column; gap: var(--wm-space-1); padding: var(--wm-space-2) 0; }
+.ant-typography.wm-gr-h { margin: var(--wm-space-4) 0 var(--wm-space-2); }
+.ant-typography.wm-gr-note { margin: var(--wm-space-3) 0 0; }
 
 /* 详情里的操作条：内容再长也贴在底下看得见（docs/04 的 4.6「底部固定操作」）。放在内容的最后，直接挂在滚动区里那一块下面 */
 .wm-act-foot { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: flex-end; gap: var(--wm-space-2);

@@ -1,6 +1,6 @@
 /** 数据集管理页（/bench-datasets/<台标识>，#1015 首版）：占了几个位置、每张表谁在用、没人用的以前视图用到哪天；在用的可以退役或删除（勾选后一次删多个），已退役的可以恢复，删掉的可以找回。
  *  每次都先预检：有阻断就列出在哪、怎么解，不给确认；没有阻断时服务端发 5 分钟、只能用一次的确认凭据，
- *  确认时点一个理由（删除是勾一下「看过了」），不用打字。谁能做由服务端判（GET retired-datasets 的门；预检、退役、恢复各自再判），页面只照应答显示。
+ *  确认时点一个理由（删除是点写着要删什么的那个按钮），不用打字。谁能做由服务端判（GET retired-datasets 的门；预检、退役、恢复各自再判），页面只照应答显示。
  *  确认没收到应答时不自动重发（凭据可能已用掉），先刷新清单让人核对。
  *  「编辑说明」（#1287）只改说明、带上看到的定义版本；版本变了不覆盖，让人刷新后再改。 */
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -150,7 +150,7 @@ function LifecycleDialog({ bench, target, reads, onClose, onChanged, onSubmitted
 
 /**
  * 删除数据集（#1439 §2）：属主在这里确认。空集没有阻断也不发票，直接删；非空集预检发一张绑行数的一次性票，
- * 勾一下「看过了」后带票删。删前服务端自动留快照，删错了在「已删除」里找回。
+ * 按钮上写着删的是哪个、多少行，点了就带票删。删前服务端自动留快照，删错了在「已删除」里找回。
  */
 type DropParams = { bench: string; name: string; reads: Reads; onChanged: () => Promise<void> };
 
@@ -164,12 +164,11 @@ function DropDialog({ bench, name, reads, onClose, onChanged }: { bench: string;
   const [pre, setPre] = useState<Precheck | null>(null);
   const [preErr, setPreErr] = useState('');
   const [checking, setChecking] = useState(true);
-  const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [now, setNow] = useState(() => Date.now());
   const precheck = useCallback(async () => {
-    setChecking(true); setPre(null); setPreErr(''); setErr(''); setSure(false);
+    setChecking(true); setPre(null); setPreErr(''); setErr('');
     const r = await datasetDropPrecheck(bench, name);
     const p = r.status === 200 ? asPrecheck(r.body) : null;
     setChecking(false);
@@ -183,12 +182,11 @@ function DropDialog({ bench, name, reads, onClose, onChanged }: { bench: string;
     return () => window.clearInterval(t);
   }, [pre]);
   const left = pre?.ticket && pre.expires_at ? ticketLeft(pre.expires_at, now) : null;
-  // 非空集要票；空集没有票。两样都要先勾「看过了」（防点错行），预检重做一次就要重新勾
+  // 非空集要票；空集没有票。写明要删的是哪一个、多少行，点「删除」就是那一次确认；删之前留一份，删错了能找回
   const needsTicket = !!pre && pre.rows > 0;
-  const problem = !pre ? '' : needsTicket && !left ? '确认票已失效，请重新预检' : sure ? '' : '先勾上面那一格';
   const remove = async () => {
     const p = pre;
-    if (!p || busy || problem || p.blockers.length) return;
+    if (!p || busy || p.blockers.length) return;
     // 非空集必须有没过期的票；空集不需要票
     if (needsTicket && (!p.ticket || !left)) return;
     setBusy(true); setErr('');
@@ -213,7 +211,7 @@ function DropDialog({ bench, name, reads, onClose, onChanged }: { bench: string;
   const footer = [
     <Button key="cancel" onClick={onClose} disabled={busy}>取消</Button>,
     ...(!checking && pre && !pre.blockers.length && (!needsTicket || (!pre.ticket || !left)) ? [<Button key="again" onClick={() => void precheck()} data-testid="drop-recheck">重新预检</Button>] : []),
-    ...(pre && !pre.blockers.length && (!needsTicket || (pre.ticket && left)) ? [<Button key="ok" type="primary" danger loading={busy} disabled={!!problem} onClick={() => void remove()} data-testid="drop-confirm">确认删除</Button>] : []),
+    ...(pre && !pre.blockers.length && (!needsTicket || (pre.ticket && left)) ? [<Button key="ok" type="primary" danger loading={busy} onClick={() => void remove()} data-testid="drop-confirm">删除「{pre.title || name}」{pre.rows > 0 ? `和里面的 ${pre.rows.toLocaleString()} 行` : ''}</Button>] : []),
   ];
   return (
     <Modal open title={`删除数据集「${name}」`} onCancel={busy ? undefined : onClose} maskClosable={false} footer={footer} width={640} destroyOnHidden data-testid="drop-dialog">
@@ -233,12 +231,7 @@ function DropDialog({ bench, name, reads, onClose, onChanged }: { bench: string;
             <Alert type="warning" showIcon message={`有 ${pre.blockers.length} 项阻断，现在不能删除`} data-testid="drop-blockers"
               description={<ul className="wm-ds-blockers">{pre.blockers.map((b, i) => <li key={i} data-testid="drop-blocker" data-kind={b.kind}>{blockerText(b)}</li>)}</ul>} />
           ) : null}
-          {!pre.blockers.length ? (
-            <div className="wm-ds-confirm">
-              {needsTicket && left ? <Typography.Text type="secondary" data-testid="drop-ticket-left">确认票 {left} 后失效，只能用一次</Typography.Text> : null}
-              <Checkbox checked={sure} disabled={busy} onChange={(e) => setSure(e.target.checked)} data-testid="drop-sure">看过了，删除「{pre.title || name}」{pre.rows > 0 ? `和里面的 ${pre.rows} 行` : ''}</Checkbox>
-            </div>
-          ) : null}
+          {!pre.blockers.length && needsTicket && left ? <Typography.Text type="secondary" data-testid="drop-ticket-left">确认票 {left} 后失效，只能用一次</Typography.Text> : null}
           {needsTicket && pre.expires_at !== null && !left ? <Alert type="info" showIcon message="确认票已过期，请重新预检" data-testid="drop-expired" /> : null}
         </>
       ) : null}
@@ -331,7 +324,7 @@ export function DatasetUndoWriteDialog({ state, dialog }: { state: DialogState<U
 
 function UndoDialog({ bench, dataset, write, onClose, onChanged }: UndoParams & { onClose: () => void }) {
   const { message } = App.useApp();
-  const [reason, setReason] = useState('');
+  const [reason, setReason] = useState<string>(REASONS.undo[0]);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [err, setErr] = useState('');
@@ -373,7 +366,7 @@ function UndoDialog({ bench, dataset, write, onClose, onChanged }: UndoParams & 
       ]} />
       <Typography.Paragraph type="secondary" className="wm-ds-note">撤销会把这一批改过的行整批恢复成写入前的样子（新插入的行删掉，改过的行改回原值）。只撤这一批：后来的批次照常保留；后来的批次改过这批里的行时，服务端会拒绝。撤销本身也记入台账，理由必填。</Typography.Paragraph>
       <div className="wm-ds-confirm">
-        <ReasonPick options={REASONS.undo} label="为什么撤销（会留在审计记录里）" max={300} disabled={busy} onChange={setReason} testId="undo-reason" />
+        <ReasonPick options={REASONS.undo} label="为什么撤销（会留在审计记录里，不对就换一个）" max={300} initial={{ picks: [REASONS.undo[0]] }} disabled={busy} onChange={setReason} testId="undo-reason" />
       </div>
       {err ? <Alert type="error" showIcon message={err} className="wm-ds-err" data-testid="undo-error" /> : null}
     </Modal>
@@ -482,7 +475,8 @@ export default function BenchDatasets() {
   const pickedDataset = s.phase === 'ok' ? s.data.find((d) => d.name === picked) ?? null : null;
   useEffect(() => {
     if (s.phase !== 'ok') return;
-    if (!pickedDataset) { const first = s.data[0]; if (first) setPicked(first.name); return; }
+    // 从「最近写入」进来的多半是要撤刚写错的：先列最近改过的那一个
+    if (!pickedDataset && s.data.length) setPicked(s.data.reduce((a, b) => ((b.updatedAt ?? 0) > (a.updatedAt ?? 0) ? b : a)).name);
   }, [s, pickedDataset]);
   useEffect(() => {
     if (part !== 'writes') return;

@@ -6,8 +6,9 @@
  *  说法和整形在 web/src/areas-view.ts。 */
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert, App, Button, Card, Empty, Input, Result, Select, Skeleton, Space, Tag, Typography } from 'antd';
+import { Alert, App, Button, Card, Empty, Input, Result, Skeleton, Space, Tag, Typography } from 'antd';
 import { ApartmentOutlined, PlusOutlined } from '@ant-design/icons';
+import PickFew from '../../components/PickFew';
 import WmPage from '../../components/WmPage';
 import { approveAccessGrant, attentionChanged, createArea, draftAreaLead, getAccessPrincipals, getArea, getAreas, getAuthMe, submitAccessGrant } from '../../api';
 import {
@@ -71,8 +72,8 @@ function AreaCard({ a, leads, principals, principalsFailed, me, can, onChanged }
     {(a.status === 'pending-lead' || (can.assignLead && a.status !== 'retired' && open) || (open && principalsFailed) || err) && <div className="wm-areas-more">
       {a.status === 'pending-lead' && <Typography.Text type="warning" className="wm-caption" data-testid="area-pending-hint">{PENDING_LEAD_HINT}</Typography.Text>}
       {can.assignLead && a.status !== 'retired' && open && <Space wrap className="wm-area-assign">
-        <Select size="small" showSearch optionFilterProp="label" placeholder="选一个人" value={who} onChange={setWho} options={options.map((o) => ({ value: o.id, label: o.name }))}
-          notFoundContent="没有可选的人" className="wm-area-select" data-testid="area-lead-pick" />
+        {options.length ? <PickFew options={options.map((o) => ({ value: o.id, label: o.name }))} value={who ? [who] : []} onChange={([v]) => setWho(v)} show={8} label="指定谁" rest="别的人" testId="area-lead-pick" disabled={busy} />
+          : <Typography.Text type="secondary">没有可选的人</Typography.Text>}
         <Button size="small" type="primary" disabled={!who} loading={busy} onClick={() => void assign()} data-testid="area-lead-save">指定并放行</Button>
         <Button size="small" type="text" disabled={busy} onClick={() => { setOpen(false); setWho(undefined); setErr(null); }}>算了</Button>
       </Space>}

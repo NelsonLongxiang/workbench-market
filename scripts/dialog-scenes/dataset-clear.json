@@ -4,5 +4,5 @@
   "person": true,
   "pre_click": ".ant-table-row:has-text(\"spare\") input[type=checkbox]",
   "click": "[data-testid=datasets-clear]",
-  "expect": "[role=dialog]:visible [data-testid=clear-sure]"
+  "expect": "[role=dialog]:visible [data-testid=clear-confirm]:not([disabled])"
 }

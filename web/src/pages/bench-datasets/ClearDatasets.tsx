@@ -1,7 +1,7 @@
-/** 一次删多个数据集的对话框（/bench-datasets/<台> 勾选后打开）。先列出要删哪些、谁最近还查过，勾一下「看过了」才删；
+/** 一次删多个数据集的对话框（/bench-datasets/<台> 勾选后打开）。先列出要删哪些、谁最近还查过，点「删除这 N 个」才删；删之前各留一份，能找回；
  *  每个照旧是预检、带票删两步（clear-datasets.ts）。全删了就关；有没删成的留着，写明每个的原因。 */
 import { useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Checkbox, Modal, Table, Typography } from 'antd';
+import { Alert, App, Button, Modal, Table, Typography } from 'antd';
 import { datasetDrop, datasetDropPrecheck } from '../../api';
 import { CLEAR_STATE_TEXT, clearDatasets, clearSummary, type ClearStep } from '../../clear-datasets';
 import type { DialogState, RegisteredDialog } from '../../cordis-shell/dialog-plan';
@@ -18,7 +18,6 @@ export function DatasetClearDialog({ state, dialog }: { state: DialogState<Clear
 
 function ClearDialog({ bench, items, onClose, onChanged }: ClearParams & { onClose: () => void }) {
   const { message } = App.useApp(), n = items.length;
-  const [sure, setSure] = useState(false);
   const [phase, setPhase] = useState<'ask' | 'run' | 'end'>('ask');
   const [steps, setSteps] = useState<ClearStep[]>([]);
   const [halting, setHalting] = useState(false);
@@ -26,7 +25,7 @@ function ClearDialog({ bench, items, onClose, onChanged }: ClearParams & { onClo
   useEffect(() => { halt.current = false; return () => { halt.current = true; }; }, []);
   const asked = items.filter((x) => x.readers.length);
   const run = async () => {
-    if (!sure || phase !== 'ask') return;
+    if (phase !== 'ask') return;
     setPhase('run');
     const out = await clearDatasets(items, { precheck: (name) => datasetDropPrecheck(bench, name), drop: (name, ticket) => datasetDrop(bench, name, ticket) }, setSteps, () => halt.current);
     const sum = clearSummary(out);
@@ -44,7 +43,7 @@ function ClearDialog({ bench, items, onClose, onChanged }: ClearParams & { onClo
     <Modal open title={`删除 ${n} 个数据集`} onCancel={phase === 'run' ? undefined : () => void leave()} closable={phase !== 'run'} maskClosable={false} width={760} destroyOnHidden data-testid="clear-dialog"
       footer={phase === 'run' ? [<Button key="stop" disabled={halting} onClick={stop} data-testid="clear-stop">{halting ? '删完这一个就停' : '停下'}</Button>]
         : phase === 'end' ? [<Button key="ok" type="primary" onClick={() => void leave()} data-testid="clear-leave">知道了</Button>]
-          : [<Button key="cancel" onClick={() => void leave()}>取消</Button>, <Button key="ok" type="primary" danger disabled={!sure} onClick={() => void run()} data-testid="clear-confirm">删除这 {n} 个</Button>]}>
+          : [<Button key="cancel" onClick={() => void leave()}>取消</Button>, <Button key="ok" type="primary" danger onClick={() => void run()} data-testid="clear-confirm">删除这 {n} 个</Button>]}>
       {phase === 'end' ? <Alert type="warning" showIcon className="wm-ds-note" message={clearSummary(steps).text} data-testid="clear-result" />
         : phase === 'run' ? <Typography.Paragraph className="wm-ds-note" aria-live="polite" data-testid="clear-progress">正在删第 {nth || 1} 个，共 {n} 个</Typography.Paragraph>
           : <Typography.Paragraph type="secondary" className="wm-ds-note">删掉就腾出 {n} 个位置，页面和读写入口都不再有它们。删之前各留一份，删错了在「已删除」里找回。</Typography.Paragraph>}
@@ -57,9 +56,6 @@ function ClearDialog({ bench, items, onClose, onChanged }: ClearParams & { onClo
           { title: '最近改动', dataIndex: 'updatedAt', width: 112, render: (v: number | null, d: Item) => (v ? <div className="wm-ds-when"><span>{new Date(v).toLocaleDateString()}</span><Typography.Text type="secondary" ellipsis={{ tooltip: d.updatedBy }}>{d.updatedBy}</Typography.Text></div> : '—') },
         ] : [{ title: '结果', key: 'state', width: '58%', render: (_: unknown, d: Item) => { const s = at.get(d.name) ?? { state: 'wait' as const, text: '' }; return <span data-testid="clear-step" data-name={d.name} data-state={s.state}>{CLEAR_STATE_TEXT[s.state]}{s.text ? `：${s.text}` : ''}</span>; } }]),
       ]} />
-      {phase === 'ask' ? <div className="wm-ds-confirm">
-        <Checkbox checked={sure} onChange={(e) => setSure(e.target.checked)} data-testid="clear-sure">看过了，这 {n} 个都删</Checkbox>
-      </div> : null}
     </Modal>
   );
 }

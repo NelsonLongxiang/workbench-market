@@ -1120,15 +1120,17 @@ with sync_playwright() as p:
         assert page.locator('input[type="password"]').count() >= 1 or page.get_by_test_id('mcp-reload').count() == 1, '口令输入或已载入状态都未渲染'
         assert '默认拒绝' in body_txt, '默认拒绝提示未渲染'
         assert '调用记录' in body_txt, '「调用记录」页签未渲染'
-        # C7b（#371）：授权编辑器的工具下拉必须有选项——/api/mcp/tools 回裸数组，前端曾按 {tools} 信封解析导致恒空
+        # C7b（#371）：授权编辑器里必须摆得出工具——/api/mcp/tools 回裸数组，前端曾按 {tools} 信封解析导致恒空
         _at7 = _os.environ.get('E2E_ADMIN_TOKEN', '')
         if _at7:
             _ah7 = {'Content-Type': 'application/json', 'X-Admin-Token': _at7}
             _s7 = page.request.post(BASE + '/api/mcp/sessions', headers=_ah7,
                 data=json.dumps({'name': 'e2e-grant-ui-' + str(int(__import__('time').time()))})).json()
             _t7 = page.request.get(BASE + '/api/mcp/tools', headers=_ah7).json()
-            _n7 = len(_t7 if isinstance(_t7, list) else (_t7.get('tools') or []))
-            assert _n7 > 0, '/api/mcp/tools 为空'
+            _l7 = _t7 if isinstance(_t7, list) else (_t7.get('tools') or [])
+            assert len(_l7) > 0, '/api/mcp/tools 为空'
+            # 能给一个会话的：不用给就能用的、只凭委托用的、要到台上给的都不在这里摆
+            _n7 = len([t for t in _l7 if not (t.get('always_allowed') or t.get('delegated_only') or t.get('bench_scoped'))])
             # #375：页面接入全局管理身份——全局口令（顶栏钥匙写的就是它）在位时，不用页内口令框、不点载入就自动载入
             page.goto(BASE + '/mcp-gateways')
             page.wait_for_load_state('networkidle')
@@ -1150,12 +1152,14 @@ with sync_playwright() as p:
             _row7.get_by_role('button', name='改授权').click()
             _m7 = page.locator('.ant-modal-content').filter(has_text='授权编辑')
             _m7.wait_for(state='visible')
-            assert f'工具面共 {_n7} 个' in _m7.inner_text(), f'工具总数说明不符: {_m7.inner_text()[:120]}'
-            _m7.locator('.ant-select-selector').click()
-            page.wait_for_timeout(400)
-            _opts7 = page.locator('.ant-select-dropdown:visible .ant-select-item-option').count()
-            assert _opts7 > 0, '授权编辑器工具下拉为空（#371 回归）'
-            page.keyboard.press('Escape')
+            _rows7 = _m7.locator('[data-testid=grant-row]:not([data-row=every])')
+            assert _rows7.count() > 0, '授权编辑器里一组工具都没有（#371 回归）'
+            # 每一组都换到它最大的那一挡：加起来正好是能给的那么多
+            for _r7 in _rows7.all():
+                _k7 = _r7.get_attribute('data-row')
+                next(_b for _b in (_r7.get_by_test_id(f'grant-{_k7}-{_l}') for _l in ('all', 'write', 'read')) if _b.count()).click()
+            _c7 = _m7.get_by_test_id('grant-diff').inner_text()
+            assert _c7 == f'多给 {_n7} 个', f'摆出来的工具不是 {_n7} 个: {_c7}'
             _m7.locator('.ant-modal-close').click()
             page.request.delete(BASE + f"/api/mcp/sessions/{_s7['id']}", headers=_ah7)
         # C8: Cookie 池（派单 direct-5fbb2176）——独立实例冒烟（导入→挂接→注入→过滤→掩码→删除）

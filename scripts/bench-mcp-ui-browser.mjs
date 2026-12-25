@@ -12,6 +12,7 @@ import { pythonBin } from './python-bin.mjs';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { areaSeed } from './lib/area-seed.mjs';
 
@@ -96,8 +97,17 @@ try {
   const listerPage = await call('GET', '/api/bench-views/field/mcp-grants', { headers: same, session: SESSIONS.strasse });
   check(betaEntry.status === 200 && betaEntry.json?.can?.mcp === false && listerPage.status === 200 && listerPage.json?.can?.decide === false && reg.status === 201 && wb.status === 201 && bind.status === 200 && view.status === 200 && typeof token === 'string' && before.isError === true && before.rpcError === null && before.detail?.code === 'forbidden' && ids.every((x) => Number.isInteger(x)),
     '（准备）台、卡片、视图、会话；只看视图的 beta 打得开台、管不了 MCP；能看授予的 strasse 进得了管理页、批不了；会话没授予时调不到台上的工具；经 MCP 提了三条申请', { beta: [betaEntry.status, betaEntry.json?.can], lister: [listerPage.status, listerPage.json?.can], reg: reg.status, wb: wb.status, bind: bind.status, view: [view.status, view.text.slice(0, 200)], before: [before.rpcError, before.detail], ids });
+  // 「改授权」那一段用的会话：一个管理类、一个给到所有台、一个只给到一张台，再留一个早就下线的工具。现在删台、下线工具都会顺手清掉，这样的只有老库里有，接口造不出来，直接写库
+  const L = await call('POST', '/api/mcp/sessions', { ...admin, body: { name: 'sess-levels' } });
+  const card = async (name, at) => (await call('POST', '/api/workbenches', { body: { name, url: `http://127.0.0.1:9/${at}`, type: 'web', description: `用途·${name}` } })).json?.id;
+  const levels = { id: L.json?.id, mine: await card('合成·给它的台', 'mine'), more: await card('合成·再加的台', 'more') };
+  levels.held = ['sop_publish', 'use_url', `use_url@${levels.mine}`, 'syn_gone_tool'];
+  const given = await call('PUT', `/api/mcp/sessions/${levels.id}/grants`, { ...admin, body: { grants: levels.held.slice(0, 3) } });
+  const db = new DatabaseSync(join(TMP, 'data', 'workbench-market.db'), { timeout: 10000 });
+  const wrote = db.prepare('UPDATE mcp_sessions SET grants = ? WHERE id = ?').run(JSON.stringify(levels.held), levels.id).changes; db.close();
+  check(given.status === 200 && wrote === 1, '（准备）「改授权」用的会话：名单里有四样', [given.status, given.text, wrote]);
   const cfg = join(TMP, 'browser.json');
-  writeFileSync(cfg, JSON.stringify({ base, card: wb.json?.id, bench: 'field', ids, session_alpha: SESSIONS.alpha, session_beta: SESSIONS.beta, session_lister: SESSIONS.strasse, admin_token: ADMIN_TOKEN, mcp_token: token }));
+  writeFileSync(cfg, JSON.stringify({ base, card: wb.json?.id, bench: 'field', ids, session_alpha: SESSIONS.alpha, session_beta: SESSIONS.beta, session_lister: SESSIONS.strasse, admin_token: ADMIN_TOKEN, mcp_token: token, levels }));
   const py = spawn(pythonBin(), ['scripts/bench-mcp-ui-browser.py', cfg], { stdio: 'inherit' });
   const pyCode = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
 

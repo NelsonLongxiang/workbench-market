@@ -105,11 +105,11 @@ export function benchesLabel(t: TokenRow, titles: Map<string, string>): string {
   return t.benches.map((s) => titles.get(s) ?? s).join('、') || '不限台（只有报告维度）';
 }
 
-/** 名字先填好一个没用过的（token-3），要认得出是给谁用的就改 */
-export function newDraft(limits: Limits = FALLBACK_LIMITS, taken: readonly string[] = []): TokenDraft {
+/** 名字先填好一个没用过的（token-3），要认得出是给谁用的就改；能做的事先勾最小的「读台数据」，要别的再勾。台不替人挑 */
+export function newDraft(limits: Limits = FALLBACK_LIMITS, taken: readonly string[] = [], defs: readonly ScopeDef[] = SCOPES): TokenDraft {
   let n = taken.length + 1;
   while (taken.includes(`token-${n}`)) n++;
-  return { name: `token-${n}`, scopes: [], benches: [], days: limits.defaultDays, assistant: false };
+  return { name: `token-${n}`, scopes: defs.some((d) => d.key === 'bench:read') ? ['bench:read'] : [], benches: [], days: limits.defaultDays, assistant: false };
 }
 /** 有效期点着选：常用的几档，加上缺省和上限 */
 export function dayChoices(limits: Limits): number[] {
