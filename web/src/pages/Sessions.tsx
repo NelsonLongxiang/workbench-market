@@ -17,7 +17,7 @@ import type { ConversationStopParams } from '../cordis-shell/dialogs/dsh-convers
 import { useConversation } from '../cordis-shell/use-conversation';
 import { getLastSaid, getNodes, getSessions, sessionChannel } from '../node-session';
 import type { SessionProblem, SessionResult } from '../seat-session';
-import { addPhrase, allRows, askText, firstUp, harnessText, lastSaid, MARKS_KEY, marksText, movedAt, newMarks, nextRead, parseMarks, parts, PHRASES, plain, rowState, stateText, summary, unread, unsure, withPin, withSeen,
+import { addPhrase, allRows, askText, firstUp, harnessText, lastSaid, MARKS_KEY, marksText, movedAt, newMarks, nextRead, nodeText, parseMarks, parts, PHRASES, plain, rowState, stateText, summary, unread, unsure, withPin, withSeen,
   resting, type Look, type Marks, type NodeList, type NodeRow, type Row } from '../sessions-view';
 import { useRepeat } from '../use-repeat';
 
@@ -190,7 +190,7 @@ function List({ lists, rows, look, reading, picked, onPick, onAllSeen, undone, o
       {groups.slice(top.length).map(group)}
       {reading && <Skeleton active title={false} className="wm-ss-pad" data-testid="sessions-reading" />}
       {!reading && !groups.length && <p className="wm-ss-quiet">{find.trim() || where ? '没有找到，换个条件再看。' : lists?.length ? '这些机器上没有会话。' : '还没有登记节点。'}</p>}
-      {lists?.filter((l) => l.problem).map((l) => <p key={l.node.id} className="wm-ss-quiet" data-testid="session-node-problem">{l.machine?.name ?? l.node.address}：{l.problem}{l.sessions ? '上面是上次读到的。' : ''}</p>)}
+      {lists?.filter((l) => l.problem).map((l) => <p key={l.node.id} className="wm-ss-quiet" data-testid="session-node-problem">{nodeText(l)}：{l.problem}{l.sessions ? '上面是上次读到的。' : ''}</p>)}
       {lists?.some((l) => l.truncated) && <p className="wm-ss-quiet">有的机器会话太多，只列了最近的。</p>}
     </div>
   </>;

@@ -80,11 +80,17 @@ const LISTS = {
     same,
   ],
 };
+/** 乙节点是新版（A2A-NET 0.8.28）：自己的会话也写明在哪台机器、什么状态、能办哪几样、最后说了什么。甲节点是旧版，这些都不写 */
+const rowsOf = (name) => (name === '甲' ? LISTS.甲 : LISTS[name].map((s) => {
+  if (!s.id.startsWith('session-')) return { can: ['read'], ...s };
+  const { status, ...row } = s, last = short(s.id).findLast((e) => e.role === 'assistant');
+  return { ...row, harness: 'dsh', machine: { id: 'node-' + name, name: `合成车间${name}` }, state: status === 'running' ? 'working' : 'idle', can: ['read', 'say', ...(s.live ? ['stop'] : [])], said: { text: last.text, at: last.time } };
+}));
 /** 没应答的节点；读不到的会话 */
 const down = new Set(), mute = new Set();
 const answers = (name) => ({
   '/__dsh_a2a/user/sessions': () => (down.has(name) ? [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }]
-    : [200, { ok: true, count: 0, truncated: false, sessions: LISTS[name], machine: { id: 'node-' + name, name: `合成车间${name}` } }]),
+    : [200, { ok: true, count: 0, truncated: false, sessions: rowsOf(name), machine: { id: 'node-' + name, name: `合成车间${name}` } }]),
   '/__dsh_a2a/user/session': ({ query }) => {
     if (down.has(name) || mute.has(query.id)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
     const all = short(query.id), to = Math.min(Number(query.before ?? all.length), all.length), from = Math.max(0, to - Number(query.limit ?? 30));

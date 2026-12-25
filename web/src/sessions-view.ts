@@ -21,13 +21,16 @@ export interface NodeList { node: NodeRow; machine?: Machine; sessions: SessionR
 /** 清单里的一行：哪个节点报的、在哪台机器 */
 export interface Row extends SessionRow { node: string; key: string; where: string }
 
-/** 各节点报来的合成一张。别家的会话是从那台机器的盘上读的，同一台机器上的两个节点会报同一个，按机器和编号认一次 */
+/** 节点自己的会话在哪：机器名带上端口，一台机器上可以有几个节点。还没报机器名的写地址 */
+export const nodeText = ({ node, machine }: Pick<NodeList, 'node' | 'machine'>): string => (machine?.name ? machine.name + (/:\d+$/.exec(node.address)?.[0] ?? '') : node.address);
+
+/** 各节点报来的合成一张。别家的会话是从那台机器的盘上读的，几个节点会报同一个，按机器和编号认一次；一台机器有两个名字的，都写先见到的那个 */
 export function allRows(lists: readonly NodeList[]): Row[] {
-  const seen = new Map<string, Row>();
+  const seen = new Map<string, Row>(), names = new Map<string, string>();
   for (const l of lists) for (const s of l.sessions ?? []) {
-    const machine = s.machine ?? l.machine;
-    const key = `${s.machine?.id ?? l.node.id} ${s.id}`;
-    if (!seen.has(key)) seen.set(key, { ...s, node: l.node.id, key, where: machine?.name ?? l.node.address });
+    const told = s.machine, at = told?.id ?? l.node.id, key = `${at} ${s.id}`;
+    if (told?.name && !names.has(at)) names.set(at, told.name);
+    if (!seen.has(key)) seen.set(key, { ...s, node: l.node.id, key, where: told ? names.get(at) ?? l.node.address : nodeText(l) });
   }
   return [...seen.values()];
 }
