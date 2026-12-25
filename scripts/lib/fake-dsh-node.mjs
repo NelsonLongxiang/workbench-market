@@ -6,13 +6,16 @@ import { signCard } from '@nelsonlongxiang/dsh-open-a2a-net/card';
 function json(res, status, value) { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); }
 
 /**
- * scope：配对时答应给的动作。answers：{ 路径: async ({ query, body, node }) => [状态码, 答复] }。
+ * scope：配对时答应给的动作；能给几份不同的，写成几组（[[…], […]]），一份一个令牌（node.tokens），要的不在里面就不给。
+ * answers：{ 路径: async ({ query, body, node, by }) => [状态码, 答复] }，by 是用第几份委托来的。
+ * node.pairs：配对的答复另改成什么样（(答复) => 答复），试答得不对的。
  * 收到的每个请求记在 node.requests 里（取名片另计在 node.cards），配对之外的请求没带对委托一律 403。
  */
 export function fakeDshNode(name, scope, answers) {
+  const offers = Array.isArray(scope[0]) ? scope : [scope], tokens = offers.map((_, n) => 'dshod_synthetic-' + name + (n ? '-' + n : ''));
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const spki = publicKey.export({ format: 'der', type: 'spki' });
-  const node = { name, token: 'dshod_synthetic-' + name, secret: 'one-off-' + name, publicKey: spki.toString('base64'), fp: 'sha256:' + createHash('sha256').update(spki).digest('hex'), requests: [], cards: 0 };
+  const node = { pairs: (answer) => answer, name, token: tokens[0], tokens, secret: 'one-off-' + name, publicKey: spki.toString('base64'), fp: 'sha256:' + createHash('sha256').update(spki).digest('hex'), requests: [], cards: 0 };
   node.server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     if (url.pathname === '/.well-known/agent-card.json') {
@@ -22,14 +25,20 @@ export function fakeDshNode(name, scope, answers) {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null, query = Object.fromEntries(url.searchParams);
-    node.requests.push({ path: url.pathname, query, method: req.method, body, headers: req.headers });
+    const by = tokens.indexOf(req.headers['x-dsh-owner-delegate']);
+    node.requests.push({ path: url.pathname, query, method: req.method, body, headers: req.headers, by });
     if (url.pathname === '/__dsh_a2a/owner-delegates/pair') {
-      if (body?.action === 'start') return json(res, 200, { ok: true, id: 'pair', code: 'ABC123', secret: node.secret, expiresAt: new Date(Date.now() + 60_000).toISOString(), scope });
-      return json(res, 200, { state: 'approved', token: node.token, scope });
+      if (body?.action === 'start') {
+        const n = offers.length > 1 ? offers.findIndex((s) => JSON.stringify(s) === JSON.stringify(body.scope)) : 0;
+        return n < 0 ? json(res, 400, { ok: false, code: 'scope', error: 'unknown scope' })
+          : json(res, 200, node.pairs({ ok: true, id: 'pair-' + n, code: 'ABC123', secret: node.secret, expiresAt: new Date(Date.now() + 60_000).toISOString(), scope: offers[n] }));
+      }
+      const n = Number(String(body?.id).slice(5));
+      return json(res, 200, node.pairs({ state: 'approved', token: tokens[n], scope: offers[n] }));
     }
-    if (req.headers['x-dsh-owner-delegate'] !== node.token) return json(res, 403, { ok: false, code: 'owner-delegate-scope', error: '合成节点拒绝 ' + node.token });
+    if (by < 0) return json(res, 403, { ok: false, code: 'owner-delegate-scope', error: '合成节点拒绝 ' + node.token });
     const answer = answers[url.pathname];
-    return answer ? json(res, ...await answer({ query, body, node })) : json(res, 404, { ok: false, error: 'fixture route not found' });
+    return answer ? json(res, ...await answer({ query, body, node, by })) : json(res, 404, { ok: false, error: 'fixture route not found' });
   });
   return node;
 }

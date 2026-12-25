@@ -526,6 +526,8 @@ with sync_playwright() as p:
                 return r.abort()
             if session_state['mode'] == 'denied':
                 return fake(r, {'ok': False, 'code': 'node_refused', 'error': '节点没有批准本次操作'}, 403)
+            if session_state['mode'] == 'unheard' and payload.get('own'):
+                return fake(r, {'ok': False, 'code': 'owner_voice_refused', 'error': '合成：这句没有发出去'}, 409)
             action = payload['action']
             return fake(r, {'ok': True, 'stopped': True} if action == 'stop' else {'ok': True, 'delivered': {'steer': 'steered', 'queue': 'queued'}[action]})
         query = parse_qs(urlparse(r.request.url).query)
@@ -539,7 +541,7 @@ with sync_playwright() as p:
         # 带 before 给的是这一条之前的全部；不带就给除了最早那一条以外的，写明从哪接着往前翻
         to = int(query['before'][0]) if 'before' in query else len(log)
         start = 0 if 'before' in query else 1
-        return fake(r, {'ok': True, **({'next': start} if start else {}), 'events': [{'type': log[i][0] + '/message', 'seq': i, 'content': [{'type': 'text', 'text': log[i][1]}], **({'from': 'user'} if log[i][0] == 'user' else {})} for i in range(start, to)]})
+        return fake(r, {'ok': True, **({'next': start} if start else {}), **({'voice': session_state['voice']} if 'voice' in session_state else {}), 'events': [{'type': log[i][0] + '/message', 'seq': i, 'content': [{'type': 'text', 'text': log[i][1]}], **({'from': 'user'} if log[i][0] == 'user' else {})} for i in range(start, to)]})
 
     pg.route('**/api/teams/seat-session*', on_session)
     pg.reload()
@@ -573,11 +575,25 @@ with sync_playwright() as p:
           and len({v['request_id'] for v in writes}) == 3 and [v.get('text') for v in writes] == ['合成当前轮输入', '合成队列输入', None]
           and all(all(v[k] == val for k, val in seat_key.items()) for v in writes))
 
+    # 他本人的话：和会话页一处的规矩。看的人不是属主时，服务端不说这台认不认
+    proxy, queue, outcome = panel.get_by_test_id('seat-session-proxy'), panel.get_by_role('button', name='加入队列'), panel.get_by_test_id('seat-session-action-result')
+    check('看的人不是属主：不标本人，也不提代办', all('own' not in v for v in writes) and proxy.count() == 0)
+    session_state.update(voice=True, echo='[来源：属主授权的运维 CLI · WorkBench Market seat sessions · 合成属主 · queue]\n合成代办的话')
+    panel.get_by_role('button', name='刷新最新').click(); expect(latest.last).to_contain_text('合成代办的话')
+    check('抽屉里每句也写明谁说的，来历那行不混进正文', [t.split('\n') for t in latest.all_inner_texts()] == [['席位', '<b>合成最新消息</b>'], ['合成属主（代办）', '合成代办的话']], str(latest.all_inner_texts()))
+    entry_text.fill('合成本人的话'); queue.click(); expect(outcome).to_contain_text('已加入队列'); own = requests[-1][1]
+    check('那台认的：他亲手发的标成本人，带着浏览器的时区', own.get('own') is True and own.get('time_zone') == pg.evaluate('Intl.DateTimeFormat().resolvedOptions().timeZone') and proxy.count() == 0, str(own))
+    session_state['mode'] = 'unheard'; entry_text.fill('合成第二句'); queue.click(); expect(outcome).to_contain_text('合成：这句没有发出去')
+    check('那台不认了：写明这句没发，字还在，会话还看得到，跟着写明这台当代办', entry_text.input_value() == '合成第二句' and latest.count() == 2 and '当成代办' in ''.join(proxy.all_inner_texts()))
+    queue.click(); expect(outcome).to_contain_text('已加入队列')
+    check('再发一次就按代办发', requests[-1][1]['text'] == '合成第二句' and 'own' not in requests[-1][1], str(requests[-1]))
+    session_state.pop('voice'); session_state.pop('echo'); n_writes = len([1 for k, _ in requests if k == 'write'])
+
     session_state['mode'] = 'denied'
     entry_text.fill('合成被拒内容')
     panel.get_by_role('button', name='加入队列').click()
     expect(panel.get_by_test_id('seat-session-action-result')).to_contain_text('节点没有批准本次操作')
-    check('节点拒绝后不重复发送，正文已清出，保留未发送输入', len([1 for k, _ in requests if k == 'write']) == 4
+    check('节点拒绝后不重复发送，正文已清出，保留未发送输入', len([1 for k, _ in requests if k == 'write']) == n_writes + 1
           and latest.count() == 0 and entry_text.input_value() == '合成被拒内容' and entry_text.is_disabled())
     pg.keyboard.press('Escape')
     expect(panel).to_have_count(0)

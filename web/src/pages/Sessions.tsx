@@ -216,7 +216,7 @@ function Window({ row, pinned, onPin, onLetGo, onRead, ...acts }: Acts & { row: 
   useEffect(() => { if (shown) onRead(latest.current, []); }, [shown, onRead]);
   return <>
     <header className="wm-ss-head">
-      <h2>{row.name}</h2>
+      <h2 title={row.name}>{row.name}</h2>
       <span className="wm-ss-quiet" title={row.place} data-testid="session-state">{about(row, stateText(row))}</span>
       <div className="wm-ss-acts">
         <Button onClick={() => onPin(!pinned)} data-testid="session-pin">{pinned ? '不再钉住' : '钉在最上面'}</Button>
@@ -260,7 +260,7 @@ function Conversation({ row, onRead, onActed, onStopped, onStop }: Acts & { row:
           if (ask.before === undefined && !page.problem && !signal.aborted) onRead(listed, page.events);
           return page;
         },
-        send: async (text, mode, signal) => done(await source.send(text, mode, signal)),
+        send: async (text, mode, signal, hand) => done(await source.send(text, mode, signal, hand)),
         stop: async (signal) => {
           const r = done(await source.stop(signal));
           if (r.ok) stopped.current();

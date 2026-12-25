@@ -294,7 +294,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "15524", "etag": "W/\"3ca4-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "15578", "etag": "W/\"3cda-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "blocks": [
                 { "key": "overview", "name": "全景" },
@@ -318,7 +318,7 @@
                   "cells": {
                     "overview": { "read": "all", "write": "na", "decide": "na", "admin": "all" },
                     "work": { "read": "all", "write": "all", "decide": "all", "admin": "all" },
-                    "session": { "read": "all", "write": "all", "decide": "na", "admin": "na" },
+                    "session": { "read": "all", "write": "all", "decide": "na", "admin": "all" },
                     "attention": { "read": "all", "write": "na", "decide": "all", "admin": "na" },
                     "bench-data": { "read": "all", "write": "all", "decide": "all", "admin": "all" },
                     "knowledge": { "read": "all", "write": "na", "decide": "all", "admin": "all" },
@@ -327,7 +327,7 @@
                     "access": { "read": "all", "write": "all", "decide": "na", "admin": "all" },
                     "system": { "read": "all", "write": "all", "decide": "all", "admin": "some" }
                   },
-                  "summary": { "see": "能看：全景（全部）、事项与对话（全部）、各节点的会话（全部）、关注（全部）、工作台数据（全部）、经验库（全部）、领域（全部）、团队与 AI 员工（全部）、权限与角色（全部）、系统与节点（全部）", "do": "能做：事项与对话（全部）、各节点的会话（全部）、工作台数据（全部）、领域（全部）、团队与 AI 员工（全部）、权限与角色（全部）、系统与节点（全部）；能管：全景（全部）、事项与对话（全部）、工作台数据（全部）、经验库（全部）、团队与 AI 员工（全部）、权限与角色（全部）、系统与节点（部分）", "decide": "能拍板：事项与对话（全部）、关注（全部）、工作台数据（全部）、经验库（全部）、领域（全部）、团队与 AI 员工（全部）、系统与节点（全部）", "cannot": "没有整块碰不到的" }
+                  "summary": { "see": "能看：全景（全部）、事项与对话（全部）、各节点的会话（全部）、关注（全部）、工作台数据（全部）、经验库（全部）、领域（全部）、团队与 AI 员工（全部）、权限与角色（全部）、系统与节点（全部）", "do": "能做：事项与对话（全部）、各节点的会话（全部）、工作台数据（全部）、领域（全部）、团队与 AI 员工（全部）、权限与角色（全部）、系统与节点（全部）；能管：全景（全部）、事项与对话（全部）、各节点的会话（全部）、工作台数据（全部）、经验库（全部）、团队与 AI 员工（全部）、权限与角色（全部）、系统与节点（部分）", "decide": "能拍板：事项与对话（全部）、关注（全部）、工作台数据（全部）、经验库（全部）、领域（全部）、团队与 AI 员工（全部）、系统与节点（全部）", "cannot": "没有整块碰不到的" }
                 },
                 {
                   "id": "admin",
@@ -337,7 +337,7 @@
                   "cells": {
                     "overview": { "read": "all", "write": "na", "decide": "na", "admin": "all" },
                     "work": { "read": "some", "write": "some", "decide": "none", "admin": "all" },
-                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "na" },
+                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "none" },
                     "attention": { "read": "all", "write": "na", "decide": "none", "admin": "na" },
                     "bench-data": { "read": "none", "write": "some", "decide": "none", "admin": "all" },
                     "knowledge": { "read": "none", "write": "na", "decide": "none", "admin": "all" },
@@ -356,7 +356,7 @@
                   "cells": {
                     "overview": { "read": "all", "write": "na", "decide": "na", "admin": "all" },
                     "work": { "read": "all", "write": "all", "decide": "all", "admin": "none" },
-                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "na" },
+                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "none" },
                     "attention": { "read": "all", "write": "na", "decide": "all", "admin": "na" },
                     "bench-data": { "read": "all", "write": "all", "decide": "all", "admin": "none" },
                     "knowledge": { "read": "all", "write": "na", "decide": "all", "admin": "none" },
@@ -375,7 +375,7 @@
                   "cells": {
                     "overview": { "read": "all", "write": "na", "decide": "na", "admin": "none" },
                     "work": { "read": "all", "write": "some", "decide": "self", "admin": "none" },
-                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "na" },
+                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "none" },
                     "attention": { "read": "all", "write": "na", "decide": "none", "admin": "na" },
                     "bench-data": { "read": "some", "write": "some", "decide": "none", "admin": "none" },
                     "knowledge": { "read": "all", "write": "na", "decide": "none", "admin": "none" },
@@ -394,7 +394,7 @@
                   "cells": {
                     "overview": { "read": "all", "write": "na", "decide": "na", "admin": "none" },
                     "work": { "read": "some", "write": "some", "decide": "none", "admin": "none" },
-                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "na" },
+                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "none" },
                     "attention": { "read": "all", "write": "na", "decide": "none", "admin": "na" },
                     "bench-data": { "read": "none", "write": "some", "decide": "none", "admin": "none" },
                     "knowledge": { "read": "none", "write": "na", "decide": "none", "admin": "none" },
@@ -413,7 +413,7 @@
                   "cells": {
                     "overview": { "read": "all", "write": "na", "decide": "na", "admin": "none" },
                     "work": { "read": "some", "write": "some", "decide": "none", "admin": "none" },
-                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "na" },
+                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "none" },
                     "attention": { "read": "all", "write": "na", "decide": "none", "admin": "na" },
                     "bench-data": { "read": "scoped", "write": "some", "decide": "none", "admin": "none" },
                     "knowledge": { "read": "scoped", "write": "na", "decide": "none", "admin": "none" },
@@ -432,7 +432,7 @@
                   "cells": {
                     "overview": { "read": "all", "write": "na", "decide": "na", "admin": "none" },
                     "work": { "read": "some", "write": "some", "decide": "none", "admin": "none" },
-                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "na" },
+                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "none" },
                     "attention": { "read": "all", "write": "na", "decide": "none", "admin": "na" },
                     "bench-data": { "read": "scoped", "write": "some", "decide": "scoped", "admin": "none" },
                     "knowledge": { "read": "scoped", "write": "na", "decide": "none", "admin": "none" },
@@ -451,7 +451,7 @@
                   "cells": {
                     "overview": { "read": "all", "write": "na", "decide": "na", "admin": "none" },
                     "work": { "read": "some", "write": "some", "decide": "none", "admin": "none" },
-                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "na" },
+                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "none" },
                     "attention": { "read": "all", "write": "na", "decide": "none", "admin": "na" },
                     "bench-data": { "read": "none", "write": "some", "decide": "none", "admin": "none" },
                     "knowledge": { "read": "none", "write": "na", "decide": "none", "admin": "none" },
@@ -470,7 +470,7 @@
                   "cells": {
                     "overview": { "read": "all", "write": "na", "decide": "na", "admin": "none" },
                     "work": { "read": "some", "write": "some", "decide": "none", "admin": "none" },
-                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "na" },
+                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "none" },
                     "attention": { "read": "all", "write": "na", "decide": "none", "admin": "na" },
                     "bench-data": { "read": "scoped", "write": "some", "decide": "scoped", "admin": "none" },
                     "knowledge": { "read": "scoped", "write": "na", "decide": "none", "admin": "none" },
@@ -489,7 +489,7 @@
                   "cells": {
                     "overview": { "read": "all", "write": "na", "decide": "na", "admin": "none" },
                     "work": { "read": "some", "write": "some", "decide": "none", "admin": "none" },
-                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "na" },
+                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "none" },
                     "attention": { "read": "all", "write": "na", "decide": "none", "admin": "na" },
                     "bench-data": { "read": "none", "write": "some", "decide": "none", "admin": "none" },
                     "knowledge": { "read": "none", "write": "na", "decide": "none", "admin": "none" },
@@ -508,7 +508,7 @@
                   "cells": {
                     "overview": { "read": "all", "write": "na", "decide": "na", "admin": "none" },
                     "work": { "read": "some", "write": "some", "decide": "none", "admin": "none" },
-                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "na" },
+                    "session": { "read": "none", "write": "none", "decide": "na", "admin": "none" },
                     "attention": { "read": "all", "write": "na", "decide": "none", "admin": "na" },
                     "bench-data": { "read": "scoped", "write": "some", "decide": "none", "admin": "none" },
                     "knowledge": { "read": "scoped", "write": "na", "decide": "none", "admin": "none" },

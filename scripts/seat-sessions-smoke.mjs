@@ -33,6 +33,8 @@ const assignmentMessage = '合成分配验收消息';
 const askFirstLine = '【工作台市场·本人对自己的助理】你是我的助理。要动手改任何东西（写数据、改文件、发消息、提交、派单）之前，先在这里说清要做什么、会改哪些，等我回「同意」再做；只是查看或回答的，不用问。';
 const assignmentReply = '已收到合成分配验收消息';
 const scope = ['session.list', 'session.read', 'session.prompt', 'session.stop'];
+// 属主本人的话：节点另给的一份委托，只收带着「谁说的」的
+const voiceScope = ['session.owner-voice'], voiceToken = 'dshod_synthetic-owner-voice-test-only';
 const { privateKey, publicKey } = generateKeyPairSync('ed25519');
 const fp = 'sha256:' + createHash('sha256').update(publicKey.export({ format: 'der', type: 'spki' })).digest('hex');
 const key = { host: fp.slice(7, 15), team: 'fixture/canvas/main', seat: 'fixture/11223344', seat_id: 'seat-workflow' };
@@ -95,11 +97,14 @@ const peer = createServer(async (req, res) => {
   const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null;
   requests.push({ path: url.pathname, query: Object.fromEntries(url.searchParams), method: req.method, body, headers: req.headers });
   if (url.pathname === '/__dsh_a2a/owner-delegates/pair') {
+    if (body?.id === 'pair-voice') return json(res, 200, { state: 'approved', token: voiceToken, scope: voiceScope });
+    if (body?.action === 'start' && body.scope.join() === voiceScope.join()) return json(res, 200, { ok: true, id: 'pair-voice', code: 'ABC124', secret: pairSecret, expiresAt: new Date(Date.now() + 60_000).toISOString(), scope: voiceScope });
     if (body?.action === 'start') return json(res, 200, { ok: true, id: 'pair-fixture', code: 'ABC123', secret: pairSecret,
       expiresAt: new Date(Date.now() + 60_000).toISOString(), scope: echo });
     if (body?.action === 'poll' && body.secret === pairSecret) return json(res, 200, { state: pollState, token: pollState === 'approved' ? token : undefined, scope });
   }
-  if (req.headers['x-dsh-owner-delegate'] !== token || refuse) {
+  const spoken = url.pathname === '/__dsh_a2a/user/session/prompt' && body?.speaker !== undefined;
+  if (req.headers['x-dsh-owner-delegate'] !== (spoken ? voiceToken : token) || refuse) {
     return json(res, 403, { ok: false, code: 'owner-delegate-scope', error: '合成节点拒绝 ' + token });
   }
   if (req.headers['x-api-key']) return json(res, 500, { ok: false, error: 'unexpected control key' });
@@ -115,6 +120,7 @@ const peer = createServer(async (req, res) => {
   }
   if (url.pathname === '/__dsh_a2a/user/session/prompt' && body?.id === session) {
     if (drop) { req.socket.destroy(); return; }
+    if (spoken) return json(res, 200, { ok: true, speaker: body.speaker, ...(body.text.startsWith('/goal') ? { delivered: 'command', result: { kind: 'success', text: 'Goal resumed' } } : { delivered: 'steered', woken: true }) });
     if (body.request_id === assignmentRequest && String(body.text).endsWith('\n' + assignmentMessage)) {
       assignmentExchange = [spoke(1, 'user', assignmentMessage), spoke(2, 'assistant', assignmentReply)];
     }
@@ -618,6 +624,41 @@ try {
         assert.deepEqual(transcript.json.events.slice(1), [shown(1, 'user', assignmentMessage), shown(2, 'assistant', assignmentReply)]);
       });
     }
+    await check('席位抽屉里标着「亲手发的」：本人和负责人都不算、一条都不送；是市场属主、又配了那一份，才按他本人说的送', async () => {
+      const speak = (viewer, text = input, more = { own: true, time_zone: 'Asia/Shanghai' }) => call('POST', route, { ...key, action: 'queue', text, request_id: 'fixture-own', ...more }, viewer);
+      const prompts = before => requests.slice(before).filter(row => row.path === '/__dsh_a2a/user/session/prompt').map(row => [row.headers['x-dsh-owner-delegate'] === voiceToken, row.body.speaker?.id ?? null, row.body.time_zone ?? null, row.body.text]);
+      let before = requests.length;
+      for (const viewer of [SESSIONS.alpha, SESSIONS.beta]) {
+        const refused = await speak(viewer);
+        assert.deepEqual([refused.status, refused.json.code], [403, 'owner_voice_required']);
+        assert(!('voice' in (await read(viewer)).json), '不是属主的，不提这台认不认');
+      }
+      assert.deepEqual([(await speak(SESSIONS.alpha, input, { own: 'true' })).status, (await speak(SESSIONS.noAdminFlag)).status], [400, 404]);
+      assert.deepEqual(prompts(before), []);
+      // 让席位的本人临时当市场属主
+      const grant = (await call('POST', '/api/grants', { principal: 'user:alpha', role: 'owner', scope: '*', reason: '合成：临时属主' })).json.grant.id;
+      await call('POST', `/api/grants/${grant}/submit`);
+      assert.equal((await call('POST', `/api/grants/${grant}/approve`)).status, 200);
+      try {
+        assert.equal((await read(SESSIONS.alpha)).json.voice, false);
+        assert.equal((await speak(SESSIONS.alpha)).json.code, 'owner_voice_refused');
+        assert.deepEqual(prompts(before), []);
+        const pair = body => call('POST', '/api/node-sessions/pair', { use: 'voice', ...body }, SESSIONS.alpha);
+        const started = await pair({ action: 'start', node: 'peer_ab12' });
+        assert.equal((await pair({ action: 'poll', handle: started.json.handle })).json.state, 'approved', JSON.stringify(started.json));
+        assert.equal((await read(SESSIONS.alpha)).json.voice, true);
+        assert(!('voice' in (await read(SESSIONS.beta)).json));
+        before = requests.length;
+        assert.deepEqual((await speak(SESSIONS.alpha)).json, { ok: true, delivered: 'queued', woken: true, replayed: false });
+        assert.deepEqual((await speak(SESSIONS.alpha, '/goal resume')).json, { ok: true, delivered: 'command', done: true, result: 'Goal resumed', replayed: false });
+        assert.equal((await speak(SESSIONS.alpha, '/goal resume', {})).json.delivered, 'queued');
+        assert.equal((await speak(SESSIONS.beta)).status, 403);
+        // 席位是他自己的助理时，前面照旧带「先问再做」；本人说的 /goal 是给宿主的命令，原样送
+        const first = assistantMark === 'on' ? askFirstLine + '\n' : '';
+        assert.deepEqual(prompts(before), [[true, 'user:alpha', 'Asia/Shanghai', first + input], [true, 'user:alpha', 'Asia/Shanghai', '/goal resume'], [false, null, null, first + '/goal resume']]);
+      } finally { assert.equal((await call('POST', `/api/grants/${grant}/revoke`, { reason: '合成：撤' })).status, 200); }
+      assert.deepEqual([(await speak(SESSIONS.alpha)).status, 'voice' in (await read(SESSIONS.alpha)).json], [403, false]);
+    });
     await check('#1107 team lead unassigns and former assignee immediately loses access', async () => {
       const before = requests.length;
       const reversed = await call('POST', '/api/teams/unassign', key, SESSIONS.beta);
@@ -633,8 +674,9 @@ try {
     await check('audit keeps actor, node, seat, action and result only', () => {
       const audit = log.split('\n').filter(row => row.startsWith('{') && row.includes('"source":"seat-sessions"')).map(row => JSON.parse(row));
       assert(audit.some(row => row.by === 'user:alpha' && row.action === 'steer' && row.status === 200));
-      for (const row of audit) assert.deepEqual(Object.keys(row).sort(), ['action','at','by','host','seat','seat_id','source','status','team']);
-      for (const secret of [input, line, token, pairSecret, fakeVaultPassword]) assert(!JSON.stringify(audit).includes(secret));
+      for (const row of audit) assert.deepEqual(Object.keys(row).sort(), ['action','at','by','host',...(row.own === true ? ['own'] : []),'seat','seat_id','source','status','team']);
+      assert(audit.some(row => row.own && row.status === 200) && audit.some(row => row.own && row.status === 403));
+      for (const secret of [input, line, token, voiceToken, pairSecret, fakeVaultPassword]) assert(!JSON.stringify(audit).includes(secret));
     });
   }
   console.log('seat-sessions-smoke: ' + count + ' passed / 0 failed (outbound ' + outbound + ')');

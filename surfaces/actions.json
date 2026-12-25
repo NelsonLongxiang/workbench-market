@@ -233,6 +233,7 @@
       "GET /api/node-sessions  -> node-session.list  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/messages  -> node-session.read  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/messages  -> node-session.write  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "POST /api/node-sessions/pair  -> node-session.pair  admin  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/skills/:slug/install  -> skill.install  admin",
       "GET /api/skills/:slug/verify  -> skill.verify  read",
       "POST /api/skills/:slug/install/:ledgerId/revoke  -> skill.install-revoke  admin",
@@ -832,7 +833,14 @@
         "only": [
           "owner"
         ],
-        "why": "对会话说一句、停它的当前轮只有属主能做：话是以属主代办人的名义送到节点上的"
+        "why": "对会话说一句、停它的当前轮只有属主能做：话是以属主本人或者他代办人的名义送到节点上的"
+      },
+      {
+        "action": "node-session.pair",
+        "only": [
+          "owner"
+        ],
+        "why": "给节点配「属主本人的话」只有属主本人能做：配的是谁，节点以后就把谁的话当成本人说的；管理口令、本机命令行都不是属主本人"
       },
       {
         "action": "person-delegations.list",

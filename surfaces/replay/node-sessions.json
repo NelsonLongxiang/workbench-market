@@ -1,13 +1,13 @@
 {
   "domain": "node-sessions",
   "what": "会话页（只给市场属主）。response 由 scripts/route-replay-test.mjs --record 写入，不手改。登录人、节点、会话都是合成的；越权、节点变更、对外断开这些在 scripts/node-sessions-test.mjs。",
-  "routes": ["GET /api/node-sessions", "GET /api/node-sessions/messages", "POST /api/node-sessions/messages"],
+  "routes": ["GET /api/node-sessions", "GET /api/node-sessions/messages", "POST /api/node-sessions/messages", "POST /api/node-sessions/pair"],
   "exempt": [],
   "scenarios": [
     {
       "name": "owner",
       "what": "root-admin 持属主授予，alpha 是普通员工；登记了一个合成节点，配对走真实路由。",
-      "env": {},
+      "env": { "MARKET_ALIAS_URLS": "https://market.example" },
       "clock": "2030-01-01T00:00:00Z",
       "fixtures": ["identity-fake", "seat-sessions-fake"],
       "seed": [
@@ -185,14 +185,15 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "285", "etag": "W/\"11d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "299", "etag": "W/\"12b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "events": [
                 { "type": "user/message", "seq": 10, "time": 1790000000000, "from": "user", "content": [{ "type": "text", "text": "replay synthetic transcript" }] },
                 { "type": "assistant/message", "seq": 20, "time": 1790000060000, "content": [{ "type": "text", "text": "replay synthetic answer" }] }
               ],
-              "next": 10
+              "next": 10,
+              "voice": false
             }
           }
         },
@@ -209,7 +210,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "499", "etag": "W/\"1f3-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "513", "etag": "W/\"201-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "events": [
@@ -222,7 +223,8 @@
                 },
                 { "type": "tool/result", "seq": 30, "time": 1790000061000, "call": "call-1", "content": [{ "type": "text", "text": "replay synthetic output" }] }
               ],
-              "next": 10
+              "next": 10,
+              "voice": false
             }
           }
         },
@@ -296,6 +298,182 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "43", "etag": "W/\"2b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": { "ok": true, "stopped": true, "replayed": false }
+          }
+        },
+        {
+          "id": "say-own-unpaired",
+          "route": "POST /api/node-sessions/messages",
+          "class": "invalid",
+          "what": "这台还没配「属主本人的话」：不发，也不悄悄改成代办",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/messages",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "action": "queue", "request_id": "replay-own", "text": "先停一下", "own": true, "time_zone": "Asia/Shanghai" }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "158", "etag": "W/\"9e-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 409, "code": "owner_voice_refused", "error": "这台现在不认你本人的话，这句没有发出去。再发一次，会按代办发。" }
+          }
+        },
+        {
+          "id": "voice-anonymous",
+          "route": "POST /api/node-sessions/pair",
+          "class": "unauthorized",
+          "what": "没登录：写请求总门拒",
+          "request": { "method": "POST", "path": "/api/node-sessions/pair", "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "application/json" }, "json": { "use": "voice", "action": "start", "node": "peer_f6d0" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "voice-staff",
+          "route": "POST /api/node-sessions/pair",
+          "class": "unauthorized",
+          "what": "普通员工：写请求总门拒",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/pair",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001", "content-type": "application/json" },
+            "json": { "use": "voice", "action": "start", "node": "peer_f6d0" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "voice-admin-token",
+          "route": "POST /api/node-sessions/pair",
+          "class": "unauthorized",
+          "what": "管理口令不是属主本人：401",
+          "request": { "method": "POST", "path": "/api/node-sessions/pair", "headers": { "content-type": "application/json", "x-admin-token": "replay-synthetic-admin" }, "json": { "use": "voice", "action": "start", "node": "peer_f6d0" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "voice-bad-use",
+          "route": "POST /api/node-sessions/pair",
+          "class": "invalid",
+          "what": "只认写明的几种用途：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/pair",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "use": "reset", "action": "start", "node": "peer_f6d0" }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "49", "etag": "W/\"31-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "use 写法不对", "code": "use_invalid" }
+          }
+        },
+        {
+          "id": "voice-start",
+          "route": "POST /api/node-sessions/pair",
+          "class": "normal",
+          "what": "出配对码",
+          "compare": "status",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/pair",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "use": "voice", "action": "start", "node": "peer_f6d0" }
+          },
+          "save": { "voice_handle": "handle" },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "voice-poll",
+          "route": "POST /api/node-sessions/pair",
+          "class": "normal",
+          "what": "节点上批准以后领走委托",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/pair",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "use": "voice", "action": "poll", "handle": "{{voice_handle}}" }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "30", "etag": "W/\"1e-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "state": "approved" }
+          }
+        },
+        {
+          "id": "read-voice",
+          "route": "GET /api/node-sessions/messages",
+          "class": "normal",
+          "what": "配好以后：读的应答写着这台认属主本人的话",
+          "request": {
+            "method": "GET",
+            "path": "/api/node-sessions/messages?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&limit=20&steps=none",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "298", "etag": "W/\"12a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "events": [
+                { "type": "user/message", "seq": 10, "time": 1790000000000, "from": "user", "content": [{ "type": "text", "text": "replay synthetic transcript" }] },
+                { "type": "assistant/message", "seq": 20, "time": 1790000060000, "content": [{ "type": "text", "text": "replay synthetic answer" }] }
+              ],
+              "next": 10,
+              "voice": true
+            }
+          }
+        },
+        {
+          "id": "say-own-no-page",
+          "route": "POST /api/node-sessions/messages",
+          "class": "unauthorized",
+          "what": "标成本人、却不是从市场页面来的：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/messages",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "action": "queue", "request_id": "replay-own", "text": "先停一下", "own": true, "time_zone": "Asia/Shanghai" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "86", "etag": "W/\"56-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "本人的话只能从市场页面上发", "code": "owner_voice_page_required" }
+          }
+        },
+        {
+          "id": "say-own",
+          "route": "POST /api/node-sessions/messages",
+          "class": "normal",
+          "what": "属主亲手发的一句：按本人送到",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/messages",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "action": "queue", "request_id": "replay-own", "text": "先停一下", "own": true, "time_zone": "Asia/Shanghai" }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "63", "etag": "W/\"3f-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "ok": true, "delivered": "queued", "woken": false, "replayed": false }
           }
         }
       ]

@@ -1,21 +1,26 @@
 import type { Member, Team } from './team-view';
 
 export type SeatTarget = { host: string; team: string; seat: string; seat_id: string };
-export type SeatAction = { action: 'steer' | 'queue'; text: string } | { action: 'stop' };
+/** 他本人在页面上亲手发的才带（server/src/services/owner-voice.ts）：own 说明是亲手发的，time_zone 让话里说的几点按他这里算 */
+export interface ByHand { own: true; time_zone: string }
+export type SeatAction = ({ action: 'steer' | 'queue'; text: string } & Partial<ByHand>) | { action: 'stop' };
 /** 一件事里的一块：说的话、它想的（text）、一次调用（id、name、arguments）；别的（图、文件）只写是哪一种。cut：太长，只给了开头 */
 export interface SessionBlock { type: string; text?: string; id?: string; name?: string; arguments?: string; cut?: boolean }
-/** 会话里的一件事（server/src/services/session-page.ts）。seq 是它在记录里的位置：越往后越大，不会变，不连着。from：这句话节点记的是哪种来历；call：是哪次调用的结果；
+/** 会话里的一件事（server/src/services/session-page.ts）。seq 是它在记录里的位置：越往后越大，不会变，不连着。from：这句话节点记的是哪种来历；speaker：节点写明了的是谁说的；call：是哪次调用的结果；
  *  steps：只要两边说的话时，这句后面又调了几个工具（只给属主） */
 export interface SessionEvent {
   type: 'user/message' | 'assistant/message' | 'tool/result';
-  seq: number; time?: number; from?: string; call?: string; failed?: boolean; steps?: number; content: SessionBlock[];
+  seq: number; time?: number; from?: string; speaker?: { kind: 'owner' | 'colleague' | 'agent'; name: string }; call?: string; failed?: boolean; steps?: number; content: SessionBlock[];
 }
-/** 从旧到新。next：还有更早的，从它往前读 */
-export interface SessionPage { events: SessionEvent[]; next?: number }
+/** 从旧到新。next：还有更早的，从它往前读；voice：他从这里说的话，那台当他本人说的（true），还是当代办（false）。只给属主 */
+export interface SessionPage { events: SessionEvent[]; next?: number; voice?: boolean }
 /** 读哪一段、多少件、每段话要多长；said：只要两边说的话 */
 export interface PageAsk { before?: number; limit?: number; chars?: number; said?: boolean }
-export type SessionProblem = { ok: false; text: string; unavailable: boolean };
+/** unheard：那台不认他本人的话了，这句没发出去，再发就是代办 */
+export type SessionProblem = { ok: false; text: string; unavailable: boolean; unheard?: true };
 export type SessionResult<T> = { ok: true; data: T; decision?: boolean } | SessionProblem;
+/** 发之前就写在输入框旁边的：节点太旧，或者还没给市场配「属主本人的话」那份委托 */
+export const AS_PROXY = '这台现在会把你的话当成代办。要算你本人说的，到它自己的 DSH 里说。';
 const ROUTE = '/api/teams/seat-session';
 /** 说一句可能要先把睡着的会话叫醒，服务端最多等节点 45 秒 */
 const READ_MS = 30_000, WRITE_MS = 60_000;
@@ -56,10 +61,15 @@ export async function getSeatSessionRelations(signal: AbortSignal): Promise<unkn
   return r.status === 200 ? r.body : null;
 }
 
+/** 本人的话没按本人说的送成：照服务端的原话写，会话照样看 */
+export const ownProblem = ({ code, error }: Record<string, unknown> = {}): SessionProblem | null =>
+  (typeof code === 'string' && code.startsWith('owner_voice_') && typeof error === 'string' ? { ok: false, text: error, unavailable: false, ...(code === 'owner_voice_refused' ? { unheard: true } : {}) } : null);
+
 /** 助理所在节点还没和市场接通时，给本人看的话：说清现状和该由谁做，不把凭据库、配对这些管理员的词抛给本人 */
 export const SEAT_NOT_CONNECTED = '助理暂时连不上：市场还没和它所在的节点接通。你不用做什么，管理员接通后就能直接跟它说话。';
 function problem(status: number, body: Record<string, unknown> | null, writing = false): SessionProblem {
-  const code = body?.code ?? body?.error;
+  const code = body?.code ?? body?.error, own = ownProblem(body ?? undefined);
+  if (own) return own;
   if (code === 'outbound_off') return { ok: false, text: '对外已断开，暂时无法读取或操作席位会话。', unavailable: true };
   if (status === 401) return { ok: false, text: '请用个人账号重新登录后打开席位会话。', unavailable: true };
   if (code === 'seat_session_no_session') return { ok: false, text: '暂无会话：这个席位在节点上还没有可以打开的会话，等它在节点上开始会话后再来看。', unavailable: true };
@@ -92,8 +102,8 @@ export function pageQuery(target: Record<string, string>, { before, limit = 20, 
   return query;
 }
 /** 读到的一页。每件事的样子服务端逐项核过；这里只认得出是不是这种页（刚上线时，开着的旧页面会读到新写法，反过来也有） */
-export function pageOf({ events, next }: Record<string, unknown>): SessionResult<SessionPage> {
-  return Array.isArray(events) ? { ok: true, data: { events, ...(typeof next === 'number' ? { next } : {}) } }
+export function pageOf({ events, next, voice }: Record<string, unknown>): SessionResult<SessionPage> {
+  return Array.isArray(events) ? { ok: true, data: { events, ...(typeof next === 'number' ? { next } : {}), ...(typeof voice === 'boolean' ? { voice } : {}) } }
     : { ok: false, text: '市场刚更新过，请刷新页面再看。', unavailable: true };
 }
 
@@ -101,6 +111,10 @@ export async function readSeatSession(target: SeatTarget, ask: PageAsk, signal: 
   const r = await call(ROUTE + '?' + pageQuery({ ...target }, ask), signal);
   return r.status !== 200 || r.body?.ok !== true ? problem(r.status, r.body) : pageOf(r.body);
 }
+
+/** 他在页面上亲手打、亲手点「发出」的，算他本人说的：那台认，这一下也是人按的（页面脚本自己触发的不算） */
+export const byHand = (voice?: boolean | null): Partial<ByHand> =>
+  (voice && navigator.userActivation?.isActive !== false ? { own: true, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {});
 
 export const requestId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
 
@@ -114,16 +128,28 @@ export async function sendSeatAction(target: SeatTarget, action: SeatAction, sig
       ? '。派出前可输入 ' + r.body.undo_command + ' 撤回。截止时间 ' + new Date(r.body.undo_until).toLocaleTimeString() : '';
     return { ok: true, data: state + undo, decision: true };
   }
-  const said = actionText(action, r.body, '助理已被叫醒，正在处理这句话。');
-  return said ? { ok: true, data: said } : { ok: false, text: '节点未确认操作结果，请先刷新会话确认。', unavailable: true };
+  return actionResult(action, r.body, '助理已被叫醒，正在处理这句话。') ?? { ok: false, text: '节点未确认操作结果，请先刷新会话确认。', unavailable: true };
 }
 
-/** 说或停成了之后给人看的一句；节点的答复对不上做的事，就是没确认（null） */
-export function actionText(action: SeatAction, body: Record<string, unknown>, woken: string): string | null {
+/** 「/goal …」那台当场办的结果是英文的：常见的几句写成中文，别的照原文 */
+export function goalText(done: boolean, said: string): string {
+  if (/^Goal resumed/.test(said)) return '目标恢复了，它会接着做。';
+  if (/^No goal/.test(said)) return '它现在没有目标。';
+  if (/not valid for the current state/.test(said)) return '这条现在办不了：它的目标可能已经在做、已经做完，或者轮数用完了。轮数用完的，说一句「加几轮，继续做」。';
+  return said.trim() || (done ? '办好了。' : '没办成，那台没说原因。');
+}
+
+/** 说或停成了之后给人看的；节点的答复对不上做的事，就是没确认（null） */
+export function actionResult(action: SeatAction, body: Record<string, unknown>, woken: string): SessionResult<string> | null {
   if (action.action === 'stop') {
-    return typeof body.stopped !== 'boolean' ? null : body.stopped ? '已停止当前轮，队列保留。' : '当前没有可停止的轮次。';
+    return typeof body.stopped !== 'boolean' ? null : { ok: true, data: body.stopped ? '已停止当前轮，队列保留。' : '当前没有可停止的轮次。' };
+  }
+  // 本人说的「/goal …」：那台当场办了，不进会话
+  if (body.delivered === 'command') {
+    const text = goalText(body.done === true, String(body.result ?? ''));
+    return body.done === true ? { ok: true, data: text, decision: true } : { ok: false, text, unavailable: false };
   }
   if (body.delivered !== (action.action === 'steer' ? 'steered' : 'queued')) return null;
   // #1107：席位闲着时服务端先叫醒它再送话（woken），本人看到的是「它已经在处理」，不是「排上了」
-  return body.woken === true ? woken : action.action === 'steer' ? '已发给当前轮。' : '已加入队列。';
+  return { ok: true, data: body.woken === true ? woken : action.action === 'steer' ? '已发给当前轮。' : '已加入队列。' };
 }

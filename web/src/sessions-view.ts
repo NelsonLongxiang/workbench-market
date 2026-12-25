@@ -118,7 +118,7 @@ export function lastSaid(events: readonly SessionEvent[]): { text: string; at: n
 export function unanswered(events: readonly SessionEvent[]): SessionEvent | null | undefined {
   for (const e of [...events].reverse()) {
     if (answered(e) || (e.type === 'user/message' && wordsIn(e).startsWith('[Request interrupted by user'))) return undefined;
-    if (e.type === 'user/message' && spoken(wordsIn(e), e.from)?.mine) return e;
+    if (e.type === 'user/message' && saidIn(e)?.mine) return e;
   }
   return null;
 }
@@ -127,7 +127,7 @@ export interface Tail { said?: { text: string; at: number }; left?: Left }
 /** 照一段会话看它停在哪；有没有没答完的说不准，是 null */
 export function tailOf(events: readonly SessionEvent[]): Tail | null {
   const ask = unanswered(events);
-  return ask === null ? null : { said: lastSaid(events), ...(ask?.time ? { left: { ask: spoken(wordsIn(ask), ask.from)!.text.slice(0, 200), at: ask.time } } : {}) };
+  return ask === null ? null : { said: lastSaid(events), ...(ask?.time ? { left: { ask: saidIn(ask)!.text.slice(0, 200), at: ask.time } } : {}) };
 }
 /** 刚问的一句先等它这么久：叫醒、排上队都要一会儿 */
 export const SOON = 60_000;
@@ -233,6 +233,15 @@ export const wordsIn = (e: Pick<SessionEvent, 'content'>): string => e.content.f
 /** 它说了一句，没有接着调工具：这一轮多半到这里为止。只读了说的话时，这句后面又做了几步写在 steps 里 */
 export const answered = (e: SessionEvent): boolean => e.type === 'assistant/message' && !e.steps && !!wordsIn(e).trim() && !e.content.some((b) => b.type === 'tool-call');
 
+/** 它有个目标，最后一次提到时还没做完（第几轮、刚立的）。做完了的、它自己说做不下去的不算 */
+export function goalOpen(events: readonly SessionEvent[]): boolean {
+  for (const e of [...events].reverse()) {
+    const note = e.type === 'user/message' && !e.speaker && /^<goal_([a-z]+)>/.exec(wordsIn(e)), tool = [...e.content].reverse().find((b) => b.type === 'tool-call' && /^(create|update)_goal$/.test(b.name ?? ''));
+    if (note || tool) return note ? note[1] === 'round' : tool!.name === 'create_goal';
+  }
+  return false;
+}
+
 /** who：谁说的；origin：节点写在正文前的来历原文，悬停能看到；mine：人自己打的字（在它自己的窗口里、经市场、从浏览器登录发的），不是智能体替人说的、别的会话送来的、定时提醒 */
 export interface Said { who: string; text: string; origin?: string; mine?: true }
 
@@ -257,8 +266,9 @@ function scheduled(text: string): string {
 /** 团队的路由器往会话里送的单据；没列出来的都写「团队通知」 */
 const TEAM: Record<string, string> = { assignment: '团队派单', input: '单上补充', reply: '单上回复', report: '成员回报', question: '成员提问' };
 
-/** 会话里「用户」那一侧的一句话到底是谁说的。节点把来历写在正文前面，这里认出来、从正文里拿掉 */
-function saidBy(text: string, from?: string): Said {
+/** 会话里「用户」那一侧的一句话到底是谁说的。节点写明了是人说的（0.8.29 起）照它写；没写明的，来历在正文前面，这里认出来、从正文里拿掉 */
+function saidBy(text: string, from?: string, speaker?: SessionEvent['speaker']): Said {
+  if (speaker && speaker.kind !== 'agent') return { who: speaker.kind === 'owner' ? `${speaker.name}（本人）` : speaker.name, text, origin: '节点核过，是本人亲手发的，不是代办', mine: true };
   if (from === 'schedule' || text.startsWith('[SCHEDULE REMINDER')) return { who: '定时提醒', text: scheduled(text) };
   const session = /<cross-session-message [^>]*?from-name="([^"]*)"[^>]*>\s*(.*?)\s*<\/cross-session-message>/s.exec(text);
   if (session || from === 'peer' || text.startsWith('<cross-session-message ')) return { who: session?.[1] || '别的会话发来', text: session?.[2] ?? text };
@@ -279,11 +289,11 @@ function saidBy(text: string, from?: string): Said {
   const deputy = DEPUTY.exec(body);
   const [way, name, ...rest] = mark?.[1].split(' · ') ?? [];
   const person = rest.slice(0, -1).join(' · ');
-  const who = deputy ? `${deputy[1] ?? '智能体'}（替属主说）`
+  const who = deputy || speaker ? `${deputy?.[1] ?? speaker?.name ?? '智能体'}（替属主说）`
     : !mark ? '在它自己的窗口里发来'
-      : name === MARKET ? person || '市场'
+      : name === MARKET ? `${person || '市场'}（代办）`
         : way === '属主浏览器登录' ? '属主的浏览器发来' : person || name;
-  const mine = !deputy && (mark ? name === MARKET || way === '属主浏览器登录' : !from || from === 'user' || from === 'user-question-reply');
+  const mine = !deputy && !speaker && (mark ? name === MARKET || way === '属主浏览器登录' : !from || from === 'user' || from === 'user-question-reply');
   return { who, text: deputy ? body.slice(deputy[0].length) : body, ...(mark ? { origin: text.slice(0, text.indexOf(']') + 1) } : {}), ...(mine ? { mine } : {}) };
 }
 
@@ -294,7 +304,8 @@ const SPEAKS = new Set(['user', 'user-question-reply', 'a2a-owner-proxy', 'a2a-r
 const NOTE = /^(<system-reminder>|<goal_[a-z]+>|<(local-)?command-|Time sampled while preparing turn \d|This is an automatically generated checkpoint |background job \S+ \(|You are repeating the exact same tool call |Repeated tool call detected:|⚙️ (定时注入|事件提醒) · 第 \d|\[(A2A (nudge|cancel|note|reconciliation reminder|reconciliation notice|receipt delivery blocked)\]|model changed: |SCHEDULE CHANGE\]|superagent health\]|Request interrupted by user|原地重置生成的历史交接记录))/;
 
 /** 「用户」那一侧的一件事是谁说的；系统自己塞给会话的提示不是谁说的话，是 null */
-export const spoken = (text: string, from?: string): Said | null => ((from && !SPEAKS.has(from)) || NOTE.test(text) ? null : saidBy(text, from));
+export const spoken = (text: string, from?: string, speaker?: SessionEvent['speaker']): Said | null => (!speaker && ((from && !SPEAKS.has(from)) || NOTE.test(text)) ? null : saidBy(text, from, speaker));
+export const saidIn = (e: SessionEvent): Said | null => spoken(wordsIn(e), e.from, e.speaker);
 
 /** A2A-NET 0.8.26 以前的节点会把换行压成空格：没有换行的只认行内写法（加粗、代码、链接），免得一整段变成一个大标题 */
 export const inlineOnly = (text: string): boolean => !text.includes('\n');

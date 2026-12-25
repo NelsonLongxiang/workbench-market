@@ -8,7 +8,7 @@
  * 事件形状照 `dsh-v0.2.2-rc.5` 的 `SessionEventMap`；上游包的类型不引进来（`api-session-controller` 会带进 DSH 运行时）。
  */
 import type { SessionBlock, SessionEvent } from '../../seat-session.ts';
-import { answered, spoken, unanswered, wordsIn } from '../../sessions-view.ts';
+import { answered, saidIn, spoken, unanswered, wordsIn } from '../../sessions-view.ts';
 
 export interface SeatSessionEvent {
   readonly type: string;
@@ -58,7 +58,7 @@ const FIRST_TURN = 1_000_000_000;
 const LATER = 60_000;
 const isInput = (e: SessionEvent) => e.type === 'user/message';
 /** 到现在只有系统塞的提示：没人说话，它也没动 */
-const onlyNotes = (events: readonly SessionEvent[]) => events.every((e) => isInput(e) && !spoken(wordsIn(e), e.from));
+const onlyNotes = (events: readonly SessionEvent[]) => events.every((e) => isInput(e) && !saidIn(e));
 
 /**
  * 从哪一件起是新的一轮：它把话说完了、或者停了，之后来的第一句（人说的、系统塞的提示都算）；正在做事的时候插进来的，还在这一轮里。
@@ -74,7 +74,7 @@ function turnsOf(held: readonly SessionEvent[], more: boolean, ends: ReadonlyMap
   held.slice(from).forEach((e, i) => {
     const last = held[from + i - 1], now = turns.at(-1)?.events;
     const begins = !i || !now || (isInput(e) && (answered(last) || ends.has(last.seq)
-      || ((e.time ?? NaN) - (last.time ?? NaN) > LATER && (!!spoken(wordsIn(e), e.from) || onlyNotes(now)))));
+      || ((e.time ?? NaN) - (last.time ?? NaN) > LATER && (!!saidIn(e) || onlyNotes(now)))));
     if (begins) turns.push({ events: [e], begun: i > 0 || !more });
     else now.push(e);
   });
@@ -86,7 +86,7 @@ function turnsOf(held: readonly SessionEvent[], more: boolean, ends: ReadonlyMap
 
 /** 还有更早的没读到时，手上够不够看懂：最近一次有人对它说的那句、连同那一轮的开头，都在里面 */
 export const opened = (held: readonly SessionEvent[]): boolean =>
-  turnsOf(held, true, new Map()).turns.some((t, n) => n > 0 && t.events.some((e) => isInput(e) && !!spoken(wordsIn(e), e.from)));
+  turnsOf(held, true, new Map()).turns.some((t, n) => n > 0 && t.events.some((e) => isInput(e) && !!saidIn(e)));
 
 /** 别家的工具换成对话组件认得的名字（它按名字挑标题、图标和卡片），参数名跟着换。不在这里的照原名画 */
 const TOOLS: Readonly<Record<string, readonly [name: string, params?: Readonly<Record<string, string>>]>> = {
@@ -183,7 +183,7 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
     } else if (e.type === 'tool/result') {
       if (!drop) put(2, 'tool/result', { turn, message: { id, role: 'tool', source: { kind: 'tool', callId: e.call }, content: e.content.flatMap(resultBlocks), ...(e.failed ? { isError: true } : {}) } }, append);
     } else {
-      const text = inputText(e), said = spoken(text, e.from);
+      const text = inputText(e), said = spoken(text, e.from, e.speaker);
       // 没人在说话的（系统塞的提示）给空的来历：消息列表折成一行，点开看原文
       const source = said ? { kind: 'user', who: said.who, origin: said.origin, rpcId } : { kind: '' };
       put(2, 'user/message', { id, role: 'user', content: [{ type: 'text', text: said?.text ?? text }], source, turn, ...(opens ? { step } : {}) }, append);
@@ -205,7 +205,7 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
       const time = events.reduce<number | undefined>((t, e) => e.time ?? t, undefined);
       // 和清单上一样看：人问的那句答了没有。中间只隔着系统提示的，不用再写是哪一句
       const asked = kind === 'aborted' && n === turns.length - 1 && unanswered(held);
-      if (asked) left.set(last, onlyNotes(held.slice(held.indexOf(asked) + 1)) ? {} : { ask: spoken(wordsIn(asked), asked.from)!.text });
+      if (asked) left.set(last, onlyNotes(held.slice(held.indexOf(asked) + 1)) ? {} : { ask: saidIn(asked)!.text });
       /** 开头那几句是第 1 步，之后它每答一次是一步 */
       let step = 1;
       /** 还没完的步，和它等着的工具。工具都回了、后面又有新的一步，才算完：Claude Code 同时调几个工具，是一个工具记一行，

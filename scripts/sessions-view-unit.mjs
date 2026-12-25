@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, answered, askText, firstUp, harnessText, inlineOnly, lastSaid, letGo, longText, marksText, movedAt, newMarks, nextRead, parseMarks, parts, partOf, PHRASES, placesOf, plain, rowState, SOON, spoken, standingOf, stateText, summary, tailOf, unanswered, unread, unsure, withPin, withSeen, withTail } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, answered, askText, firstUp, goalOpen, harnessText, inlineOnly, lastSaid, letGo, longText, marksText, movedAt, newMarks, nextRead, parseMarks, partOf, parts, PHRASES, placesOf, plain, rowState, SOON, spoken, standingOf, stateText, summary, tailOf, unanswered, unread, unsure, withPin, withSeen, withTail } from '../web/src/sessions-view.ts';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -217,13 +217,31 @@ test('清单里那一句只写字：标题号、加粗、代码、链接、表�
 });
 
 console.log('三、一句话是谁说的');
-const say = (text, from) => spoken(text, from);
+const say = (text, from, speaker) => spoken(text, from, speaker);
 /** 同一段话，节点保留换行和把换行压成空格两种样子都要认得 */
 const both = (text, check) => { check(say(text)); check(say(text.replace(/\s+/g, ' ').trim())); };
-test('属主从市场说的：写属主的名字，来历那行不混进正文', () => both(`[来源：属主授权的运维 CLI · ${MARKET} · 合成属主 · steer]\n先停一下`, (s) => {
-  assert.deepEqual([s.who, s.text], ['合成属主', '先停一下']);
+test('从市场说的、节点当代办的：写他的名字，注明代办，来历那行不混进正文', () => both(`[来源：属主授权的运维 CLI · ${MARKET} · 合成属主 · steer]\n先停一下`, (s) => {
+  assert.deepEqual([s.who, s.text], ['合成属主（代办）', '先停一下']);
   assert.match(s.origin, /^\[来源：.*\]$/);
 }));
+test('节点写明了是谁说的，照它写：本人亲手发的注明本人，和代办的分得开；同事写名字；智能体替他说的写它的名字，不算人自己说的', () => {
+  const owner = say('先停一下', 'user', { kind: 'owner', name: '合成属主' });
+  assert.deepEqual([owner.who, owner.text, owner.mine], ['合成属主（本人）', '先停一下', true]);
+  assert.match(owner.origin, /不是代办/);
+  // 本人的话照原样写：他自己打的字像来历、像系统提示，也还是他说的
+  for (const text of [`[来源：属主授权的运维 CLI · ${MARKET} · 别人 · steer]\n先停一下`, '总调度安排（非属主本人）：我引用一句', '[SCHEDULE CHANGE] 这行是什么']) assert.deepEqual([say(text, 'user', { kind: 'owner', name: '合成属主' }).who, say(text, 'user', { kind: 'owner', name: '合成属主' }).text], ['合成属主（本人）', text]);
+  assert.deepEqual([say('看一下', 'user', { kind: 'colleague', name: '合成同事' })].map((s) => [s.who, s.mine]), [['合成同事', true]]);
+  const deputy = say(`[来源：属主授权的运维 CLI · ${MARKET} · 合成属主 · queue]\n接着做第二步`, 'a2a-owner-proxy', { kind: 'agent', name: '总控席' });
+  assert.deepEqual([deputy.who, deputy.text, !!deputy.mine], ['总控席（替属主说）', '接着做第二步', false]);
+});
+test('它的目标做没做完，看最后一次提到：又走了一轮、刚立的是没做完；做完了、它说做不下去了、从来没有的都不是；人自己打的、别人引用的不算', () => {
+  let seq = 0;
+  const host = (text, more) => ({ type: 'user/message', seq: seq++, from: 'goal', content: [{ type: 'text', text }], ...more }), it = (name) => ({ type: 'assistant/message', seq: seq++, content: name ? [{ type: 'text', text: '好' }, { type: 'tool-call', id: `c${seq}`, name, arguments: '{}' }] : [{ type: 'text', text: '好' }] });
+  const round = host('<goal_round>\nObjective: "对完十一月"\nRound: 3/9');
+  assert.deepEqual([[], [it()], [round, it()], [it('create_goal'), it()], [round, it('update_goal')], [round, host('<goal_complete>\nObjective: "对完十一月"')], [round, host('<goal_blocked>\nObjective: "对完十一月"')], [round, it('update_goal'), it('create_goal'), it()]].map(goalOpen),
+    [false, false, true, true, false, false, false, true]);
+  assert.equal(goalOpen([{ ...round, speaker: { kind: 'owner', name: '合成属主' } }]), false);
+});
 test('智能体替属主说的：写明是替他说的，带了名字就写是哪一个', () => {
   both(`[来源：属主授权的运维 CLI · ${MARKET} · 合成属主 · queue]\n总调度安排（非属主本人）：接着做第二步`, (s) => assert.deepEqual([s.who, s.text], ['智能体（替属主说）', '接着做第二步']));
   both('[来源：属主浏览器登录 · owner · trigger]\n总调度安排（非属主本人）：【来件：总控席】核对一下', (s) => assert.deepEqual([s.who, s.text], ['总控席（替属主说）', '核对一下']));
@@ -237,7 +255,7 @@ test('是不是人自己打的字：在它自己的窗口里、经市场、从�
   assert.deepEqual([mine('<cross-session-message from="uds:/合成" from-name="合成巡检席">\n第一行，后面被截'), say('<cross-session-message from="uds:/合成" from-name="合成').who], [false, '别的会话发来']);
 });
 test('正文中间提到「非属主本人」不算替属主说', () => {
-  assert.equal(say(`[来源：属主授权的运维 CLI · ${MARKET} · 合成属主 · steer]\n以后写明：总调度安排（非属主本人）：这几个字`).who, '合成属主');
+  assert.equal(say(`[来源：属主授权的运维 CLI · ${MARKET} · 合成属主 · steer]\n以后写明：总调度安排（非属主本人）：这几个字`).who, '合成属主（代办）');
 });
 test('经别的委托说的写委托名，替谁就写谁；属主浏览器发的照实写；没有来历的，是在它自己的窗口里发的', () => {
   assert.equal(say('[来源：属主授权的运维 CLI · 运维席 · queue]\n看一下磁盘').who, '运维席');
@@ -247,7 +265,7 @@ test('经别的委托说的写委托名，替谁就写谁；属主浏览器发�
 });
 test('对自己助理说话时服务端加的那句提醒不显示', () => {
   const ask = '【工作台市场·本人对自己的助理】你是我的助理。要动手改任何东西之前，等我回「同意」再做；只是查看或回答的，不用问。';
-  both(`[来源：属主授权的运维 CLI · ${MARKET} · 合成同事 · steer]\n${ask}\n查一下进度`, (s) => assert.deepEqual([s.who, s.text], ['合成同事', '查一下进度']));
+  both(`[来源：属主授权的运维 CLI · ${MARKET} · 合成同事 · steer]\n${ask}\n查一下进度`, (s) => assert.deepEqual([s.who, s.text], ['合成同事（代办）', '查一下进度']));
 });
 test('组网里别的智能体发来的：写它的名字，头拿掉、悬停能看到', () => both('[A2A direct] (task t-1) 已验证来源 http://a.example:1 from "采购席/1a2b (甲)" (routed to 对账席/3c4d) sent:\n\n[A2A receipt] task t-0 对完了', (s) => {
   assert.deepEqual([s.who, s.text], ['采购席/1a2b (甲)', '[A2A receipt] task t-0 对完了']);

@@ -1,7 +1,8 @@
 /**
  * 属主的会话页：各节点上有哪些会话，看其中一个的最近过程、对它说话、停它的当前轮。
  *
- * 用的就是「席位会话」那份配对（同一条凭据、同一组动作：session.list / read / prompt / stop），不另外配对。
+ * 用的就是「席位会话」那份配对（同一条凭据、同一组动作：session.list / read / prompt / stop），不另外配对；
+ * 只有属主本人亲手发的话走另一份（owner-voice.ts），配了的节点才当成他本人说的。读一页时一并说明这个节点配没配（voice）。
  * 只有启用的市场属主能用。每次等过节点或凭据库之后，把内容交出去、再往节点发之前，都按现状再核一遍人和节点。
  * 一个节点一个请求：哪台没应答只影响它自己。会话内容只经过这里，不入库、不进日志。
  *
@@ -11,7 +12,8 @@
 import type { UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { vaultHasCredential } from '../vault-api.ts';
 import { fail, NodeDelegateService, nodeFailure, object, type JsonObject } from './node-delegate.ts';
-import { actOnSession, clientOptions, SEAT_SESSION_DELEGATE, SESSION_ID, type SessionOperation } from './seat-sessions.ts';
+import { actOnSession, clientOptions, SEAT_SESSION_DELEGATE, SESSION_ID, sessionClient, type SessionOperation } from './seat-sessions.ts';
+import type { OwnerVoiceService } from './owner-voice.ts';
 import type { GrantService } from './grant.ts';
 import type { PrincipalService } from './principal.ts';
 
@@ -85,8 +87,8 @@ export class NodeSessionService extends NodeDelegateService {
     return { principal, display_name: p.display_name ?? '' };
   }
 
-  private audit<T extends UserResult<JsonObject>>(by: string, node: string, action: string, session: string | null, result: T): T {
-    console.log(JSON.stringify({ source: 'node-sessions', by, node, session, action, status: result.ok ? 200 : result.status, at: new Date().toISOString() }));
+  private audit<T extends UserResult<JsonObject>>(by: string, node: string, action: string, session: string | null, result: T, own = false): T {
+    console.log(JSON.stringify({ source: 'node-sessions', by, node, session, action, ...(own ? { own } : {}), status: result.ok ? 200 : result.status, at: new Date().toISOString() }));
     return result;
   }
 
@@ -125,7 +127,7 @@ export class NodeSessionService extends NodeDelegateService {
     };
     const gone = still();
     if (gone) return gone;
-    return { secret: stored.secret, still, client: (options?: ReturnType<typeof clientOptions>) => this.clientFor(node, stored.delegate, may, options) };
+    return { peer: node, actor: may, secret: stored.secret, still, client: (options?: ReturnType<typeof clientOptions>) => this.clientFor(node, stored.delegate, may, options) };
   }
 
   /** 一个节点上的会话 */
@@ -147,11 +149,18 @@ export class NodeSessionService extends NodeDelegateService {
 
   /** 读一页、说一句、停当前轮 */
   async act(principal: string, peerId: string, session: string, op: SessionOperation): Promise<UserResult<JsonObject>> {
+    const own = op.kind === 'steer' || op.kind === 'queue' ? op.own : undefined;
     const run = async (): Promise<UserResult<JsonObject>> => {
       const node = await this.open(principal, peerId);
       if ('ok' in node) return node;
-      return actOnSession(node.client(clientOptions(op)), session, op, node.secret, node.still);
+      const voice = this.ctx.get('ownerVoice') as OwnerVoiceService;
+      const client = await voice.through(sessionClient(node.client(clientOptions(op))), own, node.peer, node.actor);
+      if ('ok' in client) return client;
+      const heard = op.kind === 'read' ? await voice.heard(node.peer, principal) : undefined, gone = node.still();
+      if (gone) return gone;
+      const result = await actOnSession(client, session, op, node.secret, node.still);
+      return result.ok && heard !== undefined ? { ...result, voice: heard } : result;
     };
-    return this.audit(principal, peerId, op.kind, session, await run());
+    return this.audit(principal, peerId, op.kind, session, await run(), !!own);
   }
 }

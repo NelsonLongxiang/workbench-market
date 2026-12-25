@@ -39,6 +39,7 @@ import { TeamService } from './services/team.ts';
 import { SeatSessionService } from './services/seat-sessions.ts';
 import { NodeDecisionService } from './services/node-decisions.ts';
 import { NodeSessionService } from './services/node-sessions.ts';
+import { OwnerVoiceService } from './services/owner-voice.ts';
 import { SetupWizardService } from './services/setup-wizard.ts';
 import { RelationProposalService } from './services/relation-proposal.ts';
 import { KnowledgeService } from './services/knowledge.ts';
@@ -95,6 +96,7 @@ await Promise.all([
   SeatSessionService,
   NodeDecisionService,
   NodeSessionService,
+  OwnerVoiceService,
   SetupWizardService,
   RelationProposalService,
   KnowledgeService,

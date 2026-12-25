@@ -216,7 +216,8 @@ export async function mountConversation(container: HTMLElement, { id, name, data
         put('conversation.chat.user.before', { id: 'wm.who', select: ({ source }: { source?: { who?: string } | null }) => (source?.who ? source : null) }, Who);
         put('conversation.user.text.node', { key: 'text' }, LongText);
         put('conversation.chat.assistant-actions', { id: 'wm.untimed', order: 0 }, Untimed);
-        put('conversation.input.dock', { id: 'wm.say', order: 10 }, SayLine);
+        const say = (text: string) => seat!.binding.session.prompt([{ type: 'text', text }], 'queue');
+        put('conversation.input.dock', { id: 'wm.say', order: 10, inject: () => ({ say }) }, SayLine);
         put('conversation.chat.node', { key: QUIET_ROW.kind }, () => null);
         put('conversation.chat.node', { key: LEFT_ROW.kind }, Left);
       },

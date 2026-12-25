@@ -6,7 +6,7 @@ if (process.env.NODE_ENV !== 'test') throw new Error('seat session fixture requi
 process.env.DSH_VAULT_PASSWORD = 'Replay-only vault password! 2026#Seat';
 const origin = 'https://seat-session.synthetic.invalid';
 const key = createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.alloc(32, 47)]), format: 'der', type: 'pkcs8' });
-const delegate = 'dshod_synthetic-replay-delegate';
+const delegate = 'dshod_synthetic-replay-delegate', voice = 'dshod_synthetic-replay-owner-voice';
 let scope;
 const session = 'session-11223344-0000-0000-0000-aabbccddeeff';
 const fetchOriginal = globalThis.fetch;
@@ -26,10 +26,16 @@ globalThis.fetch = async (input, init) => {
       return json({ ok: true, id: 'replay-pair', code: 'REPLAY', secret: 'synthetic-one-time-secret', expiresAt: new Date(Date.now() + 60_000).toISOString(), scope });
     }
     if (body.action === 'poll' && body.id === 'replay-pair' && body.secret === 'synthetic-one-time-secret' && scope) {
-      return json({ state: 'approved', token: delegate, scope });
+      return json({ state: 'approved', token: String(scope) === 'session.owner-voice' ? voice : delegate, scope });
     }
   }
-  if (headers.get('x-dsh-owner-delegate') !== delegate) return json({ code: 'scope', error: 'missing synthetic delegate' }, 403);
+  const given = headers.get('x-dsh-owner-delegate');
+  if (url.pathname === '/__dsh_a2a/user/session/prompt' && method === 'POST' && body.id === session && [delegate, voice].includes(given)) {
+    // 和 A2A-NET 0.8.29 起的节点一样：属主本人的话只认单独那份委托，那份也只送本人的话
+    if ((body.speaker?.kind === 'owner') !== (given === voice)) return json({ ok: false, code: 'owner-voice-required', error: 'nothing was delivered' }, 403);
+    return json({ ok: true, delivered: body.mode === 'queue' ? 'queued' : 'steered', ...(body.speaker ? { speaker: body.speaker } : {}) });
+  }
+  if (given !== delegate) return json({ code: 'scope', error: 'missing synthetic delegate' }, 403);
   if (url.pathname === '/__dsh_a2a/user/sessions' && method === 'GET' && ['fixture/11223344', null].includes(url.searchParams.get('team'))) {
     return json({ sessions: [{ id: session, team: 'fixture/11223344', joined: true, live: true, archived: false }], count: 1, truncated: false });
   }
