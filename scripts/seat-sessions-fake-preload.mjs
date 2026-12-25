@@ -34,7 +34,14 @@ globalThis.fetch = async (input, init) => {
     return json({ sessions: [{ id: session, team: 'fixture/11223344', joined: true, live: true, archived: false }], count: 1, truncated: false });
   }
   if (url.pathname === '/__dsh_a2a/user/session' && method === 'GET' && url.searchParams.get('id') === session) {
-    return json({ total: 1, from: 0, to: 1, stale: false, entries: [{ i: 0, role: 'user', text: 'replay synthetic transcript' }] });
+    // 和 A2A-NET 0.8.28 起的节点一样，一件事一条；steps=none 只给说的话
+    const text = (words) => ({ type: 'text', text: words }), all = url.searchParams.get('steps') !== 'none';
+    const events = [
+      { type: 'user/message', seq: 10, time: 1_790_000_000_000, data: { source: { kind: 'user' }, content: [text('replay synthetic transcript')] } },
+      { type: 'assistant/message', seq: 20, time: 1_790_000_060_000, data: { message: { role: 'assistant', content: [text('replay synthetic answer'), ...(all ? [{ type: 'tool-call', id: 'call-1', name: 'bash', arguments: '{"command":"ls"}' }] : [])] } } },
+      { type: 'tool/result', seq: 30, time: 1_790_000_061_000, data: { message: { role: 'tool', toolCallId: 'call-1', content: [text('replay synthetic output')] } } },
+    ];
+    return json({ ok: true, id: session, format: 'events', events: all ? events : events.slice(0, 2), next: 10 });
   }
   if (url.pathname === '/__dsh_a2a/user/session/stop' && method === 'POST' && body.id === session) {
     return json({ stopped: true });

@@ -1,13 +1,14 @@
 /**
- * #1107 D2 适配层 · 数据：市场的席位会话读页 → DSH 对话组件认的会话事件。
+ * 会话里的事件 → DSH 对话组件认的会话事件。
  *
- * 市场的接口只给 user / assistant 两种纯文本。每条记录合成一轮：turn/start、step/start、消息、step/end、turn/end。
- * 谁说的、哪些是系统自己塞的提示，由 web/src/sessions-view.ts 的 `chatItems` 认；连着的几条提示合成一条。
- * 轮号和序号只由记录的游标 `i` 决定，所以把更早的一页接到前面时不会和已有的撞号。
+ * 节点给三种：两边说的话、它想的和调的工具、工具回了什么。第几轮、一轮从哪起到哪止，节点没有给；对话组件要靠它把两句话之间
+ * 做的事收成一行、写用时，所以在这里照先后推出来（turnsOf）。别家的工具名换成对话组件认得的，被截短的参数补成读得懂的。
+ *
+ * 一件事在记录里的位置乘上 SEQ_SPAN 就是它占的那段序号，所以往前接更早的，不会和已有的撞号。
  * 事件形状照 `dsh-v0.2.2-rc.5` 的 `SessionEventMap`；上游包的类型不引进来（`api-session-controller` 会带进 DSH 运行时）。
  */
-import type { ConversationMessage } from '../conversation-datasource.ts';
-import { chatItems } from '../../sessions-view.ts';
+import type { SessionBlock, SessionEvent } from '../../seat-session.ts';
+import { answered, spoken, wordsIn } from '../../sessions-view.ts';
 
 export interface SeatSessionEvent {
   readonly type: string;
@@ -26,39 +27,204 @@ export interface SeatEventWindow {
   readonly change: { readonly kind: 'replace' | 'prepend' | 'append'; readonly entries: readonly SeatEventEntry[] };
 }
 
-/** 一条记录占的序号段：第 i 条用 (i*SPAN, (i+1)*SPAN] */
-export const SEQ_SPAN = 8;
+/** 一件事占的序号，照先后：这一轮开始、这一步开始、它自己、它调的每个工具；最后几个是到这里完了的那几步、这一轮完了 */
+export const SEQ_SPAN = 1024;
 /** 节点没给时间的回复，编号末尾带这个。消息列表会把没有时间的回复写成 1970 年，凭它把那几个字收掉（ChatParts.tsx 的 Untimed） */
 export const UNTIMED = ':untimed';
+/** 对它说的每一句后面跟一个这个：不画东西。没有它，消息列表见到最后一行是人说的，就当成是看的人自己刚说的，把正往上看的人拉到最下面 */
+const QUIET = 'wm/quiet';
+interface QuietContext { readonly key: string; readonly id: string; readonly state?: { readonly seq: number }; readonly start?: { readonly location: unknown } }
+/** 它在消息列表里占的那一行：登记进上游的事件表（`uiConversation.events`）。不登记，不认得的事件会原样画出来 */
+export const QUIET_ROW = {
+  kind: 'wm-quiet', target: 'chat',
+  match: (e: { type: string; seq: number }) => (e.type === QUIET ? { id: String(e.seq), role: 'start' } : null),
+  start: (_: unknown, match: { event: { seq: number } }) => ({ seq: match.event.seq }),
+  update: (c: QuietContext) => c.state,
+  buildViewNode: (c: QuietContext) => c.state && {
+    key: c.key, kind: 'wm-quiet', id: c.id, target: 'chat', anchorSeq: c.state.seq, location: c.start?.location ?? { kind: 'unresolved' }, visibility: 'visible', groupTree: 'turn', data: c.state,
+  },
+};
+/** 一轮怎么完的：说完了，还是没说完就停了 */
+export type End = 'completed' | 'aborted';
+export const endOf = (last: SessionEvent): End => (answered(last) ? 'completed' : 'aborted');
 
-/** 一页记录 → 事件。`sentAs`：第几条是这个页面刚发出去的哪一句，消息列表凭它把「还没到」的那一条换成这一条 */
-export const pageEvents = (sessionId: string, messages: readonly ConversationMessage[], sentAs: ReadonlyMap<number, string>): SeatEventEntry[] =>
-  chatItems(messages.map(({ i, role, text, time }) => ({ key: String(i), role, text, time }))).flatMap((item) => {
-    const i = Number(item.key);
-    // 不是人说的：消息列表折成一行「系统提示 · N 条」，点开看原文
-    if (item.kind === 'notes') return record(sessionId, i, item.notes[0].time, 'user', item.notes.map((n) => n.text).join('\n\n'), { kind: `${item.notes.length} 条` });
-    return item.role === 'user'
-      ? record(sessionId, i, item.time, 'user', item.text, { kind: 'user', who: item.who, origin: item.origin, rpcId: sentAs.get(i) })
-      // 上游按来源分段，要有后两样；市场不知道是哪个模型
-      : record(sessionId, i, item.time, 'assistant', item.text, { kind: 'model', provider: '', model: '' });
+/** 手上最早那一件所在的一轮是这一号，更早的往下数：往前接多少页，画出来的号都不变 */
+const FIRST_TURN = 1_000_000_000;
+/** 没有动静这么久，人才说的下一句，是前面那轮停了以后的事 */
+const LATER = 60_000;
+const isInput = (e: SessionEvent) => e.type === 'user/message';
+/** 到现在只有系统塞的提示：没人说话，它也没动 */
+const onlyNotes = (events: readonly SessionEvent[]) => events.every((e) => isInput(e) && !spoken(wordsIn(e), e.from));
+
+/**
+ * 从哪一件起是新的一轮：它把话说完了、或者停了，之后来的第一句（人说的、系统塞的提示都算）；正在做事的时候插进来的，还在这一轮里。
+ * 拿 60 份真日志里的 4701 次换轮对过，推对 96%。多出来的界线几乎都是它答完以后系统又塞了一条提示、它接着干，那句答话照样摆在外面。
+ *
+ * 更早的还没读到（more）时，手上头几件先不画，从它又想了一次的地方画起：那几句是开头还是插话、那几个结果是谁的，要接上更早的才知道。
+ * 系统塞了提示、没人接着说、它也没动的，不是一轮（idle），连着的并在一起。停在末尾的先不给（rest）：后面来了什么，才知道它是不是一轮的开头；
+ * 整个会话只有提示的照给，不留一个空窗口。
+ */
+function turnsOf(held: readonly SessionEvent[], more: boolean, ends: ReadonlyMap<number, End>) {
+  const turns: { events: SessionEvent[]; begun: boolean; idle?: boolean }[] = [];
+  const from = more ? Math.max(0, held.findIndex((e, i) => i > 0 && e.type === 'assistant/message' && held[i - 1].type !== 'assistant/message')) : 0;
+  held.slice(from).forEach((e, i) => {
+    const last = held[from + i - 1], now = turns.at(-1)?.events;
+    const begins = !i || !now || (isInput(e) && (answered(last) || ends.has(last.seq)
+      || ((e.time ?? NaN) - (last.time ?? NaN) > LATER && (!!spoken(wordsIn(e), e.from) || onlyNotes(now)))));
+    if (begins) turns.push({ events: [e], begun: i > 0 || !more });
+    else now.push(e);
   });
-
-function record(sessionId: string, i: number, time: number | undefined, role: ConversationMessage['role'], text: string, source: Record<string, unknown>): SeatEventEntry[] {
-  const turn = i + 1;
-  const step = 1;
-  const message = { id: `${sessionId}:${i}${time === undefined ? UNTIMED : ''}`, role, content: [{ type: 'text', text }], source };
-  const at = (k: number, type: string, data: Record<string, unknown>, surface = false): SeatEventEntry =>
-    ({ type: 'event', event: { type, seq: i * SEQ_SPAN + k, time, data, ...(surface ? { surfaceOp: 'append' as const } : {}) } });
-  return [
-    at(1, 'turn/start', { turn }),
-    at(2, 'step/start', { turn, step }),
-    role === 'user' ? at(3, 'user/message', message, true) : at(3, 'assistant/message', { turn, step, message, stream: [] }, true),
-    at(4, 'step/end', { turn, step }),
-    at(5, 'turn/end', { turn, reason: { kind: 'completed' } }),
-  ];
+  const idle = turns.map((t) => onlyNotes(t.events)), shown = idle.lastIndexOf(false) + 1 || idle.length;
+  /** 从第几轮起到哪一轮为止都只有提示 */
+  const until = (n: number) => { const next = idle.indexOf(false, n); return next < 0 ? shown : next; };
+  return { rest: shown < idle.length, turns: turns.slice(0, shown).flatMap((t, n) => (!idle[n] ? [t] : idle[n - 1] ? [] : [{ ...t, idle: true, events: turns.slice(n, until(n)).flatMap((x) => x.events) }])) };
 }
 
-/** 对话组件读事件的地方（上游的 `SessionEventSource`）：整窗替换＝重新读，往前接＝读更早页，往后接＝多出来的几条 */
+/** 还有更早的没读到时：最后这一轮是从哪句话起的，手上还看不出来 */
+export const headless = (held: readonly SessionEvent[]): boolean => held.length > 0 && turnsOf(held, true, new Map()).turns.length < 2;
+
+/** 别家的工具换成对话组件认得的名字（它按名字挑标题、图标和卡片），参数名跟着换。不在这里的照原名画 */
+const TOOLS: Readonly<Record<string, readonly [name: string, params?: Readonly<Record<string, string>>]>> = {
+  // Claude Code
+  Bash: ['bash'], Read: ['read'], Write: ['write'], Edit: ['edit'], NotebookEdit: ['edit'], Grep: ['grep'], Glob: ['glob'],
+  WebSearch: ['web_search'], WebFetch: ['web_fetch'], TodoWrite: ['todo_write'], AskUserQuestion: ['ask_user_question'], Agent: ['subagent'], Task: ['subagent'],
+  // Antigravity
+  run_command: ['bash', { CommandLine: 'command', toolSummary: 'description' }], read_file: ['read', { Path: 'file_path' }],
+  write_file: ['write', { Path: 'file_path', Content: 'content' }], edit_file: ['edit', { Path: 'file_path', Target: 'old_string', Replacement: 'new_string' }],
+  search_web: ['web_search'], ask_question: ['ask_user_question'],
+};
+
+/** 只给了开头的参数补成一段完整的 JSON：断在一段字里就在那里收口，断在别处就退到上一样写完的。补不成的照原样 */
+export function wholeJson(cut: string): string {
+  const open: string[] = [];
+  /** 到这里为止是写完的 */
+  let safe = 0, closers = '', key = false, quoted = false;
+  const mark = (at: number) => { safe = at; closers = open.join(''); };
+  for (let i = 0; i < cut.length; i++) {
+    const c = cut[i];
+    if (quoted) {
+      if (c === '\\') i++;
+      else if (c === '"') { quoted = false; if (!key) mark(i + 1); }
+    } else if (c === '"') quoted = true;
+    else if (c === '{' || c === '[') { open.unshift(c === '{' ? '}' : ']'); key = c === '{'; mark(i + 1); }
+    else if (c === '}' || c === ']') { open.shift(); key = false; mark(i + 1); }
+    else if (c === ':') key = false;
+    else if (c === ',') { mark(i); key = open[0] === '}'; }
+  }
+  // 断在一个转义（\n、\u4e2d）中间的，那半个不要
+  const ways = quoted && !key ? [0, 1, 2, 3, 4, 5].map((n) => cut.slice(0, cut.length - n) + '…"' + open.join('')) : [cut.slice(0, safe) + closers];
+  for (const whole of ways) try { JSON.parse(whole); return whole; } catch { /* 换下一种 */ }
+  return cut + '…';
+}
+
+function toolCall({ id = '', name = '', arguments: args = '', cut }: SessionBlock) {
+  const [known, params] = Object.hasOwn(TOOLS, name) ? TOOLS[name] : [name];
+  let text = cut ? wholeJson(args) : args;
+  if (params) try { text = JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(text)).map(([k, v]) => [params[k] ?? k, v]))); } catch { /* 不是 JSON 的照原样 */ }
+  return { id, name: known, arguments: text };
+}
+/** 图、文件这些节点只说有一个，写成字 */
+const THINGS: Readonly<Record<string, string>> = { image: '图', file: '文件' };
+const thing = (type: string) => `（${THINGS[type] ?? type}）`;
+const short = (b: SessionBlock) => (b.text ?? '') + (b.cut ? '…' : '');
+const inputText = (e: SessionEvent) => [wordsIn(e), ...e.content.flatMap((b) => (b.type === 'text' ? [] : [thing(b.type)]))].filter(Boolean).join('\n') + (e.content.some((b) => b.cut) ? '…' : '');
+
+const answerBlock = (b: SessionBlock) => (b.type === 'text' || b.type === 'reasoning' ? { type: b.type, text: short(b) }
+  : b.type === 'tool-call' ? { type: b.type, ...toolCall(b) } : { type: 'text', text: thing(b.type) });
+/** 只有开头的结果分成两段写：命令成没成，卡片是看最后一行的退出码定的，没有那一行会当成成了；分成两段它就不下这个结论 */
+const resultBlocks = (b: SessionBlock) => (b.type === 'text' ? [b.text ?? '', ...(b.cut ? ['（太长，这里只有开头）'] : [])] : [thing(b.type)]).map((text) => ({ type: 'text', text }));
+
+export interface Known {
+  /** 还有更早的没读到 */
+  readonly more: boolean;
+  /** 停在哪一件的那一轮已经完了。后面又接着干的不算数 */
+  readonly ends: ReadonlyMap<number, End>;
+  /** 第几件是这个页面刚发出去的哪一句：消息列表凭它把「还没到」的那一条换成这一条 */
+  readonly sentAs: ReadonlyMap<number, string>;
+}
+
+/** 把手上的事件画成对话组件要的。没有变的那几件，每次给的是同一个对象：谁多出来了，比一比就知道 */
+export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], known: Known) => readonly SeatEventEntry[] {
+  /** 这件事的几样，和后面跟着的「这一步、这一轮完了」，分开记：完没完晚一点才知道，那时已经画着的不用重画 */
+  const drawn = new WeakMap<SessionEvent, { how: string; entries: SeatEventEntry[] }>(), closed = new WeakMap<SessionEvent, { how: string; entries: SeatEventEntry[] }>();
+  const kept = (at: typeof drawn, e: SessionEvent, given: object, make: () => SeatEventEntry[]) => {
+    const how = JSON.stringify(given), was = at.get(e);
+    if (was?.how === how) return was.entries;
+    const entries = make();
+    at.set(e, { how, entries });
+    return entries;
+  };
+  const entry = (e: SessionEvent, k: number, type: string, data: Record<string, unknown>, more: Partial<SeatSessionEvent> = {}): SeatEventEntry =>
+    ({ type: 'event', event: { type, seq: e.seq * SEQ_SPAN + k, time: e.time, data, ...more } });
+  const append = { surfaceOp: 'append' as const }, idOf = (e: SessionEvent) => `${sessionId}:${e.seq}${e.time === undefined ? UNTIMED : ''}`;
+  let anchor: number | undefined;
+
+  /** opens：这一轮的开头，还没轮到它；start：这一轮从它起；steps：这一步从它起；calls：它调的工具里头一回见到的；drop：不知道是谁的结果 */
+  type How = { turn: number; step: number; opens: boolean; start: boolean; steps: boolean; calls: readonly number[]; drop: boolean };
+  function draw(e: SessionEvent, { turn, step, opens, start, steps, calls, drop }: How, rpcId?: string): SeatEventEntry[] {
+    const out: SeatEventEntry[] = [];
+    const put = (...what: [k: number, type: string, data: Record<string, unknown>, more?: Partial<SeatSessionEvent>]) => { out.push(entry(e, ...what)); };
+    const id = idOf(e);
+    if (start && e.time !== undefined) put(0, 'turn/start', { turn });
+    // 一步不先说开始，往后接的时候消息列表认不出它在哪一步，那句答话就不画；几时开始的不知道，不给
+    if (steps) put(1, 'step/start', { turn, step }, { time: undefined });
+    if (e.type === 'assistant/message') {
+      const content = e.content.map(answerBlock).filter((_, i) => e.content[i].type !== 'tool-call' || calls.includes(i));
+      // 上游按来源分段，要有后两样；市场不知道是哪个模型
+      if (content.length) put(2, 'assistant/message', { turn, step, message: { id, role: 'assistant', content, source: { kind: 'model', provider: '', model: '' } }, stream: [] }, append);
+      calls.forEach((i, n) => { const { id: callId, ...call } = toolCall(e.content[i]); put(3 + n, 'tool/call', { callId, ...call, turn, step }); });
+    } else if (e.type === 'tool/result') {
+      if (!drop) put(2, 'tool/result', { turn, message: { id, role: 'tool', source: { kind: 'tool', callId: e.call }, content: e.content.flatMap(resultBlocks), ...(e.failed ? { isError: true } : {}) } }, append);
+    } else {
+      const text = inputText(e), said = spoken(text, e.from);
+      // 没人在说话的（系统塞的提示）给空的来历：消息列表折成一行，点开看原文
+      const source = said ? { kind: 'user', who: said.who, origin: said.origin, rpcId } : { kind: '' };
+      put(2, 'user/message', { id, role: 'user', content: [{ type: 'text', text: said?.text ?? text }], source, turn, ...(opens ? { step } : {}) }, append);
+      if (said) put(3, QUIET, { turn });
+    }
+    return out;
+  }
+
+  return (held, { more, ends, sentAs }) => {
+    const { turns, rest } = turnsOf(held, more, ends);
+    anchor ??= turns[0]?.events[0].seq;
+    const zero = turns.findIndex((t) => t.events.at(-1)!.seq >= anchor!);
+    const called = new Set<string>(), replied = new Set<string>();
+    return turns.flatMap(({ events, begun, idle }, n) => {
+      if (idle) return kept(drawn, events[0], { notes: events.length }, () => [entry(events[0], 2, 'user/message',
+        { id: idOf(events[0]), role: 'user', content: [{ type: 'text', text: events.map(inputText).join('\n\n') }], source: { kind: events.length > 1 ? `${events.length} 条` : '' } }, append)]);
+      const last = events.at(-1)!, opening = events.findIndex((e) => !isInput(e)), turn = FIRST_TURN + n - zero;
+      const kind = ends.get(last.seq) ?? (rest || n < turns.length - 1 ? endOf(last) : undefined);
+      const time = events.reduce<number | undefined>((t, e) => e.time ?? t, undefined);
+      /** 开头那几句是第 1 步，之后它每答一次是一步 */
+      let step = 1;
+      /** 还没完的步，和它等着的工具。工具都回了、后面又有新的一步，才算完：Claude Code 同时调几个工具，是一个工具记一行，
+       *  见到新的一步就收口，还在跑的那几个会画成「已中断」 */
+      const open = new Map<number, Set<string>>();
+      return events.flatMap((e, i) => {
+        if (e.type === 'assistant/message') step = e.seq + 2;
+        const calls = e.type !== 'assistant/message' ? [] : e.content.flatMap((b, k) => (b.type === 'tool-call' && b.id && !called.has(b.id) ? [called.add(b.id) && k] : []));
+        // 一个调用只留头一个结果；不知道是谁的不画（它的调用在更早的一页里）
+        const drop = e.type === 'tool/result' && (!called.has(e.call!) || replied.has(e.call!));
+        if (e.call) { replied.add(e.call); for (const left of open.values()) left.delete(e.call); }
+        const how: How = { turn, step, opens: opening < 0 || i < opening, start: begun && i === 0, steps: i === 0 || e.type === 'assistant/message', calls, drop };
+        if (how.steps) open.set(step, new Set(calls.map((k) => e.content[k].id!)));
+        const entries = kept(drawn, e, how, () => draw(e, how, sentAs.get(e.seq)));
+        if (e === last && !kind) return entries;
+        // 一轮完了，里头还没收口的步跟着完，不用再各写一条
+        const over = e === last ? [step] : [...open.keys()].filter((s) => !open.get(s)!.size && (s !== step || events[i + 1].type === 'assistant/message'));
+        for (const s of over) open.delete(s);
+        return [...entries, ...kept(closed, e, { turn, over, ...(e === last ? { kind, time } : {}) }, () => [
+          ...over.map((s, k) => entry(e, SEQ_SPAN - 1 - over.length + k, 'step/end', { turn, step: s })),
+          // 停了的，上游还要一层是谁停的；节点没说
+          ...(e === last ? [entry(e, SEQ_SPAN - 1, 'turn/end', { turn, reason: kind === 'aborted' ? { kind, reason: { kind: 'unknown' } } : { kind } }, { time })] : []),
+        ])];
+      });
+    });
+  };
+}
+
+/** 对话组件读事件的地方（上游的 `SessionEventSource`） */
 export class SeatEventSource {
   private readonly listeners = new Set<() => void>();
   private snapshot: SeatEventWindow = { entries: [], hasMore: false, revision: 0, change: { kind: 'replace', entries: [] } };
@@ -70,16 +236,12 @@ export class SeatEventSource {
     return () => { this.listeners.delete(listener); };
   };
 
-  replace(entries: readonly SeatEventEntry[], hasMore: boolean): void {
-    this.publish(entries, hasMore, { kind: 'replace', entries });
-  }
-
-  prepend(entries: readonly SeatEventEntry[], hasMore: boolean): void {
-    this.publish([...entries, ...this.snapshot.entries], hasMore, { kind: 'prepend', entries });
-  }
-
-  append(entries: readonly SeatEventEntry[]): void {
-    this.publish([...this.snapshot.entries, ...entries], this.snapshot.hasMore, { kind: 'append', entries });
+  /** 换成这一份。已经画着的还原样连在里面，就只把前面、后面多出来的接上，翻到哪、展开了哪几行都不动；不然整窗换掉 */
+  show(entries: readonly SeatEventEntry[], hasMore: boolean): void {
+    const now = this.snapshot.entries, at = now.length ? entries.indexOf(now[0]) : entries.length ? -1 : 0;
+    if (at < 0 || !now.every((e, i) => entries[at + i] === e)) { this.publish(entries, hasMore, { kind: 'replace', entries }); return; }
+    if (at > 0 || hasMore !== this.snapshot.hasMore) this.publish(entries.slice(0, at + now.length), hasMore, { kind: 'prepend', entries: entries.slice(0, at) });
+    if (entries.length > at + now.length) this.publish(entries, hasMore, { kind: 'append', entries: entries.slice(at + now.length) });
   }
 
   private publish(entries: readonly SeatEventEntry[], hasMore: boolean, change: SeatEventWindow['change']): void {

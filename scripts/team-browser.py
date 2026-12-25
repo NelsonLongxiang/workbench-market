@@ -536,10 +536,10 @@ with sync_playwright() as p:
         if session_state['mode'] == 'off':
             return fake(r, {'ok': False, 'code': 'outbound_off', 'error': '对外已断开'}, 503)
         log = [('user', '合成旧消息'), ('assistant', '<b>合成最新消息</b>')] + [('user', t) for t in [session_state.get('echo')] if t]
-        # 和真节点一样：带 before 给的是这一条之前的全部；不带就给最新的一条
+        # 带 before 给的是这一条之前的全部；不带就给最新的一条，写明从哪接着往前翻
         to = int(query['before'][0]) if 'before' in query else len(log)
         start = 0 if 'before' in query else to - 1
-        return fake(r, {'ok': True, 'from': start, 'to': to, 'total': len(log), 'stale': 'before' in query, 'entries': [{'i': i, 'role': log[i][0], 'text': log[i][1]} for i in range(start, to)]})
+        return fake(r, {'ok': True, **({'next': start} if start else {}), 'events': [{'type': log[i][0] + '/message', 'seq': i, 'content': [{'type': 'text', 'text': log[i][1]}], **({'from': 'user'} if log[i][0] == 'user' else {})} for i in range(start, to)]})
 
     pg.route('**/api/teams/seat-session*', on_session)
     pg.reload()
@@ -553,8 +553,7 @@ with sync_playwright() as p:
     check('会话内容按纯文本呈现，读取原席位键和最新页', latest.locator('b').count() == 0 and requests[-1] == ('read', {**{k: [v] for k, v in seat_key.items()}, 'limit': ['20'], 'chars': ['4000']}))
     panel.get_by_role('button', name='更早').click()
     expect(latest).to_contain_text('合成旧消息')
-    expect(panel.get_by_text('节点返回的是旧内容，可刷新查看。')).to_be_visible()
-    check('席位会话向前翻页用 before=from，范围可见', requests[-1][1]['before'] == ['1'] and panel.get_by_test_id('seat-session-range').inner_text() == '第 1–1 条，共 2 条')
+    check('席位会话往前翻，从服务端给的地方接着读；翻到头了「更早」就按不动', requests[-1][1]['before'] == ['1'] and panel.get_by_test_id('seat-session-range').inner_text() == '更早的 1 句' and panel.get_by_role('button', name='更早').is_disabled())
     panel.get_by_role('button', name='较新一页').click()
     expect(latest).to_contain_text('合成最新消息')
     check('较新一页回到最新，切换时没有写请求', 'before' not in requests[-1][1] and all(k == 'read' for k, _ in requests))
@@ -613,11 +612,11 @@ with sync_playwright() as p:
               and host.get_by_test_id('conversation-seat').get_attribute('data-seat-id') == 'synthetic-seat' and panel.count() == 0,
               problem.inner_text() if problem.count() else '')
         check(f'D2 开关打开·{round_}：打开只读一次最新页，用的是同一个席位键',
-              requests[before_requests:] == [('read', {**{k: [v] for k, v in seat_key.items()}, 'limit': ['20'], 'chars': ['4000']})], str(requests[before_requests:]))
+              requests[before_requests:] == [('read', {**{k: [v] for k, v in seat_key.items()}, 'limit': ['100'], 'chars': ['4000']})], str(requests[before_requests:]))
         if round_ == '第一次':
             host.locator('[data-chat-history] button').click()
             expect(messages).to_have_count(2)
-            check('D2 读更早：带 before 游标请求（多要一条和手上的对得上），接在前面', requests[-1][1].get('before') == ['2'] and '合成旧消息' in messages.first.inner_text())
+            check('D2 读更早：从服务端给的地方接着读，接在前面', requests[-1][1].get('before') == ['1'] and '合成旧消息' in messages.first.inner_text())
             look = host.evaluate("""(h) => {
               const css = (s) => { const e = h.querySelector(s); return e ? getComputedStyle(e) : null; };
               const bg = (s) => css(s)?.backgroundColor;

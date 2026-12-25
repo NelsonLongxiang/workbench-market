@@ -6,12 +6,12 @@
  * 一个节点一个请求：哪台没应答只影响它自己。会话内容只经过这里，不入库、不进日志。
  *
  * 清单一行的样子由 A2A-NET 定（GET /__dsh_a2a/user/sessions，0.8.28 起齐全），别家 harness 的会话也报到同一处。
- * 还没报 harness、state 的节点，按它现有的 live、status 推；没见过的 harness、state、why 原样交出去。
+ * 还没报 harness、state、can 的节点，按它现有的 live、status 推；没见过的 harness、state、why 原样交出去。
  */
 import type { UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { vaultHasCredential } from '../vault-api.ts';
-import { fail, NodeDelegateService, nodeFailure, object, PROMPT_TIMEOUT_MS, type JsonObject } from './node-delegate.ts';
-import { actOnSession, SEAT_SESSION_DELEGATE, SESSION_ID, type SessionOperation } from './seat-sessions.ts';
+import { fail, NodeDelegateService, nodeFailure, object, type JsonObject } from './node-delegate.ts';
+import { actOnSession, clientOptions, SEAT_SESSION_DELEGATE, SESSION_ID, type SessionOperation } from './seat-sessions.ts';
 import type { GrantService } from './grant.ts';
 import type { PrincipalService } from './principal.ts';
 
@@ -37,6 +37,8 @@ const machineOf = (v: unknown): JsonObject | undefined => {
   return id || name ? { ...(id ? { id } : {}), ...(name ? { name } : {}), ...(seenAt ? { seen_at: seenAt } : {}) } : undefined;
 };
 
+/** 页面上能对一个会话办的几样：翻看、说一句、停下这一轮 */
+const ABILITIES = ['read', 'say', 'stop'];
 /** 节点给的一行收成页面要的样子。认不出编号的、归档了的不要 */
 function rowOf(raw: unknown): JsonObject | null {
   if (!object(raw) || typeof raw.id !== 'string' || !/^[\x21-\x7e]{1,300}$/.test(raw.id) || raw.archived === true) return null;
@@ -46,17 +48,17 @@ function rowOf(raw: unknown): JsonObject | null {
     const what = object(x) ? clip(x.what, 500) : undefined;
     return what ? [{ what, by: clip((x as JsonObject).by, 40), since: instant((x as JsonObject).since) }] : [];
   }) : [];
+  const can = ABILITIES.filter((what) => (Array.isArray(raw.can) ? raw.can.includes(what) : own));
   // 打得开的，清单上只要最后一句的开头；打不开的，页面上就靠这一句
-  const said = object(raw.said) ? clip(raw.said.text, own ? 300 : 2000) : undefined;
+  const said = object(raw.said) ? clip(raw.said.text, can.includes('read') ? 300 : 2000) : undefined;
   return {
     id: raw.id,
     name: clip(raw.name, 200) ?? raw.id,
     harness: clip(raw.harness, 40) ?? 'dsh',
     // 在干活的会话一定在内存里；收起来的（live 为 false）一叫就醒，等于空着
     state: clip(raw.state, 40) ?? (raw.live === true && raw.status === 'running' ? 'working' : 'idle'),
-    // 能在这里打开的：节点自己的。别家的只有最后一句和去它自己界面的链接
-    here: own,
-    why: clip(raw.why, 40), machine, ...(waiting.length ? { waiting } : {}),
+    // here 只给上线前就开着、还没刷新的页面看：没有它，那种页面会说哪个都打不开。下一批去掉
+    can, here: own, why: clip(raw.why, 40), machine, ...(waiting.length ? { waiting } : {}),
     ...(said ? { said: { text: said, at: instant((raw.said as JsonObject).at) } } : {}),
     queued: Number.isSafeInteger(raw.queued) && (raw.queued as number) > 0 ? raw.queued : undefined,
     at: instant(raw.mtimeMs), url: webLink(raw.url),
@@ -123,7 +125,7 @@ export class NodeSessionService extends NodeDelegateService {
     };
     const gone = still();
     if (gone) return gone;
-    return { secret: stored.secret, still, client: (timeoutMs?: number) => this.clientFor(node, stored.delegate, may, timeoutMs) };
+    return { secret: stored.secret, still, client: (options?: ReturnType<typeof clientOptions>) => this.clientFor(node, stored.delegate, may, options) };
   }
 
   /** 一个节点上的会话 */
@@ -148,7 +150,7 @@ export class NodeSessionService extends NodeDelegateService {
     const run = async (): Promise<UserResult<JsonObject>> => {
       const node = await this.open(principal, peerId);
       if ('ok' in node) return node;
-      return actOnSession(node.client(op.kind === 'steer' || op.kind === 'queue' ? PROMPT_TIMEOUT_MS : undefined), session, op, node.secret, node.still);
+      return actOnSession(node.client(clientOptions(op)), session, op, node.secret, node.still);
     };
     return this.audit(principal, peerId, op.kind, session, await run());
   }

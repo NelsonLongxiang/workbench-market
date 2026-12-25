@@ -53,6 +53,7 @@ import type { AreaService } from '../services/area.ts';
 import { AREA_ID_RE, HOST_RE, SEAT_ID_RE, SEAT_RE, TEAM_RE, normalizeTeamAreas, sameSeat, type Actor, type NormalizedArea, type SeatKey, type TeamAreaInput, type TeamKey, type TeamRefusal, type TeamService, type TeamView } from '../services/team.ts';
 import { orgWideManagement, teamName, teamVisibleTo } from '../team-relation.ts';
 import { CONFIRM_BY, parseClaimPayload, type RelationProposalService } from '../services/relation-proposal.ts';
+import { MAX_PLACE } from '../services/session-page.ts';
 
 export type TeamRouteDeps = {
   markAdmin: (req: express.Request) => Promise<void>;
@@ -168,7 +169,7 @@ export function registerTeamRoutes(app: HttpService, deps: TeamRouteDeps): void 
   }
   function pageNumber(raw: unknown, key: string, min: number, max: number): number | undefined {
     if (raw === undefined) return undefined;
-    const value = Number(str(raw, key, /^[0-9]+$/, 9));
+    const value = Number(str(raw, key, /^[0-9]+$/, 15));
     if (value < min || value > max) throw new HttpError(400, key + ' 超出范围', { code: key + '_invalid' });
     return value;
   }
@@ -176,8 +177,9 @@ export function registerTeamRoutes(app: HttpService, deps: TeamRouteDeps): void 
     const person = await seatSessionPerson(req, res);
     if (!person) return;
     const seat = seatKeyOf(req.query as Record<string, unknown>);
-    return reply(res, await seatSessions().execute(person, seat, { kind: 'read', page: {
-      before: pageNumber(req.query.before, 'before', 0, 999999999),
+    // 能看席位会话的不止属主：照旧只给两边说的话，中间调了什么工具、读到什么不给
+    return reply(res, await seatSessions().execute(person, seat, { kind: 'read', said: true, page: {
+      before: pageNumber(req.query.before, 'before', 0, MAX_PLACE),
       limit: pageNumber(req.query.limit, 'limit', 1, 100),
       chars: pageNumber(req.query.chars, 'chars', 1, 4000),
     } }));

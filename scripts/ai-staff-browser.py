@@ -92,7 +92,7 @@ with sync_playwright() as p:
     session_reads = []
     def on_session(r):
         session_reads.append(parse_qs(urlparse(r.request.url).query))
-        r.fulfill(**json_body({'ok': True, 'from': 0, 'to': 1, 'total': 1, 'stale': False, 'entries': [{'i': 0, 'role': 'assistant', 'text': '合成助理回话'}]}))
+        r.fulfill(**json_body({'ok': True, 'events': [{'type': 'assistant/message', 'seq': 1, 'content': [{'type': 'text', 'text': '合成助理回话'}]}]}))
     ctx.route('**/api/teams/seat-session*', on_session)
     check('#1107 「和它对话」只在本人助理那张卡上，没点之前不读会话',
           mine_cards.nth(0).locator('[data-testid=ck-staff-talk]').count() == 1

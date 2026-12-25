@@ -48,6 +48,8 @@ let refuse = false;
 // #1107 先叫醒再说：席位正忙（trigger 回 409 busy）、旧节点不认 trigger（400 mode）
 let seatBusy = false;
 let oldNode = false;
+// 节点不理会「只要两边说的话」，把它想的、调的工具、读到的东西也给了
+let tellsAll = false;
 let drop = false;
 let wrongCard = false;
 let cardRequests = 0;
@@ -62,6 +64,19 @@ const route = '/api/teams/seat-session';
 const outbound = process.argv.includes('--outbound-off') ? 'off' : 'on';
 // #1107：助理标记开关关着时，这个接口要和没有「暂无会话」之前一个样
 const assistantMark = process.argv.includes('--assistant-mark-off') ? 'off' : 'on';
+
+/** 节点按事件给的一句话；市场交出来的同一句 */
+const spoke = (seq, role, text) => ({ type: role + '/message', seq, data: role === 'user' ? { content: [{ type: 'text', text }] } : { message: { role, content: [{ type: 'text', text }] } } });
+const shown = (seq, role, text) => ({ type: role + '/message', seq, content: [{ type: 'text', text }] });
+const inner = '合成-只有属主能看的过程';
+const everything = [
+  spoke(0, 'user', line),
+  { type: 'assistant/message', seq: 1, data: { message: { role: 'assistant', content: [{ type: 'reasoning', text: inner }, { type: 'text', text: '我去读一下' }, { type: 'tool-call', id: 'call-1', name: 'read', arguments: JSON.stringify({ path: inner }) }] } } },
+  { type: 'tool/result', seq: 2, data: { message: { role: 'tool', toolCallId: 'call-1', content: [{ type: 'text', text: inner }] } } },
+  { type: 'assistant/message', seq: 3, data: { message: { role: 'assistant', content: [{ type: 'tool-call', id: 'call-2', name: 'bash', arguments: JSON.stringify({ command: inner }) }] } } },
+  { type: 'tool/result', seq: 4, data: { message: { role: 'tool', toolCallId: 'call-2', isError: true, content: [{ type: 'text', text: inner }] } } },
+  spoke(5, 'assistant', '读完了'),
+];
 
 function json(res, status, value) {
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -95,16 +110,13 @@ const peer = createServer(async (req, res) => {
   }
   if (url.pathname === '/__dsh_a2a/user/session' && url.searchParams.get('id') === session) {
     whileAnswering?.();
-    if (assignmentExchange.length && !url.searchParams.has('before')) {
-      const entries = [{ i: 0, role: 'user', text: line }, ...assignmentExchange];
-      return json(res, 200, { total: entries.length, from: 0, to: entries.length, stale: false, entries });
-    }
-    return json(res, 200, { total: 2, from: 0, to: 1, stale: false, entries: [{ i: 0, role: 'user', text: line }], secret: token });
+    const events = tellsAll ? everything : [spoke(0, 'user', line), ...(url.searchParams.has('before') ? [] : assignmentExchange)];
+    return json(res, 200, { ok: true, id: session, format: url.searchParams.get('format'), events, secret: token });
   }
   if (url.pathname === '/__dsh_a2a/user/session/prompt' && body?.id === session) {
     if (drop) { req.socket.destroy(); return; }
     if (body.request_id === assignmentRequest && String(body.text).endsWith('\n' + assignmentMessage)) {
-      assignmentExchange = [{ i: 1, role: 'user', text: assignmentMessage }, { i: 2, role: 'assistant', text: assignmentReply }];
+      assignmentExchange = [spoke(1, 'user', assignmentMessage), spoke(2, 'assistant', assignmentReply)];
     }
     if (body.mode === 'trigger') {
       if (seatBusy) whileAnswering?.();
@@ -174,7 +186,7 @@ try {
     const response = await read(viewer, {});
     assert.equal(response.status, 404);
     assert.equal(response.json.code, 'seat_session_not_found');
-    assert(!('entries' in response.json));
+    assert(!('events' in response.json));
   };
   await deniedRead(SESSIONS.alpha);
   assert(!(await mine(SESSIONS.alpha)).json.members.some(matchesSeat));
@@ -411,13 +423,26 @@ try {
       for (const res of [own, led]) {
         assert.equal(res.status, 200);
         assert.match(res.cache, /no-store/);
-        assert.deepEqual(res.json, { ok: true, entries: [{ i: 0, role: 'user', text: line }], total: 2, from: 0, to: 1, stale: false });
+        assert.deepEqual(res.json, { ok: true, events: [shown(0, 'user', line)] });
       }
       assert.deepEqual(requests.slice(before).map(row => row.path), ['/__dsh_a2a/user/sessions','/__dsh_a2a/user/session','/__dsh_a2a/user/sessions','/__dsh_a2a/user/session']);
       assert.equal(requests[before].query.team, key.seat);
       assert.equal(requests[before+1].query.id, session);
       assert.equal(requests[before+1].query.before, '1');
+      // 看席位会话的不止属主：只给两边说的话，中间做了什么不问节点要
+      assert.equal(requests[before+1].query.steps, 'none');
       assert.equal(JSON.parse(requests[before+1].headers['x-dsh-on-behalf-of']).id, 'user:alpha');
+    });
+    await check('节点不理会「只要两边说的话」、把过程也给了：本人和负责人拿到的仍只有两边说的话', async () => {
+      tellsAll = true;
+      try {
+        for (const viewer of [SESSIONS.alpha, SESSIONS.beta]) {
+          const got = await read(viewer, {});
+          assert.equal(got.status, 200);
+          assert.deepEqual(got.json, { ok: true, events: [shown(0, 'user', line), shown(1, 'assistant', '我去读一下'), shown(5, 'assistant', '读完了')] });
+          assert(!JSON.stringify(got.json).includes(inner));
+        }
+      } finally { tellsAll = false; }
     });
     await check('revalidates the pinned peer after session discovery before sending a write', async () => {
       const status = db.prepare("UPDATE a2a_peers SET status = ? WHERE id='peer_ab12'");
@@ -492,7 +517,7 @@ try {
       whileAnswering = () => status.run('disabled');
       try {
         const page = await read(SESSIONS.alpha);
-        assert.deepEqual([page.status, page.json.code, 'entries' in page.json], [409, 'seat_session_node_changed', false]);
+        assert.deepEqual([page.status, page.json.code, 'events' in page.json], [409, 'seat_session_node_changed', false]);
         status.run('active'); seatBusy = true;
         const before = requests.length;
         const said = await write('queue');
@@ -574,7 +599,7 @@ try {
         const before = requests.length;
         await deniedRead(SESSIONS.noAdminFlag);
         assert.equal(requests.length, before);
-        assert.equal((await read(SESSIONS.alpha)).json.entries[0]?.text, line);
+        assert.equal((await read(SESSIONS.alpha)).json.events[0]?.content[0].text, line);
         const message = { ...key, action: 'queue', text: assignmentMessage, request_id: assignmentRequest };
         const sent = await call('POST', route, message, SESSIONS.alpha);
         assert.equal(sent.status, 200);
@@ -589,10 +614,7 @@ try {
         assert.equal(JSON.parse(prompt[0].headers['x-dsh-on-behalf-of']).id, 'user:alpha');
         const transcript = await read(SESSIONS.alpha, {});
         assert.equal(transcript.status, 200);
-        assert.deepEqual(transcript.json.entries.slice(1), [
-          { i: 1, role: 'user', text: assignmentMessage },
-          { i: 2, role: 'assistant', text: assignmentReply },
-        ]);
+        assert.deepEqual(transcript.json.events.slice(1), [shown(1, 'user', assignmentMessage), shown(2, 'assistant', assignmentReply)]);
       });
     }
     await check('#1107 team lead unassigns and former assignee immediately loses access', async () => {

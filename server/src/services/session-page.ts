@@ -1,0 +1,89 @@
+/**
+ * 节点给的会话一页：照认得的字段重写一遍再交出去，有一处对不上就整页不要。
+ *
+ * A2A-NET 0.8.28 起一件事一条（format=events），从旧到新：两边说的话、它想的、调了什么工具、工具回了什么。
+ * `seq` 是这件事在记录里的位置：越往后越大，不会变，不连着，也不是第几条。还有更早的就带着 `next`，下一页从它往前读。
+ * 更早的版本不认这个写法，照旧给两边说的话（entries）：一句当一件事。它按第几条编号，记录太长时整段会往后挪，所以拿说话的时刻当位置。
+ */
+import type { UserResult } from 'market-a2a-user-sdk/sdk/user';
+import { fail, object, type JsonObject } from './node-delegate.ts';
+
+export interface PageAsked { readonly before?: number; readonly limit?: number; readonly chars?: number }
+
+/** 位置最大到这里：页面把一件事拆成几样画，每样再占一个编号，拆完还得是准确的整数 */
+export const MAX_PLACE = 2 ** 43 - 1;
+const MAX_EVENTS = 100;
+/** 一件事里最多几块（一口气调几十个工具也远到不了） */
+const MAX_BLOCKS = 500;
+const TYPES = new Set<unknown>(['user/message', 'assistant/message', 'tool/result']);
+
+const place = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= MAX_PLACE;
+const moment = (v: unknown): { time?: number } => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? { time: v } : {});
+const label = (v: unknown, max: number): string | null => (typeof v === 'string' && v !== '' ? v.slice(0, max) : null);
+
+/** 文字、它想的、一次调用照写，最多要了多长就多长；图、文件这些只留是哪一种 */
+function blockOf(raw: unknown, chars: number): JsonObject | null {
+  const type = object(raw) ? label(raw.type, 40) : null;
+  if (!object(raw) || !type) return null;
+  const words = type === 'text' || type === 'reasoning' ? raw.text : type === 'tool-call' ? raw.arguments : '';
+  if (typeof words !== 'string') return null;
+  const text = words.slice(0, chars), cut = raw.cut === true || words.length > chars ? { cut: true } : {};
+  if (type === 'text' || type === 'reasoning') return { type, text, ...cut };
+  if (type !== 'tool-call') return { type };
+  const id = label(raw.id, 300), name = label(raw.name, 200);
+  return id && name ? { type, id, name, arguments: text, ...cut } : null;
+}
+
+function eventOf(raw: JsonObject, chars: number): JsonObject | null {
+  const data = object(raw.data) ? raw.data : {}, message = object(data.message) ? data.message : {};
+  const content = raw.type === 'user/message' ? data.content : message.content;
+  const blocks = Array.isArray(content) && content.length <= MAX_BLOCKS ? content.map((block) => blockOf(block, chars)) : [null];
+  const call = raw.type === 'tool/result' ? label(message.toolCallId, 300) : undefined;
+  if (call === null || blocks.includes(null)) return null;
+  const from = raw.type === 'user/message' && object(data.source) ? label(data.source.kind, 64) : null;
+  return {
+    type: raw.type, seq: raw.seq, ...moment(raw.time), ...(from ? { from } : {}),
+    ...(call ? { call, ...(message.isError === true ? { failed: true } : {}) } : {}), content: blocks,
+  };
+}
+
+/** 0.8.28 以前的一页，换成同样的写法。同一刻的两句，后一句的位置加一；有一句没写时刻，就都用第几条。哪一句对不上，它的位置就空着，后面照样整页不要 */
+function older({ from, to, entries }: JsonObject, before = Infinity): JsonObject {
+  if (!Array.isArray(entries) || !place(from) || entries.length !== (to as number) - from || (to as number) > before) return {};
+  const timed = entries.every((row) => object(row) && place(row.time));
+  let last = -1;
+  const events = entries.map((row, n) => {
+    if (!object(row) || row.i !== from + n || (row.role !== 'user' && row.role !== 'assistant')) return {};
+    last = Math.max(last + 1, (timed ? row.time : row.i) as number);
+    const content = [{ type: 'text', text: row.text }];
+    return { type: `${row.role}/message`, seq: last, time: row.time, data: row.role === 'user' ? { content } : { message: { content } } };
+  });
+  return { events, ...(from > 0 ? { next: from } : {}) };
+}
+
+/** said：只要两边说的话。节点该照办，多给了也不交出去：看得到席位会话的不止属主 */
+export function sessionPage(answer: JsonObject, { before, chars = 500 }: PageAsked, said = false): UserResult<JsonObject> {
+  const refused = fail(502, 'seat_session_node_response', '节点返回了无效会话页');
+  const old = 'entries' in answer, page = old ? older(answer, before) : answer;
+  if (!Array.isArray(page.events) || page.events.length > MAX_EVENTS) return refused;
+  const events: JsonObject[] = [];
+  let last = -1;
+  for (const raw of page.events as unknown[]) {
+    if (!object(raw) || !place(raw.seq) || raw.seq <= last || (!old && raw.seq >= (before ?? Infinity))) return refused;
+    last = raw.seq;
+    // 往后的节点多给出来的种类，这里还不认识：跳过它，不因为它打不开整个会话
+    if (!TYPES.has(raw.type)) continue;
+    const event = eventOf(raw, chars);
+    if (!event) return refused;
+    if (said) {
+      if (event.type === 'tool/result') continue;
+      event.content = (event.content as JsonObject[]).filter((block) => block.type !== 'reasoning' && block.type !== 'tool-call');
+      if (!(event.content as JsonObject[]).length) continue;
+    }
+    events.push(event);
+  }
+  const first = (page.events[0] as JsonObject | undefined)?.seq as number | undefined, { next } = page;
+  // 往前翻一定要越翻越早：不然页面会一直要同一页
+  if (next !== undefined && (!place(next) || next > (first ?? (before ?? Infinity) - 1))) return refused;
+  return { ok: true, events, ...(next === undefined ? {} : { next }) };
+}

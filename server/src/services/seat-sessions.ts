@@ -1,5 +1,6 @@
-import type { createUserClient, OwnerAction, PageOptions, UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
-import { fail, NodeDelegateService, nodeFailure, object, PROMPT_TIMEOUT_MS, type DelegateSpec, type JsonObject } from './node-delegate.ts';
+import type { createUserClient, OwnerAction, UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
+import { fail, NodeDelegateService, nodeFailure, object, PAGE_TIMEOUT_MS, PROMPT_TIMEOUT_MS, type DelegateSpec, type JsonObject } from './node-delegate.ts';
+import { sessionPage, type PageAsked } from './session-page.ts';
 import type { SeatKey, TeamService } from './team.ts';
 import { executeConversationDecision, parseConversationDecision } from './conversation-work-decisions.ts';
 
@@ -24,10 +25,13 @@ const TRIGGER_FALLBACK = new Set(['busy', 'no-idle-signal', 'mode']);
  */
 export const ASK_FIRST_LINE = '【工作台市场·本人对自己的助理】你是我的助理。要动手改任何东西（写数据、改文件、发消息、提交、派单）之前，先在这里说清要做什么、会改哪些，等我回「同意」再做；只是查看或回答的，不用问。';
 
-export type SessionOperation = { kind: 'read'; page: PageOptions }
+/** said：只要两边说的话，中间做了什么不要 */
+export type SessionOperation = { kind: 'read'; page: PageAsked; said?: boolean }
   | { kind: 'steer' | 'queue'; text: string; requestId: string }
   | { kind: 'stop'; requestId: string };
 type SessionClient = ReturnType<typeof createUserClient>;
+/** 这件事该用什么样的客户端：各等多久、读的时候要不要过程 */
+export const clientOptions = (op: SessionOperation) => (op.kind === 'read' ? { timeoutMs: PAGE_TIMEOUT_MS, said: op.said } : op.kind === 'stop' ? {} : { timeoutMs: PROMPT_TIMEOUT_MS });
 
 /**
  * 对一个已经认准的会话做一件事：读一页、说一句、停当前轮。席位会话（本人、负责人）和属主的会话页（node-sessions.ts）共用这一处。
@@ -37,18 +41,7 @@ export async function actOnSession(client: SessionClient, id: string, op: Sessio
   if (op.kind === 'read') {
     const result = await client.read(id, op.page);
     if (!result.ok) return nodeFailure(result, secret);
-    const gone = still();
-    if (gone) return gone;
-    const { from, to, total, stale } = result;
-    if (![from, to, total].every(Number.isSafeInteger) || from < 0 || to < from || total < to || typeof stale !== 'boolean' ||
-        !Array.isArray(result.entries) || result.entries.length > 100 || result.entries.length !== to - from) {
-      return fail(502, 'seat_session_node_response', '节点返回了无效会话页');
-    }
-    const entries = result.entries.filter((row, offset) => object(row) && row.i === from + offset &&
-      (row.role === 'user' || row.role === 'assistant') && typeof row.text === 'string')
-      .map(row => ({ i: row.i, role: row.role, text: row.text, ...(Number.isFinite(row.time) ? { time: row.time } : {}) }));
-    if (entries.length !== result.entries.length) return fail(502, 'seat_session_node_response', '节点返回了无效会话条目');
-    return { ok: true, entries, total, from, to, stale };
+    return still() ?? sessionPage(result as unknown as JsonObject, op.page, op.said);
   }
   if (op.kind === 'stop') {
     const result = await client.stop(id, { requestId: op.requestId });
@@ -127,10 +120,9 @@ export class SeatSessionService extends NodeDelegateService {
       const current = this.teams.resolveSeatSessionTarget(principal, seat, target.node);
       return current.ok && sameSeat(current.seat, target.seat) && this.current(node) ? current : undefined;
     };
-    const clientFor = (actor: typeof target.actor, timeoutMs?: number) => this.clientFor(node, stored.delegate, actor, timeoutMs);
     const beforeList = recheck();
     if (!beforeList) return audit(this.nodeChanged());
-    const listed = await clientFor(beforeList.actor).sessions({ team: beforeList.seat.seat });
+    const listed = await this.clientFor(node, stored.delegate, beforeList.actor).sessions({ team: beforeList.seat.seat });
     if (!listed.ok) return audit(nodeFailure(listed, stored.secret));
     const id = uniqueSeatSessionId(listed, target.seat.seat);
     if (!id) {
@@ -151,7 +143,7 @@ export class SeatSessionService extends NodeDelegateService {
     }
     const says = op.kind === 'steer' || op.kind === 'queue';
     const todo = says && this.teams.assistantAssignment(principal, target.seat) !== null ? { ...op, text: ASK_FIRST_LINE + '\n' + op.text } : op;
-    const client = clientFor(beforeAction.actor, says ? PROMPT_TIMEOUT_MS : undefined);
+    const client = this.clientFor(node, stored.delegate, beforeAction.actor, clientOptions(op));
     return audit(await actOnSession(client, id, todo, stored.secret, () => (recheck() ? undefined : this.nodeChanged())));
   }
 }

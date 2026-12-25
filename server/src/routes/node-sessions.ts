@@ -2,7 +2,7 @@
  * 属主的会话页（只给市场属主）。
  *   GET  /api/node-sessions                       登记着的节点，和接没接通
  *   GET  /api/node-sessions?node=<节点>           这个节点上的会话。一个节点一个请求，哪台没应答不拖住别的
- *   GET  /api/node-sessions/messages?node&session&before&limit&chars   一个会话的最近过程，往前翻页
+ *   GET  /api/node-sessions/messages?node&session&before&limit&chars&steps   一个会话的最近过程，往前翻页；steps=none 只要两边说的话
  *   POST /api/node-sessions/messages              说一句（steer 插进当前轮 / queue 排到下一轮）或停当前轮（stop）
  * 只认请求里的登录凭据认出的本人：管理口令、本机命令行、个人令牌都不是人。是不是属主在服务里判，等过节点之后再判一次。
  * 写请求照旧先过写请求总门（属主本来就是管理员），不进它的放行单。
@@ -14,6 +14,10 @@ import { HttpError } from '../errors.ts';
 import { requestPerson } from '../request-person.ts';
 import type { NodeSessionService } from '../services/node-sessions.ts';
 import { SESSION_ID } from '../services/seat-sessions.ts';
+import { MAX_PLACE } from '../services/session-page.ts';
+
+/** 别家 harness 报来的会话：前面是哪一家 */
+const REPORTED_ID = /^[a-z0-9][a-z0-9-]{0,31}:[A-Za-z0-9._:-]{1,128}$/;
 
 const JUDGED_HERE = '由服务判市场属主，并核节点登记和配对；节点也会拒绝';
 
@@ -35,19 +39,21 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
   };
   const page = (v: unknown, name: string, min: number, max: number): number | undefined => {
     if (v === undefined) return undefined;
-    const n = Number(str(v, name, /^[0-9]+$/, 9));
+    const n = Number(str(v, name, /^[0-9]+$/, 15));
     if (n < min || n > max) throw new HttpError(400, `${name} 超出范围`, { code: `${name}_invalid` });
     return n;
   };
   const nodeOf = (v: unknown) => str(v, 'node', /^peer_[0-9a-f]+$/, 64);
-  const sessionOf = (v: unknown) => str(v, 'session', SESSION_ID, 80);
+  // 能不能翻看、说话，由节点说了算；这里只管编号写得对不对
+  const sessionOf = (v: unknown) => str(v, 'session', SESSION_ID.test(String(v)) ? SESSION_ID : REPORTED_ID, 161);
+  const saidOnly = (v: unknown) => v !== undefined && str(v, 'steps', /^none$/, 4) === 'none';
 
   app.get('/api/node-sessions', { action: 'node-session.list', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => (
     req.query.node === undefined ? sessions().nodes(person) : sessions().sessions(person, nodeOf(req.query.node)))));
 
   app.get('/api/node-sessions/messages', { action: 'node-session.read', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => (
-    sessions().act(person, nodeOf(req.query.node), sessionOf(req.query.session), { kind: 'read', page: {
-      before: page(req.query.before, 'before', 0, 999999999),
+    sessions().act(person, nodeOf(req.query.node), sessionOf(req.query.session), { kind: 'read', said: saidOnly(req.query.steps), page: {
+      before: page(req.query.before, 'before', 0, MAX_PLACE),
       limit: page(req.query.limit, 'limit', 1, 100),
       chars: page(req.query.chars, 'chars', 1, 4000),
     } }))));

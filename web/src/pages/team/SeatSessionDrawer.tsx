@@ -4,6 +4,7 @@ import { useDialog, useShellHost } from '../../cordis-shell/ShellContext';
 import { dialogHandlesOf } from '../../cordis-shell/dialog-components';
 import type { SeatSessionStopParams } from './SeatSessionStopDialog';
 import { readSeatSession, sendSeatAction, type SeatAction, type SeatTarget, type SessionPage } from '../../seat-session';
+import { wordsIn } from '../../sessions-view';
 
 export default function SeatSessionDrawer({ target, name, onClose }: { target: SeatTarget; name: string; onClose: () => void }) {
   const { host, team, seat, seat_id } = target;
@@ -34,7 +35,7 @@ export default function SeatSessionDrawer({ target, name, onClose }: { target: S
   useEffect(() => {
     const read = new AbortController();
     setReading(true); setPage(null); setReadError('');
-    void readSeatSession({ host, team, seat, seat_id }, before, read.signal).then(result => {
+    void readSeatSession({ host, team, seat, seat_id }, { before }, read.signal).then(result => {
       if (read.signal.aborted) return;
       setReading(false);
       if (result.ok) setPage(result.data);
@@ -68,18 +69,17 @@ export default function SeatSessionDrawer({ target, name, onClose }: { target: S
     <Drawer open title={name + ' · 席位会话'} onClose={onClose} width="min(100vw, 600px)">
       <Space direction="vertical" size="middle" className="wm-seat-session" data-testid="seat-session-panel">
         <Space wrap>
-          <Button size="small" disabled={reading || writing || !page?.from} onClick={() => page && move([...cursors, page.from])}>更早</Button>
+          <Button size="small" disabled={reading || writing || page?.next === undefined} onClick={() => page?.next !== undefined && move([...cursors, page.next])}>更早</Button>
           <Button size="small" disabled={reading || writing || !cursors.length} onClick={() => move(cursors.slice(0, -1))}>较新一页</Button>
           <Button size="small" disabled={reading || writing} onClick={() => { move([]); setRefresh(n => n + 1); }}>刷新最新</Button>
-          {page && <span data-testid="seat-session-range">{page.entries.length ? '第 ' + (page.from + 1) + '–' + page.to + ' 条，共 ' + page.total + ' 条' : '暂无会话内容'}</span>}
+          {page && <span data-testid="seat-session-range">{page.events.length ? (cursors.length ? '更早的 ' : '最近 ') + page.events.length + ' 句' : page.next === undefined ? '暂无会话内容' : '这一段没有人说话，点「更早」接着看'}</span>}
         </Space>
         {readError && <Alert showIcon type="warning" message={readError} data-testid="seat-session-read-error" />}
         {reading && <Skeleton active paragraph={{ rows: 2 }} />}
-        {page?.stale && <Alert showIcon type="info" message="节点返回的是旧内容，可刷新查看。" />}
-        {page && page.entries.length > 0 && <ol className="wm-seat-session-entries" aria-label="会话内容">
-          {page.entries.map(entry => <li key={entry.i} className="wm-seat-session-entry" data-testid="seat-session-entry">
-            <strong>{entry.role === 'user' ? '用户' : '席位'}</strong>
-            <div>{entry.text}</div>
+        {page && page.events.length > 0 && <ol className="wm-seat-session-entries" aria-label="会话内容">
+          {page.events.map(event => <li key={event.seq} className="wm-seat-session-entry" data-testid="seat-session-entry">
+            <strong>{event.type === 'user/message' ? '用户' : '席位'}</strong>
+            <div>{wordsIn(event)}</div>
           </li>)}
         </ol>}
         <Input.TextArea aria-label="发给席位的内容" placeholder="输入要发给席位的内容" value={input} disabled={disabled}

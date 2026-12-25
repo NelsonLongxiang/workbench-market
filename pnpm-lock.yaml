@@ -108,6 +108,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-slots':
         specifier: file:./vendor/dsh-client/deepseek-ai-dsh-client-ui-slots-0.2.2-rc.5.tgz
         version: file:web/vendor/dsh-client/deepseek-ai-dsh-client-ui-slots-0.2.2-rc.5.tgz(@deepseek-ai/cordis@4.1.0)
+      '@deepseek-ai/dsh-client-ui-tool':
+        specifier: 0.2.2-rc.5
+        version: 0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)
       '@deepseek-ai/dsh-client-ui-workspace':
         specifier: file:./vendor/dsh-client/deepseek-ai-dsh-client-ui-workspace-0.2.2-rc.5.tgz
         version: file:web/vendor/dsh-client/deepseek-ai-dsh-client-ui-workspace-0.2.2-rc.5.tgz(@deepseek-ai/cordis@4.1.0)
@@ -587,6 +590,11 @@ packages:
   '@deepseek-ai/dsh-client-ui-slots@file:web/vendor/dsh-client/deepseek-ai-dsh-client-ui-slots-0.2.2-rc.5.tgz':
     resolution: {integrity: sha512-0Gg0KVhB296K8z4EiQ7IPuyRPGDSMaPIgmdoLDtEZJECZyf1mOCEgM4owZnAgmA3n5lgBhDNsGvuDH4fVdp4sQ==, tarball: file:web/vendor/dsh-client/deepseek-ai-dsh-client-ui-slots-0.2.2-rc.5.tgz}
     version: 0.2.2-rc.5
+    peerDependencies:
+      '@deepseek-ai/cordis': ~4.1.0
+
+  '@deepseek-ai/dsh-client-ui-tool@0.2.2-rc.5':
+    resolution: {integrity: sha512-CmSv4FFM6kEWRS0DkhvDUps/opy3zMFrJEYL1GO9oVrFwS0IojXL3x0Ysb9MSns70F/Gu2KFeHsmAsxE+/xrMg==}
     peerDependencies:
       '@deepseek-ai/cordis': ~4.1.0
 
@@ -3485,6 +3493,10 @@ snapshots:
       '@deepseek-ai/schemastery': 3.19.0
 
   '@deepseek-ai/dsh-client-ui-slots@file:web/vendor/dsh-client/deepseek-ai-dsh-client-ui-slots-0.2.2-rc.5.tgz(@deepseek-ai/cordis@4.1.0)':
+    dependencies:
+      '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
+
+  '@deepseek-ai/dsh-client-ui-tool@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)':
     dependencies:
       '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
 

@@ -2,12 +2,20 @@ import type { Member, Team } from './team-view';
 
 export type SeatTarget = { host: string; team: string; seat: string; seat_id: string };
 export type SeatAction = { action: 'steer' | 'queue'; text: string } | { action: 'stop' };
-type SessionEntry = { i: number; role: 'user' | 'assistant'; text: string; time?: number };
-export type SessionPage = { entries: SessionEntry[]; from: number; to: number; total: number; stale: boolean };
+/** 一件事里的一块：说的话、它想的（text）、一次调用（id、name、arguments）；别的（图、文件）只写是哪一种。cut：太长，只给了开头 */
+export interface SessionBlock { type: string; text?: string; id?: string; name?: string; arguments?: string; cut?: boolean }
+/** 会话里的一件事（server/src/services/session-page.ts）。seq 是它在记录里的位置：越往后越大，不会变，不连着。from：这句话节点记的是哪种来历；call：是哪次调用的结果 */
+export interface SessionEvent {
+  type: 'user/message' | 'assistant/message' | 'tool/result';
+  seq: number; time?: number; from?: string; call?: string; failed?: boolean; content: SessionBlock[];
+}
+/** 从旧到新。next：还有更早的，从它往前读 */
+export interface SessionPage { events: SessionEvent[]; next?: number }
+/** 读哪一段、多少件、每段话要多长；said：只要两边说的话 */
+export interface PageAsk { before?: number; limit?: number; chars?: number; said?: boolean }
 export type SessionProblem = { ok: false; text: string; unavailable: boolean };
 export type SessionResult<T> = { ok: true; data: T; decision?: boolean } | SessionProblem;
 const ROUTE = '/api/teams/seat-session';
-const PAGE_SIZE = 20;
 /** 说一句可能要先把睡着的会话叫醒，服务端最多等节点 45 秒 */
 const READ_MS = 30_000, WRITE_MS = 60_000;
 const record = (v: unknown): Record<string, unknown> | null =>
@@ -76,25 +84,20 @@ function problem(status: number, body: Record<string, unknown> | null, writing =
 }
 
 /** 读一页的查询参数 */
-export function pageQuery(target: Record<string, string>, before: number | undefined): URLSearchParams {
-  const query = new URLSearchParams({ ...target, limit: String(PAGE_SIZE), chars: '4000' });
+export function pageQuery(target: Record<string, string>, { before, limit = 20, chars = 4000, said }: PageAsk): URLSearchParams {
+  const query = new URLSearchParams({ ...target, limit: String(limit), chars: String(chars) });
   if (before !== undefined) query.set('before', String(before));
+  if (said) query.set('steps', 'none');
   return query;
 }
-/** 节点给的一页，形状对得上才要 */
-export function pageOf(body: Record<string, unknown>): SessionResult<SessionPage> {
-  const { entries, from, to, total, stale } = body;
-  if (typeof from !== 'number' || typeof to !== 'number' || typeof total !== 'number' ||
-      ![from, to, total].every(Number.isSafeInteger) || from < 0 || to < from || total < to ||
-      typeof stale !== 'boolean' || !Array.isArray(entries) || entries.length > PAGE_SIZE || entries.length !== to - from ||
-      !entries.every((row, i) => row?.i === from + i && (row.role === 'user' || row.role === 'assistant') && typeof row.text === 'string' && (row.time === undefined || typeof row.time === 'number'))) {
-    return { ok: false, text: '节点返回的会话页格式不正确，请刷新后重试。', unavailable: true };
-  }
-  return { ok: true, data: { entries, from, to, total, stale } };
+/** 读到的一页。每件事的样子服务端逐项核过；这里只认得出是不是这种页（刚上线时，开着的旧页面会读到新写法，反过来也有） */
+export function pageOf({ events, next }: Record<string, unknown>): SessionResult<SessionPage> {
+  return Array.isArray(events) ? { ok: true, data: { events, ...(typeof next === 'number' ? { next } : {}) } }
+    : { ok: false, text: '市场刚更新过，请刷新页面再看。', unavailable: true };
 }
 
-export async function readSeatSession(target: SeatTarget, before: number | undefined, signal: AbortSignal): Promise<SessionResult<SessionPage>> {
-  const r = await call(ROUTE + '?' + pageQuery(target, before), signal);
+export async function readSeatSession(target: SeatTarget, ask: PageAsk, signal: AbortSignal): Promise<SessionResult<SessionPage>> {
+  const r = await call(ROUTE + '?' + pageQuery({ ...target }, ask), signal);
   return r.status !== 200 || r.body?.ok !== true ? problem(r.status, r.body) : pageOf(r.body);
 }
 

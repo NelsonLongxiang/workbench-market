@@ -1706,6 +1706,7 @@ try {
   const realFetch = globalThis.fetch;
   let lastUrl = '';
   let lastBody = null;
+  const EVENTS = [{ type: 'assistant/message', seq: 7, content: [{ type: 'text', text: 'a' }] }, { type: 'user/message', seq: 9, from: 'user', content: [{ type: 'text', text: 'b' }] }];
   globalThis.fetch = async (url, init) => ({
     ok: true,
     status: 200,
@@ -1714,17 +1715,14 @@ try {
       lastBody = init?.body ? JSON.parse(String(init.body)) : null;
       // sendSeatAction 校验各 action 的回执形状：steer→delivered:'steered'、queue→'queued'、stop→stopped:boolean
       if (init?.method === 'POST') return lastBody?.action === 'stop' ? { ok: true, stopped: true } : { ok: true, delivered: lastBody?.action === 'queue' ? 'queued' : 'steered' };
-      // seat-session.ts 的门：entries.length === to-from 且 row.i === from+i；from=0, to=2 两条 i=0,1
-      return { ok: true, entries: [
-        { i: 0, role: 'assistant', text: 'a' }, { i: 1, role: 'user', text: 'b' }
-      ], from: 0, to: 2, total: 2, stale: false };
+      return { ok: true, events: EVENTS, next: 7 };
     },
   });
   const src = createSeatConversationDataSource({ host: 'h', team: 't/1', seat: 's', seat_id: 'seat-x' });
-  const page = await src.readPage(undefined, new AbortController().signal);
-  ok('S2-ready 数据源：读一页把 SessionPage 映射成 messages（i/role/text 原样）',
-    page.messages.length === 2 && page.messages[0].i === 0 && page.messages[1].role === 'user' && page.total === 2 && page.stale === false,
-    JSON.stringify(page).slice(0, 120));
+  const page = await src.readPage({ before: 12 }, new AbortController().signal);
+  ok('S2-ready 数据源：读一页，说的、想的、做的原样给出去，还有更早的就带上从哪往前翻',
+    JSON.stringify(page) === JSON.stringify({ events: EVENTS, next: 7 }) && /[?&]before=12(&|$)/.test(lastUrl),
+    JSON.stringify([page, lastUrl]).slice(0, 300));
   const r = await src.send('插一句', 'steer', new AbortController().signal);
   ok('S2-ready 数据源：send 走 steer 通道（路由仍 /api/teams/seat-session）',
     r.ok === true && lastUrl.includes('/api/teams/seat-session') && lastBody?.action === 'steer' && lastBody?.text === '插一句',
@@ -1744,11 +1742,11 @@ try {
   const { SEAT_NOT_CONNECTED } = await import('../web/src/seat-session.ts');
   for (const code of ['seat_session_vault_unavailable', 'seat_session_pairing_failed', 'seat_session_node_version']) {
     globalThis.fetch = async () => ({ ok: false, status: code.endsWith('node_version') ? 409 : 503, json: async () => ({ ok: false, code, error: '无法读取节点委托凭据，请检查市场凭据库和配对状态' }) });
-    const p = await src.readPage(undefined, new AbortController().signal);
+    const p = await src.readPage({}, new AbortController().signal);
     ok('节点没接通（' + code + '）：本人看到的是白话，不出现凭据库、配对', p.problem?.text === SEAT_NOT_CONNECTED && !/凭据库|配对/.test(p.problem?.text ?? '') && p.problem?.unavailable === true, JSON.stringify(p.problem));
   }
   globalThis.fetch = async () => ({ ok: false, status: 503, json: async () => ({ ok: false, code: 'something_else', error: '别的原因' }) });
-  const other = await src.readPage(undefined, new AbortController().signal);
+  const other = await src.readPage({}, new AbortController().signal);
   ok('别的 5xx 照旧带上服务端原话（只换节点没接通这一类）', other.problem?.text === '节点或市场拒绝了请求：别的原因', JSON.stringify(other.problem));
   globalThis.fetch = realFetch;
   ok('S2-ready 边界：本段不 import 未 vendor 的 rc.5 包（conversation-datasource 只依赖 seat-session 与类型）',
