@@ -1,4 +1,4 @@
-/** 界面深浅（属主 2026-12-25「尽快先上深色模式」）：浅色、深色、跟随系统，默认浅色，记在这台电脑的浏览器里。
+/** 界面深浅：浅色、深色、跟随系统，默认浅色，记在这台电脑的浏览器里。
  *  <html data-theme="dark"> 是唯一的开关：样式读 --wm-* 变量，跟着换（tokens-dark.css）；拿不到变量的地方
  *  （antd 主题、图表的画布）用 useTokens()。index.html 里有同样的一小段判断，抢在第一笔画出来之前落好，刷新不闪白。
  *  打印一律浅色：纸是白的。 */
@@ -26,7 +26,7 @@ type Win = Pick<Window, 'localStorage' | 'matchMedia' | 'addEventListener' | 'do
 export function themeStore(win: Win, sync: (f: () => void) => void = (f) => f()) {
   const system = win.matchMedia('(prefers-color-scheme: dark)');
   const listeners = new Set<() => void>();
-  let choice: ThemeChoice = 'light', printing = false, painting = false;
+  let choice: ThemeChoice = 'light', printing = false;
   try { choice = read(win.localStorage.getItem(THEME_KEY)); } catch { /* 浏览器不让读：用默认的浅色 */ }
   const wanted = () => (!printing && (choice === 'dark' || (choice === 'system' && system.matches)) ? 'dark' as const : 'light' as const);
   let mode = wanted();
@@ -41,8 +41,7 @@ export function themeStore(win: Win, sync: (f: () => void) => void = (f) => f())
     const still = win.document.createElement('style');
     still.textContent = '*,*::before,*::after{transition:none!important}';
     win.document.head.append(still);
-    painting = true;
-    try { mark(); sync(() => listeners.forEach((f) => f())); root.getBoundingClientRect(); } finally { painting = false; still.remove(); }
+    try { mark(); sync(() => listeners.forEach((f) => f())); root.getBoundingClientRect(); } finally { still.remove(); }
   };
   system.addEventListener('change', apply);
   win.addEventListener('storage', (e) => { // 别的标签页换了，这里跟着换；key 是 null = 本机存的全清了
@@ -56,8 +55,6 @@ export function themeStore(win: Win, sync: (f: () => void) => void = (f) => f())
     subscribe(f: () => void) { listeners.add(f); return () => { listeners.delete(f); }; },
     choice: () => choice,
     mode: () => mode,
-    /** 正在换色：图表这一下不放入场动画，打印也就不会印出一张空图 */
-    painting: () => painting,
     choose(next: ThemeChoice) {
       choice = next;
       try { win.localStorage.setItem(THEME_KEY, next); } catch { /* 存不下：这一页照换，刷新后回到浅色 */ }
@@ -70,7 +67,6 @@ export function themeStore(win: Win, sync: (f: () => void) => void = (f) => f())
 const store = typeof document === 'undefined' || !document.documentElement ? null : themeStore(window, flushSync);
 const subscribe = (f: () => void) => store?.subscribe(f) ?? (() => {});
 export const chooseTheme = (c: ThemeChoice) => store?.choose(c);
-export const repainting = () => store?.painting() ?? false;
 export const useThemeChoice = () => useSyncExternalStore(subscribe, () => store?.choice() ?? 'light');
 export const useThemeMode = () => useSyncExternalStore(subscribe, () => store?.mode() ?? 'light');
 /** 当前这一套取值；深浅各是同一个对象，可以直接放进依赖 */

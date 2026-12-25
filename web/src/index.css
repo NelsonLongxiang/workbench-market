@@ -242,6 +242,8 @@ body .ant-tag.wm-wrap-any { white-space: normal; }
 }
 /* 空的时候只写一句话，不放插图（属主 2026-12-24 的 OA 规范：避免装饰）。抽屉、下拉里的也一样，所以不套在 .wm-app 里 */
 body .ant-empty-image { display: none; }
+/* 还在读的时候不先说「还没有……」：读完真的没有才说 */
+body .ant-spin-blur :is(.ant-empty, .ant-table-placeholder .ant-table-cell > *) { visibility: hidden; }
 
 
 /* ---------- 嵌入使用页（顶栏用 nav-*，和侧栏一致） ---------- */
@@ -650,9 +652,9 @@ body .wm-anchor-copy .ant-typography-copy { margin-block: 0; color: inherit; }
    右边是灰底页面，页面里照 PM-OA 项目模板放页头和白卡片。侧栏白底、右侧一道细线，和模板白色页眉同色 ---------- */
 html, body, #root { height: 100%; }
 body { background: var(--wm-color-page); }
-/* 深色（tokens-dark.css、theme.ts）：用变量的自己会换，这里只放例外。嵌进来的别的系统、图片照旧浅色显示：
-   它们的字和透明底是按白底做的；Canvas 在 color-scheme: light 下就是白 */
-:root[data-theme=dark] :is(.wm-use-frame, .wm-panel-body iframe, .wm-img, .wm-rp-img) { color-scheme: light; background: Canvas; }
+/* 深色（tokens-dark.css、theme.ts）：用变量的自己会换，这里只放例外。图片垫白底：透明的图多半是按白底画的（Canvas 在 color-scheme: light 下就是白）。
+   嵌进来的别的系统不去压：自己有深色的跟着深，没有的浏览器照旧给它垫白底 */
+:root[data-theme=dark] :is(.wm-img, .wm-rp-img) { color-scheme: light; background: Canvas; }
 /* 浏览器自带的占位字颜色在深色底上看不清 */
 :root[data-theme=dark] .wm-input::placeholder { color: var(--wm-color-text-secondary); }
 /* OA 共享切换器的按钮写死了白底，在深色侧栏里最亮的就是它；点开的那一层是公共端的，照旧浅色 */
@@ -786,7 +788,7 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
   .wm-me-name { display: none; }
 }
 /* 页面大标题（模板的 heading）：灰底上 25px 标题，下一行 13px 说明，本页操作在右边；不吸顶。宽度与正文一致。
-   铺满主区，左右各留 24px（属主 2026-12-25「我发现视图没有把宽度完全展开」）。一行太长读着累的几样自己限宽：.wm-reading、.wm-set-form、.wm-rp-doc */
+   铺满主区，左右各留 24px。一行太长读着累的几样自己限宽：.wm-reading、.wm-set-form、.wm-rp-doc */
 .wm-top, .wm-page-body { box-sizing: border-box; width: max(94%, 100% - 2 * var(--wm-space-6)); margin-inline: auto; }
 .wm-top { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--wm-space-3); padding: var(--wm-space-5) 0 var(--wm-space-4); }
 /* 标题放不下时照模板正常折行：标题行可以换行，按钮放不下先挪到下一行，所以标题不会被挤成一字一行 */

@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""界面深浅的浏览器回归（属主 2026-12-25「尽快先上深色模式」）；由 scripts/sider-menu-browser.mjs 起合成实例后调用，参数为配置 JSON 路径。
+"""界面深浅的浏览器回归；由 scripts/sider-menu-browser.mjs 起合成实例后调用，参数为配置 JSON 路径。
   · 默认浅色，电脑本身是深色也一样；左下角「浅色 / 深色 / 跟随系统」不用滚就看得见，点一下整页就换，不刷新、不发请求；
   · 记在这台电脑上：刷新时，页面脚本还没下载完就已经是深的，不闪白；同时开着的别的标签页一起换；
   · 跟随系统：电脑换了深浅，页面当场跟着换；
   · 打印一律浅色，印完换回来；图表也跟着换，换的那一下不是空图；
-  · 下拉、气泡卡比卡片亮一档；嵌进来的外站页面照旧浅色；
+  · 下拉、气泡卡比卡片亮一档；主色按钮、勾选框里的勾照深色那套取值；没有深色的外站页面、图片底下照旧是白的；
   · 浏览器不让存：这一页照换。"""
 import json, sys, urllib.request
 from urllib.parse import urlparse
@@ -91,6 +91,14 @@ with sync_playwright() as p:
     card, up = light(pg.evaluate(BACK, '.wm-side')), light(pop.evaluate("(e) => getComputedStyle(e).backgroundColor"))
     check('气泡卡比底下亮一档，仍是深的', card < up < 60, (card, up)); pg.keyboard.press('Escape')
 
+    # 组件库照深色那套取值画：主色没被它的深色算法调暗，勾是深的（底是亮绿）。样式量在按钮、勾选框自己身上
+    token = lambda pg, name: pg.evaluate("""(n) => { const e = document.createElement('i'); e.style.color = `var(--wm-color-${n})`; document.body.append(e); const c = getComputedStyle(e).color; e.remove(); return c }""", name)
+    tick = pg.locator('.ant-checkbox-input').first; tick.check(); pg.mouse.move(5, 5); pg.wait_for_timeout(400)
+    drawn = tick.evaluate("(e) => { const i = e.nextElementSibling; return [getComputedStyle(i).backgroundColor, getComputedStyle(i, '::after').borderRightColor] }"); want = [token(pg, 'primary'), token(pg, 'on-primary')]
+    check('勾上的勾选框：底是主色，勾是写在主色上的那种深色', drawn == want and light(want[1]) < 45, (drawn, want))
+    white = pg.evaluate("() => ['wm-img', 'wm-rp-img'].map((n) => { const e = new Image(); e.className = n; document.body.append(e); const c = getComputedStyle(e).backgroundColor; e.remove(); return c })")
+    check('图片底下垫白', white == ['rgb(255, 255, 255)'] * 2, white)
+
     # 图表
     pg.goto(f"{M}/use/{BENCH['id']}"); art = pg.locator('.wm-bb-canvas canvas'); art.wait_for(); pg.wait_for_timeout(1300)
     # 画了多少点、画得最多的是什么颜色（柱子）
@@ -100,16 +108,17 @@ with sync_playwright() as p:
     check('图表跟着换：柱子换成浅色那套的主色，换的那一下就画全了，不是空图', night[0] > 3000 and abs(day[0] - night[0]) < night[0] * 0.2 and night[1] == '79,195,176' and day[1] == '0,116,102', (night, day))
     turn(pg, 'dark')
     paper = pg.evaluate("""() => { const got = []; const seen = () => { const c = document.querySelector('.wm-bb-canvas canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 200) n++; return n };
-      dispatchEvent(new Event('beforeprint')); got.push(document.documentElement.dataset.theme || 'light', getComputedStyle(document.body).backgroundColor, seen());
+      const bars = """ + INK + """;
+      dispatchEvent(new Event('beforeprint')); got.push(document.documentElement.dataset.theme || 'light', getComputedStyle(document.body).backgroundColor, seen(), bars(document.querySelector('.wm-bb-canvas canvas'))[1]);
       dispatchEvent(new Event('afterprint')); got.push(document.documentElement.dataset.theme || 'light'); return got }""")
-    check('打印一律浅色：印之前已经换好、图表画全，印完换回深色', paper[0] == 'light' and light(paper[1]) > 235 and paper[2] > 3000 and paper[3] == 'dark', paper)
+    check('打印一律浅色：印之前已经换好、图表画全、柱子也是浅色那套，印完换回深色', paper[0] == 'light' and light(paper[1]) > 235 and paper[2] > 3000 and paper[3:] == ['0,116,102', 'dark'], paper)
     pg.emulate_media(media='print'); ink = pg.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--wm-color-text')").strip(); pg.emulate_media(media='screen')
     check('不经脚本的打印也是浅色的字', ink.upper() == '#192E44', ink)
 
     # 嵌进来的外站页面：字和透明底是按白底做的
     pg.route(f"**/go/{APP['id']}/**", lambda r: r.fulfill(status=200, content_type='text/html', body='<!doctype html><p id=x>外站</p>'))
     pg.goto(f"{M}/use/{APP['id']}"); frame = pg.locator('.wm-use-frame'); frame.wait_for(); pg.wait_for_timeout(500); r = frame.bounding_box()
-    seen = dot(pg, r['x'] + r['width'] / 2, r['y'] + r['height'] / 2); check('嵌进来的外站页面底下照旧是白的', min(seen) > 250 and mode(pg) == 'dark', seen)
+    seen = dot(pg, r['x'] + r['width'] / 2, r['y'] + r['height'] / 2); check('没有深色的外站页面底下照旧是白的', min(seen) > 250 and mode(pg) == 'dark', seen)
     ctx.close()
 
     ctx = person(); ctx.add_init_script("Storage.prototype.setItem = () => { throw new Error('quota') }; Storage.prototype.getItem = () => { throw new Error('denied') };")

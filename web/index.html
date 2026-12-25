@@ -13,7 +13,6 @@
         if (t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark';
       } catch (e) { /* 浏览器不让读就用浅色 */ }
     </script>
-    <style media="screen">html[data-theme=dark] { color-scheme: dark; }</style>
   </head>
   <body>
     <div id="root"></div>
