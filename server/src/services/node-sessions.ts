@@ -99,7 +99,7 @@ export class NodeSessionService extends NodeDelegateService {
       return node ? [node] : [];
     });
     const nodes = await Promise.all(found.map(async (node) => ({
-      id: node.id, address: new URL(node.root_url).host,
+      id: node.id, address: new URL(node.root_url).host, url: node.root_url,
       paired: await vaultHasCredential(this.credentialTitle(node), node.key_fingerprint, { scope: JSON.stringify(this.spec.scope) }),
     })));
     return { ok: true, nodes };

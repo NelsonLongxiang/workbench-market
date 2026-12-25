@@ -1400,6 +1400,8 @@ body .wm-chat-answer a:not([href]) { color: inherit; text-decoration: none; curs
 .wm-ss-two { flex: 1; display: grid; grid-template-columns: minmax(280px, 2fr) minmax(0, 5fr); gap: var(--wm-space-4); min-height: 0; }
 .wm-ss-two > .wm-box { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .wm-ss-find { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: var(--wm-space-2); padding: var(--wm-space-3); border-bottom: 1px solid var(--wm-color-border); }
+.wm-ss-find:has(> a) { grid-template-columns: minmax(0, 1fr) auto; }
+.wm-ss-find:has(> a) > :last-child { grid-column: 1 / -1; }
 .wm-ss-scroll { flex: 1; min-height: 0; overflow: auto; padding-bottom: var(--wm-space-3); }
 .wm-ss-scroll ul { margin: 0; padding: 0; list-style: none; }
 .wm-ss-scroll > p { margin: 0; padding: var(--wm-space-2) var(--wm-space-3); }
@@ -1421,7 +1423,8 @@ summary.wm-ss-part { display: list-item; padding-block: var(--wm-space-2); list-
 [data-testid=sessions-idle] .wm-ss-said, [data-testid=sessions-old] .wm-ss-said { -webkit-line-clamp: 1; }
 .wm-ss-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-1) var(--wm-space-3); min-height: 36px; padding: var(--wm-space-2) var(--wm-space-4); border-bottom: 1px solid var(--wm-color-border); }
 .wm-ss-head h2 { margin: 0; font-size: var(--wm-font-size-subtitle); overflow-wrap: anywhere; }
-.wm-ss-head > .wm-ss-quiet { flex: 1; }
+.wm-ss-head > .wm-ss-quiet { flex: 1 1 180px; }
+.wm-ss-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--wm-space-2); margin-left: auto; }
 .wm-ss-pad { margin: 0; padding: var(--wm-space-4); }
 .wm-ss-chat { flex: 1; min-height: 0; padding: 0 var(--wm-space-4); }
 /* 上游的对话面板按「有确定高度的盒子」排：自己滚动消息，输入框贴底 */
