@@ -24,8 +24,8 @@ import { array, boolean, enum as zodEnum, number, object, string } from 'zod';
 import { createSeatConversationDataSource, type ConversationDataSource } from './conversation-datasource.ts';
 import { captureDshFactory, DSH_CORDIS, DSH_UI_SLOTS, loadDshUiRenderer } from './dsh-ui-renderer-loader.ts';
 import './dsh-theme.css';
-import { AnswerText, copyPath, LongText, SayLine, Untimed, Who } from './seat-conversation/ChatParts.tsx';
-import { QUIET_ROW } from './seat-conversation/events.ts';
+import { AnswerText, copyPath, Left, LongText, SayLine, Untimed, Who } from './seat-conversation/ChatParts.tsx';
+import { LEFT_ROW, QUIET_ROW } from './seat-conversation/events.ts';
 import { createSeatSessions, type Standing } from './seat-conversation/sessions.ts';
 import type { SeatTarget } from '../seat-session.ts';
 
@@ -204,7 +204,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
       inject: ['slots', 'uiConversation'],
       apply(ctx: any) {
         ctx.effect(putIcons);
-        ctx.uiConversation.events.register(QUIET_ROW);
+        for (const row of [QUIET_ROW, LEFT_ROW]) ctx.uiConversation.events.register(row);
         // 对话组件要知道会话属于哪个工作区：市场没有工作区，给一个只装着这个会话的
         ctx.slots.provideRoot({
           hooks: { workspaces: constant({ phase: 'ready', items: [{ workspaceId: 'wm-seat', title: name, cwd: '', sessionIds: [id] }] }) },
@@ -218,6 +218,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
         put('conversation.chat.assistant-actions', { id: 'wm.untimed', order: 0 }, Untimed);
         put('conversation.input.dock', { id: 'wm.say', order: 10 }, SayLine);
         put('conversation.chat.node', { key: QUIET_ROW.kind }, () => null);
+        put('conversation.chat.node', { key: LEFT_ROW.kind }, Left);
       },
     });
     unmount = root.get('uiRenderer').mount(container) as () => void;

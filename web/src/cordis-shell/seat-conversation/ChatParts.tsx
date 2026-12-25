@@ -7,7 +7,7 @@ import { MarkdownDelegateProvider, MarkdownText, UserTextRun, writeClipboard } f
 import { safeLink } from '../../bench-blocks/blocks-view.ts';
 import { longText } from '../../sessions-view.ts';
 import { answerText } from './answer-text.ts';
-import { UNTIMED } from './events.ts';
+import { UNTIMED, type LeftRow } from './events.ts';
 import type { SeatSnapshot } from './sessions.ts';
 
 /** 一句话上面写是谁说的；节点写的来历原文，悬停能看到 */
@@ -53,15 +53,24 @@ export const AnswerText = memo(function AnswerText({ text, ...rest }: ComponentP
 /** 放在回复下面「复制、几点」那一行里的记号：这条没有时间，样式凭它不写几点 */
 export const Untimed = ({ messageId }: { messageId: string }) => (messageId.endsWith(UNTIMED) ? <i hidden className="wm-chat-untimed" /> : null);
 
+type UseSession = <T>(select: (s: SeatSnapshot) => T) => T;
+/** 人问的还没答完，它就停了：写在它停下的地方。问的那句不挨着，就写出是哪一句。后面又说了话的，不再写 */
+export function Left({ node: { data }, useSession }: { node: { readonly data: LeftRow }; useSession: UseSession }) {
+  if (useSession((s) => s.left) !== data.seq) return null;
+  return <p role="status" className="wm-chat-left" data-testid="seat-conversation-left">{data.ask && <span>「{data.ask}」</span>}这句还没有回答，那一轮停了</p>;
+}
+
 /** 输入框上面那一行：刚才那句的答复、没发成的原因、重读没成的原因。上游自己只弹一下就没了，「请先刷新确认」这种话得留着 */
-export function SayLine({ useSession }: { useSession: <T>(select: (s: SeatSnapshot) => T) => T }) {
+export function SayLine({ useSession }: { useSession: UseSession }) {
   const receipt = useSession((s) => s.receipt);
   const unsent = useSession((s) => s.promptError?.error.message);
   const unread = useSession((s) => s.readError?.message);
-  if (!receipt && !unsent && !unread) return null;
+  const long = useSession((s) => s.long);
+  if (!receipt && !unsent && !unread && !long) return null;
   return <div className="wm-chat-line">
     {unread && <p role="alert" data-testid="seat-conversation-error">{unread}</p>}
     {unsent && <p role="alert" data-testid="seat-conversation-send-error">{unsent}</p>}
     {receipt && <p role="status" data-testid="seat-conversation-receipt">{receipt}</p>}
+    {long && <p role="status" data-testid="seat-conversation-long">这一轮较长，开头还没读到：往上翻到头，点「加载更早」</p>}
   </div>;
 }

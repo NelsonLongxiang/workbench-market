@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, answered, askText, firstUp, harnessText, inlineOnly, lastSaid, longText, marksText, newMarks, nextRead, parseMarks, parts, partOf, PHRASES, plain, rowState, spoken, standingOf, stateText, summary, unread, unsure, withPin, withSeen } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, answered, askText, firstUp, harnessText, inlineOnly, lastSaid, letGo, longText, marksText, movedAt, newMarks, nextRead, parseMarks, parts, partOf, PHRASES, placesOf, plain, rowState, SOON, spoken, standingOf, stateText, summary, tailOf, unanswered, unread, unsure, withPin, withSeen, withTail } from '../web/src/sessions-view.ts';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -20,14 +20,21 @@ const listOf = (...sessions) => allRows([{ node: node('peer_a'), sessions }]);
 const ids = (rows, l = look) => parts(rows, l).map((g) => [g.part, ...g.rows.map((r) => r.id)]);
 
 console.log('一、清单');
-test('各节点的合成一张：写着在哪台机器，节点自己的带上端口，没有机器名就写节点地址；没应答的节点不挡别的', () => {
+test('机器名写短：地址末段；一台上有几个节点的带上端口；还分不开的、不是这种地址的照原样。全名和整个地址在 place 里', () => {
+  const at = (id, address, name) => ({ node: node(id, address), ...(name ? { machine: { id: 'm-' + id, name } } : {}) });
+  const places = placesOf([at('a', '192.0.2.65:13080', '机器甲'), at('b', '192.0.2.156:12080', '机器乙'), at('c', '192.0.2.156:13080', '机器乙'), at('d', '192.0.2.7:80'), at('e', '198.51.100.7:80'), at('f', 'jia.example:80'), at('g', 'yi.example')]);
+  assert.deepEqual([...places.values()].map((p) => [p.where, p.place]), [['.65', '机器甲 · 192.0.2.65:13080'], ['.156:12080', '机器乙 · 192.0.2.156:12080'], ['.156:13080', '机器乙 · 192.0.2.156:13080'],
+    ['192.0.2.7:80', '192.0.2.7:80'], ['198.51.100.7:80', '198.51.100.7:80'], ['jia.example', 'jia.example:80'], ['yi.example', 'yi.example']]);
+});
+test('各节点的合成一张，没应答的节点不挡别的。别家的会话写它在哪台：那台上有我们的节点就写末段，没有就写机器名', () => {
+  const told = (id, m, name) => session(id, { harness: 'claude-code', machine: { id: m, name } });
   const rows = allRows([
-    { node: node('peer_a'), sessions: [session('s1')] },
-    { node: node('peer_b'), machine: { id: 'm2', name: '机器二' }, sessions: [session('s2'), session('s3', { machine: { id: 'm3', name: '机器三' } })] },
-    { node: node('peer_c'), sessions: null, problem: '没应答' },
-    { node: node('peer_d', 'peer_d.example'), machine: { id: 'm2', name: '机器二' }, sessions: [session('s4')] },
+    { node: node('peer_a', '192.0.2.65:80'), sessions: [session('s1')] },
+    { node: node('peer_b', '192.0.2.156:80'), machine: { id: 'm2', name: '机器二' }, sessions: [session('s2'), told('c1', 'm2', '机器二'), told('c2', 'm3', '机器三')] },
+    { node: node('peer_c', '192.0.2.9:80'), sessions: null, problem: '没应答' },
+    { node: node('peer_d', '192.0.2.156:81'), machine: { id: 'm2', name: '机器二' }, sessions: [session('s4')] },
   ]);
-  assert.deepEqual(rows.map((r) => [r.id, r.node, r.where]), [['s1', 'peer_a', 'peer_a.example:1'], ['s2', 'peer_b', '机器二:1'], ['s3', 'peer_b', '机器三'], ['s4', 'peer_d', '机器二']]);
+  assert.deepEqual(rows.map((r) => [r.id, r.node, r.where, r.place]), [['s1', 'peer_a', '.65', '192.0.2.65:80'], ['s2', 'peer_b', '.156:80', '机器二 · 192.0.2.156:80'], ['c1', 'peer_b', '.156', '机器二 · 192.0.2.156'], ['c2', 'peer_b', '机器三', '机器三'], ['s4', 'peer_d', '.156:81', '机器二 · 192.0.2.156:81']]);
 });
 test('同一台机器上两个节点报了同一个别家会话，只列一次；两个节点各自的会话编号一样也各算各的', () => {
   const other = session('claude-code:1', { harness: 'claude-code', can: ['read'], machine: { id: 'm1', name: '机器一' } });
@@ -86,10 +93,12 @@ test('先等你的、说完了你还没看的，再停了、断了、在干活�
     ['等你', ['s7']], ['说完了你还没看', ['s9']], ['停了', ['s4']], ['断了', ['s5']], ['在干活', ['s3', 's2']], ['其他', ['s6']], ['空着', ['s10', 's1']], ['三天没动的', ['s8']]]);
   assert.deepEqual(parts(rows.filter((r) => r.state === 'working'), look).map((p) => p.title), ['在干活']);
 });
-test('按名字、机器、在等什么找，大小写和全角半角不分；找不到就是空的', () => {
+test('按名字、机器（短的、全名、地址都行）、在等什么、问了什么找，大小写和全角半角不分；找不到就是空的', () => {
   const found = (find) => parts(rows, { ...look, find }).flatMap((p) => p.rows.map((r) => r.id));
   assert.deepEqual([found('采购'), found('a 计划'), found('没有这个词')], [['s2'], ['s7'], []]);
   assert.equal(found('甲机').length, rows.length);
+  const one = allRows([{ node: node('peer_a', '192.0.2.65:80'), machine: { id: 'm1', name: '合成车间' }, sessions: [session('s')] }]).map((r) => ({ ...r, left: { ask: '三号泵停不停', at: ago(1) } }));
+  assert.deepEqual(['.65', '192.0.2.65', '合成车间', '三号泵', '.66'].map((find) => parts(one, { ...look, find }).length), [1, 1, 1, 1, 0]);
 });
 test('等你的：有期限的在前，期限近的更前，然后是等得久的', () => {
   const ask = (hours, by) => ({ waiting: [{ what: '定一下', since: ago(hours), ...(by ? { by } : {}) }] });
@@ -111,11 +120,11 @@ test('还在干活的、在等你定的、停了的，说了话也不进「说�
   const marks = newMarks(NOW), rows = listOf(session('a', { state: 'working', ...said(1) }), session('b', { waiting: [{ what: '选' }], ...said(1) }), session('c', { state: 'stopped', ...said(1) }));
   assert.deepEqual(ids(rows, { marks, now: NOW }), [['waiting', 'b'], ['stopped', 'c'], ['working', 'a']]);
 });
-test('要不要去会话里看一眼：清单没带最后一句、能在这里打开、看过以后又变过的才看', () => {
-  const marks = { ...SEEN, since: ago(24), seen: { 'peer_a seen': ago(1) } };
-  const rows = listOf(session('new', { at: ago(2) }), session('seen', { at: ago(1) }), session('old', { at: ago(30) }), session('told', { at: ago(2), ...said(2) }), session('claude-code:1', { at: ago(2), can: [] }), session('busy', { at: ago(2), state: 'working' }));
-  assert.deepEqual(rows.filter((r) => unsure(r, marks)).map((r) => r.id), ['new']);
+test('要不要去会话里看一眼：清单没带最后一句的、它说完以后记录又动过的；在干活的、在等你定的、这里打不开的、三天没动的不看', () => {
+  const rows = listOf(session('new', { at: ago(2) }), session('after', { at: ago(1), ...said(2) }), session('told', { at: ago(2) + 900, ...said(2) }), session('claude-code:1', { at: ago(2), can: [] }), session('busy', { at: ago(2), state: 'working' }), session('asks', { at: ago(2), waiting: [{ what: '选' }] }), session('stopped', { at: ago(2), state: 'stopped' }), session('old', { at: ago(61) }));
+  assert.deepEqual(rows.filter((r) => unsure(r, NOW)).map((r) => r.id), ['new', 'after']);
 });
+const MARKET = 'WorkBench Market seat sessions';
 const words = (text) => ({ type: 'text', text }), use = { type: 'tool-call', id: 'c1', name: 'bash', arguments: '{}' };
 const it = (content, time) => ({ type: 'assistant/message', seq: time ?? 0, time, content: Array.isArray(content) ? content : [words(content)] });
 const they = (text, time) => ({ type: 'user/message', seq: time, time, from: 'user', content: [words(text)] });
@@ -124,8 +133,28 @@ test('一段会话里它自己说的最后一句：后面跟着的系统提示�
   assert.equal(lastSaid([they('在吗', 3)]), undefined);
   assert.equal(lastSaid([it('长'.repeat(500), 5)]).text.length, 200);
 });
-test('说没说完：写了字、又没有接着调工具的才算', () => {
-  assert.deepEqual([answered(it('做完了', 11)), answered(it([words('先看看'), use], 11)), answered(it([use], 11)), answered(they('做完了吗', 11))], [true, false, false, false]);
+test('说没说完：写了字、又没有接着调工具的才算；只读了说的话时，看它写着后面又做了几步没有', () => {
+  assert.deepEqual([answered(it('做完了', 11)), answered(it([words('先看看'), use], 11)), answered(it([use], 11)), answered(they('做完了吗', 11)), answered({ ...it('先看看', 11), steps: 2 })], [true, false, false, false, false]);
+});
+test('人问的它答了没有：从最后往回看，中间隔着提示、别人的话、它做的事都不算答；它答完了的、人自己按停的就到头；一样都没见到是说不准', () => {
+  const ask = they(`[来源：属主授权的运维 CLI · ${MARKET} · 合成属主 · queue]\n三号泵停不停`, 3), note = they('[SCHEDULE CHANGE] 改了', 8), relay = { ...they('[A2A direct] (task t) 已验证来源 http://a.example:1 from "甲" (routed to 乙) sent:\n\n到了没', 7), from: 'a2a-relay' };
+  const deputy = they('总调度安排（非属主本人）：接着做', 5), timer = { ...they('看一眼甲表', 5), from: 'schedule' }, stop = they('[Request interrupted by user for tool use]', 6);
+  for (const after of [[], [note], [relay], [deputy, timer], [it([words('先看看'), use], 4)], [it([use], 4)], [{ ...it('先看看', 4), steps: 3 }]]) assert.equal(unanswered([it('上一件好了', 1), ask, ...after]), ask, JSON.stringify(after));
+  for (const after of [[it('停', 4)], [stop], [it('停', 4), relay], [it('停', 4), note]]) assert.equal(unanswered([ask, ...after]), undefined, JSON.stringify(after));
+  for (const none of [[], [note], [relay, deputy, timer], [it([use], 4)]]) assert.equal(unanswered(none), null, JSON.stringify(none));
+  assert.deepEqual([tailOf([it('上一件好了', 1), ask, note]), tailOf([ask, it('停', 4)]), tailOf([relay])], [{ said: { text: '上一件好了', at: 1 }, left: { ask: '三号泵停不停', at: 3 } }, { said: { text: '停', at: 4 } }, null]);
+});
+test('没答完就停了的进「等你」，写着问的是哪句话的时刻；它后来又说过话、又在干活、还不到一分钟的不算；「不用管了」以后不再提，又问了再提', () => {
+  const left = (hours) => ({ said: undefined, left: { ask: '三号泵停不停', at: ago(hours) }, at: ago(hours) }), marks = { ...newMarks(NOW), since: ago(100) };
+  const now = (more, tail, m = marks) => { const row = withTail(listOf(session('s', { at: ago(2), ...more }))[0], tail, m, NOW); return [partOf(row, { marks: m, now: NOW }), rowState(row, partOf(row, { marks: m, now: NOW }), { marks: m, now: NOW })]; };
+  const waits = ['waiting', '停了，还没回答'];
+  assert.deepEqual([now({}, left(2)), now(said(9), left(2)), now({}, left(59))], [waits, waits, waits]);
+  assert.deepEqual([now(said(1), left(2))[0], now({ state: 'working', at: NOW }, left(2))[0], now({ waiting: [{ what: '选' }] }, left(2))[1], now({}, { ...left(2), left: { ask: '刚问', at: NOW - SOON + 1 } })[0], now({ at: ago(61) }, left(61))[0]], ['unread', 'working', '空着', 'idle', 'old']);
+  const done = withSeen(marks, letGo('peer_a s', ago(2)));
+  assert.deepEqual([now({}, left(2), done)[0], now({}, left(1), done), now({}, left(30), newMarks(NOW))[0]], ['idle', waits, 'idle'], '头一次用，一天以前的不翻出来');
+  const asked = (id, hours) => listOf(session(id)).map((r) => ({ ...r, left: { ask: '停不停', at: ago(hours) } }));
+  assert.deepEqual(ids([...asked('new', 1), ...listOf(session('asks', { waiting: [{ what: '选', since: ago(3) }] })), ...asked('old', 5)]), [['waiting', 'old', 'asks', 'new']], '等得久的在前');
+  assert.equal(movedAt({ ...asked('s', 3)[0], ...said(9), at: ago(2) }), ago(3), '写的是几时问的，不是它上次几时说的');
 });
 test('窗口要知道它停没停：在等人的不算停；断了联系的、没见过的状态不知道停没停，不替它说', () => {
   const now = (more) => { const { running, stopped } = standingOf(listOf(session('s', more))[0]); return running ? '在干活' : stopped ? '停了' : '不知道'; };
@@ -188,7 +217,6 @@ test('清单里那一句只写字：标题号、加粗、代码、链接、表�
 });
 
 console.log('三、一句话是谁说的');
-const MARKET = 'WorkBench Market seat sessions';
 const say = (text, from) => spoken(text, from);
 /** 同一段话，节点保留换行和把换行压成空格两种样子都要认得 */
 const both = (text, check) => { check(say(text)); check(say(text.replace(/\s+/g, ' ').trim())); };
@@ -200,6 +228,13 @@ test('智能体替属主说的：写明是替他说的，带了名字就写是�
   both(`[来源：属主授权的运维 CLI · ${MARKET} · 合成属主 · queue]\n总调度安排（非属主本人）：接着做第二步`, (s) => assert.deepEqual([s.who, s.text], ['智能体（替属主说）', '接着做第二步']));
   both('[来源：属主浏览器登录 · owner · trigger]\n总调度安排（非属主本人）：【来件：总控席】核对一下', (s) => assert.deepEqual([s.who, s.text], ['总控席（替属主说）', '核对一下']));
   both('总调度安排（非属主本人）：直接发到节点页面的', (s) => assert.deepEqual([s.who, s.text], ['智能体（替属主说）', '直接发到节点页面的']));
+});
+test('是不是人自己打的字：在它自己的窗口里、经市场、从浏览器登录发的算；智能体替人说的、经别的委托的、别的会话、别的智能体、定时来的不算', () => {
+  const mine = (text, from) => say(text, from)?.mine ?? false, by = (name, how = '属主授权的运维 CLI') => `[来源：${how} · ${name} · steer]\n先停一下`;
+  assert.deepEqual([mine('先停一下'), mine('先停一下', 'user'), mine('选甲', 'user-question-reply'), mine(by(`${MARKET} · 合成属主`)), mine(by('owner', '属主浏览器登录'))], [true, true, true, true, true]);
+  assert.deepEqual([mine(by('总控席')), mine(by(`${MARKET} · 合成属主`).replace('先停', '总调度安排（非属主本人）：先停')), mine('先停一下', 'a2a-owner-proxy'), mine('先停一下', 'peer'), mine('先停一下', 'schedule'), mine('[superagent input] ticket 9f2c «甲»\n先停')], [false, false, false, false, false, false]);
+  // 只读了开头的：外层标签没写完，也认得是别的会话送来的
+  assert.deepEqual([mine('<cross-session-message from="uds:/合成" from-name="合成巡检席">\n第一行，后面被截'), say('<cross-session-message from="uds:/合成" from-name="合成').who], [false, '别的会话发来']);
 });
 test('正文中间提到「非属主本人」不算替属主说', () => {
   assert.equal(say(`[来源：属主授权的运维 CLI · ${MARKET} · 合成属主 · steer]\n以后写明：总调度安排（非属主本人）：这几个字`).who, '合成属主');

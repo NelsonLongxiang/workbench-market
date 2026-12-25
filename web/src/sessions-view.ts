@@ -20,19 +20,38 @@ type Machine = { id?: string; name?: string; seen_at?: number };
 export interface NodeRow { id: string; address: string; /** 那台 DSH 的网页 */ url: string; paired: boolean }
 /** 一个节点读到的清单；sessions 为 null：还没读到，或者没应答（problem 写着原因） */
 export interface NodeList { node: NodeRow; machine?: Machine; sessions: SessionRow[] | null; truncated?: boolean; problem?: string; /** 几时去读的（这个浏览器的钟） */ asked?: number }
+/** 在哪台机器。where：清单上写的，短的；place：全名，鼠标放上去看 */
+export interface Place { where: string; place: string }
+/** 人问了一句，它没答完就停了：问的是什么、几时问的 */
+export interface Left { ask: string; at: number }
 /** 清单里的一行：哪个节点报的、在哪台机器、这份清单几时去读的；site：它那台 DSH 的网页，别家的会话没有 */
-export interface Row extends SessionRow { node: string; key: string; where: string; asked: number; site?: string }
+export interface Row extends SessionRow, Place { node: string; key: string; asked: number; site?: string; left?: Left }
 
-/** 节点自己的会话在哪：机器名带上端口，一台机器上可以有几个节点。还没报机器名的写地址 */
-export const nodeText = ({ node, machine }: Pick<NodeList, 'node' | 'machine'>): string => (machine?.name ? machine.name + (/:\d+$/.exec(node.address)?.[0] ?? '') : node.address);
+/** 地址拆成主机和端口；主机写短，只留末段（「.65」），不是这种地址的照原样 */
+const hostOf = (address: string): [host: string, short: string, port: string] => {
+  const [, host, port = ''] = /^(.*?)(:\d+)?$/.exec(address)!;
+  return [host, /^\d+\.\d+\.\d+(\.\d+)$/.exec(host)?.[1] ?? host, port];
+};
+/** 各节点写成什么：一台机器上只有一个的写「.65」，有几个的带上端口「.156:12080」，还分不开就写整个地址 */
+export function placesOf(lists: readonly Pick<NodeList, 'node' | 'machine'>[]): Map<string, Place> {
+  const ways = lists.map(({ node: { address } }) => { const [, short, port] = hostOf(address); return [short, short + port, address]; });
+  return new Map(lists.map(({ node, machine }, n) => [node.id, {
+    where: ways[n].find((way) => ways.every((other, k) => k === n || !other.includes(way))) ?? node.address,
+    place: [machine?.name, node.address].filter(Boolean).join(' · '),
+  }]));
+}
 
-/** 各节点报来的合成一张。别家的会话是从那台机器的盘上读的，几个节点会报同一个，按机器和编号认一次，留能做的事多的那个节点；一台机器有两个名字的，都写先见到的那个 */
+/** 各节点报来的合成一张。别家的会话是从那台机器的盘上读的，几个节点会报同一个，按机器和编号认一次，留能做的事多的那个节点。
+ *  那台机器上有我们的节点，也写它的末段（几个节点都算那一台，不带端口）；没有的写机器名，一台机器有两个名字的，都写先见到的那个 */
 export function allRows(lists: readonly NodeList[]): Row[] {
-  const seen = new Map<string, Row>(), names = new Map<string, string>();
+  const seen = new Map<string, Row>(), told = new Map<string, Place>(), places = placesOf(lists);
   for (const l of lists) for (const s of l.sessions ?? []) {
-    const told = s.machine, at = told?.id ?? l.node.id, key = `${at} ${s.id}`;
-    if (told?.name && !names.has(at)) names.set(at, told.name);
-    if ((seen.get(key)?.can.length ?? -1) < s.can.length) seen.set(key, { ...s, node: l.node.id, key, where: told ? names.get(at) ?? l.node.address : nodeText(l), asked: l.asked ?? 0, ...(told || s.harness !== 'dsh' ? {} : { site: l.node.url }) });
+    const at = s.machine?.id ?? l.node.id, key = `${at} ${s.id}`;
+    if (s.machine && !told.has(at)) {
+      const near = lists.find((x) => x.machine?.id === at), [host = '', short = ''] = near ? hostOf(near.node.address) : [], name = s.machine.name ?? '';
+      if (short || name) told.set(at, { where: short || name, place: [name, host].filter(Boolean).join(' · ') });
+    }
+    if ((seen.get(key)?.can.length ?? -1) < s.can.length) seen.set(key, { ...s, node: l.node.id, key, ...(told.get(at) ?? places.get(l.node.id)!), asked: l.asked ?? 0, ...(s.machine || s.harness !== 'dsh' ? {} : { site: l.node.url }) });
   }
   return [...seen.values()];
 }
@@ -72,8 +91,11 @@ export function withSeen(m: Marks, read: Readonly<Record<string, number>>): Mark
 }
 export const withPin = (m: Marks, key: string, on: boolean): Marks => ({ ...m, pins: [...m.pins.filter((p) => p !== key), ...(on ? [key] : [])] });
 
-/** 最后有动静是什么时候。空着的看它最后一句是几时说的：宿主插的提示、重启也会改记录的时刻，不算它动过 */
-export const movedAt = (r: Pick<SessionRow, 'state' | 'said' | 'at'>): number | undefined => (r.state === 'idle' ? r.said?.at ?? r.at : r.at ?? r.said?.at);
+/** 没答完的不用管了：和看到哪儿记在同一处，这个会话里那以前问的都不再提 */
+export const letGo = (key: string, at: number): Record<string, number> => ({ [`${key} left`]: at });
+
+/** 最后有动静是什么时候。空着的看最后一句是几时说的：宿主插的提示、重启也会改记录的时刻，不算它动过 */
+export const movedAt = (r: Pick<Row, 'state' | 'said' | 'at' | 'left'>): number | undefined => (r.state === 'idle' ? r.left?.at ?? r.said?.at ?? r.at : r.at ?? r.said?.at);
 /** 窗口要知道的：它在不在干活、停没停、清单是几时的。还在等人的不算停；断了联系的不知道停没停，也不替它说「已停止」 */
 export const standingOf = (r: Row): { running: boolean; stopped: boolean; at?: number; asked: number } =>
   ({ running: r.state === 'working', stopped: !r.waiting?.length && (r.state === 'idle' || r.state === 'stopped'), at: r.at, asked: r.asked });
@@ -81,13 +103,40 @@ export const standingOf = (r: Row): { running: boolean; stopped: boolean; at?: n
 export const resting = (r: Row): boolean => r.state === 'idle' && !r.waiting?.length;
 /** 说完了你还没看：停下了，最后一句是你上次看过以后说的 */
 export const unread = (r: Row, m: Marks): boolean => resting(r) && (r.said?.at ?? 0) > seenTo(m, r.key);
-/** 记录在你上次看过以后变过，清单又没带它最后一句：要去会话里看一眼才知道是不是它说的 */
-export const unsure = (r: Row, m: Marks): boolean => resting(r) && r.can.includes('read') && !r.said && (r.at ?? 0) > seenTo(m, r.key);
+/** 停在哪，清单没说清：没带它最后一句，或者它说完一秒以后记录又动过（宿主插了提示，也可能是有人又问了、它没答）。要去会话里看一眼；三天没动的不去翻 */
+export const unsure = (r: Row, now = Date.now()): boolean => resting(r) && r.can.includes('read') && now - (r.at ?? 0) < OLD && (r.at ?? 0) > (r.said?.at ?? 0) + 1_000;
+
+// —— 停在哪 ——
+
 /** 一段会话里它自己说的最后一句；没写时刻的不算 */
 export function lastSaid(events: readonly SessionEvent[]): { text: string; at: number } | undefined {
   const last = [...events].reverse().find((e) => e.type === 'assistant/message' && e.time && wordsIn(e).trim());
   return last && { text: wordsIn(last).slice(0, 200), at: last.time! };
 }
+/** 人问的哪一句，它没答完就停在那里了（停没停由叫的人看）。从最后往回看：先见到人问的，就是那一件；先见到它答完的、或者人自己按了停，是 undefined。
+ *  别的智能体、定时提醒来的不算人问的。都没见到是 null：说不准，更早的不在这一段里 */
+export function unanswered(events: readonly SessionEvent[]): SessionEvent | null | undefined {
+  for (const e of [...events].reverse()) {
+    if (answered(e) || (e.type === 'user/message' && wordsIn(e).startsWith('[Request interrupted by user'))) return undefined;
+    if (e.type === 'user/message' && spoken(wordsIn(e), e.from)?.mine) return e;
+  }
+  return null;
+}
+/** 一个会话停在哪：它自己说的最后一句，和人问了、它没答完的那一句 */
+export interface Tail { said?: { text: string; at: number }; left?: Left }
+/** 照一段会话看它停在哪；有没有没答完的说不准，是 null */
+export function tailOf(events: readonly SessionEvent[]): Tail | null {
+  const ask = unanswered(events);
+  return ask === null ? null : { said: lastSaid(events), ...(ask?.time ? { left: { ask: spoken(wordsIn(ask), ask.from)!.text.slice(0, 200), at: ask.time } } : {}) };
+}
+/** 刚问的一句先等它这么久：叫醒、排上队都要一会儿 */
+export const SOON = 60_000;
+/** 清单上的一行，添上去会话里看到的；at 是看的时候清单上的时刻。那以后它又说过话、或者正在干活，看到的没答完就不作数了 */
+export function withTail(r: Row, tail: (Tail & { at?: number }) | undefined, m: Marks, now = Date.now()): Row {
+  const left = resting(r) && (r.said?.at ?? 0) <= (tail?.at ?? 0) ? tail?.left : undefined;
+  return { ...r, said: r.said ?? tail?.said, ...(left && now - left.at >= SOON && left.at > seenTo(m, `${r.key} left`) ? { left } : {}) };
+}
+
 // —— 清单 ——
 
 /** 清单的几段，按要不要人管排：你钉的、等你的、说完了你还没看的在前，空着的、三天没动的在最后 */
@@ -104,26 +153,26 @@ const OLD = 60 * HOUR;
 /** 该在哪一段；钉没钉另算 */
 export function partOf(r: Row, look: Look): Part {
   if (r.waiting?.length) return 'waiting';
-  const state = STATES.find((s) => s === r.state) ?? 'other';
+  const state = STATES.find((s) => s === r.state) ?? 'other', recent = (look.now ?? Date.now()) - (movedAt(r) ?? 0) < OLD;
   if (state !== 'idle') return state;
-  return isNew(r, look) ? 'unread' : (look.now ?? Date.now()) - (movedAt(r) ?? 0) < OLD ? 'idle' : 'old';
+  return r.left && recent ? 'waiting' : isNew(r, look) ? 'unread' : recent ? 'idle' : 'old';
 }
 
 const WHY: Record<string, string> = { limit: '额度用完', error: '出错', dialog: '等弹窗', exited: '进程没了' };
-type Stated = Pick<SessionRow, 'state' | 'why' | 'at' | 'waiting'>;
+type Stated = Pick<Row, 'state' | 'why' | 'at' | 'waiting' | 'left'>;
 /** 在干活的，记录这么久没动过就要写出来：可能在跑一件长的，也可能卡住了，和正常干活的要看得出区别 */
 const STILL = 5 * 60_000;
 /** 多久没有新记录；在等人的不算。写一段长回答、跑一条很久的命令时都不添记录，所以只说没有新记录，不说卡住了 */
 const still = ({ state, at, waiting }: Stated, now: number): string =>
   (state === 'working' && !waiting?.length && at && now - at >= STILL ? `${waited(new Date(at).toISOString(), now)}没有新记录` : '');
 export function stateText(r: Stated, now = Date.now()): string {
-  const known = STATES.find((s) => s === r.state), state = known ? titleOf(known) : r.state;
+  const known = STATES.find((s) => s === r.state), state = r.left ? '停了，还没回答' : known ? titleOf(known) : r.state;
   return [r.why ? `${state}：${WHY[r.why] ?? r.why}` : state, still(r, now)].filter(Boolean).join(' · ');
 }
 /** 一行里要不要再写状态：段名已经说了就不写，除非还有原因、或者很久没动静要说。钉住的几个什么状态都有，都写 */
 export function rowState(r: Row, part: Part, look: Look): string {
   if (part === 'pinned' && partOf(r, look) === 'unread') return titleOf('unread');
-  return part === 'pinned' || part === 'waiting' || part === 'other' || r.why ? stateText(r, look.now) : still(r, look.now ?? Date.now());
+  return part === 'pinned' || part === 'waiting' || part === 'other' || r.why || r.left ? stateText(r, look.now) : still(r, look.now ?? Date.now());
 }
 
 /** 清单里那一句只写字：标题号、加粗、代码、链接、表格这些写法去掉 */
@@ -141,13 +190,13 @@ export function askText({ what, by }: { what: string; by?: string }): string {
 }
 
 /** 等你的：有期限的在前、期限近的更前，然后是等得久的 */
-const urgent = (r: Row): string => `${r.waiting?.find((w) => w.by)?.by ?? '~'} ${String(r.waiting?.[0]?.since ?? r.at ?? 0).padStart(15, '0')}`;
+const urgent = (r: Row): string => `${r.waiting?.find((w) => w.by)?.by ?? '~'} ${String(r.waiting?.[0]?.since ?? r.left?.at ?? r.at ?? 0).padStart(15, '0')}`;
 
 /** 按段分好：钉住的按钉的先后，等你的按紧急，别的最近有动静的在前。在干活的一直在动，刚动过的几个按名字排，不在手底下换来换去。没有的段不出现 */
 export function parts(rows: readonly Row[], look: Look): { part: Part; title: string; rows: Row[] }[] {
   const words = findWords(look.find ?? ''), pins = look.marks.pins, just = (look.now ?? Date.now()) - STILL;
   const moved = (part: Part, r: Row): number => Math.min(movedAt(r) ?? 0, part === 'working' ? just : Infinity);
-  const hit = words.length ? rows.filter((r) => hasWords(findText([r.name, r.where, harnessText(r.harness), ...(r.waiting ?? []).map((w) => w.what), r.said?.text ?? '']), words)) : rows;
+  const hit = words.length ? rows.filter((r) => hasWords(findText([r.name, r.where, r.place, harnessText(r.harness), ...(r.waiting ?? []).map((w) => w.what), r.left?.ask ?? '', r.said?.text ?? '']), words)) : rows;
   const order = (part: Part) => (a: Row, b: Row): number => (part === 'pinned' ? pins.indexOf(a.key) - pins.indexOf(b.key)
     : part === 'waiting' ? (urgent(a) < urgent(b) ? -1 : 1) : moved(part, b) - moved(part, a) || (part === 'working' ? a.name.localeCompare(b.name, 'zh') : 0));
   return PARTS.flatMap(([part, title]) => {
@@ -181,11 +230,11 @@ export function addPhrase(draft: string, phrase: string): string {
 
 /** 一件事里说的话；想的、调用的不算 */
 export const wordsIn = (e: Pick<SessionEvent, 'content'>): string => e.content.flatMap((b) => (b.type === 'text' && b.text ? [b.text] : [])).join('\n');
-/** 它说了一句，没有接着调工具：这一轮多半到这里为止 */
-export const answered = (e: SessionEvent): boolean => e.type === 'assistant/message' && !!wordsIn(e).trim() && !e.content.some((b) => b.type === 'tool-call');
+/** 它说了一句，没有接着调工具：这一轮多半到这里为止。只读了说的话时，这句后面又做了几步写在 steps 里 */
+export const answered = (e: SessionEvent): boolean => e.type === 'assistant/message' && !e.steps && !!wordsIn(e).trim() && !e.content.some((b) => b.type === 'tool-call');
 
-/** who：谁说的；origin：节点写在正文前的来历原文，悬停能看到 */
-export interface Said { who: string; text: string; origin?: string }
+/** who：谁说的；origin：节点写在正文前的来历原文，悬停能看到；mine：人自己打的字（在它自己的窗口里、经市场、从浏览器登录发的），不是智能体替人说的、别的会话送来的、定时提醒 */
+export interface Said { who: string; text: string; origin?: string; mine?: true }
 
 /** 市场替人把话送过去用的委托名（server/src/services/seat-sessions.ts 的 SEAT_SESSION_DELEGATE） */
 const MARKET = 'WorkBench Market seat sessions';
@@ -212,7 +261,7 @@ const TEAM: Record<string, string> = { assignment: '团队派单', input: '单�
 function saidBy(text: string, from?: string): Said {
   if (from === 'schedule' || text.startsWith('[SCHEDULE REMINDER')) return { who: '定时提醒', text: scheduled(text) };
   const session = /<cross-session-message [^>]*?from-name="([^"]*)"[^>]*>\s*(.*?)\s*<\/cross-session-message>/s.exec(text);
-  if (session || from === 'peer') return { who: session?.[1] || '别的会话发来', text: session?.[2] ?? text };
+  if (session || from === 'peer' || text.startsWith('<cross-session-message ')) return { who: session?.[1] || '别的会话发来', text: session?.[2] ?? text };
   const peer = /^\[A2A direct\] .*?from ("(?:[^"\\]|\\.)*") \(routed to .*?\) sent:\s*/s.exec(text);
   if (peer) {
     let name = peer[1];
@@ -234,7 +283,8 @@ function saidBy(text: string, from?: string): Said {
     : !mark ? '在它自己的窗口里发来'
       : name === MARKET ? person || '市场'
         : way === '属主浏览器登录' ? '属主的浏览器发来' : person || name;
-  return { who, text: deputy ? body.slice(deputy[0].length) : body, ...(mark ? { origin: text.slice(0, text.indexOf(']') + 1) } : {}) };
+  const mine = !deputy && (mark ? name === MARKET || way === '属主浏览器登录' : !from || from === 'user' || from === 'user-question-reply');
+  return { who, text: deputy ? body.slice(deputy[0].length) : body, ...(mark ? { origin: text.slice(0, text.indexOf(']') + 1) } : {}), ...(mine ? { mine } : {}) };
 }
 
 /** 节点记的来历里，算有人（或者别的智能体）在说话的；别的都是宿主自己塞的 */

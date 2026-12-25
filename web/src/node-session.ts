@@ -1,7 +1,7 @@
 /** 「会话」页读写各节点会话的接口（server/src/routes/node-sessions.ts）。是不是属主、能不能读能不能说，每次都由服务端判 */
 import { actionText, call, pageOf, pageQuery, requestId, type PageAsk, type SessionPage, type SessionProblem, type SessionResult } from './seat-session.ts';
 import type { SessionChannel } from './cordis-shell/conversation-datasource.ts';
-import { lastSaid, type NodeList, type NodeRow, type SessionRow } from './sessions-view.ts';
+import { lastSaid, tailOf, type NodeList, type NodeRow, type SessionRow, type Tail } from './sessions-view.ts';
 
 const LIST = '/api/node-sessions', MESSAGES = '/api/node-sessions/messages';
 
@@ -47,10 +47,10 @@ async function read(node: string, session: string, ask: PageAsk, signal: AbortSi
   const r = await call(`${MESSAGES}?${pageQuery({ node, session }, ask)}`, signal);
   return r.status !== 200 || r.body?.ok !== true ? problem(r.status, r.body) : pageOf(r.body);
 }
-/** 它自己说的最后一句：只取两边最后说的几句，每句只要开头 */
-export async function getLastSaid(node: string, session: string, signal: AbortSignal): Promise<SessionResult<SessionRow['said']>> {
-  const page = await read(node, session, { chars: 200, said: true }, signal);
-  return page.ok ? { ok: true, data: lastSaid(page.data.events) } : page;
+/** 它停在哪：只取两边最后说的几句，每句只要开头（是谁说的写在最前面，要够认出来） */
+export async function getTail(node: string, session: string, signal: AbortSignal): Promise<SessionResult<Tail>> {
+  const page = await read(node, session, { chars: 400, said: true }, signal);
+  return page.ok ? { ok: true, data: tailOf(page.data.events) ?? { said: lastSaid(page.data.events) } } : page;
 }
 
 /** 读一页、说一句、停当前轮 */

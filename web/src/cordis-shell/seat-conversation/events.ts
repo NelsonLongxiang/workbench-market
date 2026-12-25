@@ -8,7 +8,7 @@
  * 事件形状照 `dsh-v0.2.2-rc.5` 的 `SessionEventMap`；上游包的类型不引进来（`api-session-controller` 会带进 DSH 运行时）。
  */
 import type { SessionBlock, SessionEvent } from '../../seat-session.ts';
-import { answered, spoken, wordsIn } from '../../sessions-view.ts';
+import { answered, spoken, unanswered, wordsIn } from '../../sessions-view.ts';
 
 export interface SeatSessionEvent {
   readonly type: string;
@@ -27,23 +27,27 @@ export interface SeatEventWindow {
   readonly change: { readonly kind: 'replace' | 'prepend' | 'append'; readonly entries: readonly SeatEventEntry[] };
 }
 
-/** 一件事占的序号，照先后：这一轮开始、这一步开始、它自己、它调的每个工具；最后几个是到这里完了的那几步、这一轮完了 */
+/** 一件事占的序号，照先后：这一轮开始、这一步开始、它自己、它调的每个工具；最后几个是到这里完了的那几步、人问的还没答、这一轮完了 */
 export const SEQ_SPAN = 1024;
 /** 节点没给时间的回复，编号末尾带这个。消息列表会把没有时间的回复写成 1970 年，凭它把那几个字收掉（ChatParts.tsx 的 Untimed） */
 export const UNTIMED = ':untimed';
 /** 对它说的每一句后面跟一个这个：不画东西。没有它，消息列表见到最后一行是人说的，就当成是看的人自己刚说的，把正往上看的人拉到最下面 */
 const QUIET = 'wm/quiet';
-interface QuietContext { readonly key: string; readonly id: string; readonly state?: { readonly seq: number }; readonly start?: { readonly location: unknown } }
-/** 它在消息列表里占的那一行：登记进上游的事件表（`uiConversation.events`）。不登记，不认得的事件会原样画出来 */
-export const QUIET_ROW = {
-  kind: 'wm-quiet', target: 'chat',
-  match: (e: { type: string; seq: number }) => (e.type === QUIET ? { id: String(e.seq), role: 'start' } : null),
-  start: (_: unknown, match: { event: { seq: number } }) => ({ seq: match.event.seq }),
-  update: (c: QuietContext) => c.state,
-  buildViewNode: (c: QuietContext) => c.state && {
-    key: c.key, kind: 'wm-quiet', id: c.id, target: 'chat', anchorSeq: c.state.seq, location: c.start?.location ?? { kind: 'unresolved' }, visibility: 'visible', groupTree: 'turn', data: c.state,
+/** 人问的还没答完，这一轮就停了：末尾跟一个这个，写一句（ChatParts.tsx 的 Left）。ask：问的那句不在末尾，要写出是哪一句 */
+export const LEFT = 'wm/left';
+export interface LeftRow { readonly seq: number; readonly ask?: string }
+interface OwnContext { readonly key: string; readonly id: string; readonly state?: LeftRow; readonly start?: { readonly location: unknown } }
+/** 市场自己的一种事件在消息列表里占一行：登记进上游的事件表（`uiConversation.events`）才有，没登记的它跳过去。一行就是一行，不收进「做了几步」里 */
+const ownRow = (type: string, kind: string) => ({
+  kind, target: 'chat',
+  match: (e: { type: string; seq: number }) => (e.type === type ? { id: String(e.seq), role: 'start' } : null),
+  start: (_: unknown, { event }: { event: SeatSessionEvent }): LeftRow => ({ ...event.data, seq: event.seq }),
+  update: (c: OwnContext) => c.state,
+  buildViewNode: (c: OwnContext) => c.state && {
+    key: c.key, kind, id: c.id, target: 'chat', anchorSeq: c.state.seq, location: c.start?.location ?? { kind: 'unresolved' }, visibility: 'visible', groupTree: 'turn', data: c.state,
   },
-};
+});
+export const QUIET_ROW = ownRow(QUIET, 'wm-quiet'), LEFT_ROW = ownRow(LEFT, 'wm-left');
 /** 一轮怎么完的：说完了，还是没说完就停了 */
 export type End = 'completed' | 'aborted';
 export const endOf = (last: SessionEvent): End => (answered(last) ? 'completed' : 'aborted');
@@ -80,8 +84,9 @@ function turnsOf(held: readonly SessionEvent[], more: boolean, ends: ReadonlyMap
   return { rest: shown < idle.length, turns: turns.slice(0, shown).flatMap((t, n) => (!idle[n] ? [t] : idle[n - 1] ? [] : [{ ...t, idle: true, events: turns.slice(n, until(n)).flatMap((x) => x.events) }])) };
 }
 
-/** 还有更早的没读到时：最后这一轮是从哪句话起的，手上还看不出来 */
-export const headless = (held: readonly SessionEvent[]): boolean => held.length > 0 && turnsOf(held, true, new Map()).turns.length < 2;
+/** 还有更早的没读到时，手上够不够看懂：最近一次有人对它说的那句、连同那一轮的开头，都在里面 */
+export const opened = (held: readonly SessionEvent[]): boolean =>
+  turnsOf(held, true, new Map()).turns.some((t, n) => n > 0 && t.events.some((e) => isInput(e) && !!spoken(wordsIn(e), e.from)));
 
 /** 别家的工具换成对话组件认得的名字（它按名字挑标题、图标和卡片），参数名跟着换。不在这里的照原名画 */
 const TOOLS: Readonly<Record<string, readonly [name: string, params?: Readonly<Record<string, string>>]>> = {
@@ -156,6 +161,8 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
   };
   const entry = (e: SessionEvent, k: number, type: string, data: Record<string, unknown>, more: Partial<SeatSessionEvent> = {}): SeatEventEntry =>
     ({ type: 'event', event: { type, seq: e.seq * SEQ_SPAN + k, time: e.time, data, ...more } });
+  /** 停在它那里的，人问的还没答。写过的就留着：后面又说了话，已经画着的不用重画，那一行自己不写字 */
+  const left = new WeakMap<SessionEvent, { ask?: string }>();
   const append = { surfaceOp: 'append' as const }, idOf = (e: SessionEvent) => `${sessionId}:${e.seq}${e.time === undefined ? UNTIMED : ''}`;
   let anchor: number | undefined;
 
@@ -196,6 +203,9 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
       const last = events.at(-1)!, opening = events.findIndex((e) => !isInput(e)), turn = FIRST_TURN + n - zero;
       const kind = ends.get(last.seq) ?? (rest || n < turns.length - 1 ? endOf(last) : undefined);
       const time = events.reduce<number | undefined>((t, e) => e.time ?? t, undefined);
+      // 和清单上一样看：人问的那句答了没有。中间只隔着系统提示的，不用再写是哪一句
+      const asked = kind === 'aborted' && n === turns.length - 1 && unanswered(held);
+      if (asked) left.set(last, onlyNotes(held.slice(held.indexOf(asked) + 1)) ? {} : { ask: spoken(wordsIn(asked), asked.from)!.text });
       /** 开头那几句是第 1 步，之后它每答一次是一步 */
       let step = 1;
       /** 还没完的步，和它等着的工具。工具都回了、后面又有新的一步，才算完：Claude Code 同时调几个工具，是一个工具记一行，
@@ -214,8 +224,10 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
         // 一轮完了，里头还没收口的步跟着完，不用再各写一条
         const over = e === last ? [step] : [...open.keys()].filter((s) => !open.get(s)!.size && (s !== step || events[i + 1].type === 'assistant/message'));
         for (const s of over) open.delete(s);
-        return [...entries, ...kept(closed, e, { turn, over, ...(e === last ? { kind, time } : {}) }, () => [
-          ...over.map((s, k) => entry(e, SEQ_SPAN - 1 - over.length + k, 'step/end', { turn, step: s })),
+        const ask = e === last ? left.get(e) : undefined;
+        return [...entries, ...kept(closed, e, { turn, over, ...(e === last ? { kind, time, ask } : {}) }, () => [
+          ...over.map((s, k) => entry(e, SEQ_SPAN - 2 - over.length + k, 'step/end', { turn, step: s })),
+          ...(ask ? [entry(e, SEQ_SPAN - 2, LEFT, { turn, ...ask })] : []),
           // 停了的，上游还要一层是谁停的；节点没说
           ...(e === last ? [entry(e, SEQ_SPAN - 1, 'turn/end', { turn, reason: kind === 'aborted' ? { kind, reason: { kind: 'unknown' } } : { kind } }, { time })] : []),
         ])];

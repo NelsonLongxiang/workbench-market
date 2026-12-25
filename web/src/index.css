@@ -1397,8 +1397,10 @@ body .wm-chat-answer a:not([href]) { color: inherit; text-decoration: none; curs
 .wm-chat-answer a[href] { margin-block: -6px; padding-block: 6px; }
 .wm-chat-file { margin: var(--wm-space-1) 0 0; padding: var(--wm-space-1) var(--wm-space-3); border-radius: var(--wm-radius-md); background: var(--wm-color-page); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body-sm); }
 .wm-chat-file span { color: var(--wm-color-text); overflow-wrap: anywhere; }
-.wm-chat-line p { margin: 0 0 var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-3); border-radius: var(--wm-radius-md); background: var(--wm-color-page); font-size: var(--wm-font-size-body-sm); }
-.wm-chat-line p[role=alert] { background: var(--wm-color-warning-bg); color: var(--wm-color-warning-text); }
+.wm-chat-line p, .wm-chat-left { margin: 0 0 var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-3); border-radius: var(--wm-radius-md); background: var(--wm-color-page); font-size: var(--wm-font-size-body-sm); }
+.wm-chat-line p[role=alert], .wm-chat-left { background: var(--wm-color-warning-bg); color: var(--wm-color-warning-text); }
+.wm-chat-left { margin: 0; }
+.wm-chat-left span { display: block; overflow: hidden; color: var(--wm-color-text); text-overflow: ellipsis; white-space: nowrap; }
 /* 输入框的内边距上游自己有；它下面放用量的那一条在这里是空的 */
 .wm-dsh-conversation [data-composer-card] { border: 1px solid var(--wm-color-border-strong); border-radius: var(--wm-radius-lg); padding: var(--wm-space-1) 0 0; background: var(--wm-color-surface); }
 .wm-dsh-conversation [data-composer-dock] { display: none; }
@@ -1418,7 +1420,6 @@ body .wm-chat-answer a:not([href]) { color: inherit; text-decoration: none; curs
 .wm-ss-two { flex: 1; display: grid; grid-template-columns: minmax(280px, 2fr) minmax(0, 5fr); gap: var(--wm-space-4); min-height: 0; }
 .wm-ss-two > .wm-box { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .wm-ss-find { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: var(--wm-space-2); padding: var(--wm-space-3); border-bottom: 1px solid var(--wm-color-border); }
-.wm-ss-find:has(> a) { grid-template-columns: minmax(0, 1fr) auto; }
 .wm-ss-find:has(> a) > :last-child { grid-column: 1 / -1; }
 .wm-ss-scroll { flex: 1; min-height: 0; overflow: auto; padding-bottom: var(--wm-space-3); }
 .wm-ss-scroll ul { margin: 0; padding: 0; list-style: none; }

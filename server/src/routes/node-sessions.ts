@@ -52,7 +52,7 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
     req.query.node === undefined ? sessions().nodes(person) : sessions().sessions(person, nodeOf(req.query.node)))));
 
   app.get('/api/node-sessions/messages', { action: 'node-session.read', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => (
-    sessions().act(person, nodeOf(req.query.node), sessionOf(req.query.session), { kind: 'read', said: saidOnly(req.query.steps), page: {
+    sessions().act(person, nodeOf(req.query.node), sessionOf(req.query.session), { kind: 'read', said: saidOnly(req.query.steps), steps: true, page: {
       before: page(req.query.before, 'before', 0, MAX_PLACE),
       limit: page(req.query.limit, 'limit', 1, 100),
       chars: page(req.query.chars, 'chars', 1, 4000),

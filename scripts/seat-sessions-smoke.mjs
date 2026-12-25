@@ -110,7 +110,7 @@ const peer = createServer(async (req, res) => {
   }
   if (url.pathname === '/__dsh_a2a/user/session' && url.searchParams.get('id') === session) {
     whileAnswering?.();
-    const events = tellsAll ? everything : [spoke(0, 'user', line), ...(url.searchParams.has('before') ? [] : assignmentExchange)];
+    const events = tellsAll ? everything.map((e) => ({ ...e, steps: 2 })) : [spoke(0, 'user', line), ...(url.searchParams.has('before') ? [] : assignmentExchange)];
     return json(res, 200, { ok: true, id: session, format: url.searchParams.get('format'), events, secret: token });
   }
   if (url.pathname === '/__dsh_a2a/user/session/prompt' && body?.id === session) {
@@ -433,7 +433,7 @@ try {
       assert.equal(requests[before+1].query.steps, 'none');
       assert.equal(JSON.parse(requests[before+1].headers['x-dsh-on-behalf-of']).id, 'user:alpha');
     });
-    await check('节点不理会「只要两边说的话」、把过程也给了：本人和负责人拿到的仍只有两边说的话', async () => {
+    await check('节点不理会「只要两边说的话」、把过程也给了，每句还写着后面做了几步：本人和负责人拿到的仍只有两边说的话，几步也不给', async () => {
       tellsAll = true;
       try {
         for (const viewer of [SESSIONS.alpha, SESSIONS.beta]) {
@@ -441,6 +441,7 @@ try {
           assert.equal(got.status, 200);
           assert.deepEqual(got.json, { ok: true, events: [shown(0, 'user', line), shown(1, 'assistant', '我去读一下'), shown(5, 'assistant', '读完了')] });
           assert(!JSON.stringify(got.json).includes(inner));
+          assert(!JSON.stringify(got.json).includes('steps'));
         }
       } finally { tellsAll = false; }
     });
