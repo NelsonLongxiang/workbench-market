@@ -45,22 +45,22 @@ agent 交付件的标准组合（在自产台上实测）：
 - 删除/回滚=人审：MCP 只能提 change_requests；人批准才执行
 - changelog 归档：version 记录含 changelog 列
 
-## 五、UI/UX token 规范（市场同源·画界面照抄）
+## 五、UI/UX token 规范（市场同源）
 
-色值、字号、间距以仓库根 `DESIGN.md` 为唯一事实源（生成 `web/src/tokens.css` 的 `--wm-*` 变量与 `design-tokens.ts`；页面里用变量，不写死色值）。antd theme（main.tsx ConfigProvider）就从这份 token 取值：colorPrimary #1E3A5F · colorSuccess #047857 · colorError #DC2626 · colorTextSecondary #5A6577（WCAG AA 达标）· borderRadius 6 · fontFamily Inter/-apple-system/Segoe UI/PingFang SC/Microsoft YaHei。旧的成功绿 #059669 白字对比度不够，已弃用
+色值、字号、间距以仓库根 `DESIGN.md` 为唯一事实源（生成 `web/src/tokens.css` 的 `--wm-*` 变量与 `design-tokens.ts`）。自产台在 `<head>` 里引入 `<link rel="stylesheet" href="/design/tokens@1.css">`，颜色只写变量，不抄色值：模板换色时变量跟着换，抄下来的不会。哪个用在哪见 `references/tokens.md`
 
 CSS 类体系（index.css，`.wm-*` 前缀）：驾驶舱 .wm-cockpit-grid+.wm-panel（白底 flex 列）、面板头 .wm-panel-head+.wm-panel-grip（拖拽柄）、侧栏 .wm-sider-collapse、数字 .wm-num/.wm-mono（等宽）、使用条 .wm-use-bar/.wm-use-frame、统计标签 .wm-stat-label
 
-色板（摘自 DESIGN.md）：主 #1E3A5F · 正文 #0F172A · 次字 #5A6577 · 禁用/占位 #94A3B8（不写有效信息）· 边框 #E2E8F0/#CBD5E1 · 页面底 #F6F7F9 · 白 #FFFFFF
+颜色怎么用：主按钮、链接、选中用 `primary`；写字只用 `text`、`text-secondary` 和状态色的 `*-text`，说明文字、图标、没填时的提示也用 `text-secondary`；`text-disabled` 只给停用的。字对底色 4.5:1 以上，大字和图标 3:1 以上
 
-UX 硬规（ui-ux-pro-max 检索实证）：表格移动端 overflow-x-auto 包裹；错误 role="alert"+aria-live；加载保留布局焦点+accessible busy；触控 ≥8px 间距；空态给行动指引。
+UX 硬规（OA 产品设计规范，属主 2026-12-24，全文在仓库 `docs/04-界面与交互设计.md` 的 4.6）：只为桌面网页设计，1366×768 和浏览器放大到 125% 都好用；从打开到办完只用鼠标，3 到 5 下以内；打字换成选择（日期、人、原因都给现成的点）；鼠标点得中的范围不小于 32×32；一个区域一个主按钮；要紧的操作一直看得见，不藏进悬停；宽表格在自己的容器里横向滚动；点错了能撤回；错误写在那一项旁边并带 role="alert"；没有内容时写一句话和下一步。
 
 ## 六、可视化组件模式（驾驶舱面板）
 
 - 面板=react-grid-layout 项（可拖拽·layout_config 存 panel 数组）
 - 数据卡：统计卡（label+num+trend，标签用 .wm-stat-label）/ .wm-num 等宽数字（财务/预算场景）
-- 状态色：up=#047857（success）· down=#DC2626（danger）· 未知=#94A3B8
-- 图表：antd/echarts 内置主题；配色用主色系（#1E3A5F→#64748B 梯度）不用彩虹色
+- 状态色：up 用 `success` · down 用 `danger` · 未知用 `neutral`；旁边都有字，不只靠颜色
+- 图表：antd/echarts 内置主题；配色从 `primary` 往浅里取，不用彩虹色
 - iframe 台（/go/<id>/）：注入 base 或标准绝对前缀（§三.3）
 
 ## 七、常见坑（实测）

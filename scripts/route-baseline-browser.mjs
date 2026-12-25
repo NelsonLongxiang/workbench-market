@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** #1108 S1 全路由「结构基线」：起一个全新的合成实例，管理员身份逐条打开网页的全部路由，记下每条路由的结构指纹，和录下的基线逐条比。
- *  口径（只比结构）：最终路径、页面标题、主标题、页面上 data-testid 的集合、未捕获的脚本错误数。
+ *  口径（只比结构）：最终路径、页面标题、主标题、页面上 data-testid 的集合、未捕获的脚本错误数。另外每页量一遍字和图标看不看得清（scripts/lib/text-contrast.js），看不清就失败，不进基线。
  *  不在其内：页面正文文字、样式、像素；带参数的路由用的是不存在的对象或一张合成卡片，记的是空态／错误态，不是带数据的真页面；
  *  /use/{card} 只开默认视图；退役路径的跳转只测了一条未知路径。所以它能证明「路由、标题、结构骨架没变」，不能证明「页面零差异」。
  *  截图只作附件（ROUTE_BASELINE_SHOTS=<目录>），不比像素。
@@ -12,7 +12,7 @@
  *  页面在限定时间内没画完（转圈、骨架屏还在）的路由会点名并判失败；--record 遇到这种情况不写基线。
  *  例外只认基线里逐条写了原因的 known_unsettled（页面本身的已知问题），指纹照比。
  *  --ui（pnpm run test:ui）：不比指纹，改按桌面两档视口（desktop 1366×768、compact 1093×614 即 1366×768 下 125% 缩放；属主 2026-12-24 定只做桌面端）
- *  逐页量横向溢出（整页能横向滚动、内容超出右边又不在横向滚动容器里）和鼠标点得中的范围（不小于 32×32、行内操作不横着滚就看得见）、记脚本错误和画没画完，每页每档截图到 tmp/test-ui/<时刻>/<档名>/
+ *  逐页量横向溢出（整页能横向滚动、内容超出右边又不在横向滚动容器里）、鼠标点得中的范围（不小于 32×32、行内操作不横着滚就看得见）和字看不看得清，记脚本错误和画没画完，每页每档截图到 tmp/test-ui/<时刻>/<档名>/
  *  （ROUTE_BASELINE_SHOTS 可改目录）；--route <地址> 可重复，只看这几页（不在基线里的地址照开，比如 /attention?view=one）。
  *  用法：node scripts/route-baseline-browser.mjs [--record | --check-routes | --ui [--route <地址>]…]；除 --check-routes 外需先 pnpm --filter web build。 */
 import { freePort } from './lib/free-port.mjs';
@@ -36,7 +36,9 @@ const VIEWPORTS = Object.freeze([
   { name: 'compact', width: 1093, height: 614, scale: 1.25 },
 ]);
 
-/** --ui 的结果：每页每档一行。脚本错误、没画完（基线里写了原因的 known_unsettled 照旧放行）、整页能横向滚动、内容超出右边、页面标题折成多行，任一项就算没过 */
+/** 看不清的字怎么写出来 */
+const paleText = (pale) => `看不清的字 ${pale.length} 处：${pale.slice(0, 3).map(([text, k, ink, paper]) => `「${text}」${k}:1（${ink} 在 ${paper} 上）`).join('、')}`;
+/** --ui 的结果：每页每档一行。脚本错误、没画完（基线里写了原因的 known_unsettled 照旧放行）、整页能横向滚动、内容超出右边、页面标题折成多行、点得到的范围太小、字看不清，任一项就算没过 */
 function uiReport(rows, knownSlow = new Map()) {
   const lines = [];
   let bad = 0;
@@ -48,6 +50,7 @@ function uiReport(rows, knownSlow = new Map()) {
     if (r.clipped) why.push(`内容超出右边 ${r.clipped} 处：${(r.worst ?? []).join('、')}`);
     if (r.top_wrapped?.length) why.push(`页面标题折成多行：${r.top_wrapped.join('、')}`);
     if (r.small?.length) why.push(`鼠标点得到的范围不到 32×32 的 ${r.small.length} 处：${r.small.slice(0, 3).map(([name, w, h]) => `${name}（${w}×${h}）`).join('、')}`);
+    if (r.pale?.length) why.push(paleText(r.pale));
     if (why.length) bad++;
     lines.push(`  ${why.length ? '✗' : '✓'} ${String(r.viewport).padEnd(7)} ${r.url}${why.length ? '：' + why.join('；') : ''}`);
   }
@@ -1142,7 +1145,7 @@ try {
         if (RECORD) console.log('  基线没有写入：先查清这些页面为什么慢，再重录');
         code = 1;
       } else if (RECORD) {
-        writeFileSync(BASELINE, JSON.stringify({ ...baseline, routes: actual.map(({ settled: _s, ...rest }) => { const k = baseline.routes.find((x) => x.url === rest.url)?.known_unsettled; return k ? { ...rest, known_unsettled: k } : rest; }) }, null, 2) + '\n');
+        writeFileSync(BASELINE, JSON.stringify({ ...baseline, routes: actual.map(({ settled: _s, pale: _p, ...rest }) => { const k = baseline.routes.find((x) => x.url === rest.url)?.known_unsettled; return k ? { ...rest, known_unsettled: k } : rest; }) }, null, 2) + '\n');
         console.log(`已重录 ${actual.length} 条路由的基线：scripts/route-baseline.json`);
       } else {
         let bad = 0;
@@ -1151,6 +1154,7 @@ try {
           const keys = ['path', 'title', 'heading', 'testids', 'errors'];
           const diff = keys.filter((k) => JSON.stringify(got?.[k]) !== JSON.stringify(want[k]));
           if (diff.length) { bad++; console.log(`  ✗ ${want.url}：${diff.map((k) => `${k} 录的 ${JSON.stringify(want[k])} 现在 ${JSON.stringify(got?.[k])}`).join('；')}`); }
+          else if (got.pale.length) { bad++; console.log(`  ✗ ${want.url}：${paleText(got.pale)}`); }
           else console.log(`  ✓ ${want.url}`);
         }
         console.log(`\nroute-baseline-browser: ${baseline.routes.length - bad} 过 / ${bad} 败`);

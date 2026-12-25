@@ -67,6 +67,11 @@ if (framedByMarket(window as unknown as Parameters<typeof framedByMarket>[0])) {
               colorInfo: T.colors.info,
               colorInfoBg: T.colors['info-bg'],
               colorTextSecondary: T.colors['text-secondary'],
+              // antd 写说明、画图标用第三档，停用和占位用第四档；它自己推的是 45%、25% 的黑（白底 3.36:1、1.84:1），看不清。
+              // 占位单独提到说明文字那档：筛选框里的「全部」、搜索框里的「在表里找」都是要人看的
+              colorTextTertiary: T.colors['text-secondary'],
+              colorTextQuaternary: T.colors['text-disabled'],
+              colorTextPlaceholder: T.colors['text-secondary'],
               borderRadius: parseInt(T.rounded.md, 10),
               borderRadiusSM: parseInt(T.rounded.sm, 10),
               borderRadiusLG: parseInt(T.rounded.lg, 10),
@@ -82,11 +87,16 @@ if (framedByMarket(window as unknown as Parameters<typeof framedByMarket>[0])) {
               // 不分状态的灰标签照模板「全部」那档（1.3.0）：neutral 写字、neutral-bg 作底
               Tag: { colorSuccess: T.colors['success-text'], colorWarning: T.colors['warning-text'], colorError: T.colors['danger-text'], defaultBg: T.colors['neutral-bg'], defaultColor: T.colors.neutral },
               // 清单照模板（1.3.0）：表头浅灰底、次要色写字、表头之间不画竖线；行悬停浅灰；选中行浅青绿
-              Table: { headerBg: T.colors['table-header-bg'], headerColor: T.colors['text-secondary'], headerSplitColor: 'transparent', rowHoverBg: T.colors['row-hover'], rowSelectedBg: T.colors['primary-subtle'], rowSelectedHoverBg: T.colors['primary-subtle'] },
+              Table: { headerBg: T.colors['table-header-bg'], headerColor: T.colors['text-secondary'], headerSplitColor: 'transparent', rowHoverBg: T.colors['row-hover'], rowSelectedBg: T.colors['primary-subtle'], rowSelectedHoverBg: T.colors['primary-subtle'], colorTextDisabled: T.colors['text-secondary'] },
               // 卡片照模板的面板（1.3.0）：表头 52 高，标题 16px
               Card: { headerHeight: 52, headerFontSize: parseInt(T.typography.subtitle.fontSize, 10) },
+              // 下拉箭头、日历图标、清除：告诉人这里点开能选，和说明文字一样深，不跟停用那档走
+              Select: { colorTextQuaternary: T.colors['text-secondary'] },
+              Input: { colorTextQuaternary: T.colors['text-secondary'] },
+              // 开关关着时的底色，移上去再深一点
+              Switch: { colorTextQuaternary: T.colors['text-secondary'], colorTextTertiary: T.colors.neutral },
               // 选几点的那几列，一格也不小于 32
-              DatePicker: { timeCellHeight: parseInt(T.components['button-small'].height, 10) },
+              DatePicker: { timeCellHeight: parseInt(T.components['button-small'].height, 10), colorTextQuaternary: T.colors['text-secondary'] },
               // 按钮照模板：13px 加粗、不带投影
               Button: { contentFontSize: parseInt(T.typography.control.fontSize, 10), fontWeight: T.typography.control.fontWeight, primaryShadow: 'none', defaultShadow: 'none', dangerShadow: 'none' },
             },

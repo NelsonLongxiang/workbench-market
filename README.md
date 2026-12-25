@@ -21,7 +21,7 @@ pnpm build            # 构建前端 → web/dist，由 server 同端口托管
 pnpm start            # 生产模式（只跑 server，访问 http://127.0.0.1:9800）
 pnpm run doctor       # 开工前自检（要带 run：pnpm 自带同名的 doctor 命令）：Node 版本（基线见 .node-version）、node:sqlite、pnpm 版本、锁文件、依赖；另报数据目录、端口、Playwright
 pnpm run verify       # 提交前门禁：pnpm check 加路线体检的自检与 --strict
-pnpm run test:ui      # 桌面两档视口（1366×768、125% 缩放）逐页查横向溢出、脚本错误、没画完、鼠标点得中的范围，并截图到 tmp/test-ui/；--route /attention 只看几页
+pnpm run test:ui      # 桌面两档视口（1366×768、125% 缩放）逐页查横向溢出、脚本错误、没画完、鼠标点得中的范围、字看不看得清，并截图到 tmp/test-ui/；--route /attention 只看几页
 node scripts/gen-design-tokens.mjs   # 改了 DESIGN.md 的 token 后重新生成 web/src/tokens.css 与 design-tokens.ts（--check 只比对）
 node scripts/gen-view-doc-schema.mjs # 改了视图契约（bench-views.ts / bench-mcp-tools.ts）后重新生成技能 wm-data-views 的 references/view-doc-schema.json（--check 只比对）
 node scripts/tech-route-check.mjs    # 路线体检：结构数字对照 tech-route.json 里的基线（预算与红线超了会失败；--selftest 自检）
@@ -715,7 +715,7 @@ data/           SQLite 数据文件（git 忽略）
 
 每条路由都要有未授权、参数非法、正常三类请求。类别按录下来的应答核对：未授权是 401 或 403，参数非法是其余的 4xx，正常是 2xx 或 3xx；请求上标的类别和应答对不上，脚本就失败。确实没有某一类的路由（比如不读任何参数，就没有会被拒的输入），在请求集的 `exempt` 里写明理由，并指给一条打在这条路由上、照常应答的请求。
 
-设计 token 以根目录 [`DESIGN.md`](DESIGN.md) 为唯一事实源（主色 #1E3A5F）；`design-system/workbench-market/MASTER.md` 只保留风格基调（Minimalism & Swiss）与字体决定，其中的配色表已作废。
+设计 token 以根目录 [`DESIGN.md`](DESIGN.md) 为唯一事实源；`design-system/workbench-market/MASTER.md` 只保留风格基调（Minimalism & Swiss）与字体决定，其中的配色表已作废。
 
 
 > **验证资产为本地产物不入库**（隐私治理·监督席处置单）：`evidence/`、`verify/`、`tmp/` 已 gitignore——E2E 摘要/判据冻结包/运行截图属本机生成物，fresh clone 后先跑一轮 E2E 再 make-submission（摘要门 fail-closed 即本义）。冻结报告另存 `~/.ygl-trees/verify/archives/`（zip 可携带）。**既有克隆合并 untrack 批后须恢复本地验证资产**（untrack=索引删除语义·合并即删工作树文件·全机验证链静默断）：`git checkout <untrack 前 SHA> -- evidence verify && git restore --staged evidence verify`——文件回工作树·不回流索引·gitignore 罩住。**净克隆自举**（#95 修正）：`verify/material.md`/`candidates.json`/`reviews.json` 三件套由 `node scripts/gen-verifier.mjs` 从**单一事实源再生成**（生成器自建 `verify/` 目录·净克隆一条命令重建 175 判据）。干净克隆跑验证链步骤：`node scripts/gen-verifier.mjs` → 跑一轮 E2E 产 `evidence/e2e-summary.json`（摘要门 fail-closed 即本义）→ `node scripts/make-submission.mjs --source-db <绝对库路径> --target-mode isolated --isolated-root <合成数据根>` → `ygl-trees verify submit/prepare/run`。
