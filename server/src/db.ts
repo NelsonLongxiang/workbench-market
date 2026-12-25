@@ -1194,7 +1194,7 @@ CREATE TABLE IF NOT EXISTS local_accounts (
   last_login_at INTEGER
 );
 `);
-// MCP 会话是谁建的（管理员的留痕写法，user:<名>、odoo:<登录名>、admin-token……）：批准这个会话的访问申请时，建会话的人不能自己批（docs/local-accounts.md 第 5 节）
+// MCP 会话是谁建的（管理员的留痕写法，user:<名>、odoo:<登录名>、admin-token……）：批准这个会话的访问申请时，建会话的人不能自己批，属主除外（docs/local-accounts.md 第 5 节）
 addColumnIfMissing('mcp_sessions', "created_by TEXT NOT NULL DEFAULT ''");
 // 第 16 篇第 3 步：保留旧会话的空归属。创建者是审计，不能拿来回填责任人。
 addColumnIfMissing('mcp_sessions', 'responsible_principal TEXT REFERENCES principals (id)');
