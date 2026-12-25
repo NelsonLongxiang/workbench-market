@@ -1,0 +1,65 @@
+/**
+ * 官方消息列表（DSH 的 ui-chat）里由市场自己画的几小块：这句是谁说的、长的先收起来、它写的正文、输入框上面那一行。
+ * 画在上游自己的 React 根里，拿不到 antd 的主题，只用站里的样式（web/src/index.css 的 .wm-chat-*）。
+ */
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
+import { MarkdownDelegateProvider, MarkdownText, UserTextRun, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives';
+import { safeLink } from '../../bench-blocks/blocks-view.ts';
+import { longText } from '../../sessions-view.ts';
+import { answerText } from './answer-text.ts';
+import { UNTIMED } from './events.ts';
+import type { SeatSnapshot } from './sessions.ts';
+
+/** 一句话上面写是谁说的；节点写的来历原文，悬停能看到 */
+export function Who({ matched }: { matched: { readonly who: string; readonly origin?: string } }) {
+  return <strong className="wm-chat-who" title={matched.origin} data-testid="seat-conversation-who">{matched.who}</strong>;
+}
+
+/** 人和别的智能体发来的话，照原样写。长的先收起来，免得一段定时提醒占满一屏。interactive：排队那一条里的预览不是，给不了按钮 */
+export function LongText({ node, interactive }: { node: { readonly data: { readonly text: string; readonly display?: string } }; interactive: boolean }) {
+  const text = node.data.display ?? node.data.text;
+  const [open, setOpen] = useState(false);
+  if (!interactive || !longText(text)) return <UserTextRun text={text} />;
+  return <>
+    <span className={open ? undefined : 'wm-chat-clamp'}><UserTextRun text={text} /></span>
+    <button type="button" className="wm-chat-more" aria-expanded={open} data-testid="seat-conversation-more" onClick={() => setOpen(!open)}>{open ? '收起' : '展开'}</button>
+  </>;
+}
+
+/** 它写的正文：还是官方的 MarkdownText 画，写法先经 answer-text.ts 改过。文件在它那台机器上，从这里打不开、取不到：
+ *  点一下文件链接，就在这条下面写出路径，也放进剪贴板，好贴给它或者到那台机器上找 */
+export const AnswerText = memo(function AnswerText({ text, ...rest }: ComponentProps<typeof MarkdownText>) {
+  const drawn = useMemo(() => answerText(text), [text]);
+  // 它说的话里可能夹着别处来的字。画好了、浏览器还没去取的这一刻，把不该有的摘掉，写法再怎么绕都一样：
+  // 图一律不取（一取，就把谁在看、图址里带的东西送出去了）；链接照站里的规矩只认完整的网址，别的（会叫起这台电脑上的程序的、夹着账号密码的）只留字
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    for (const img of box.current!.querySelectorAll('img')) img.removeAttribute('src');
+    for (const a of box.current!.querySelectorAll('a')) if (!safeLink(a.getAttribute('href'))) a.removeAttribute('href');
+  });
+  const [file, setFile] = useState({ path: '', copied: false });
+  const openFile = useCallback(async (name: string, at?: { line?: number }) => {
+    const path = at?.line ? `${name}:${at.line}` : name;
+    setFile({ path, copied: await writeClipboard(path) });
+  }, []);
+  return <MarkdownDelegateProvider openFile={openFile}>
+    <div ref={box} className="wm-chat-answer"><MarkdownText {...rest} text={drawn} pathImages={undefined} fileMentions={undefined} /></div>
+    {file.path && <p role="status" className="wm-chat-file" data-testid="seat-conversation-file">文件在它那台机器上{file.copied ? '，路径已复制' : ''}：<span>{file.path}</span></p>}
+  </MarkdownDelegateProvider>;
+});
+
+/** 放在回复下面「复制、几点」那一行里的记号：这条没有时间，样式凭它不写几点 */
+export const Untimed = ({ messageId }: { messageId: string }) => (messageId.endsWith(UNTIMED) ? <i hidden className="wm-chat-untimed" /> : null);
+
+/** 输入框上面那一行：刚才那句的答复、没发成的原因、重读没成的原因。上游自己只弹一下就没了，「请先刷新确认」这种话得留着 */
+export function SayLine({ useSession }: { useSession: <T>(select: (s: SeatSnapshot) => T) => T }) {
+  const receipt = useSession((s) => s.receipt);
+  const unsent = useSession((s) => s.promptError?.error.message);
+  const unread = useSession((s) => s.readError?.message);
+  if (!receipt && !unsent && !unread) return null;
+  return <div className="wm-chat-line">
+    {unread && <p role="alert" data-testid="seat-conversation-error">{unread}</p>}
+    {unsent && <p role="alert" data-testid="seat-conversation-send-error">{unsent}</p>}
+    {receipt && <p role="status" data-testid="seat-conversation-receipt">{receipt}</p>}
+  </div>;
+}

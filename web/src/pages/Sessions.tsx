@@ -213,7 +213,7 @@ function Window({ row, pinned, onPin, onRead, onActed }: { row: Row; pinned: boo
     {row.waiting?.map((w, i) => <Alert key={i} banner type="warning" message={<>{askText(w)} {ago(w.since)}</>} data-testid="session-waiting" />)}
     {row.here ? <Conversation row={row} onRead={onRead} onActed={onActed} onStop={setStop} />
       : <div className="wm-ss-pad" data-testid="session-said">
-        {row.said ? <><p className="wm-ss-quiet">它最后说的 · {ago(row.said.at)}</p><p className="wm-chat-text">{row.said.text}</p></> : null}
+        {row.said ? <><p className="wm-ss-quiet">它最后说的 · {ago(row.said.at)}</p><p className="wm-ss-words">{row.said.text}</p></> : null}
         <p className="wm-ss-quiet">这是 {harnessText(row.harness)} 的会话，在这里还打不开，先看到这些。</p>
       </div>}
   </>;

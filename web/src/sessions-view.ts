@@ -166,10 +166,10 @@ export function addPhrase(draft: string, phrase: string): string {
 // —— 窗口里的一句话 ——
 
 export interface Message { key: string; role: 'user' | 'assistant'; text: string; time?: number }
-/** who：谁说的；origin：节点写在正文前的来历原文，悬停能看到 */
+/** who：谁说的，它自己说的是空的；origin：节点写在正文前的来历原文，悬停能看到 */
 export interface Said { key: string; kind: 'said'; role: Message['role']; who: string; text: string; time?: number; origin?: string }
 /** 系统自己塞给会话的提示，不是人说的话：连着的收成一行，点开看 */
-export interface Notes { key: string; kind: 'notes'; label: string; notes: Message[] }
+export interface Notes { key: string; kind: 'notes'; notes: Message[] }
 
 /** 市场替人把话送过去用的委托名（server/src/services/seat-sessions.ts 的 SEAT_SESSION_DELEGATE） */
 const MARKET = 'WorkBench Market seat sessions';
@@ -224,19 +224,18 @@ const NOTE = /^(<system-reminder>|<goal_[a-z]+>|Time sampled while preparing tur
 const isNote = (m: Message) => m.role === 'user' && NOTE.test(m.text);
 
 /** 一段会话画成什么：每句话写明谁说的；系统塞的提示折起来 */
-export function chatItems(messages: readonly Message[], name: string): (Said | Notes)[] {
+export function chatItems(messages: readonly Message[]): (Said | Notes)[] {
   const out: (Said | Notes)[] = [];
   for (const m of messages) {
     const last = out.at(-1);
     if (isNote(m)) {
       if (last?.kind === 'notes') last.notes.push(m);
-      else out.push({ key: m.key, kind: 'notes', label: '', notes: [m] });
+      else out.push({ key: m.key, kind: 'notes', notes: [m] });
     } else {
-      const said = m.role === 'user' ? saidBy(m.text) : { who: name, text: m.text };
+      const said = m.role === 'user' ? saidBy(m.text) : { who: '', text: m.text };
       out.push({ key: m.key, kind: 'said', role: m.role, time: m.time || undefined, ...said });
     }
   }
-  for (const item of out) if (item.kind === 'notes') item.label = `系统提示 ${item.notes.length} 条`;
   return out;
 }
 
@@ -248,10 +247,3 @@ export const nextRead = (working: boolean, sinceSaid: number): number => (workin
 
 /** 人和别的智能体发来的长话先收起来 */
 export const longText = (text: string): boolean => text.length > 400 || text.split('\n').length > 8;
-
-/** 今天的只写几点几分，别的日子带上哪天 */
-export function clock(time: number, now = Date.now()): string {
-  const d = new Date(time);
-  const hm = [d.getHours(), d.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':');
-  return d.toDateString() === new Date(now).toDateString() ? hm : `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
-}

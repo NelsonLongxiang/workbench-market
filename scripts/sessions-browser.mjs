@@ -26,15 +26,15 @@ const mark = (name, who, how) => `[来源：属主授权的运维 CLI · ${name}
 // —— 会话里的话 ——
 const REPORT = `三号泵的振动值连续三天在涨，建议**先停机检查**，再决定换不换轴承。
 
-| 设备 | 昨天 | 今天 | 上限 |
-| --- | ---: | ---: | ---: |
-| 二号泵 | 2.1 | 2.2 | 4.5 |
-| 三号泵 | 3.6 | 4.3 | 4.5 |
+| 设备 | 昨天 | 今天 | 看到了什么 | 打算怎么办 | 谁去 | 几时 |
+| --- | ---: | ---: | --- | --- | --- | --- |
+| 二号泵 | 2.1 | 2.2 | 运转平稳，声音和温度都和上周一样，没有新的渗漏 | 照常巡检，下周再量一次 | 早班 | 周一 |
+| 三号泵 | 3.6 | 4.3 | 振动一天比一天大，联轴器一侧有轻微异响，轴承座比昨天热 6 度 | 今晚停机，先看对中和地脚螺栓，再决定换不换轴承 | 维修班 | 今晚八点 |
 
 1. 停机窗口：今晚 20:00 到 22:00
 2. 备件：库里还有 2 套
 
-记录在 [巡检单](https://docs.synthetic.invalid/check/3)，现场照片 ![三号泵](https://img.synthetic.invalid/3.png)，本机路径 [原始数据](file:///data/pump-3.csv)。`;
+记录在 [巡检单](https://docs.synthetic.invalid/check/3)，现场照片 ![三号泵](https://img.synthetic.invalid/3.png)，趋势在 [原始数据](D:/巡检/三号泵.csv:12)。`;
 const LONG = Array.from({ length: 14 }, (_, i) => `第 ${i + 1} 条：核对 ${i + 1} 号位的铭牌、润滑和紧固，写进记录。`).join('\n');
 const log = (rows) => rows.map(([role, text, time], i) => ({ i, role, text, time }));
 const old = Array.from({ length: 70 }, (_, i) => [i % 2 ? 'assistant' : 'user', i % 2 ? `第 ${(i + 1) / 2} 轮巡检记好了，没有异常。` : `${mark('巡检脚本', '', 'queue')}开始第 ${i / 2 + 1} 轮巡检。`, ago(26 * HOUR - i * 5 * MIN)]);
@@ -53,7 +53,7 @@ const talk = log([
 ]);
 const TALKS = {
   [dsh(1)]: talk,
-  [dsh(40)]: log([['user', '排一下下周的点检班次。', ago(3 * HOUR)], ['assistant', '两种排法都行：每人连上三天，或者隔天轮。连上三天交接少，隔天轮不累。选哪种？', ago(170 * MIN)]]),
+  [dsh(40)]: log([['assistant', '上周的班次发过了。'], ['user', '排一下下周的点检班次。'], ['assistant', '两种排法都行：每人连上三天，或者隔天轮。连上三天交接少，隔天轮不累。选哪种？', ago(170 * MIN)]]),
 };
 /** 没单独写的会话：最后一句是记录变动的那一刻说的 */
 const short = (id) => TALKS[id] ??= ((at) => log([['user', '上次的事做完了吗？', at - MIN], ['assistant', '做完了，结果在台上。', at]]))(Object.values(LISTS).flat().find((s) => s.id === id).mtimeMs);
@@ -93,6 +93,7 @@ const answers = (name) => ({
     return [200, { total: all.length, from, to, stale: false, entries: all.slice(from, to).map(as) }];
   },
   '/__dsh_a2a/user/session/prompt': ({ body }) => {
+    if (down.has(name)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
     const all = short(body.id);
     if (body.mode === 'trigger' && LISTS[name].find((s) => s.id === body.id)?.status === 'running') return [409, { ok: false, code: 'busy', error: 'trigger requires an idle session' }];
     all.push({ i: all.length, role: 'user', text: mark('WorkBench Market seat sessions', '合成属主', body.mode === 'trigger' ? 'trigger' : body.mode) + body.text, time: Date.now() });

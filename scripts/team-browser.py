@@ -535,13 +535,11 @@ with sync_playwright() as p:
             return None
         if session_state['mode'] == 'off':
             return fake(r, {'ok': False, 'code': 'outbound_off', 'error': '对外已断开'}, 503)
-        if 'before' in query:
-            # 和真节点一样：给的是这一条之前的全部
-            to = int(query['before'][0])
-            return fake(r, {'ok': True, 'from': 0, 'to': to, 'total': 2, 'stale': True, 'entries': [{'i': 0, 'role': 'user', 'text': '合成旧消息'}, {'i': 1, 'role': 'assistant', 'text': '<b>合成最新消息</b>'}][:to]})
-        if session_state.get('echo'):
-            return fake(r, {'ok': True, 'from': 2, 'to': 3, 'total': 3, 'stale': False, 'entries': [{'i': 2, 'role': 'user', 'text': session_state['echo']}]})
-        return fake(r, {'ok': True, 'from': 1, 'to': 2, 'total': 2, 'stale': False, 'entries': [{'i': 1, 'role': 'assistant', 'text': '<b>合成最新消息</b>'}]})
+        log = [('user', '合成旧消息'), ('assistant', '<b>合成最新消息</b>')] + [('user', t) for t in [session_state.get('echo')] if t]
+        # 和真节点一样：带 before 给的是这一条之前的全部；不带就给最新的一条
+        to = int(query['before'][0]) if 'before' in query else len(log)
+        start = 0 if 'before' in query else to - 1
+        return fake(r, {'ok': True, 'from': start, 'to': to, 'total': len(log), 'stale': 'before' in query, 'entries': [{'i': i, 'role': log[i][0], 'text': log[i][1]} for i in range(start, to)]})
 
     pg.route('**/api/teams/seat-session*', on_session)
     pg.reload()
@@ -605,7 +603,7 @@ with sync_playwright() as p:
     before_requests = len(requests)
     host = pg.get_by_test_id('conversation-host')
     problem = pg.get_by_test_id('conversation-problem')
-    messages = pg.get_by_test_id('seat-conversation-message')
+    messages = host.locator('[data-chat-flow-kind=user], [data-chat-flow-kind=assistant-step]')
     for round_ in ('第一次', '关掉再开'):
         before_requests = len(requests)
         entrance.click()
@@ -617,18 +615,18 @@ with sync_playwright() as p:
         check(f'D2 开关打开·{round_}：打开只读一次最新页，用的是同一个席位键',
               requests[before_requests:] == [('read', {**{k: [v] for k, v in seat_key.items()}, 'limit': ['20'], 'chars': ['4000']})], str(requests[before_requests:]))
         if round_ == '第一次':
-            pg.get_by_test_id('seat-conversation-older').click()
+            host.locator('[data-chat-history] button').click()
             expect(messages).to_have_count(2)
             check('D2 读更早：带 before 游标请求（多要一条和手上的对得上），接在前面', requests[-1][1].get('before') == ['2'] and '合成旧消息' in messages.first.inner_text())
             look = host.evaluate("""(h) => {
               const css = (s) => { const e = h.querySelector(s); return e ? getComputedStyle(e) : null; };
-              const bg = (role) => css(`[data-testid=seat-conversation-message][data-role=${role}]`)?.backgroundColor;
-              return { border: parseFloat(css('[data-composer-card]')?.borderTopWidth || '0'), list: css('[data-testid=seat-conversation-messages]')?.listStyleType,
-                add: css('button[aria-label="添加文件或调用指令"]')?.display ?? 'none', apart: bg('user') !== bg('assistant'),
+              const bg = (s) => css(s)?.backgroundColor;
+              return { border: parseFloat(css('[data-composer-card]')?.borderTopWidth || '0'),
+                add: css('button[aria-label="添加文件或调用指令"]')?.display ?? 'none', apart: bg('[data-chat-flow-kind=user] [data-message-bubble]') !== bg('[data-chat-flow-kind=assistant-step]'),
                 button: parseFloat(css('[data-testid=seat-conversation-refresh]')?.borderTopLeftRadius || '0') };
             }""")
             check('D2 样式：输入框有边框，按钮和市场一个样子', look['border'] >= 1 and look['button'] >= 4, str(look))
-            check('D2 样式：消息不带序号，自己说的和席位说的分得开', look['list'] == 'none' and look['apart'], str(look))
+            check('D2 样式：自己说的和席位说的分得开', look['apart'], str(look))
             check('D2 样式：用不了的「添加文件」不显示', look['add'] == 'none', str(look))
             size = pg.viewport_size
             pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(400)
@@ -646,7 +644,7 @@ with sync_playwright() as p:
             check('D2 在 DSH 输入框回车：发一次排队请求到现有接口，带本席位的键和正文',
                   len(writes) == 1 and writes[0]['action'] == 'queue' and writes[0]['text'] == '合成对话界面输入'
                   and all(writes[0][k] == v for k, v in seat_key.items()), str(writes))
-            waiting = pg.get_by_test_id('seat-conversation-sent-item')
+            waiting = host.locator('[data-queue-dock] li, [data-submission-echo]')
             try:
                 expect(waiting).to_have_count(1, timeout=3000)
                 listed = waiting.inner_text()
@@ -656,6 +654,7 @@ with sync_playwright() as p:
             session_state['echo'] = '合成代输入标记\n合成对话界面输入'
             pg.get_by_test_id('seat-conversation-refresh').click()
             expect(messages.filter(has_text='合成代输入标记')).to_have_count(1)
+            expect(waiting).to_have_count(0)
             check('D2 它在会话里出现以后，从清单里撤掉', waiting.count() == 0)
             session_state.pop('echo')
             stop = pg.get_by_test_id('conversation-stop')
@@ -713,7 +712,7 @@ with sync_playwright() as p:
                 how.get_by_text('发给当前轮', exact=True).click()
             session_state['mode'] = 'off'
             pg.get_by_test_id('seat-conversation-refresh').click()
-            expect(pg.get_by_test_id('seat-conversation-error')).to_contain_text('对外已断开')
+            expect(host).to_contain_text('对外已断开')
             check('D2 读不到时：清掉已显示的消息并说明原因', messages.count() == 0)
             session_state['mode'] = 'ready'
         if round_ == '关掉再开' and pg.get_by_test_id('conversation-send-mode').count():

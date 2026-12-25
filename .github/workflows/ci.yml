@@ -635,8 +635,10 @@ jobs:
         run: node scripts/cordis-shell-step1-unit.mjs
       - name: #1108 对话框试点单测（对话框做成 Cordis 客户端插件·槽贡献、呈现 store、重复不留半截、身份世代切换关闭、撤销后不作数；单列一步）
         run: node scripts/cordis-dialog-pilot-unit.mjs
-      - name: #1107 D2 席位会话适配层（市场读页经 sessions 服务进上游 ui-conversation 拼装器·读、插话、停止、失权清空·单列一步）
+      - name: #1107 D2 席位会话适配层（市场读页经 sessions 服务进官方的拼装器和消息列表·读、往前翻、插话、停止、失权清空·样式变量都有着落·单列一步）
         run: node scripts/seat-conversation-adapter-test.mjs
+      - name: 会话里它写的正文画成什么（官方组件真画一遍——金额不当公式·站外的图不去取·能点的只有网址、邮箱和文件；单列一步）
+        run: node scripts/seat-conversation-text-unit.mjs
       - name: 「会话」页的判断单测（纯函数，清单怎么分怎么排·一句话是谁说的·常用的话怎么填；单列一步）
         run: node scripts/sessions-view-unit.mjs
       - name: 驾驶舱骨架单测（纯函数——三栏尺寸、放大还原、数据视图引用、页签；单列一步）

@@ -42,7 +42,7 @@ def setup(env):
 def before_click(env):
     pg = env['pg']
     pg.get_by_test_id('team-seat-session-open').click()
-    pg.get_by_test_id('seat-conversation-message').wait_for(timeout=20000)
+    pg.locator('[data-chat-flow-kind=assistant-step]').wait_for(timeout=20000)
 
 
 def verify(env):

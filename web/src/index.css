@@ -1327,33 +1327,51 @@ body .ant-btn.wm-ck-del:hover, body .ant-btn.wm-ck-del:focus-visible { color: va
 /* 表格里一个能点开的数：看着是字，点得中的范围照旧不小于 32 见方 */
 .wm-cell-btn.ant-btn { padding-inline: 0; }
 
-/* #1107 D2：DSH 对话界面（席位会话的抽屉、「会话」页）。上游组件的样式靠它自己的主题变量，市场没引那一套，
-   这里用市场的变量补上。上游的部分只认 data- 属性和无障碍名称，不认上游会变的类名；消息列表是市场自己画的（ChatView.tsx），用 .wm-chat-*。 */
+/* #1107 D2：DSH 对话界面（席位会话的抽屉、「会话」页）。颜色和字号由 cordis-shell/dsh-theme.css 把市场的令牌交给上游组件，这里只管摆法。
+   上游的部分只认 data- 属性和无障碍名称，不认会变的类名；.wm-chat-* 是市场自己画的几小块（seat-conversation/ChatParts.tsx）。 */
 .wm-dsh-conversation [data-testid=conversation-seat] { color: var(--wm-color-text-secondary); margin-bottom: var(--wm-space-2); }
-/* 上游的面包屑标题栏在这里是空的，只占一截空白 */
-.wm-dsh-conversation header[data-window-drag] { display: none; }
-.wm-chat { position: relative; padding: var(--wm-space-3) 0; }
-.wm-chat-top { display: flex; justify-content: center; gap: var(--wm-space-2); margin-bottom: var(--wm-space-3); }
-.wm-chat-top button, .wm-chat-latest { min-height: 32px; padding: 0 var(--wm-space-3); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-md); background: var(--wm-color-surface); color: var(--wm-color-text); cursor: pointer; font: inherit; font-size: var(--wm-font-size-body-sm); }
-.wm-chat-top button:disabled { color: var(--wm-color-text-disabled); cursor: default; }
-.wm-chat > ol, .wm-chat > .wm-chat-sent { display: flex; flex-direction: column; gap: var(--wm-space-4); margin: 0; padding: 0; list-style: none; }
-.wm-chat > .wm-chat-sent { margin-top: var(--wm-space-4); }
-/* 别人对它说的话有底色，它自己写的没有 */
-.wm-chat li[data-role=user], .wm-chat-sent > li { padding: var(--wm-space-2) var(--wm-space-3); border-radius: var(--wm-radius-lg); background: var(--wm-color-primary-subtle); }
-.wm-chat-sent > li { border: 1px dashed var(--wm-color-border-strong); background: transparent; }
-.wm-chat-by { display: flex; align-items: baseline; gap: var(--wm-space-2); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
-.wm-chat-by strong { min-width: 0; overflow-wrap: anywhere; color: var(--wm-color-text); font-weight: var(--wm-font-weight-body-strong); }
-.wm-chat-text { overflow-wrap: anywhere; }
-.wm-chat-text:not(.wm-kn-body) { white-space: pre-wrap; }
-.wm-chat .wm-kn-body { margin-top: 0; }
-.wm-chat .wm-kn-body > :first-child { margin-top: 0; }
-.wm-chat .wm-kn-body > :last-child { margin-bottom: 0; }
+/* 上游的面包屑标题栏在这里是空的，只占一截空白；轮次导航靠悬停才展开，不用 */
+.wm-dsh-conversation header[data-window-drag], .wm-dsh-conversation nav[aria-label="轮次导航"] { display: none; }
+/* 消息和输入框差不多齐（左右各留 8px，复制按钮探出去的那一截不被裁掉）。间隔上游按「这一轮用了几步」留，这里一条记录就是一轮，收紧；它自己的规则很重，只有这样盖得过 */
+.wm-dsh-conversation div:has(> [data-chat-flow]) { padding: var(--wm-space-3) var(--wm-space-2); }
+.wm-dsh-conversation [data-chat-flow] :is([data-chat-flow-kind], [data-submission-echo]) { --dsh-chat-flow-gap: var(--wm-space-3) !important; }
+.wm-dsh-conversation [data-chat-flow] [data-chat-flow-kind=turn-tail][data-chat-turn] { --dsh-chat-flow-gap: 0px !important; }
+/* 别人对它说的一句：谁说的、几点、复制在上面一行，话在下面 */
+.wm-dsh-conversation [data-chat-flow] div:has(> [data-clock=start]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--wm-space-2); row-gap: 0; align-items: center; justify-items: end; }
+.wm-dsh-conversation [data-chat-flow] [data-clock=start] { grid-area: 1 / 2; }
+.wm-dsh-conversation [data-chat-flow] div:has(> [data-clock=start]) > div:not([data-clock], [data-slot]) { grid-area: 2 / 1 / 3 / -1; }
+.wm-chat-who { grid-area: 1 / 1; min-width: 0; overflow-wrap: anywhere; font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-body-strong); }
+/* 几点、复制一直看得见：上游要悬停才出来。按钮 32px，比这一行高，不多占地方 */
+body .wm-dsh-conversation [data-chat-flow] [data-clock] { opacity: 1; gap: var(--wm-space-1); height: 24px; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+.wm-dsh-conversation [data-chat-flow] [data-clock] span { padding: 0; font-size: inherit; }
+.wm-dsh-conversation [data-clock]:has(.wm-chat-untimed) > span:last-child { display: none; }
+.wm-dsh-conversation [data-chat-flow] [data-clock] button { flex: none; width: 32px; height: 32px; margin: calc(-1 * var(--wm-space-1)) 0; }
+.wm-dsh-conversation [data-chat-history] > button { min-height: 32px; font-size: var(--wm-font-size-body-sm); }
+/* 发出去了、会话里还没有的一句：虚线框 */
+.wm-dsh-conversation [data-submission-echo] [data-message-bubble] { border: 1px dashed var(--wm-color-border-strong); background: transparent; }
+/* 排队的那一条：节点上的队列还看不到、改不了，三个灰按钮不摆 */
+.wm-dsh-conversation [data-queue-dock] li[data-submission-echo] button { display: none; }
+.wm-dsh-conversation button[aria-label="回到最新"] { gap: var(--wm-space-1); width: auto; padding: 0 var(--wm-space-3); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-md); font: inherit; font-size: var(--wm-font-size-body-sm); }
+.wm-dsh-conversation button[aria-label="回到最新"]::after { content: "回到最新"; }
+/* 系统提示折成一行，点开看原文 */
+.wm-dsh-conversation [data-chat-flow-kind=context] [role=button] { min-height: 32px; }
+.wm-dsh-conversation [data-context-injection-body] { max-height: 40vh; font: 400 var(--wm-font-size-caption) / var(--wm-line-height-caption) var(--wm-font-sans); }
 .wm-chat-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.wm-chat-link { min-height: 32px; margin-inline: calc(-1 * var(--wm-space-2)); padding: 0 var(--wm-space-2); border: 0; background: none; color: var(--wm-color-primary); cursor: pointer; font: inherit; font-size: var(--wm-font-size-body-sm); }
-.wm-chat-notes { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
-.wm-chat-notes pre { margin: var(--wm-space-2) 0 0; padding: var(--wm-space-2) var(--wm-space-3); border-radius: var(--wm-radius-md); background: var(--wm-color-page); white-space: pre-wrap; overflow-wrap: anywhere; }
-.wm-chat-problem { margin-top: var(--wm-space-3); padding: var(--wm-space-2) var(--wm-space-3); border-radius: var(--wm-radius-md); background: var(--wm-color-warning-bg); color: var(--wm-color-warning-text); }
-.wm-chat-latest { position: sticky; bottom: calc(var(--wm-chat-seat, 0px) + var(--wm-space-2)); display: block; margin: var(--wm-space-2) auto 0; box-shadow: var(--wm-shadow-1); }
+.wm-chat-more { display: block; min-width: 32px; min-height: 32px; margin: 0 calc(-1 * var(--wm-space-2)) calc(-1 * var(--wm-space-1)); padding: 0 var(--wm-space-2); border: 0; background: none; color: var(--wm-color-primary); cursor: pointer; font: inherit; font-size: var(--wm-font-size-body-sm); }
+/* 表：官方把四列以上的照原宽摆，右边几列要移上去、横着滚才看得见。这里都压进这一栏，每列自己换行；实在放不下的，横滚条一直在 */
+body .wm-dsh-conversation [data-chat-flow] .md-table-wide { overflow-x: auto; width: auto; max-width: 100%; margin-left: 0; padding: 0; }
+body .wm-dsh-conversation [data-chat-flow] .md-table-wide > table { width: 100%; max-width: none; }
+body .wm-dsh-conversation [data-chat-flow] .md-table-wide :is(th, td) { min-width: 4em; padding-inline: 0 var(--wm-space-2); }
+body .wm-dsh-conversation [data-chat-flow] :is(th, td):last-child { padding-inline-end: 0; }
+/* 不是网址的链接摘掉了地址（seat-conversation/ChatParts.tsx）：照普通的字写 */
+body .wm-chat-answer a:not([href]) { color: inherit; text-decoration: none; cursor: auto; }
+.wm-chat-answer a:not([href]) > svg { display: none; }
+/* 正文里的文件链接是个按钮：上下各撑出 5px，点得中的高度到 32，行距不变 */
+.wm-dsh-conversation button[class*=fileLink] { min-width: 32px; margin-block: -5px; padding-block: 5px; }
+.wm-chat-file { margin: var(--wm-space-1) 0 0; padding: var(--wm-space-1) var(--wm-space-3); border-radius: var(--wm-radius-md); background: var(--wm-color-page); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body-sm); }
+.wm-chat-file span { color: var(--wm-color-text); overflow-wrap: anywhere; }
+.wm-chat-line p { margin: 0 0 var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-3); border-radius: var(--wm-radius-md); background: var(--wm-color-page); font-size: var(--wm-font-size-body-sm); }
+.wm-chat-line p[role=alert] { background: var(--wm-color-warning-bg); color: var(--wm-color-warning-text); }
 /* 输入框的内边距上游自己有；它下面放用量的那一条在这里是空的 */
 .wm-dsh-conversation [data-composer-card] { border: 1px solid var(--wm-color-border-strong); border-radius: var(--wm-radius-lg); padding: var(--wm-space-1) 0 0; background: var(--wm-color-surface); }
 .wm-dsh-conversation [data-composer-dock] { display: none; }
@@ -1389,6 +1407,7 @@ summary.wm-ss-part { display: list-item; padding-block: var(--wm-space-2); list-
 .wm-ss-ask, .wm-ss-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--wm-font-size-body-sm); }
 .wm-ss-ask { color: var(--wm-color-warning-text); }
 .wm-ss-said { color: var(--wm-color-text-secondary); }
+.wm-ss-words { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* 空着的、好几天没动的，那一句只留一行 */
 [data-testid=sessions-idle] .wm-ss-said, [data-testid=sessions-old] .wm-ss-said { -webkit-line-clamp: 1; }
 .wm-ss-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-1) var(--wm-space-3); min-height: 36px; padding: var(--wm-space-2) var(--wm-space-4); border-bottom: 1px solid var(--wm-color-border); }
@@ -1400,14 +1419,15 @@ summary.wm-ss-part { display: list-item; padding-block: var(--wm-space-2); list-
 .wm-ss-chat > div, .wm-ss-chat [data-testid=seat-conversation-frame] { height: 100%; }
 .wm-ss-chat [data-conversation-scroll] { overflow-anchor: none; }
 .wm-ss-chat div:has(> [data-composer-card]) { padding: 0; }
-/* 消息从输入框后面滚过去，圆角外面不能透出来 */
-.wm-ss-chat [data-composer-seat] { background: var(--wm-color-surface); }
+/* 消息从输入框后面滚过去，圆角外面不能透出来。底下留 1px：窗口的上沿落在半个像素上时，贴底的下边线会被切掉 */
+.wm-ss-chat [data-composer-seat] { padding-bottom: 1px; background: var(--wm-color-surface); }
 /* 字和「发出」一行；停下另有一个一直看得见的按钮（在窗口标题那一行） */
-.wm-ss-chat [data-composer-card] { flex-direction: row; align-items: flex-end; gap: 0; padding: 0; }
+.wm-ss-chat [data-composer-card] { flex-direction: row; align-items: flex-end; gap: 0; min-height: 42px; padding: 0; }
 .wm-ss-chat [data-composer-card] > :last-child { flex: none; container-type: normal; padding: var(--wm-space-1); }
 .wm-ss-chat [data-input-scroll] { flex: 1; align-self: center; }
 .wm-ss-chat button[aria-label="停止生成"] { display: none; }
-.wm-ss-say { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-2) var(--wm-space-4) var(--wm-space-3); }
+/* 上游把输入框限在 712 宽、居中，宽屏上常用的话跟着它（多出来的是左右内边距） */
+.wm-ss-say { flex: none; display: flex; flex-wrap: wrap; box-sizing: border-box; width: 100%; max-width: 744px; margin: 0 auto; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-2) var(--wm-space-4) var(--wm-space-3); }
 .wm-ss-say > .ant-segmented { margin-left: auto; }
 @media (max-width: 991px) { .wm-page.wm-ss { height: auto; } .wm-ss-two { grid-template-columns: minmax(0, 1fr); } .wm-ss-two > .wm-box { max-height: 80vh; } }
 
@@ -1437,7 +1457,7 @@ summary, .wm-tap, .wm-decision-more, .wm-sec-more, .wm-more-link, .wm-toc li a, 
 .wm-tap, .wm-decision-more, .wm-sec-more, .wm-review-group-toggle, .wm-bb-sort, .wm-rec-toggle, .wm-rec-link { margin-block: calc((1lh - 32px) / 2); }
 .wm-tap, .wm-rec-toggle, .wm-use-crumbs a, .wm-decision-more, .wm-sec-more { display: inline-block; }
 /* 两个字的在汉字窄的字体里不到 32 宽，宽也兜住 */
-.wm-tap, .wm-rec-toggle, .wm-use-crumbs a, .wm-bb-sort, .wm-decision-more, .wm-sec-more, .wm-more-link, .wm-review-group-toggle, .wm-rec-link, .wm-chat-link { min-width: 32px; }
+.wm-tap, .wm-rec-toggle, .wm-use-crumbs a, .wm-bb-sort, .wm-decision-more, .wm-sec-more, .wm-more-link, .wm-review-group-toggle, .wm-rec-link { min-width: 32px; }
 summary { cursor: pointer; }
 /* 表格里的链接还是行内的：上下的内边距不占行高，只把点得到的范围撑开 */
 body .ant-table-cell a:not(.ant-btn, .wm-tap) { padding-block: 9px; }
