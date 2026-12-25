@@ -55,7 +55,7 @@ function BenchBlockElement({ element }: ComponentRenderProps<{ index?: number }>
   if (!context || typeof index !== 'number') return null;
   const block = context.result?.blocks[index];
   if (!block) return null;
-  const { settings, live } = context, span = context.spanOf.get(index) ?? snapSpan(block.span, block.type);
+  const { settings, live } = context, span = snapSpan(block.span, block.type);
   // #1099 块锚点：单独成页（带外框）时每块有 b<序号> 锚点；拼进驾驶舱面板的不给（一页里会有好几份同样的序号）
   const anchor = settings.frame === 'none' ? null : blockAnchor(index), place = blockPlace(settings.imageBench, context.result?.view.key ?? '', index);
   return (

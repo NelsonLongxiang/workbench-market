@@ -13,7 +13,7 @@ import BarMenu, { type BarAction } from '../components/BarMenu';
 import UseTopBar from '../components/UseTopBar';
 import { RecentMark } from '../components/Recent';
 import { useBenchLink } from './BenchLink';
-import { BackToTop, TocLayout, useAnchorJump } from '../components/PageToc';
+import { BackToTop, TocMenu, useAnchorJump } from '../components/PageToc';
 import ViewTabs from '../components/ViewTabs';
 import { viewTocEntries } from '../page-toc-view';
 import { BENCH_VIEWS_OFF, STILL_READING, benchViewError, isBenchViewsOff } from '../cockpit-frame-view';
@@ -129,6 +129,7 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
       <UseTopBar cardId={cardId} page="bench" title={<h1 className="wm-use-title" data-testid="bench-page-name">{entry.bench.title}</h1>}>
         {entry.title !== entry.bench.title && <span className="wm-bp-sub" title={entry.title} data-testid="bench-page-title">{entry.title}</span>}
         <div className="wm-bp-bar-extra">
+          {s.phase === 'ok' && <TocMenu entries={viewTocEntries(s.result.blocks, effectiveShowAll)} />}
           <ReportsLink cardId={cardId} entry={entry} />
           <Button size="small" type="text" icon={<ReloadOutlined />} loading={refreshing && s.phase === 'ok'} onClick={() => { setRefreshing(true); void refreshEntry(); void load(); }} data-testid="bench-page-refresh">刷新</Button>
           <BarMenu actions={manage} />
@@ -155,7 +156,7 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
         {s.phase === 'loading' ? <div className="wm-dash-card" data-testid="bench-page-loading">{slow && <div className="wm-bb-truncated" role="status" data-testid="bench-page-slow">{STILL_READING}</div>}<Skeleton active paragraph={{ rows: 6 }} /></div>
           : s.phase === 'off' ? <div className="wm-bp-state" data-testid="bench-page-off"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={BENCH_VIEWS_OFF} /></div>
             : s.phase === 'error' ? <div className="wm-bp-state" data-testid="bench-page-error"><Result status="warning" title={s.text} extra={<Button onClick={() => { setS({ phase: 'loading' }); void load(); }}>再试一次</Button>} /></div>
-              : <TocLayout entries={viewTocEntries(s.result.blocks, effectiveShowAll)}><BenchView result={s.result} tableBench={cardId} imageBench={cardId} viewHref={viewHref} tableDisabled={refreshing || s.requestKey !== key} frame="card" showReportOnly={effectiveShowAll} filterValue={params} onParams={(p) => go(view, p)} onSubmit={submit} onEdited={() => void loadNow.current(true)} /></TocLayout>}
+              : <BenchView result={s.result} tableBench={cardId} imageBench={cardId} viewHref={viewHref} tableDisabled={refreshing || s.requestKey !== key} frame="card" showReportOnly={effectiveShowAll} filterValue={params} onParams={(p) => go(view, p)} onSubmit={submit} onEdited={() => void loadNow.current(true)} />}
         <BackToTop />
       </main>
     </div>

@@ -279,32 +279,6 @@ export function emptyText(query: unknown, params: Record<string, string> | undef
 export const isEmptyData = (data: BlockData | null | undefined): boolean => !data || !Array.isArray(data.rows) || data.rows.length === 0;
 
 /**
- * 一页里各块的宽度：先按 snapSpan 取，再按 12 栏从左往右排行。给了 span 的照给的来；没给的：
- *  · 一个人占了一整行（前面一行放不下它）：撑满这一行，不留半边空白（统计卡一行放满之后，后面的图独占下一行时原来只有 6 栏宽）。
- *  · 统计卡、进度卡（缺省 3 栏）：这一行没放满时，剩下的栏数平分给这一行里没给 span 的统计卡、进度卡，让右边缘和面板对齐——
- *    三张卡各 4 栏、两张各 6 栏、一张卡加一张 6 栏的图各 6 栏。平分后落不到 4 / 6 / 12 上（比如两张卡加一个写了 3 栏的块，余 3 栏）就不分，照旧。
- * blocks 是真正要画出来的块（隐藏的筛选栏、不认识的类型不在里面）
- */
-export function layoutSpans(blocks: { type: string; span?: unknown }[]): (3 | 4 | 6 | 12)[] {
-  const spans = blocks.map((b) => snapSpan(b.span, b.type));
-  const rows: number[][] = [];
-  let used = 12;
-  spans.forEach((s, i) => {
-    if (used + s > 12) { rows.push([i]); used = s; } else { (rows[rows.length - 1] as number[]).push(i); used += s; }
-  });
-  const auto = (i: number) => typeof blocks[i]?.span !== 'number';
-  for (const r of rows) {
-    if (r.length === 1) { if (auto(r[0] as number)) spans[r[0] as number] = 12; continue; }
-    const cards = r.filter((i) => auto(i) && (blocks[i]?.type === 'stat' || blocks[i]?.type === 'progress'));
-    const left = 12 - r.reduce((n, i) => n + (spans[i] as number), 0);
-    if (!cards.length || left <= 0 || left % cards.length) continue;
-    const to = 3 + left / cards.length;
-    if (to === 4 || to === 6 || to === 12) for (const i of cards) spans[i] = to;
-  }
-  return spans;
-}
-
-/**
  * 短值列不折行：数字、日期、时间、是否、状态这几类按这一页里最长的值（和列标题）估一个像素宽度，表格据此给列宽；
  * 文本列给 undefined，分剩下的宽度、超长省略。中日韩字符按两个单位算
  */
@@ -368,7 +342,7 @@ export function tableNote({ found, sorted, rows, truncated }: { /** 没在找给
   return `${found === null ? '' : found ? `找到 ${found} 行。` : '没有找到。'}${truncated && did ? `只在显示出来的 ${rows} 行里${did}，没显示的行不在内。` : ''}`;
 }
 
-/** 视图描述里的 span（1～12）落到看板只认的四种宽度上；不给时按组件类型取 */
+/** 视图描述里的 span（1～12）落到看板只认的四种宽度上；不给时按组件类型取。一行没占满时怎么撑满在样式里（index.css 的 .wm-dash-grid） */
 export function snapSpan(span: unknown, type: string): 3 | 4 | 6 | 12 {
   if (typeof span === 'number') return span <= 3 ? 3 : span <= 4 ? 4 : span <= 6 ? 6 : 12;
   if (type === 'stat' || type === 'progress') return 3;

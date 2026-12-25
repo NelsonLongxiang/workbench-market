@@ -600,7 +600,7 @@ export default function Team() {
   const empty = problem || loading ? null : emptyText(t, admin);
 
   return (
-    <WmPage wide loading={loading}>
+    <WmPage loading={loading}>
       <p className="wm-team-intro"><Link className="wm-tap" to="/areas">查看领域与负责人</Link></p>
       {problem && <Alert className="wm-team-alert" type={problem.type} showIcon message={problem.text} />}
       {notice && <Alert className="wm-team-alert wm-team-note" type="info" showIcon closable onClose={() => setNotice(null)} data-testid="team-notice"

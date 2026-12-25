@@ -12,13 +12,13 @@ import { DagBlock, type DagBlockProps } from '../DagBlock';
 import { GanttBlock, type GanttBlockProps } from '../GanttBlock';
 import { BlockFrame } from '../Frame';
 import { asTableContext } from '../../bench-table-view';
-import { filterBarValue, valueLabel, withLabelColumns, type layoutSpans, type RecordsSpec } from '../blocks-view';
+import { filterBarValue, valueLabel, withLabelColumns, type snapSpan, type RecordsSpec } from '../blocks-view';
 import type { BenchViewProps, ViewResult } from '../BenchView';
 import type { SearchValues } from '../search-values';
 export const FORM_DENIED = '你的账号不能在这个台上填表。要填的话，请管理层为你开通这个台的权限。';
 
 type Block = ViewResult['blocks'][number];
-type Span = ReturnType<typeof layoutSpans>[number];
+type Span = ReturnType<typeof snapSpan>;
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 /** 整页共用的画法设置：这些没变就是同一个对象 */
 export type BlockSettings = Pick<BenchViewProps, 'loading' | 'formDisabledReason' | 'frame' | 'dense' | 'hideFilters' | 'showReportOnly' | 'tableBench' | 'imageBench' | 'onParams' | 'onSubmit' | 'onEdited'>;
@@ -26,7 +26,7 @@ export interface BlockCtx {
   result: ViewResult | null;
   /** 这一次取数的应答本身：换了一份就让没画出来的块再试一次，哪怕内容一样 */
   response: ViewResult | null;
-  spanOf: Map<number, Span>; settings: BlockSettings;
+  settings: BlockSettings;
   /** 画到第几块（不含）；后面的先占位，busy 时还有没画的 */
   drawnTo: number; busy: boolean;
   /** 会随取数和筛选变来变去的几项 */

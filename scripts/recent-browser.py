@@ -107,15 +107,16 @@ with sync_playwright() as p:
 
     names = ['合成·巡检台', '合成·仓库收发与盘点差异（含分批到货、退货和报损，按周汇总）', '合成·排产看板', '合成·供应商到货跟踪', '合成·质检登记', '合成·设备保养计划', '合成·夜班交接', '合成·排班']
     now = pg.evaluate('Date.now()'); long = [{'path': f'/use/{i}/v', 'name': n, 'view': '本周明细' if i % 2 else '', 'at': now - i * i * 3500000} for i, n in enumerate(names, 1)]
-    for w, h in ((1366, 768), (1093, 614)):
+    for w, h in ((1366, 768), (1093, 614), (1920, 940)):  # 1920 宽一行放得下五个：只有三个时也要铺满
         pg.set_viewport_size({'width': w, 'height': h})
         for n, most, name in ((0, 7, '没有要拍板的：七个'), (1, 3, '有要拍板的：三个')):
             asks['n'] = n; pg.evaluate("(l) => localStorage.setItem('wm.recent', JSON.stringify({ who: 'user:beta', list: l }))", long); home()
             g = pg.evaluate("""() => { const m = document.querySelector('.wm-main'), a = [...document.querySelectorAll('[data-testid=home-recent-item]')];
               return { n: a.length, full: a.every((e) => { const b = e.querySelector('b'); return b.scrollWidth <= b.clientWidth + 1 && getComputedStyle(b).textOverflow !== 'ellipsis' }), big: a.every((e) => e.getBoundingClientRect().height >= 32),
+                row: (() => { const g = a[0].parentElement.getBoundingClientRect(), top = Math.round(a[0].getBoundingClientRect().top); return Math.round(g.right - Math.max(...a.filter((e) => Math.round(e.getBoundingClientRect().top) === top).map((e) => e.getBoundingClientRect().right))); })(),
                 fits: m.scrollHeight <= m.clientHeight + 1, across: m.scrollWidth <= m.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth }; }""")
             if os.environ.get('WM_SHOT'): pg.screenshot(path=f"{os.environ['WM_SHOT']}/home-{w}-{n}.png")  # 本机看样子用，CI 不设
-            check(f'{w}×{h}，{name}，名字写全，不横向溢出' + ('，一屏放完不用滚' if n == 0 else ''), g['n'] == most and g['full'] and g['big'] and g['across'] and (n > 0 or g['fits']), g)
+            check(f'{w}×{h}，{name}，名字写全，铺满一行，不横向溢出' + ('，一屏放完不用滚' if n == 0 else ''), g['n'] == most and g['full'] and g['row'] == 0 and g['big'] and g['across'] and (n > 0 or g['fits']), g)
     asks['n'] = 0
     pg.set_viewport_size({'width': 1366, 'height': 768})
     pg.evaluate("localStorage.setItem('wm.recent', '{')"); home()

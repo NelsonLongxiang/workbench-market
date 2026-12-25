@@ -30,22 +30,25 @@ with sync_playwright() as p:
         th = round(top.locator('.wm-top-title, .wm-top-crumb').first.bounding_box()['height'])
         primaries = top.locator('.wm-top-actions .ant-btn-primary').count()
         old = pg.locator('.ant-page-header, .ant-pro-page-container .ant-breadcrumb').count()
-        # 内容区不能比主区卡片宽（宽表页 wide 在 1440 下曾经向右溢出 64px）
+        # 标题和内容铺满主区，左右各留 24px（属主 2026-12-25「我发现视图没有把宽度完全展开」），窗口多宽都一样
+        gaps = {}
+        for w, h in [(1920, 940), (1440, 900)]:
+            pg.set_viewport_size({'width': w, 'height': h})
+            gaps[w] = pg.evaluate("(() => { const m = document.querySelector('.wm-main'), l = m.getBoundingClientRect().left; return ['.wm-page > .wm-top', '.wm-page > .wm-page-body'].flatMap((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [Math.round(r.left - l), Math.round(l + m.clientWidth - r.right)]; }); })()")
+        check(f'{path} 标题和内容铺满主区，左右各留 24px', all(g == [24] * 4 for g in gaps.values()), gaps)
+        # 内容区不能比主区卡片宽（1440 下曾经向右溢出 64px）
         over = pg.evaluate("(() => { const b = document.querySelector('.wm-page-body'), m = document.querySelector('.wm-main'); if (!b || !m) return 0; return Math.round(b.getBoundingClientRect().right - m.getBoundingClientRect().right); })()")
         check(f'{path} 页面标题区：标题「{name}」一行放下 · 主操作 ≤1 · 无旧面包屑大标题 · 内容区不溢出', title == name and th <= 40 and primaries <= 1 and old == 0 and over <= 0, (title, th, primaries, old, over))
         check(f'{path} 浏览器标签写的是「{name}」', tab_is(pg, name), pg.title())
         h1 = [t.strip() for t in pg.get_by_role('heading', level=1).all_inner_texts()]
         check(f'{path} 读屏认得出页面名：一级标题只有「{name}」', h1 == [name], h1)
-    # 宽表页（WmPage wide）：现在没有页面在用，所以在一个页面上临时加上 wide 的类来量——
-    # 内容区含内边距不能超出主区卡片，左右留白对称（1440 下曾经向右溢出 64px）
-    pg.goto(M + '/market'); pg.wait_for_selector('.wm-page-body')
-    wide = pg.evaluate("""(() => { const b = document.querySelector('.wm-page-body'), m = document.querySelector('.wm-main'); b.classList.add('wm-page-body-wide');
-      const rb = b.getBoundingClientRect(), rm = m.getBoundingClientRect(); return [Math.round(rb.left - rm.left), Math.round(rm.right - rb.right), Math.round(rb.width)]; })()""")
-    check(f'宽表页内容区不溢出主区、左右对称（左 {wide[0]} 右 {wide[1]} 宽 {wide[2]}）', wide[0] >= 0 and wide[1] >= 0 and abs(wide[0] - wide[1]) <= 2, wide)
     pg.goto(M + f"/cockpit/{cfg['cockpit']}")
     pg.wait_for_selector('.wm-top-crumb')
     pg.wait_for_function(f"document.querySelector('.wm-top-crumb')?.innerText.includes({json.dumps(cfg['cockpit_name'])})")
     crumb = pg.locator('.wm-top-crumb').inner_text().replace('\n', '').replace(' ', '')
+    pg.wait_for_selector('[data-testid=ck-frame]')
+    side = pg.evaluate("() => { const m = document.querySelector('.wm-main'), l = m.getBoundingClientRect().left, c = document.querySelector('[data-testid=ck-frame]').getBoundingClientRect(); return [Math.round(c.left - l), Math.round(l + m.clientWidth - c.right)]; }")
+    check('驾驶舱里的几栏也铺满，左右各留 24px', side == [24, 24], side)
     check('驾驶舱详情顶栏 = 驾驶舱 / 详情名', crumb == f"驾驶舱/{cfg['cockpit_name']}".replace(' ', ''), crumb)
     h1 = [t.strip() for t in pg.get_by_role('heading', level=1).all_inner_texts()]; check('详情页的一级标题是这一个的名字', h1 == [cfg['cockpit_name']], h1)
     check('详情页的浏览器标签先写是哪一个', tab_is(pg, cfg['cockpit_name'], '驾驶舱'), pg.title())

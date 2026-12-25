@@ -11,7 +11,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import './market.css';
-import { Alert, Button, Checkbox, Dropdown, Empty, Pagination, Skeleton } from 'antd';
+import { Alert, Button, Checkbox, Dropdown, Empty, Grid, Pagination, Skeleton } from 'antd';
 import { DownOutlined } from '@ant-design/icons';
 import RelTime from '../../components/RelTime';
 import WmPage from '../../components/WmPage';
@@ -21,7 +21,7 @@ import { adminActive, subscribeAdminToken } from '../../admin-token';
 import { isPatrolOff } from '../../bench-link-view';
 import FoundViews from './FoundViews';
 import { MissingDescriptionCard } from './MissingDescription';
-import { NO_DESCRIPTION, PAGE_CARDS, inTopic, shouldWarnMissingDescription, cardsOf, connectorCards, directoryCards, emptyText, filterCards, findViews, needsDescription, runningBySlug, searchEmptyText, sectionsOf, skillCards, sopCards, sourceProblem, tabFromQuery, tabsFor, topicsOf, viewIndexOf, workbenchCards } from '../../market-view';
+import { NO_DESCRIPTION, PAGE_ROWS, inTopic, shouldWarnMissingDescription, cardsOf, connectorCards, directoryCards, emptyText, filterCards, findViews, needsDescription, runningBySlug, searchEmptyText, sectionsOf, skillCards, sopCards, sourceProblem, tabFromQuery, tabsFor, topicsOf, viewIndexOf, workbenchCards } from '../../market-view';
 import type { MarketCard, MarketKind, MarketSection, MarketTab, SourceResult, ViewIndex } from '../../market-view';
 
 type Sources = { wb: SourceResult | null; sop: SourceResult | null; skill: SourceResult | null; running: SourceResult | null; conn: SourceResult | null; settings: SourceResult | null };
@@ -61,25 +61,25 @@ function Card({ c }: { c: MarketCard }) {
   );
 }
 
-/** 一页九张，多了翻页。page、turn 不给就自己记着（搜索时几类各翻各的） */
-function Cards({ list, page, turn }: { list: MarketCard[]; page?: number; turn?: (n: number) => void }) {
+/** 一页三行（row：一行几张），多了翻页。page、turn 不给就自己记着（搜索时几类各翻各的） */
+function Cards({ list, row, page, turn }: { list: MarketCard[]; row: number; page?: number; turn?: (n: number) => void }) {
   const [own, setOwn] = useState(1);
-  const last = Math.max(1, Math.ceil(list.length / PAGE_CARDS)), at = Math.min(page ?? own, last);
+  const size = row * PAGE_ROWS, last = Math.max(1, Math.ceil(list.length / size)), at = Math.min(page ?? own, last);
   return <>
-    <div className="wm-mkt-grid">{list.slice((at - 1) * PAGE_CARDS, at * PAGE_CARDS).map((c) => <Card key={c.key} c={c} />)}</div>
+    <div className="wm-mkt-grid">{list.slice((at - 1) * size, at * size).map((c) => <Card key={c.key} c={c} />)}</div>
     {last > 1 && <div className="wm-mkt-pager" data-testid="mkt-pager">
-      <Pagination current={at} pageSize={PAGE_CARDS} total={list.length} showSizeChanger={false} showTotal={(n) => `共 ${n} 个`} onChange={turn ?? setOwn} />
+      <Pagination current={at} pageSize={size} total={list.length} showSizeChanger={false} showTotal={(n) => `共 ${n} 个`} onChange={turn ?? setOwn} />
     </div>}
   </>;
 }
 
 /** 「全部」里的一段。没列全的写还有几个，点了到那一类的页签，从头看起 */
-function Section({ s, onMore, page, turn }: { s: MarketSection; onMore: () => void; page?: number; turn?: (n: number) => void }) {
+function Section({ s, row, onMore, page, turn }: { s: MarketSection; row: number; onMore: () => void; page?: number; turn?: (n: number) => void }) {
   const rest = s.total - s.cards.length;
   return (
     <section className="wm-mkt-sec" aria-label={s.kind} data-testid="mkt-section" data-kind={s.kind}>
       <div className="wm-sec-h"><h3>{s.kind}</h3><span className="wm-sec-n">{s.total}</span></div>
-      <Cards list={s.cards} page={page} turn={turn} />
+      <Cards list={s.cards} row={row} page={page} turn={turn} />
       {rest > 0 && <Link to={`/market?k=${s.kind}`} className="wm-more-link" data-testid="mkt-more" onClick={onMore}>还有 {rest} 个{s.kind}，看全部 →</Link>}
     </section>
   );
@@ -87,6 +87,7 @@ function Section({ s, onMore, page, turn }: { s: MarketSection; onMore: () => vo
 
 export default function Market() {
   const [params, setParams] = useSearchParams();
+  const row = Grid.useBreakpoint().xxl ? 4 : 3; // 和 index.css 的 .wm-mkt-grid 对着：窗口 1600 以上一行四张
   const [admin, setAdmin] = useState(adminActive());
   // 连接器只给管理员：别人地址里带 ?k=连接器 也落「全部」
   const asked = tabFromQuery(params.get('k'));
@@ -142,7 +143,7 @@ export default function Market() {
   // 最近用过、主题：点一下筛，再点一下放开；记在地址里（?t=），刷新、从台里回来都还在
   const recent = useRecent(), recentHrefs = (recent ?? []).map((r) => r.path.split('/').slice(0, 3).join('/'));
   const mine = recentHrefs.map((h) => listed.find((c) => c.href === h)).filter((c): c is MarketCard => !!c);
-  const topics = topicsOf(listed.filter((c) => c.kind === '工作台'));
+  const topics = topicsOf(listed.filter((c) => c.kind === '工作台'), row);
   const t = params.get('t') ?? '', topic = t === RECENT ? (mine.length > 0 ? t : '') : topics.some((x) => x.word === t) ? t : '';
   const narrowed = topic === RECENT ? mine : topic ? listed.filter((c) => inTopic(c, topic)) : listed;
   const shown = filterCards(narrowed, q);
@@ -195,10 +196,10 @@ export default function Market() {
         <Checkbox checked={onlyNeedsDescription} onChange={e => setOnlyNeedsDescription(e.target.checked)}>只看待补说明</Checkbox>
       </div>
       {problems.map(({ k, p }) => <Alert key={k} className="wm-mkt-alert" type={p!.type} showIcon message={p!.text} />)}
-      {findingViews && viewIdx && <FoundViews key={q} found={found} index={viewIdx} onRetry={() => setViewIdx(null)} />}
+      {findingViews && viewIdx && <FoundViews key={q} found={found} first={row * PAGE_ROWS} index={viewIdx} onRetry={() => setViewIdx(null)} />}
       {loading ? <Skeleton active /> : shown.length > 0
-        ? tab !== '全部' ? <Cards list={shown} page={page} turn={turn} />
-          : sectionsOf(shown, q.trim() !== '' || onlyNeedsDescription || topic !== '').map((s) => <Section key={s.kind} s={s} onMore={() => { toTop.current = true; }} {...(s.kind === '工作台' ? { page, turn } : {})} />)
+        ? tab !== '全部' ? <Cards list={shown} row={row} page={page} turn={turn} />
+          : sectionsOf(shown, q.trim() !== '' || onlyNeedsDescription || topic !== '', row).map((s) => <Section key={s.kind} s={s} row={row} onMore={() => { toTop.current = true; }} {...(s.kind === '工作台' ? { page, turn } : {})} />)
         : findingViews && !viewIdx ? <Skeleton active />
           : problems.length === 0 && found.length === 0 && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={noMatch} />}
     </WmPage>

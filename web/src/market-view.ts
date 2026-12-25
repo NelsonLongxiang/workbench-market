@@ -184,15 +184,14 @@ export function cardsOf(cards: MarketCard[], tab: MarketTab): MarketCard[] {
 
 /** 「全部」里的一段：这一类一共几个、这里列哪些 */
 export interface MarketSection { kind: MarketKind; total: number; cards: MarketCard[] }
-/** 一页几张：一行三张、三行，连上面的筛选正好一屏（属主 2026-12-24 的 OA 规范：首屏 6 到 8 条，长清单分页） */
-export const PAGE_CARDS = 9;
-/** 工作台以外的类，「全部」里只列一行，其余到那一类的页签看 */
-export const SECTION_MAX = 3;
-/** 「全部」按类分段，空的类不占位置。工作台全给（页面上翻页）：来这页多半是找它。every：在搜索、在筛选时一条不藏 */
-export function sectionsOf(cards: MarketCard[], every: boolean): MarketSection[] {
+/** 一页几行：一行三张（宽屏四张），三行连上面的筛选正好一屏（属主 2026-12-24 的 OA 规范：首屏 6 到 8 条，长清单分页） */
+export const PAGE_ROWS = 3;
+/** 「全部」按类分段，空的类不占位置。工作台全给（页面上翻页）：来这页多半是找它；别的类只列一行（row 张），其余到那一类的页签看。
+ *  every：在搜索、在筛选时一条不藏 */
+export function sectionsOf(cards: MarketCard[], every: boolean, row: number): MarketSection[] {
   return (MARKET_TABS.slice(1) as MarketKind[]).map((kind) => {
     const own = cardsOf(cards, kind);
-    return { kind, total: own.length, cards: every || kind === '工作台' ? own : own.slice(0, SECTION_MAX) };
+    return { kind, total: own.length, cards: every || kind === '工作台' ? own : own.slice(0, row) };
   }).filter((s) => s.total > 0);
 }
 
@@ -202,8 +201,8 @@ export const TOPICS_MAX = 6;
 export function inTopic(c: MarketCard, word: string): boolean {
   return [c.name, c.caption, ...c.tags].some((s) => s.includes(word));
 }
-export function topicsOf(cards: MarketCard[]): { word: string; n: number }[] {
-  if (cards.length <= PAGE_CARDS) return []; // 一屏看得完，不用筛
+export function topicsOf(cards: MarketCard[], row: number): { word: string; n: number }[] {
+  if (cards.length <= row * PAGE_ROWS) return []; // 一屏看得完，不用筛
   return TOPICS.map((word) => ({ word, n: cards.filter((c) => inTopic(c, word)).length }))
     .filter((t) => t.n >= 2 && t.n < cards.length).sort((a, b) => b.n - a.n).slice(0, TOPICS_MAX);
 }

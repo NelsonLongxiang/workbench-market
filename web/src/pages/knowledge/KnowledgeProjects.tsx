@@ -122,7 +122,7 @@ export default function KnowledgeProjects() {
         : <Card size="small" data-testid="kp-table"><Table<ProjectDeptGroupRow> className="wm-table-narrow" rowKey="key" pagination={paging(rows.length)} dataSource={rows} size="middle"
           columns={[
             {
-              title: '项目', dataIndex: 'project',
+              title: '项目', dataIndex: 'project', width: 340,
               render: (_: unknown, row) => {
                 const isExpanded = expandedKey === row.key;
                 const toggle = () => setExpandedKey(isExpanded ? null : row.key);
@@ -222,7 +222,7 @@ export default function KnowledgeProjects() {
             size="small"
             dataSource={expandedRow.children}
             columns={[
-              { title: '过程项目', dataIndex: 'project', render: (v: string) => <Typography.Text className="wm-mono">{v}</Typography.Text> },
+              { title: '过程项目', dataIndex: 'project', width: 320, render: (v: string) => <Typography.Text className="wm-mono">{v}</Typography.Text> },
               {
                 title: '对应的领域', key: 'dept', width: 320,
                 render: (_: unknown, p) => {
@@ -276,7 +276,5 @@ export default function KnowledgeProjects() {
     </Space>;
   }
 
-  return <WmPage trail={[{ title: '项目对应的领域' }]}>
-    <div className="wm-reading">{body}</div>
-  </WmPage>;
+  return <WmPage trail={[{ title: '项目对应的领域' }]}>{body}</WmPage>;
 }

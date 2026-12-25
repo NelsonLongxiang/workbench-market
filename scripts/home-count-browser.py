@@ -129,6 +129,8 @@ with sync_playwright() as p:
     soft(lambda: pg.wait_for_load_state('networkidle', timeout=10000)); painted(pg)
     badge, in_sum, head, summary = three(pg)
     check(f'办完一件，三处一起从 2 变成 1（{badge} / {in_sum} / {head}）', badge == 1 and in_sum == 1 and head == 1, summary)
+    one = pg.locator('[data-testid=decisions-now]').evaluate("(g) => { const a = g.getBoundingClientRect(), b = g.firstElementChild.getBoundingClientRect(); return [g.children.length, Math.round(a.width - b.width)]; }")
+    check('只剩一张时，这一张铺满一行', one == [1, 0], one)
     # 再放行一件：三处都是 0
     pg.locator('[data-testid=decisions-now] [data-testid=decision-card]').first.get_by_role('button', name=re.compile('派出去')).click()
     soft(lambda: pg.wait_for_function("!document.querySelector('[data-testid=nav-pending]')", timeout=10000))

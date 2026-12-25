@@ -558,7 +558,7 @@ export default function BenchDatasets() {
     setReceiptState({ phase: 'idle' });
   }, [bench]);
 
-  const header = { title: TITLE, detail: bench, wide: true as const };
+  const header = { title: TITLE, detail: bench };
   const rereading = retirement.phase === 'loading';
   // 地址里要看的那一块，等第二份读到才知道有没有：先等着，不拿「在用」顶一下再换掉
   if (s.phase === 'loading' || (rereading && !got && asked !== part)) return <WmPage {...header}><Skeleton active /></WmPage>;

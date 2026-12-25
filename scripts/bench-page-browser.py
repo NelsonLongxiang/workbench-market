@@ -89,8 +89,16 @@ def empties(view, params):
         {'type': 'table', 'title': '有数的表', 'span': 12, 'query': {'dataset': 'd'}, 'data': {**NONE, 'rows': [{'site': '东区'}]}},
     ]}
 
+# 每块占几栏（None：没写）：前三行正好占满，后面的行都没占满
+SPANS = [('stat', 3), ('stat', 3), ('stat', 3), ('stat', 3), ('stat', 3), ('stat', 3), ('bar', 6), ('bar', 6), ('line', 6), ('stat', 3), ('stat', 3), ('stat', 3), ('bar', 6), ('table', 12), ('stat', 3), ('bar', 6), ('table', 12), ('stat', 4), ('stat', 4), ('bar', None), ('stat', None)]
+def spans(view, params):
+    data = {'columns': [{'name': 'site', 'type': 'text', 'label': '区域'}, {'name': 'n', 'type': 'integer', 'label': '次数'}], 'rows': [{'site': '东区', 'n': 21}, {'site': '西区', 'n': 42}], 'truncated': False}
+    of = {'stat': {'value': 'n'}, 'bar': {'x': 'site', 'y': 'n'}, 'line': {'x': 'site', 'y': 'n'}, 'table': {}}
+    return {**ENTRY, 'view': {'key': view, 'title': '巡检看板'}, 'params': params, 'blocks': [{'type': t, 'title': f'第 {i + 1} 块', **of[t], **({'span': n} if n else {}), 'data': data} for i, (t, n) in enumerate(SPANS)]}
+
 def view_result(view, params):
     if mode.get('big'): return big_result(view, params)
+    if mode.get('spans'): return spans(view, params)
     if mode.get('empties'): return empties(view, params)
     if mode.get('synced'):
         return {**ENTRY, 'view': {'key': view, 'title': '巡检看板'}, 'params': params, 'blocks': [{'type': 'table', 'title': '合成同步记录', 'data': {'columns': [{'name': 's', 'type': 'text', 'label': '来源'}, {'name': 'at', 'type': 'datetime', 'label': '同步时间'}], 'rows': [{'s': '合成来源', 'at': mode['synced']}]}}]}
@@ -108,8 +116,8 @@ def view_result(view, params):
             {'type': 'stat', 'title': '合成金额', 'value': 'amount', 'data': data},
             {'type': 'table', 'title': '合成明细', 'data': data, 'table_context': FORMAT_CONTEXT},
         ]}
-    if mode.get('records') in ('on', 'truncated'):
-        block = RECORDS if mode['records'] == 'on' else {**RECORDS, 'data': {**RECORDS['data'], 'truncated': True}}
+    if mode.get('records') in ('on', 'truncated', 'one'):
+        block = RECORDS if mode['records'] == 'on' else {**RECORDS, 'data': {**RECORDS['data'], **({'truncated': True} if mode['records'] == 'truncated' else {'rows': RECORDS['data']['rows'][:1]})}}
         return {'title': ENTRY['title'], 'version': 5, 'view': {'key': view, 'title': '巡检看板'}, 'params': params, 'blocks': [block]}
     vt = next((v['title'] for v in MANY['views'] + ENTRY2['views'] if v['key'] == view), view)
     n = 63 if not params.get('site') else 7
@@ -638,7 +646,29 @@ with sync_playwright() as p:
     check('截断了：框架说一次「数据不止这些，只显示了前 7 行」；不写「共 7 条」，也没有第二处截断提示',
           rec.locator('.wm-bb-truncated').count() == 1 and '只显示了前 7 行' in rec.locator('.wm-bb-truncated').inner_text() and rec.locator('[data-testid=rec-count]').count() == 0 and rec.inner_text().count('只显示') == 1,
           (rec.locator('.wm-bb-truncated').all_inner_texts(), rec.locator('[data-testid=rec-count]').all_inner_texts()))
-    mode['records'] = 'off'
+    # 只有一条：卡片撑满这一行，字段横着分几栏排，不是左边一根细柱子
+    mode['records'] = 'one'
+    for w, h in [(1366, 768), (1920, 940)]:
+        pg.set_viewport_size({'width': w, 'height': h}); pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-testid=rec-card]')
+        one = pg.evaluate("() => { const w = (e) => Math.round(e.getBoundingClientRect().width), c = document.querySelectorAll('[data-testid=rec-card]'), f = [...c[0].querySelectorAll('.wm-rec-field')].map((e) => Math.round(e.getBoundingClientRect().left)); return [c.length, w(document.querySelector('.wm-rec')) - w(c[0]), f.length, new Set(f).size]; }")
+        check(f'{w} 宽、只有一条记录：卡片占满这一行，字段横着分几栏', one[0] == 1 and one[1] == 0 and one[3] == min(one[2], (3 if w == 1366 else 5)), one)
+    pg.set_viewport_size({'width': 1440, 'height': 900}); mode['records'] = 'off'
+
+    print('九之一、一行没占满就撑满')
+    mode['spans'] = True
+    for w, h in [(1366, 768), (1093, 614), (1920, 940)]:
+        pg.set_viewport_size({'width': w, 'height': h}); pg.goto(f'{M}/use/{CARD}'); until(pg, lambda: pg.locator('.wm-dash-grid > [data-bb-state=ready]').count() == len(SPANS))
+        W, rows = pg.evaluate("() => { const g = document.querySelector('.wm-dash-grid').getBoundingClientRect(), rows = []; let top = null; for (const e of document.querySelectorAll('.wm-dash-grid > [data-bb]')) { const r = e.getBoundingClientRect(); if (top === null || Math.abs(top - r.top) > 1) { rows.push([]); top = r.top } rows.at(-1).push([Number(e.dataset.span), r.left - g.left, r.width]) } return [g.width, rows]; }")
+        cols = [[12 if n == 12 else 6 if w < 1200 else n for n, *_ in r] for r in rows]  # 窗口窄于 1200 时，小卡片一行两张
+        # 正好占满的行和 12 栏的栅格一样宽；没占满的按各自的栏数分完，左右都到边
+        off = [(c, [round(x[2]) for x in r]) for c, r in zip(cols, rows) if abs(r[0][1]) > 1 or abs(r[-1][1] + r[-1][2] - W) > 1 or any(abs(x[2] - ((W + 12) * n / sum(c) - 12)) > 1 for n, x in zip(c, r))]
+        want = [[3, 3, 3, 3], [3, 3, 6], [6, 6], [3, 3, 3], [6], [12], [3, 6], [12], [4, 4], [6, 3]] if w >= 1200 else [[6, 6], [6, 6], [6, 6], [6, 6], [6, 6], [6, 6], [6], [12], [6, 6], [12], [6, 6], [6, 6]]
+        check(f'{w} 宽：每一行都占满，右边不留空；正好占满的行，各块还是原来那么宽', cols == want and off == [], (cols, off))
+        if w == 1093:
+            pg.get_by_test_id('page-toc').click(); m = pg.locator('.wm-toc-menu .ant-dropdown-menu'); m.wait_for(); pg.wait_for_timeout(300)
+            low = m.evaluate('(e) => [Math.round(e.getBoundingClientRect().bottom), e.scrollHeight > e.clientHeight]'); m.get_by_test_id('page-toc-item').last.click(); pg.wait_for_timeout(200)
+            at = pg.evaluate('() => location.hash'); check('块很多、窗口又矮：目录留在窗口里自己滚，最后一条也点得到', low[0] <= h and low[1] and at == f'#b{len(SPANS) - 1}', (low, at))
+    pg.set_viewport_size({'width': 1440, 'height': 900}); mode['spans'] = False
 
     print('九之二、空块只占一行')
     # 每个空块：外框多高、那句话在哪、有没有画出图来；标题和那句话是不是排在一行
@@ -746,6 +776,10 @@ with sync_playwright() as p:
 
     print('十二、块锚点、本页目录、页签条（#1099）')
     mode['render'] = 'ok'; mode['entry'] = 'ok'
+    # 点开顶栏的「本页目录」：返回 [各条, 标着正在看的那条]，菜单留开着
+    def toc_open(p):
+        p.get_by_test_id('page-toc').click(); m = p.locator('.wm-toc-menu:not(.ant-dropdown-hidden) .ant-dropdown-menu'); m.wait_for(); p.wait_for_timeout(300)
+        return [x.inner_text().strip() for x in m.get_by_test_id('page-toc-item').all()], [x.inner_text().strip() for x in m.locator('.ant-dropdown-menu-item-selected').all()]
     pg.goto(f'{M}/use/{CARD}?v=vk-board#b4'); pg.wait_for_selector('[data-bb=table][data-bb-state=ready]')
     try: pg.wait_for_function("() => document.getElementById('b4')?.classList.contains('wm-anchor-flash')", timeout=5000)
     except Exception: pass
@@ -753,30 +787,35 @@ with sync_playwright() as p:
       const r = el.getBoundingClientRect(); return { kind: el.dataset.bb, inView: r.top >= m.top - 2 && r.top < m.bottom - 40, flash: el.classList.contains('wm-anchor-flash') }; }""")
     check('打开带 #b4 的链接：第 5 块（巡检记录）有这个锚点，定位到看得见的地方并高亮', bool(jump) and jump['kind'] == 'table' and jump['inView'] and jump['flash'], jump)
     pg.wait_for_timeout(300)
-    on = pg.locator('[data-testid=page-toc] a[aria-current=true]').all_inner_texts()
-    check('跳到的块靠近页底、滚不到顶：目录高亮的仍是它（巡检记录），不被「滚到底」抢成最后一条', on == ['巡检记录'], on)
+    toc, on = toc_open(pg)
+    check('跳到的块靠近页底、滚不到顶：目录里标着的仍是它（巡检记录），不被「滚到底」抢成最后一条', on == ['巡检记录'], on)
     # 期望照这次取数的合成应答算（有标题的块按次序；块键是它在应答里的序号）
     vb = view_result('vk-board', {})['blocks']
     exp_toc = [b['title'] for b in vb if b.get('title')]
     plan = 'b' + str(next(i for i, b in enumerate(vb) if b.get('title') == '改巡检计划'))
-    toc = [x.inner_text().strip() for x in pg.locator('[data-testid=page-toc] a').all()]
-    check('超过 3 块：右侧有本页目录，条目是有标题的块（筛选栏没标题不进）', len(vb) > 3 and toc == exp_toc and '' not in toc, (toc, exp_toc))
-    pg.locator('[data-testid=page-toc] a', has_text='改巡检计划').click()
+    check('超过 3 块：顶栏有「本页目录」，点开是有标题的块（筛选栏没标题不进）', len(vb) > 3 and toc == exp_toc and '' not in toc, (toc, exp_toc))
+    small = pg.evaluate(open('scripts/lib/mouse-targets.js', encoding='utf-8').read(), '.wm-toc-menu'); check('目录里每一条都不小于 32×32', small == [], small)
+    pg.get_by_test_id('page-toc-item').filter(has_text='改巡检计划').click()
     try: pg.wait_for_function(f"() => location.hash === '#{plan}'", timeout=5000)
     except Exception: pass
-    cur = pg.locator('[data-testid=page-toc] a[aria-current=true]')
-    check('点目录条目：地址换成这一块的 #键，这一条高亮', pg.evaluate('() => location.hash') == f'#{plan}' and cur.count() == 1 and cur.inner_text().strip() == '改巡检计划', (pg.evaluate('() => location.hash'), cur.all_inner_texts()))
+    pg.wait_for_timeout(600); at = pg.evaluate('() => location.hash'); _, cur = toc_open(pg)
+    check('点目录里的一条：地址换成这一块的 #键；再点开，标着的是它', at == f'#{plan}' and cur == ['改巡检计划'], (at, cur))
+    pg.keyboard.press('Escape'); pg.get_by_test_id('page-toc').click(); pg.wait_for_timeout(300)
+    wide = {}
+    for w, h in [(1093, 614), (1366, 768), (1920, 940)]:
+        pg.set_viewport_size({'width': w, 'height': h}); pg.wait_for_timeout(200)
+        wide[w] = pg.evaluate("() => { const m = document.querySelector('.wm-bp-body'), b = m.getBoundingClientRect(), g = document.querySelector('.wm-dash-grid').getBoundingClientRect(); return [Math.round(g.left - b.left), Math.round(b.left + m.clientWidth - g.right)]; }")
+    pg.set_viewport_size({'width': 1440, 'height': 900})
+    check('有目录的视图：内容照样铺满，左右各留 24px', all(x == [24, 24] for x in wide.values()), wide)
     copied = copied_by(pg, pg.locator('[data-testid=copy-anchor][data-anchor=b3] button'))
     want = pg.evaluate("() => location.origin + location.pathname + location.search + '#b3'")
     check('块标题旁「复制本块链接」：按 http 打开也复制得成，是当前地址（保留视图）加 #b3；统计卡没有这个按钮', copied == want and pg.locator('[data-bb=stat] [data-testid=copy-anchor]').count() == 0, (copied, want))
     ps = ctx.new_page(); ps.route('**/api/bench-views/**', on_bv); ps.set_viewport_size({'width': 1440, 'height': 420}); ps.set_default_timeout(10000)
     ps.goto(f'{M}/use/{CARD}?v=vk-board'); ps.wait_for_selector('[data-bb=table][data-bb-state=ready]'); ps.wait_for_selector('[data-testid=page-toc]')
-    act = lambda: (ps.locator('[data-testid=page-toc] a[aria-current=true]').all_inner_texts() or [''])[0].strip()
-    first = act()
-    ps.evaluate("() => { const m = document.querySelector('.wm-bp-body'); m.scrollTop = m.scrollHeight; }")
-    try: ps.wait_for_function("() => document.querySelector('[data-testid=page-toc] a[aria-current=true]')?.textContent === '改巡检计划'", timeout=5000)
-    except Exception: pass
-    check('滚动时目录高亮跟着走：在顶上是第一条，滚到底是最后一条', first == '本月巡检' and act() == '改巡检计划', (first, act()))
+    _, first = toc_open(ps); ps.get_by_test_id('page-toc').click(); ps.wait_for_timeout(300)
+    ps.evaluate("() => { const m = document.querySelector('.wm-bp-body'); m.scrollTop = m.scrollHeight; }"); ps.wait_for_timeout(200)
+    _, last = toc_open(ps); box = ps.locator('.wm-toc-menu .ant-dropdown-menu').bounding_box(); ps.get_by_test_id('page-toc').click(); ps.wait_for_timeout(300)
+    check('打开目录时标着正看到的那一块：在顶上是第一条，滚到底是最后一条；窗口很矮时菜单也在窗口里', first == ['本月巡检'] and last == ['改巡检计划'] and box['y'] >= 0 and box['y'] + box['height'] <= 420, (first, last, box))
     try: ps.wait_for_selector('[data-testid=back-to-top]', timeout=5000)
     except Exception: pass
     check('滚过一屏出现「回到顶部」', ps.locator('[data-testid=back-to-top]').count() == 1)
@@ -784,8 +823,8 @@ with sync_playwright() as p:
     try: ps.wait_for_function("() => document.querySelector('.wm-bp-body').scrollTop === 0", timeout=5000)
     except Exception: pass
     ps.set_viewport_size({'width': 390, 'height': 844}); ps.wait_for_timeout(200)
-    nar = ps.evaluate("() => { const t = document.querySelector('[data-bb=table]').getBoundingClientRect(), n = document.querySelector('[data-testid=page-toc]'); return [Math.round(t.width), n ? getComputedStyle(n).display : 'none', document.documentElement.scrollWidth - innerWidth]; }")
-    check('390 宽：目录收起，表格占满整行，不横向溢出', nar[0] >= 330 and nar[1] == 'none' and nar[2] <= 0, nar); ps.set_viewport_size({'width': 1440, 'height': 420}); ps.wait_for_timeout(100)
+    nar = ps.evaluate("() => [Math.round(document.querySelector('[data-bb=table]').getBoundingClientRect().width), document.documentElement.scrollWidth - innerWidth]")
+    check('390 宽：表格占满整行，不横向溢出', nar[0] >= 330 and nar[1] <= 0, nar); ps.set_viewport_size({'width': 1440, 'height': 420}); ps.wait_for_timeout(100)
     check('点「回到顶部」：回到页首，按钮收起', ps.evaluate("() => document.querySelector('.wm-bp-body').scrollTop") == 0 and ps.locator('[data-testid=back-to-top]').count() == 0)
     ps.close()
     mode['entry'] = 'many'

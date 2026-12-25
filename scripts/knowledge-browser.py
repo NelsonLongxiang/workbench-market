@@ -246,6 +246,8 @@ with sync_playwright() as p:
     check('对到的领域在下拉里写名字；没对写「不对应领域（只给管理层看）」；领域撤了或不在的那行提示请重设；入口和页头叫「项目对应的领域」',
           '采购部' in rows.nth(0).locator('[data-testid=kp-select]').inner_text() and '不对应领域' in rows.nth(2).locator('[data-testid=kp-select]').inner_text() and '领域已撤或不在，请重设' in rows.nth(1).inner_text()
           and '项目对应的部门' not in pg.locator('body').inner_text())
+    full = pg.evaluate("() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), b = r('.wm-page-body'), t = r('[data-testid=kp-table]'); return [Math.round(t.left - b.left), Math.round(b.right - t.right)]; }")
+    check('项目表铺满这一页', full == [0, 0], full)
     logs = pg.locator('[data-testid=kp-log-row]').all_inner_texts()
     check('改动记录写名字：「合成管理层把…改成「采购部」」；人查不到写「一位同事」、领域不在了写「一个已不在的领域」', any('合成管理层把「proj-syn-sample」从不对应领域改成「采购部」' in x for x in logs) and any('一位同事把「proj-syn-gone」从一个已不在的领域改成不对应领域' in x for x in logs), logs)
     text = pg.locator('main').inner_text()

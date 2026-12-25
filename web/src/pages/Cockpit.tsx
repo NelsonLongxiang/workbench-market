@@ -368,7 +368,7 @@ export default function Cockpit() {
     </Flex>
   );
   return (
-    <WmPage detail={active.name} wide>
+    <WmPage detail={active.name}>
       <CockpitFrame storageKey={String(active.id)} extra={extra}
         left={{ id: 'attention', tabs: [{ key: 'attention', label: '等你拍板', count: attentionCount, content: <AttentionPane onCount={setAttentionCount} picked={picked ? rowKey(picked) : null} onPick={pick} /> }] }}
         main={{ id: 'board', tabs: mainTabKeys(refs, panels.length).map((k) => (k === 'benches'
