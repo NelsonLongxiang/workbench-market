@@ -12,20 +12,20 @@ import WmPage from '../components/WmPage';
 import RelTime from '../components/RelTime';
 import { loginNow } from '../api';
 import { useDialog } from '../cordis-shell/ShellContext';
-import { conversationDataSource, type ConversationMessage } from '../cordis-shell/conversation-datasource';
+import { conversationDataSource } from '../cordis-shell/conversation-datasource';
 import type { ConversationStopParams } from '../cordis-shell/dialogs/dsh-conversation-stop.dialog';
 import { useConversation } from '../cordis-shell/use-conversation';
 import { getLastSaid, getNodes, getSessions, sessionChannel } from '../node-session';
-import type { SessionProblem, SessionResult } from '../seat-session';
-import { addPhrase, allRows, askText, firstUp, harnessText, lastSaid, MARKS_KEY, marksText, movedAt, newMarks, nextRead, nodeText, parseMarks, parts, PHRASES, plain, rowState, stateText, summary, unread, unsure, withPin, withSeen,
+import type { SessionEvent, SessionProblem, SessionResult } from '../seat-session';
+import { addPhrase, allRows, askText, firstUp, harnessText, lastSaid, MARKS_KEY, marksText, movedAt, newMarks, nextRead, nodeText, parseMarks, parts, PHRASES, plain, rowState, standingOf, stateText, summary, unread, unsure, withPin, withSeen,
   resting, type Look, type Marks, type NodeList, type NodeRow, type Row } from '../sessions-view';
 import { useRepeat } from '../use-repeat';
 
 const ago = (ms?: number) => (ms ? <RelTime value={new Date(ms).toISOString()} /> : null);
 /** 在哪台机器、是哪家的（自家的 DSH 不写）、状态、排着几句 */
 const about = (r: Row, state: string) => [r.where, r.harness === 'dsh' ? '' : harnessText(r.harness), state, r.queued ? `排着 ${r.queued} 句` : ''].filter(Boolean).join(' · ');
-/** 窗口读到了最新一页：哪个会话（读之前清单上的样子）、读到的话 */
-type OnRead = (r: Row, messages: readonly ConversationMessage[]) => void;
+/** 窗口读到了最新一页：哪个会话（读之前清单上的样子）、读到的几件事 */
+type OnRead = (r: Row, events: readonly SessionEvent[]) => void;
 
 /** 看到哪儿了、钉了哪几个；第三个是问清了是谁、读出来了没有。浏览器不让存，就只在这一页里记着 */
 function useMarks() {
@@ -127,9 +127,9 @@ export default function Sessions() {
   const look: Look = { marks, open: { ...open.current } };
   /** 清单里写着的都算看到了：清单是先读的，窗口后读，不会把还没读到的也算进去 */
   const upTo = (r: Row, time = 0) => ({ [r.key]: Math.max(time, r.said?.at ?? 0, r.at ?? 0) });
-  const onRead = useCallback<OnRead>((r, messages) => {
-    change((m) => withSeen(m, upTo(r, messages.at(-1)?.time)));
-    if (r.here) note(r, lastSaid(messages));
+  const onRead = useCallback<OnRead>((r, events) => {
+    change((m) => withSeen(m, upTo(r, events.at(-1)?.time)));
+    if (r.can.includes('read')) note(r, lastSaid(events));
   }, [change, note]);
   const allSeen = (group: Row[]) => {
     open.current.stay = false;
@@ -201,7 +201,8 @@ function List({ lists, rows, look, reading, picked, onPick, onAllSeen, undone, o
 function Window({ row, pinned, onPin, onRead, onActed }: { row: Row; pinned: boolean; onPin: (on: boolean) => void; onRead: OnRead; onActed: () => void }) {
   const [stop, setStop] = useState<(() => void) | null>(null);
   // 在这里打不开的，它最后说的就摆在窗口里：摆出来就算看过
-  const shown = row.here ? undefined : row.said?.at, latest = useRef(row);
+  const opens = row.can.includes('read');
+  const shown = opens ? undefined : row.said?.at, latest = useRef(row);
   latest.current = row;
   useEffect(() => { if (shown) onRead(latest.current, []); }, [shown, onRead]);
   return <>
@@ -212,11 +213,11 @@ function Window({ row, pinned, onPin, onRead, onActed }: { row: Row; pinned: boo
         <Button onClick={() => onPin(!pinned)} data-testid="session-pin">{pinned ? '不再钉住' : '钉在最上面'}</Button>
         {row.url ? <Button href={row.url} target="_blank" rel="noopener noreferrer">去它自己的界面</Button>
           : row.site && <Button href={row.site} target="_blank" rel="noopener noreferrer" title={`打开后按名字找：${row.name}`}>在 DSH 打开</Button>}
-        {stop && row.state === 'working' && <Button danger onClick={stop} data-testid="session-stop">停下这一轮</Button>}
+        {stop && row.state === 'working' && row.can.includes('stop') && <Button danger onClick={stop} data-testid="session-stop">停下这一轮</Button>}
       </div>
     </header>
     {row.waiting?.map((w, i) => <Alert key={i} banner type="warning" message={<>{askText(w)} {ago(w.since)}</>} data-testid="session-waiting" />)}
-    {row.here ? <Conversation row={row} onRead={onRead} onActed={onActed} onStop={setStop} />
+    {opens ? <Conversation row={row} onRead={onRead} onActed={onActed} onStop={setStop} />
       : <div className="wm-ss-pad" data-testid="session-said">
         {row.said ? <><p className="wm-ss-quiet">它最后说的 · {ago(row.said.at)}</p><p className="wm-ss-words">{row.said.text}</p></> : null}
         <p className="wm-ss-quiet">这是 {harnessText(row.harness)} 的会话，在这里还打不开，先看到这些。</p>
@@ -230,7 +231,7 @@ function Conversation({ row, onRead, onActed, onStop }: { row: Row; onRead: OnRe
   useEffect(() => () => close(), [close]);
   const box = useRef<HTMLDivElement>(null);
   const readAt = useRef(0), saidAt = useRef(0);
-  const working = row.state === 'working';
+  const working = row.state === 'working', says = row.can.includes('say');
   const [how, setHow] = useState<'queue' | 'steer'>('queue');
   /** 说成了一句、停了一轮、窗口又读了一遍：清单里它的状态也马上再读，标题上写的和窗口里看到的是同一刻的 */
   const acted = useRef(onActed), latest = useRef(row);
@@ -240,12 +241,12 @@ function Conversation({ row, onRead, onActed, onStop }: { row: Row; onRead: OnRe
     const source = conversationDataSource(sessionChannel(row.node, row.id));
     const done = (r: SessionResult<string>) => { if (r.ok) { saidAt.current = Date.now(); acted.current(); } return r; };
     const mounted = await dsh.mountConversation(container, {
-      id: row.id, name: row.name, live: true,
+      id: row.id, name: row.name, standing: standingOf(latest.current),
       datasource: {
         ...source,
-        readPage: async (before, signal) => {
-          const listed = latest.current, page = await source.readPage(before, signal);
-          if (before === undefined && !page.problem && !signal.aborted) { onRead(listed, page.messages); acted.current(); }
+        readPage: async (ask, signal) => {
+          const listed = latest.current, page = await source.readPage(ask, signal);
+          if (ask.before === undefined && !page.problem && !signal.aborted) onRead(listed, page.events);
           return page;
         },
         send: async (text, mode, signal) => done(await source.send(text, mode, signal)),
@@ -257,10 +258,10 @@ function Conversation({ row, onRead, onActed, onStop }: { row: Row; onRead: OnRe
       },
       confirmStop: () => new Promise((yes) => { show({ confirm: async () => yes(true), cancel: () => yes(false) }); }),
     });
-    readAt.current = Date.now();
+    readAt.current = Date.now(); acted.current();
     return mounted;
   });
-  useEffect(() => { conversation?.setRunning(working); }, [conversation, working]);
+  useEffect(() => { conversation?.setStanding(standingOf(latest.current)); }, [conversation, row.state, row.at, row.asked, row.waiting?.length]);
   useEffect(() => { conversation?.setSendMode(how); }, [conversation, how]);
   useEffect(() => {
     onStop(conversation && (() => () => { void conversation.stop(); }));
@@ -269,13 +270,14 @@ function Conversation({ row, onRead, onActed, onStop }: { row: Row; onRead: OnRe
   useRepeat(async () => {
     if (!conversation || Date.now() - readAt.current < nextRead(working, Date.now() - saidAt.current)) return;
     await conversation.refresh(true);
-    readAt.current = Date.now();
+    readAt.current = Date.now(); acted.current();
   }, 5_000, conversation !== null);
   return <>
     {problem && <Alert showIcon type="warning" message={problem} data-testid="conversation-problem" />}
     {!conversation && !problem && <div role="status" className="wm-ss-pad" data-testid="conversation-loading"><Skeleton active /></div>}
-    <div ref={box} className="wm-dsh-conversation wm-ss-chat" data-testid="session-conversation" />
-    {conversation && <div className="wm-ss-say" data-testid="session-phrases">
+    <div ref={box} className={says ? 'wm-dsh-conversation wm-ss-chat' : 'wm-dsh-conversation wm-ss-chat mute'} data-testid="session-conversation" />
+    {conversation && !says && <p className="wm-ss-pad wm-ss-quiet" data-testid="session-mute">这个会话在这里只能看。要说话，去它自己的窗口里说。</p>}
+    {conversation && says && <div className="wm-ss-say" data-testid="session-phrases">
       {PHRASES.map((p) => <Button key={p} onClick={() => conversation.edit((draft) => addPhrase(draft, p))}>{p}</Button>)}
       {working && <Segmented value={how} onChange={setHow} options={[{ value: 'queue', label: '排在后面' }, { value: 'steer', label: '现在插话' }]} data-testid="session-how" />}
     </div>}

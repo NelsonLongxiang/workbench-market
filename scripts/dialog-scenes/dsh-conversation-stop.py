@@ -32,8 +32,7 @@ def setup(env):
             state['writes'].append(route.request.post_data_json)
             return route.fulfill(json={'ok': True, 'stopped': True})
         return route.fulfill(json={
-            'ok': True, 'from': 0, 'to': 1, 'total': 1, 'stale': False,
-            'entries': [{'i': 0, 'role': 'assistant', 'text': '合成消息'}],
+            'ok': True, 'events': [{'type': 'assistant/message', 'seq': 1, 'content': [{'type': 'text', 'text': '合成消息'}]}],
         })
 
     pg.route(base + '/api/teams/seat-session*', seat_session)

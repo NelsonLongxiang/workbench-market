@@ -26,8 +26,10 @@ export function LongText({ node, interactive }: { node: { readonly data: { reado
   </>;
 }
 
-/** 它写的正文：还是官方的 MarkdownText 画，写法先经 answer-text.ts 改过。文件在它那台机器上，从这里打不开、取不到：
- *  点一下文件链接，就在这条下面写出路径，也放进剪贴板，好贴给它或者到那台机器上找 */
+/** 文件在它那台机器上，从这里打不开、取不到：点了就把路径放进剪贴板。回写在路径前面的那几个字 */
+export const copyPath = async (path: string) => `文件在它那台机器上${await writeClipboard(path) ? '，路径已复制' : ''}：`;
+
+/** 它写的正文：还是官方的 MarkdownText 画，写法先经 answer-text.ts 改过。点一下文件链接，就在这条下面写出路径，也放进剪贴板，好贴给它或者到那台机器上找 */
 export const AnswerText = memo(function AnswerText({ text, ...rest }: ComponentProps<typeof MarkdownText>) {
   const drawn = useMemo(() => answerText(text), [text]);
   // 它说的话里可能夹着别处来的字。画好了、浏览器还没去取的这一刻，把不该有的摘掉，写法再怎么绕都一样：
@@ -37,14 +39,14 @@ export const AnswerText = memo(function AnswerText({ text, ...rest }: ComponentP
     for (const img of box.current!.querySelectorAll('img')) img.removeAttribute('src');
     for (const a of box.current!.querySelectorAll('a')) if (!safeLink(a.getAttribute('href'))) a.removeAttribute('href');
   });
-  const [file, setFile] = useState({ path: '', copied: false });
+  const [file, setFile] = useState({ path: '', words: '' });
   const openFile = useCallback(async (name: string, at?: { line?: number }) => {
     const path = at?.line ? `${name}:${at.line}` : name;
-    setFile({ path, copied: await writeClipboard(path) });
+    setFile({ path, words: await copyPath(path) });
   }, []);
   return <MarkdownDelegateProvider openFile={openFile}>
     <div ref={box} className="wm-chat-answer"><MarkdownText {...rest} text={drawn} pathImages={undefined} fileMentions={undefined} /></div>
-    {file.path && <p role="status" className="wm-chat-file" data-testid="seat-conversation-file">文件在它那台机器上{file.copied ? '，路径已复制' : ''}：<span>{file.path}</span></p>}
+    {file.path && <p role="status" className="wm-chat-file" data-testid="seat-conversation-file">{file.words}<span>{file.path}</span></p>}
   </MarkdownDelegateProvider>;
 });
 

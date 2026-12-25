@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /** 「会话」页：真实后端 → 浏览器闭环，见 scripts/sessions-browser.py。
  *  全新的合成实例 + 回环上的三个假节点（两个配好对、一个没配对）：清单、读、说、停都真的经过服务端走到节点。
+ *  甲是新版（A2A-NET 0.8.28）：会话读得到每一步。乙是旧版：只有两边说的话，按第几条编号，清单上也不写能办哪几样。
  *  闲着的会话有新有旧：最近一天说完话的三个，只被宿主提示碰过的一个，三天以内的十五个，更早的六个。
  *  浏览器脚本经一个小口子（POST <ctl>）让节点断开、让一个会话读不到、往会话里添话，并取节点收到的请求来核。需先 pnpm --filter web build。
  *  node scripts/sessions-browser.mjs [别的脚本.py]：同一套实例跑另一个脚本（出图用）。 */
@@ -36,27 +37,57 @@ const REPORT = `三号泵的振动值连续三天在涨，建议**先停机检�
 
 记录在 [巡检单](https://docs.synthetic.invalid/check/3)，现场照片 ![三号泵](https://img.synthetic.invalid/3.png)，趋势在 [原始数据](D:/巡检/三号泵.csv:12)。`;
 const LONG = Array.from({ length: 14 }, (_, i) => `第 ${i + 1} 条：核对 ${i + 1} 号位的铭牌、润滑和紧固，写进记录。`).join('\n');
-const log = (rows) => rows.map(([role, text, time], i) => ({ i, role, text, time }));
-const old = Array.from({ length: 70 }, (_, i) => [i % 2 ? 'assistant' : 'user', i % 2 ? `第 ${(i + 1) / 2} 轮巡检记好了，没有异常。` : `${mark('巡检脚本', '', 'queue')}开始第 ${i / 2 + 1} 轮巡检。`, ago(26 * HOUR - i * 5 * MIN)]);
+/** 会话里的事，一件一条：对它说的、它说的（夹着它想的、调的工具）、工具回的 */
+const they = (text, time, kind = 'a2a-owner-proxy') => ({ type: 'user/message', time, data: { content: [{ type: 'text', text }], source: { kind } } });
+const it = (text, time, { think, calls = [] } = {}) => ({ type: 'assistant/message', time, data: { message: { content: [
+  ...(think ? [{ type: 'reasoning', text: think }] : []), ...(text ? [{ type: 'text', text }] : []),
+  ...calls.map(([id, name, args]) => ({ type: 'tool-call', id, name, arguments: JSON.stringify(args) }))] } } });
+const back = (id, text, time, isError = false) => ({ type: 'tool/result', time, data: { message: { toolCallId: id, isError, content: [{ type: 'text', text }] } } });
+/** 位置往后越来越大、不连着，和真的记录一样 */
+const log = (rows) => rows.flat(2).map((e, i) => ({ ...e, seq: 100 + i * 7 }));
+const add = (all, e) => all.push({ ...e, seq: all.at(-1).seq + 7 });
+const old = Array.from({ length: 60 }, (_, i) => {
+  const n = i + 1, at = ago(26 * HOUR - i * 20 * MIN);
+  return [they(`${mark('巡检脚本', '', 'queue')}开始第 ${n} 轮巡检。`, at), it('', at + MIN, { calls: [[`old-${n}`, 'run_code', { description: `读第 ${n} 轮的点位读数`, code: 'return points.length' }]] }),
+    back(`old-${n}`, '12', at + 2 * MIN), it(`第 ${n} 轮巡检记好了，没有异常。`, at + 3 * MIN)];
+});
 const talk = log([
-  ...old,
-  ['user', '[SCHEDULE REMINDER] schedule_id: s-1 occurrence_at: 2026-12-24T00:30:00Z reminder_prompt_json: "每天早上：汇总昨晚的巡检，有超限的先说。"', ago(80 * MIN)],
-  ['assistant', '昨晚 12 台设备都巡过了，没有超限的。三号泵的振动在涨，我再看一眼趋势。', ago(78 * MIN)],
-  ['user', mark('WorkBench Market seat sessions', '合成属主', 'queue') + '三号泵什么情况？要不要停机？', ago(40 * MIN)],
-  ['user', '<system-reminder>context: 41% used</system-reminder>', ago(40 * MIN)],
-  ['user', 'Time sampled while preparing turn 72, step 1: 2026-12-24T09:00:00+08:00[Asia/Shanghai]\nElapsed since the preceding model-visible message: 38m.', ago(40 * MIN)],
-  ['user', '[A2A nudge] 有一条回执还没确认', ago(39 * MIN)],
-  ['assistant', REPORT, ago(36 * MIN)],
-  ['user', '[A2A direct] (task direct-1) 已验证来源 仓库组 from "仓库助理" (routed to 巡检队) sent:\n\n轴承 2 套已经预留，今晚 19:30 前送到现场。', ago(20 * MIN)],
-  ['user', mark('运维脚本', '', 'steer') + '总调度安排（非属主本人）：【来件：巡检统筹】停机窗口定了，今晚 20:00。\n' + LONG, ago(12 * MIN)],
-  ['assistant', '收到，今晚 20:00 停机。我先把停机前要核的 14 条排好。', ago(2 * MIN)],
+  old,
+  they('[SCHEDULE REMINDER] schedule_id: s-1 occurrence_at: 2026-12-24T00:30:00Z reminder_prompt_json: "每天早上：汇总昨晚的巡检，有超限的先说。"', ago(80 * MIN), 'schedule'),
+  it('昨晚 12 台设备都巡过了，没有超限的。三号泵的振动在涨，我再看一眼趋势。', ago(78 * MIN)),
+  they(mark('WorkBench Market seat sessions', '合成属主', 'queue') + '三号泵什么情况？要不要停机？', ago(40 * MIN)),
+  they('<system-reminder>context: 41% used</system-reminder>', ago(40 * MIN), 'runtime-context'),
+  they('Time sampled while preparing turn 72, step 1: 2026-12-24T09:00:00+08:00[Asia/Shanghai]\nElapsed since the preceding model-visible message: 38m.', ago(40 * MIN), 'time-context'),
+  it('先看它这几天的读数，再对一下上次的检修单。', ago(39.5 * MIN), { think: '先看趋势，再看备件够不够。', calls: [['c1', 'read', { file_path: '/巡检/三号泵.csv' }], ['c2', 'grep', { pattern: '三号泵', path: '/巡检/检修单' }]] }),
+  back('c1', '日期,振动\n12-22,3.1\n12-23,3.6\n12-24,4.3', ago(39.4 * MIN)),
+  back('c2', '检修单 0417：换过联轴器', ago(39.3 * MIN)),
+  it('', ago(39 * MIN), { calls: [['c3', 'bash', { command: 'python3 trend.py --pump 3', description: '算三天的趋势' }]] }),
+  back('c3', '缺 4 号点的读数\n[exit code: 1]', ago(38.8 * MIN)),
+  they('[A2A nudge] 有一条回执还没确认', ago(38.5 * MIN), 'a2a-relay'),
+  it('', ago(38.6 * MIN), { calls: [['c8', 'run_code', { description: '按日期重排', code: 'return byDate(rows)' }]] }),
+  back('c8', 'TypeError: rows 里没有 4 号点', ago(38.5 * MIN), true),
+  it('', ago(38 * MIN), { calls: [['c4', 'run_code', { description: '补上 4 号点再算一遍', code: 'const rows = await read("/巡检/三号泵.csv")\nreturn trend(rows)' }], ['c5', 'web_search', { queries: ['离心泵 联轴器 异响 轴承座 发热'] }]] }),
+  back('c4', '三天涨了 1.2', ago(37.5 * MIN)),
+  back('c5', '找到 6 篇', ago(37 * MIN)),
+  it(REPORT, ago(36 * MIN)),
+  they('[A2A direct] (task direct-1) 已验证来源 仓库组 from "仓库助理" (routed to 巡检队) sent:\n\n轴承 2 套已经预留，今晚 19:30 前送到现场。', ago(20 * MIN), 'a2a-relay'),
+  it('', ago(19 * MIN), { calls: [['c6', 'run_code', { description: '把送货时间写进检修单', code: 'return save()' }]] }),
+  back('c6', '写好了', ago(18.5 * MIN)),
+  they(mark('运维脚本', '', 'steer') + '总调度安排（非属主本人）：【来件：巡检统筹】停机窗口定了，今晚 20:00。\n' + LONG, ago(18 * MIN)),
+  it('收到，今晚 20:00 停机。我先把停机前要核的 14 条排好。', ago(2 * MIN), { calls: [['c7', 'run_code', { description: '把 14 条写进停机单', code: 'return save(list)' }]] }),
 ]);
 const TALKS = {
   [dsh(1)]: talk,
-  [dsh(40)]: log([['assistant', '上周的班次发过了。'], ['user', '排一下下周的点检班次。'], ['assistant', '两种排法都行：每人连上三天，或者隔天轮。连上三天交接少，隔天轮不累。选哪种？', ago(170 * MIN)]]),
+  [dsh(40)]: log([it('上周的班次发过了。'), they('排一下下周的点检班次。', undefined, 'user'), it('两种排法都行：每人连上三天，或者隔天轮。连上三天交接少，隔天轮不累。选哪种？', ago(170 * MIN))]),
+  // 说话之前、说完以后，系统各塞过提示，都没有人理
+  [dsh(41)]: log([they('[SCHEDULE CHANGE] 改到每晚 21:00', ago(30 * HOUR), 'schedule-change'), they('[SCHEDULE CHANGE] 改到每晚 22:00', ago(29 * HOUR), 'schedule-change'),
+    they('昨晚交接了什么？', ago(9.1 * HOUR), 'user'), it('三号泵停机检查，备件已经领了。\n\n**[交接单](https://docs.synthetic.invalid/shift/1)**\n\n`https://docs.synthetic.invalid/shift/1`\n\n[夜班的原话](D:/交接/夜班.md)也留着', ago(9.05 * HOUR)), they('<system-reminder>context: 12% used</system-reminder>', ago(9 * HOUR), 'runtime-context')]),
+  'claude-code:c1': log([they('把 12 份合同的付款日期对一遍。', ago(90 * MIN), 'user'), it('', ago(88 * MIN), { calls: [['k1', 'Read', { file_path: '/合同/07.md' }]] }), back('k1', '付款日期：每月 5 日', ago(87 * MIN)),
+    it('', ago(86 * MIN), { calls: [['k2', 'Bash', { command: 'grep -n 付款 *.md', description: '找付款日期' }]] }), back('k2', '第 7 条 每月 5 日\n第 12 条 每月 10 日', ago(85 * MIN)), it('第 7 条和第 12 条的付款日期对不上，已经标出来。剩下 5 份等额度恢复再看。', ago(50 * MIN))]),
 };
 /** 没单独写的会话：最后一句是记录变动的那一刻说的 */
-const short = (id) => TALKS[id] ??= ((at) => log([['user', '上次的事做完了吗？', at - MIN], ['assistant', '做完了，结果在台上。', at]]))(Object.values(LISTS).flat().find((s) => s.id === id).mtimeMs);
+const short = (id) => TALKS[id] ??= ((at) => log([they('上次的事做完了吗？', at - MIN), it('做完了，结果在台上。', at)]))(Object.values(LISTS).flat().find((s) => s.id === id).mtimeMs);
+const words = (e) => (e.data.message ?? e.data).content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
 
 // —— 清单 ——
 const office = { id: 'm-office', name: '合成办公室电脑', seenAt: new Date(ago(30_000)).toISOString() };
@@ -64,28 +95,42 @@ const same = { id: 'claude-code:c1', name: '合同模板校对', harness: 'claud
 const idleNames = ['备件库存核对', '巡检路线更新', '能耗日报', '工单归档', '供应商名录整理', '说明书翻译'];
 /** 闲着的 24 个最后动过的时刻（小时前）：头两个刚说完；第三个的话是两天前说的，刚才只有宿主插了一条提示 */
 const idleHours = [0.8, 3, 0.3, ...Array.from({ length: 15 }, (_, i) => 25 + i * 2), ...Array.from({ length: 6 }, (_, i) => 61 + i * 60)];
-TALKS[dsh(100)] = log([['user', '备件对得怎么样了？', ago(HOUR)], ['assistant', '## 备件对完了\n\n账上 214 件，实数 212 件，**差的两件**在 [二号柜](https://docs.synthetic.invalid/box/2)，要不要补记？', ago(0.8 * HOUR)]]);
-TALKS[dsh(102)] = log([['user', '发一下昨天的能耗日报。', ago(51 * HOUR)], ['assistant', '昨天的能耗日报发了。', ago(50 * HOUR)], ['user', '[SCHEDULE CHANGE] A scheduled task involving this session was changed outside this session.', ago(0.3 * HOUR)]]);
+TALKS[dsh(100)] = log([they('备件对得怎么样了？', ago(HOUR)), it('## 备件对完了\n\n账上 214 件，实数 212 件，**差的两件**在 [二号柜](https://docs.synthetic.invalid/box/2)，要不要补记？', ago(0.8 * HOUR))]);
+TALKS[dsh(102)] = log([they('发一下昨天的能耗日报。', ago(51 * HOUR)), it('昨天的能耗日报发了。', ago(50 * HOUR)), they('[SCHEDULE CHANGE] A scheduled task involving this session was changed outside this session.', ago(0.3 * HOUR))]);
 const LISTS = {
   甲: [
     { id: dsh(1), name: '巡检记录整理', joined: true, live: true, archived: false, status: 'running', queued: 1, mtimeMs: ago(2 * MIN) },
-    ...Array.from({ length: 24 }, (_, i) => ({ id: dsh(100 + i), name: idleNames[i % 6] + (i < 6 ? '' : ' ' + (Math.floor(i / 6) + 1)), joined: true, live: i < 3, archived: false, ...(i < 3 ? { status: 'idle' } : {}), mtimeMs: ago(idleHours[i] * HOUR) })),
-    { id: 'claude-code:c2', name: '采购比价', harness: 'claude-code', machine: office, state: 'working', waiting: [{ what: '两家报价差 8%：选便宜的，还是选交期短 6 天的？', since: ago(25 * MIN) }], said: { text: '两家都能做，差在交期。', at: ago(25 * MIN) }, mtimeMs: ago(25 * MIN), url: 'https://chat.synthetic.invalid/s/c2' },
-    same,
-    { id: 'codex:x1', name: '接口文档补全', harness: 'codex', machine: office, state: 'lost', said: { text: '还差三个接口的出参说明。', at: ago(4 * HOUR) }, mtimeMs: ago(4 * HOUR) },
-  ],
-  乙: [
     { id: dsh(40), name: '点检排班', joined: true, live: true, archived: false, status: 'idle', waiting: [{ what: '班次怎么排：每人连上三天，还是隔天轮？', since: ago(170 * MIN) }], mtimeMs: ago(170 * MIN) },
     { id: dsh(41), name: '夜班交接记录', joined: true, live: false, archived: false, mtimeMs: ago(9 * HOUR) },
+    { id: 'claude-code:c2', name: '采购比价', harness: 'claude-code', machine: office, state: 'working', can: [], waiting: [{ what: '两家报价差 8%：选便宜的，还是选交期短 6 天的？', since: ago(25 * MIN) }], said: { text: '两家都能做，差在交期。', at: ago(25 * MIN) }, mtimeMs: ago(25 * MIN), url: 'https://chat.synthetic.invalid/s/c2' },
+    { ...same, can: ['read'] },
+    { id: 'codex:x1', name: '接口文档补全', harness: 'codex', machine: office, state: 'lost', can: [], said: { text: '还差三个接口的出参说明。', at: ago(4 * HOUR) }, mtimeMs: ago(4 * HOUR) },
+  ],
+  乙: [
+    ...Array.from({ length: 24 }, (_, i) => ({ id: dsh(100 + i), name: idleNames[i % 6] + (i < 6 ? '' : ' ' + (Math.floor(i / 6) + 1)), joined: true, live: i < 3, archived: false, ...(i < 3 ? { status: 'idle' } : {}), mtimeMs: ago(idleHours[i] * HOUR) })),
     same,
   ],
 };
-/** 乙节点是新版（A2A-NET 0.8.28）：自己的会话也写明在哪台机器、什么状态、能办哪几样、最后说了什么。甲节点是旧版，这些都不写 */
-const rowsOf = (name) => (name === '甲' ? LISTS.甲 : LISTS[name].map((s) => {
-  if (!s.id.startsWith('session-')) return { can: ['read'], ...s };
-  const { status, ...row } = s, last = short(s.id).findLast((e) => e.role === 'assistant');
-  return { ...row, harness: 'dsh', machine: { id: 'node-' + name, name: `合成车间${name}` }, state: status === 'running' ? 'working' : 'idle', can: ['read', 'say', ...(s.live ? ['stop'] : [])], said: { text: last.text, at: last.time } };
+/** 新版节点自己的会话也写明在哪台机器、什么状态、能办哪几样、最后说了什么；旧版这些都不写 */
+const rowsOf = (name) => (name === '乙' ? LISTS.乙 : LISTS[name].map((s) => {
+  if (!s.id.startsWith('session-')) return s;
+  const { status, ...row } = s, last = short(s.id).findLast((e) => e.type === 'assistant/message' && words(e));
+  return { ...row, harness: 'dsh', machine: { id: 'node-' + name, name: `合成车间${name}` }, state: status === 'running' ? 'working' : 'idle', can: ['read', 'say', ...(s.live ? ['stop'] : [])], said: { text: words(last), at: last.time } };
 }));
+/** 新版节点的一页：一件事一条，从末尾往前数；steps=none 只要两边说的话 */
+function eventsPage(all, { limit, chars, before = Infinity, steps }) {
+  const cut = (b) => { const k = b.arguments === undefined ? 'text' : 'arguments'; return b[k]?.length > chars ? { ...b, [k]: b[k].slice(0, chars), cut: true } : b; };
+  const upTo = all.filter((e) => e.seq < before && (steps !== 'none' || (e.type !== 'tool/result' && words(e)))), page = upTo.slice(-limit);
+  return { format: 'events', ...(page.length < upTo.length ? { next: page[0].seq } : {}), events: page.map((e) => {
+    const from = e.data.message ?? e.data, content = from.content.filter((b) => steps !== 'none' || b.type === 'text').map(cut);
+    return { ...e, data: e.data.message ? { message: { ...from, content } } : { ...from, content } };
+  }) };
+}
+/** 旧版节点的一页：两边说的话，按第几条编号。要了 lines=keep 才留换行，没要就压成一行（表格、列表就画不出来了） */
+function wordsPage(all, { limit, lines, before }) {
+  const said = all.filter(words), to = Math.min(Number(before ?? said.length), said.length), from = Math.max(0, to - limit);
+  return { total: said.length, from, to, stale: false, entries: said.slice(from, to).map((e, i) => ({ i: from + i, role: e.type === 'user/message' ? 'user' : 'assistant', text: lines === 'keep' ? words(e) : words(e).replace(/\s+/g, ' ').trim(), time: e.time })) };
+}
 /** 没应答的节点；读不到的会话 */
 const down = new Set(), mute = new Set();
 const answers = (name) => ({
@@ -93,27 +138,24 @@ const answers = (name) => ({
     : [200, { ok: true, count: 0, truncated: false, sessions: rowsOf(name), machine: { id: 'node-' + name, name: `合成车间${name}` } }]),
   '/__dsh_a2a/user/session': ({ query }) => {
     if (down.has(name) || mute.has(query.id)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
-    const all = short(query.id), to = Math.min(Number(query.before ?? all.length), all.length), from = Math.max(0, to - Number(query.limit ?? 30));
-    // 照真节点的样子：要了 lines=keep 才留换行，没要就压成一行（表格、列表就画不出来了）
-    const as = (e) => (query.lines === 'keep' ? e : { ...e, text: e.text.replace(/\s+/g, ' ').trim() });
-    return [200, { total: all.length, from, to, stale: false, entries: all.slice(from, to).map(as) }];
+    return [200, { ok: true, id: query.id, ...(name === '乙' ? wordsPage : eventsPage)(short(query.id), { ...query, limit: Number(query.limit), chars: Number(query.chars) }) }];
   },
   '/__dsh_a2a/user/session/prompt': ({ body }) => {
     if (down.has(name)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
-    const all = short(body.id);
-    if (body.mode === 'trigger' && LISTS[name].find((s) => s.id === body.id)?.status === 'running') return [409, { ok: false, code: 'busy', error: 'trigger requires an idle session' }];
-    all.push({ i: all.length, role: 'user', text: mark('WorkBench Market seat sessions', '合成属主', body.mode === 'trigger' ? 'trigger' : body.mode) + body.text, time: Date.now() });
+    const all = short(body.id), row = LISTS[name].find((s) => s.id === body.id), now = Date.now();
+    if (body.mode === 'trigger' && row.status === 'running') return [409, { ok: false, code: 'busy', error: 'trigger requires an idle session' }];
+    add(all, they(mark('WorkBench Market seat sessions', '合成属主', body.mode) + body.text, now)); row.mtimeMs = now;
     return [200, body.mode === 'trigger' ? { delivered: 'steered', woken: true } : { delivered: body.mode === 'steer' ? 'steered' : 'queued' }];
   },
   '/__dsh_a2a/user/session/stop': ({ body }) => {
-    const row = LISTS[name].find((s) => s.id === body.id), was = row?.status === 'running';
-    if (row) row.status = 'idle';
+    const row = LISTS[name].find((s) => s.id === body.id), was = row.status === 'running';
+    Object.assign(row, { status: 'idle', mtimeMs: Date.now() });
     return [200, { stopped: was }];
   },
 });
 const nodes = { 甲: fakeDshNode('jia', SCOPE, answers('甲')), 乙: fakeDshNode('yi', SCOPE, answers('乙')), 丙: fakeDshNode('bing', SCOPE, {}) };
 
-/** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁, 话], row: [节点, 会话号, 改什么] }，回节点收到过的说和停，和甲节点被读过的会话 */
+/** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么] }，回节点收到过的说和停，和乙节点被读过的会话 */
 const ctl = createServer(async (req, res) => {
   let text = '';
   for await (const c of req) text += c;
@@ -122,14 +164,19 @@ const ctl = createServer(async (req, res) => {
   if (ask.up) down.delete(ask.up);
   if (ask.mute) mute.add(dsh(ask.mute));
   if (ask.say) {
-    const all = short(dsh(ask.say[0])), time = Date.now();
-    all.push({ i: all.length, role: ask.say[1], text: ask.say[2], time });
-    Object.values(LISTS).flat().find((s) => s.id === dsh(ask.say[0])).mtimeMs = time;
+    const [n, who, text, more] = ask.say, time = Date.now();
+    add(short(dsh(n)), who === 'back' ? back(text, more, time) : who === 'it' ? it(text, time, more) : they(text, time, more));
+    Object.values(LISTS).flat().find((s) => s.id === dsh(n)).mtimeMs = time;
+  }
+  if (ask.work) {
+    const [n, steps] = ask.work, all = short(dsh(n)), begun = Date.now() - steps * 1000;
+    add(all, they('把这一批都核一遍。', begun, 'user'));
+    for (let i = 1; i <= steps; i++) { add(all, it('', begun + i * 1000, { calls: [[`work-${i}`, 'run_code', { description: `核第 ${i} 件`, code: 'return check()' }]] })); add(all, back(`work-${i}`, '对得上', begun + i * 1000)); }
   }
   if (ask.row) Object.assign(LISTS[ask.row[0]].find((s) => [ask.row[1], dsh(ask.row[1])].includes(s.id)), ask.row[2]);
   const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body })));
   res.setHeader('content-type', 'application/json');
-  const reads = nodes.甲.requests.filter((r) => r.path.endsWith('/user/session')).map((r) => [Number(r.query.id.slice(-12)), Number(r.query.chars)]);
+  const reads = nodes.乙.requests.filter((r) => r.path.endsWith('/user/session')).map((r) => [Number(r.query.id.slice(-12)), Number(r.query.chars)]);
   res.end(JSON.stringify({ got, reads }));
 });
 

@@ -853,8 +853,15 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "122", "etag": "W/\"7a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "ok": true, "entries": [{ "i": 0, "role": "user", "text": "replay synthetic transcript" }], "total": 1, "from": 0, "to": 1, "stale": false }
+            "headers": { "cache-control": "private, no-store", "content-length": "285", "etag": "W/\"11d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "events": [
+                { "type": "user/message", "seq": 10, "time": 1790000000000, "from": "user", "content": [{ "type": "text", "text": "replay synthetic transcript" }] },
+                { "type": "assistant/message", "seq": 20, "time": 1790000060000, "content": [{ "type": "text", "text": "replay synthetic answer" }] }
+              ],
+              "next": 10
+            }
           }
         },
         {

@@ -42,6 +42,8 @@ function validPin(peer: PinnedPeer | undefined): peer is PinnedPeer {
 
 /** 读节点最多等这么久 */
 const READ_TIMEOUT_MS = 8_000;
+/** 读一页：会话在别的机器上的，节点转头去问那台机器，自己最多等十秒 */
+export const PAGE_TIMEOUT_MS = 12_000;
 /** 说话要等得久一点：闲着的会话已经从内存里收起来了，节点先把它叫醒再送话，最长要半分钟 */
 export const PROMPT_TIMEOUT_MS = 45_000;
 
@@ -62,10 +64,15 @@ const boundedFetch = (timeoutMs: number): typeof fetch => async (input, init) =>
   return new Response(Buffer.concat(parts), { status: reply.status, headers: reply.headers });
 };
 
-/** 读会话时请节点照原样留着换行（lines=keep，A2A-NET 0.8.26 起认得；旧的不认，照旧压成一行）。用的 SDK 还没有这个选项，加在它拼好的地址上 */
-const keepLines = (send: typeof fetch): typeof fetch => (input, init) => {
+/**
+ * 读会话时请节点一件事一条地给（format=events，A2A-NET 0.8.28 起；said：只要两边说的话）。更早的不认，照旧只给说的话，请它留着换行（lines=keep）。
+ * 用的 SDK 还没有这几个选项，加在它拼好的地址上。
+ */
+const asEvents = (send: typeof fetch, said: boolean): typeof fetch => (input, init) => {
   const url = new URL(String(input));
-  if (init?.method === 'GET' && url.pathname.endsWith('/user/session')) url.searchParams.set('lines', 'keep');
+  if (init?.method === 'GET' && url.pathname.endsWith('/user/session')) {
+    for (const [name, value] of Object.entries({ format: 'events', lines: 'keep', ...(said ? { steps: 'none' } : {}) })) url.searchParams.set(name, value);
+  }
   return send(url, init);
 };
 
@@ -121,14 +128,14 @@ export abstract class NodeDelegateService extends Service {
 
   /** 节点客户端。代办人只用于节点留痕，不参与授权 */
   protected clientFor(node: PinnedPeer, delegate: NonNullable<Awaited<ReturnType<NodeDelegateService['storedDelegate']>>>['delegate'],
-    actor: { principal: string; display_name: string }, timeoutMs = READ_TIMEOUT_MS) {
+    actor: { principal: string; display_name: string }, { timeoutMs = READ_TIMEOUT_MS, said = false }: { timeoutMs?: number; said?: boolean } = {}) {
     return createUserClient({
       baseUrl: node.root_url, delegate,
       onBehalfOf: {
         id: actor.principal.length <= 64 ? actor.principal : 'wm:' + createHash('sha256').update(actor.principal).digest('base64url'),
         name: [...actor.display_name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\[\]]/gu, '').trim()].slice(0, 32).join('') || '市场用户',
       },
-      fetch: keepLines(boundedFetch(timeoutMs)),
+      fetch: asEvents(boundedFetch(timeoutMs), said),
     });
   }
 

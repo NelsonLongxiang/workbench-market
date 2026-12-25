@@ -24,6 +24,7 @@
     "@deepseek-ai/dsh-client-ui-session": "file:./vendor/dsh-client/deepseek-ai-dsh-client-ui-session-0.2.2-rc.5.tgz",
     "@deepseek-ai/dsh-client-ui-settings": "file:./vendor/dsh-client/deepseek-ai-dsh-client-ui-settings-0.2.2-rc.5.tgz",
     "@deepseek-ai/dsh-client-ui-slots": "file:./vendor/dsh-client/deepseek-ai-dsh-client-ui-slots-0.2.2-rc.5.tgz",
+    "@deepseek-ai/dsh-client-ui-tool": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-ui-workspace": "file:./vendor/dsh-client/deepseek-ai-dsh-client-ui-workspace-0.2.2-rc.5.tgz",
     "@deepseek-ai/dsh-util-code-language": "0.2.2-rc.5",
     "@deepseek-ai/dsh-util-workspace-path": "0.2.2-rc.5",

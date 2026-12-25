@@ -91,8 +91,12 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "193", "etag": "W/\"c1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "ok": true, "sessions": [{ "id": "session-11223344-0000-0000-0000-aabbccddeeff", "name": "session-11223344-0000-0000-0000-aabbccddeeff", "harness": "dsh", "state": "idle", "here": true }], "truncated": false }
+            "headers": { "cache-control": "private, no-store", "content-length": "221", "etag": "W/\"dd-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "sessions": [{ "id": "session-11223344-0000-0000-0000-aabbccddeeff", "name": "session-11223344-0000-0000-0000-aabbccddeeff", "harness": "dsh", "state": "idle", "can": ["read", "say", "stop"], "here": true }],
+              "truncated": false
+            }
           }
         },
         {
@@ -152,10 +156,51 @@
           }
         },
         {
+          "id": "read-bad-steps",
+          "route": "GET /api/node-sessions/messages",
+          "class": "invalid",
+          "what": "steps 只认 none：400",
+          "request": {
+            "method": "GET",
+            "path": "/api/node-sessions/messages?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&steps=all",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "53", "etag": "W/\"35-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "steps 写法不对", "code": "steps_invalid" }
+          }
+        },
+        {
+          "id": "read-said",
+          "route": "GET /api/node-sessions/messages",
+          "class": "normal",
+          "what": "只要说的话",
+          "request": {
+            "method": "GET",
+            "path": "/api/node-sessions/messages?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&limit=20&steps=none",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "285", "etag": "W/\"11d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "events": [
+                { "type": "user/message", "seq": 10, "time": 1790000000000, "from": "user", "content": [{ "type": "text", "text": "replay synthetic transcript" }] },
+                { "type": "assistant/message", "seq": 20, "time": 1790000060000, "content": [{ "type": "text", "text": "replay synthetic answer" }] }
+              ],
+              "next": 10
+            }
+          }
+        },
+        {
           "id": "read",
           "route": "GET /api/node-sessions/messages",
           "class": "normal",
-          "what": "最近过程",
+          "what": "最近过程：说的话、调的工具、工具回的",
           "request": {
             "method": "GET",
             "path": "/api/node-sessions/messages?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&limit=20",
@@ -164,8 +209,21 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "122", "etag": "W/\"7a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "ok": true, "entries": [{ "i": 0, "role": "user", "text": "replay synthetic transcript" }], "total": 1, "from": 0, "to": 1, "stale": false }
+            "headers": { "cache-control": "private, no-store", "content-length": "499", "etag": "W/\"1f3-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "events": [
+                { "type": "user/message", "seq": 10, "time": 1790000000000, "from": "user", "content": [{ "type": "text", "text": "replay synthetic transcript" }] },
+                {
+                  "type": "assistant/message",
+                  "seq": 20,
+                  "time": 1790000060000,
+                  "content": [{ "type": "text", "text": "replay synthetic answer" }, { "type": "tool-call", "id": "call-1", "name": "bash", "arguments": "{\"command\":\"ls\"}" }]
+                },
+                { "type": "tool/result", "seq": 30, "time": 1790000061000, "call": "call-1", "content": [{ "type": "text", "text": "replay synthetic output" }] }
+              ],
+              "next": 10
+            }
           }
         },
         {

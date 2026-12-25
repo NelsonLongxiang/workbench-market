@@ -1,12 +1,16 @@
 /** 「会话」页读写各节点会话的接口（server/src/routes/node-sessions.ts）。是不是属主、能不能读能不能说，每次都由服务端判 */
-import { actionText, call, pageOf, pageQuery, requestId, type SessionProblem, type SessionResult } from './seat-session.ts';
+import { actionText, call, pageOf, pageQuery, requestId, type PageAsk, type SessionPage, type SessionProblem, type SessionResult } from './seat-session.ts';
 import type { SessionChannel } from './cordis-shell/conversation-datasource.ts';
 import { lastSaid, type NodeList, type NodeRow, type SessionRow } from './sessions-view.ts';
 
 const LIST = '/api/node-sessions', MESSAGES = '/api/node-sessions/messages';
 
-/** 节点不接的几种，按它给的代号说清楚 */
+/** 节点不接、读不出来的几种，按它给的代号说清楚 */
 const REFUSED: Record<string, string> = {
+  'no-log': '这个会话还没有记录。',
+  'not-readable': '这个会话的记录在这里读不出来。',
+  'too-large': '这一段太大，节点没有给。',
+  'machine-silent': '那台机器没应答，稍后会再试。',
   archived: '这个会话归档了，不再接话。',
   'not-joined': '这个会话没有接入组网，不能从这里说话。',
   'not-live': '叫不醒这个会话，它没在跑。',
@@ -39,21 +43,19 @@ export async function getSessions(node: string, signal: AbortSignal): Promise<Se
   return { ok: true, data: { sessions: r.body.sessions as SessionRow[], machine: r.body.machine as NodeList['machine'], truncated: r.body.truncated === true } };
 }
 
-/** 它自己说的最后一句：只取最后几条，每条只要开头 */
+async function read(node: string, session: string, ask: PageAsk, signal: AbortSignal): Promise<SessionResult<SessionPage>> {
+  const r = await call(`${MESSAGES}?${pageQuery({ node, session }, ask)}`, signal);
+  return r.status !== 200 || r.body?.ok !== true ? problem(r.status, r.body) : pageOf(r.body);
+}
+/** 它自己说的最后一句：只取两边最后说的几句，每句只要开头 */
 export async function getLastSaid(node: string, session: string, signal: AbortSignal): Promise<SessionResult<SessionRow['said']>> {
-  const query = pageQuery({ node, session }, undefined);
-  query.set('chars', '200');
-  const r = await call(`${MESSAGES}?${query}`, signal);
-  const page = r.status !== 200 || r.body?.ok !== true ? problem(r.status, r.body) : pageOf(r.body);
-  return page.ok ? { ok: true, data: lastSaid(page.data.entries) } : page;
+  const page = await read(node, session, { chars: 200, said: true }, signal);
+  return page.ok ? { ok: true, data: lastSaid(page.data.events) } : page;
 }
 
 /** 读一页、说一句、停当前轮 */
 export const sessionChannel = (node: string, session: string): SessionChannel => ({
-  async read(before, signal) {
-    const r = await call(`${MESSAGES}?${pageQuery({ node, session }, before)}`, signal);
-    return r.status !== 200 || r.body?.ok !== true ? problem(r.status, r.body) : pageOf(r.body);
-  },
+  read: (ask, signal) => read(node, session, ask, signal),
   async act(action, signal) {
     const r = await call(MESSAGES, signal, { node, session, ...action, request_id: requestId() });
     if (r.status !== 200 || r.body?.ok !== true) return problem(r.status, r.body, true);

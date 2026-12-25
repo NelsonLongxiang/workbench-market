@@ -321,9 +321,9 @@ GET              /api/health/ready              就绪：含 `redis` 只读 PING
 | 出站管理面 `GET /api/a2a/state`、`POST /api/a2a/send` | `server/src/routes/a2a-outbound.ts`，只给管理员；send 只发给对端登记表里状态为 active 的对端 |
 | 对端登记表 `/api/a2a/peers` | `server/src/routes/a2a-peers.ts`，登记时验签并钉住公钥 |
 | 团队名册 `GET /api/a2a/teams` | `server/src/routes/a2a-roster.ts` |
-| 团队席位会话 `/api/teams/seat-session` | GET 带 `host, team, seat, seat_id` 和可选的 `before, limit, chars`，返回 `entries, total, from, to, stale`。向前翻页用 `before=from`。POST 带同样的席位键、每次操作的 `request_id` 和 `action` 取 `steer`、`queue` 或 `stop`，前两项另传 `text`。本人或团队负责人凭同源登录会话调用。 |
+| 团队席位会话 `/api/teams/seat-session` | GET 带 `host, team, seat, seat_id` 和可选的 `before, limit, chars`，返回两边说的话 `events`，从旧到新；还有更早的就带 `next`，拿它当下一页的 `before`。POST 带同样的席位键、每次操作的 `request_id` 和 `action` 取 `steer`、`queue` 或 `stop`，前两项另传 `text`。本人或团队负责人凭同源登录会话调用。 |
 | 对端会话配对 `POST /api/teams/seat-session/pair` | 市场属主传 `{action:"start", peer_id}` 取得短码和配对句柄。节点属主确认短码后，市场属主传 `{action:"poll", handle}`，市场领取并保存限定范围的委托。需要服务端凭据库已解锁。 |
-| 会话页 `/api/node-sessions`、`/api/node-sessions/messages` | 只给市场属主，凭同源登录会话调用（管理口令、个人令牌、本机命令行都不行），用上面那份配对。`GET /api/node-sessions` 列登记着的节点、它的网页地址和接没接通，带 `node` 时列这个节点上的会话，一个节点一个请求。`GET …/messages` 带 `node, session` 和可选的 `before, limit, chars`，读最近过程。`POST …/messages` 带 `node, session, request_id` 和 `action`（`steer`、`queue`、`stop`），前两项另传 `text`。看到哪一刻、钉了哪几个，按登录的人记在本机浏览器里（`wm.sessions`），只有会话编号和时刻，服务端不存。 |
+| 会话页 `/api/node-sessions`、`/api/node-sessions/messages` | 只给市场属主，凭同源登录会话调用（管理口令、个人令牌、本机命令行都不行），用上面那份配对。`GET /api/node-sessions` 列登记着的节点、它的网页地址和接没接通，带 `node` 时列这个节点上的会话，一个节点一个请求。`GET …/messages` 带 `node, session` 和可选的 `before, limit, chars, steps`，读最近过程：`events` 一件事一条，从旧到新，说的话、它想的、调了什么工具、工具回了什么；还有更早的就带 `next`，拿它当下一页的 `before`；`steps=none` 只要说的话。节点还是 A2A-NET 0.8.28 以前的，只有说的话。节点说了能看的，别家的会话（编号写着是哪一家，如 `claude-code:…`）也这样读。`POST …/messages` 带 `node, session, request_id` 和 `action`（`steer`、`queue`、`stop`），前两项另传 `text`。看到哪一刻、钉了哪几个，按登录的人记在本机浏览器里（`wm.sessions`），只有会话编号和时刻，服务端不存。 |
 | 市场页确认节点决策卡 `POST /api/a2a/decision-cards/decide` | 只认本人的同源登录（管理口令、系统管理员、个人令牌、本机命令行都不行）：市场属主确认总工、观察者的卡；任何启用的人确认自己助理提的卡——卡投给了他、来源席位此刻仍分给他并标着他的助理才算，`WM_ASSISTANT_SEAT_MARK=off` 时这条路关闭。请求体 `{key_fingerprint, team, card_id, rev, option, note?}`，前四项取自「关注」条目的 `detail.confirm`（节点配了决卡委托、且看的人能确认这张卡才有）。市场现读节点上的卡，版本和内容对得上才发「选这一项」；定没定以节点推回来的为准。没收到节点结果回 502 `node_decision_unconfirmed`，到节点上核对，不要直接重试。 |
 | 决卡委托配对 `POST /api/a2a/decision-cards/pair` | 用法同上面的会话配对（`start` 带 `peer_id`，节点属主确认短码后 `poll` 带 `handle`）。另一份委托，动作范围只有 `team.read`、`decision.decide`，和席位会话那份互不影响。没配的节点照旧到节点上拍板。 |
 
@@ -600,8 +600,9 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   change-request.ts（人审变更请求；detailOf 给审核卡片看内容所需的最少字段：版本从几到几、目标版本说明、删除连带几个版本几个文件、不可恢复）
   custom-role.ts（自定义角色：Cordis 服务 `customRoles`·从内置预设复制、改、删、属主放行、导出·每步留痕·带来管理类或决定类权限的要属主放行）
   team.ts（团队与分配：Cordis 服务 `teams`·团队登记（认领、挂领域）、负责人（另外指定的加所挂领域的负责人）、成员分配（起止时间、同一席位只有一条生效、按时间点查那时归谁）·键和节点名册一致·认领、负责人、分配记下节点的根地址和完整指纹（peer_root、key_fingerprint），用时和名册、对端登记核对，对不上的不算数（状态 node-changed，「等你拍板」的团队归属给管理层列出来）·状态读的时候推·每步留痕 team_events）
-  seat-sessions.ts（团队席位会话：对端限有效节点和当前完整指纹，属主配对后将限范围委托交给服务端凭据库。登录人按分配和负责人关系核权，通过 sdk/user 翻页、插话、排队和停止，日志只留人、目标、动作及状态）
+  seat-sessions.ts（团队席位会话：对端限有效节点和当前完整指纹，属主配对后将限范围委托交给服务端凭据库。登录人按分配和负责人关系核权，通过 sdk/user 翻页（只有两边说的话）、插话、排队和停止，日志只留人、目标、动作及状态）
   node-sessions.ts（会话页：各节点上有哪些会话、看最近过程、说一句、停当前轮。只有启用的市场属主能用，用席位会话那份配对，每次等过节点再核一遍人和节点；内容不入库、不进日志）
+  session-page.ts（节点给的会话一页：照认得的字段重写一遍再交出去，有一处对不上就整页不要；0.8.28 以前的节点只给说的话，换成同样的写法）
   conversation-work-decisions.ts（在本人助理会话输入 /放行 wi_ID、/验收 wi_ID 或 /退回 wi_ID： 理由，按当前事项权限执行，每条原话和处理结果一同记账。放行回执给出 /撤回放行 <指令编号>，约 30 秒内且投递尚未开始可恢复待放行。验收及退回沿用已有事项状态迁移。）
   node-delegate.ts（市场向节点配对、取用限定范围属主委托的公用部分：钉住对端、名片复核、配对、凭据库条目、带代办人的节点客户端；每种用途一份范围和一条凭据）
   node-decisions.ts（市场页确认节点决策卡：只认市场属主，发给节点前重判；市场的卡和节点现卡逐项对得上才发，只发选一个选项；同一张卡并发只放一个，没收到结果不重发）

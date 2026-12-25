@@ -1,5 +1,5 @@
 // ci-suite: identity
-// 属主的会话页（GET/POST /api/node-sessions…）。隔离实例 + 回环上的两个假节点（名片真签名、配对、会话清单、读、说、停）和一个没人应答的地址，全是合成数据。
+// 属主的会话页（GET/POST /api/node-sessions…）。隔离实例 + 回环上的两个假节点（名片真签名、配对、会话清单、读、说、停；第二个还是旧版本）和一个没人应答的地址，全是合成数据。
 // 对抗组：没登录、只有管理口令、本机命令行、普通人、系统管理员、跨站、伪造的节点和会话编号、没配对的节点、
 // 等节点期间收回属主或停用节点、对外断开——一律拿不到内容，也不往节点发请求（节点那边一条都没收到）。
 import assert from 'node:assert/strict';
@@ -24,19 +24,34 @@ const OWNER = SESSIONS.admin; // 假来源的 root-admin，带属主授予
 const scope = ['session.list', 'session.read', 'session.prompt', 'session.stop'];
 const session = 'session-11223344-5566-7788-9900-aabbccddeeff';
 const asleep = 'session-55667788-5566-7788-9900-aabbccddeeff', named = 'session-77889900-5566-7788-9900-aabbccddeeff';
+const other = 'claude-code:abc';
 const said = '合成过程正文-不该进日志', asked = '合成要说的话-不该进日志';
 const twoLines = (text) => `${text}\n- 第二行`;
 const DEAD = 'http://127.0.0.1:9'; // 没人应答
+const words = (text, more) => ({ type: 'text', text, ...more });
+/** 节点按事件给的一页（A2A-NET 0.8.28 的写法）。市场不认识的字段、没见过的种类和内容都夹了一样 */
+const PAGE = { next: 700, events: [
+  { type: 'user/message', seq: 700, time: 1_790_000_000_000, data: { id: 'm-1', role: 'user', source: { kind: 'user', client: '合成' }, content: [words(twoLines(asked)), { type: 'image', attachment: { path: '/合成/图.png' } }] } },
+  { type: 'assistant/message', seq: 1500, time: 1_790_000_001_000, data: { turn: 3, step: 2, message: { role: 'assistant', content: [{ type: 'reasoning', text: '合成想法' }, words(said), { type: 'tool-call', id: 'call-1', name: 'bash', arguments: '{"command":"ls"}' }] } } },
+  { type: 'step/end', seq: 1501, data: { turn: 3 } },
+  { type: 'tool/result', seq: 4_000_000_000, data: { message: { role: 'tool', toolCallId: 'call-1', isError: true, content: [words('长'.repeat(30), { cut: true })] } } },
+] };
+/** 市场交出来的同一页 */
+const SHOWN = { ok: true, next: 700, events: [
+  { type: 'user/message', seq: 700, time: 1_790_000_000_000, from: 'user', content: [words(twoLines(asked)), { type: 'image' }] },
+  { type: 'assistant/message', seq: 1500, time: 1_790_000_001_000, content: [{ type: 'reasoning', text: '合成想法' }, words(said), { type: 'tool-call', id: 'call-1', name: 'bash', arguments: '{"command":"ls"}' }] },
+  { type: 'tool/result', seq: 4_000_000_000, call: 'call-1', failed: true, content: [words('长'.repeat(30), { cut: true })] },
+] };
 
 const rows = () => [
   { id: session, name: '合成席位甲', team: 'fixture/11223344', joined: true, live: true, archived: false, status: 'running', queued: 2, mtimeMs: 1_790_000_000_000 },
   { id: asleep, name: '合成席位乙', team: null, joined: true, live: false, archived: false },
   { id: 'session-99887766-5566-7788-9900-aabbccddeeff', name: '归档了的', live: false, archived: true },
   { name: '没有编号的' }, null,
-  // 0.8.28 起自己的会话也写在哪台机器、能办哪几样
-  { id: named, name: '合成席位丙', harness: 'dsh', machine: { id: 'node-one', name: '合成节点one' }, state: 'idle', can: ['read', 'say'], live: false, archived: false, said: { text: said, at: 1_790_000_050_000 }, mtimeMs: 1_790_000_060_000 },
+  // 0.8.28 起自己的会话也写在哪台机器、能办哪几样；这一个不许停，多报的不认识
+  { id: named, name: '合成席位丙', harness: 'dsh', machine: { id: 'node-one', name: '合成节点one' }, state: 'idle', can: ['read', 'say', 'reset'], live: false, archived: false, said: { text: said, at: 1_790_000_050_000 }, mtimeMs: 1_790_000_060_000 },
   // 别家 harness 报来的，字段由 A2A-NET 定；没见过的值原样出来，不是网页地址的链接去掉
-  { id: 'claude-code:abc', name: '合成别家甲', harness: 'claude-code', machine: { id: 'm-1', name: '合成机器', seenAt: '2026-12-24T08:00:00Z' }, state: 'stopped', why: 'limit',
+  { id: other, name: '合成别家甲', harness: 'claude-code', machine: { id: 'm-1', name: '合成机器', seenAt: '2026-12-24T08:00:00Z' }, state: 'stopped', why: 'limit', can: ['read'],
     waiting: [{ what: '合成要拍板的事', by: '2026-12-26', since: '2026-12-24T06:34:00Z' }, { nothing: true }], said: { text: said, at: '2026-12-24T08:00:00Z' }, mtimeMs: 1_790_000_100_000, url: 'https://chat.synthetic.invalid/s/abc' },
   { id: 'future:1', name: '合成别家乙', harness: 'not-seen-before', machine: { name: '合成机器' }, state: 'pondering', url: 'javascript:alert(1)' },
 ];
@@ -44,20 +59,24 @@ const rows = () => [
 /** 节点给得最满的一份清单：自己的、别处报来的各两百行，每行最后说的都是两千字 */
 const long = '长'.repeat(2000);
 const manyRows = () => Array.from({ length: 200 }, (_, i) => [
-  { id: `session-${String(i).padStart(8, '0')}`, name: `合成席位${i}`, harness: 'dsh', state: 'idle', said: { text: long, at: 1_790_000_000_000 } },
+  { id: `session-${String(i).padStart(8, '0')}`, name: `合成席位${i}`, harness: 'dsh', state: 'idle', can: ['read', 'say', 'stop'], said: { text: long, at: 1_790_000_000_000 } },
   { id: `claude-code:${i}`, name: `合成别家${i}`, harness: 'claude-code', state: 'idle', machine: { id: 'm-1', name: '合成机器', seenAt: 1_790_000_000_000 }, said: { text: long, at: 1_790_000_000_000 } },
 ]).flat();
 
-/** 假节点怎么答清单、读、说、停。during：答之前插一段（等节点期间收回属主、停用节点）；busy：正忙；bad：清单不成样子 */
-const fakeNode = (name) => Object.assign(fakeDshNode(name, scope, {
+/** 假节点怎么答清单、读、说、停。during：答之前插一段（等节点期间收回属主、停用节点）；busy：正忙；bad：清单不成样子；page：读到的一页；old：0.8.28 以前的，不认 format */
+const fakeNode = (name, old = false) => Object.assign(fakeDshNode(name, scope, {
   '/__dsh_a2a/user/sessions': async ({ node }) => {
     await node.during?.();
     return [200, { ok: true, count: 0, truncated: false, sessions: node.bad ? '不是清单' : node.many ? manyRows() : rows(), machine: { id: 'node-' + name, name: '合成节点' + name }, secret: node.token }];
   },
   '/__dsh_a2a/user/session': async ({ node, query }) => {
     await node.during?.();
+    if (node.wakeMs) await sleep(node.wakeMs);
+    if (node.refusal) return [node.refusal[0], { ok: false, code: node.refusal[1], error: 'synthetic refusal' }];
+    if (!old) return [200, { ok: true, id: query.id, format: query.format, ...node.page, secret: node.token }];
     const as = (text) => (query.lines === 'keep' ? text : text.replace(/\s+/g, ' '));
-    return [200, { total: 7, from: 5, to: 7, stale: false, entries: [{ i: 5, role: 'user', text: as(twoLines(asked)), time: 1_790_000_000_000 }, { i: 6, role: 'assistant', text: as(twoLines(said)) }], secret: node.token }];
+    const entries = node.entries ?? [{ i: 5, role: 'user', text: as(twoLines(asked)), time: 1_790_000_000_000 }, { i: 6, role: 'assistant', text: as(twoLines(said)), time: 1_790_000_000_000 }], from = entries[0].i ?? 5;
+    return [200, { total: from + 2, from, to: from + 2, stale: false, entries, secret: node.token }];
   },
   '/__dsh_a2a/user/session/prompt': async ({ node, body }) => {
     await node.during?.();
@@ -66,8 +85,8 @@ const fakeNode = (name) => Object.assign(fakeDshNode(name, scope, {
     return [200, { delivered: body.mode === 'steer' ? 'steered' : 'queued' }];
   },
   '/__dsh_a2a/user/session/stop': () => [200, { stopped: true }],
-}), { busy: false, wakeMs: 0, during: undefined, bad: false, many: false });
-const one = fakeNode('one'), two = fakeNode('two');
+}), { busy: false, wakeMs: 0, during: undefined, bad: false, many: false, page: PAGE, refusal: undefined, entries: undefined });
+const one = fakeNode('one'), two = fakeNode('two', true);
 const heard = () => one.requests.length + two.requests.length + one.cards + two.cards;
 
 let count = 0;
@@ -172,26 +191,89 @@ try {
     assert.deepEqual((await srv.call('GET', LIST, owner)).json.nodes.map((n) => [n.id, n.paired]).sort(), [['peer_01', true], ['peer_02', true], ['peer_03', false]]);
   });
 
-  await check('清单：在干活、空着、别家的都照实列，节点自己的都能在这里打开；归档的、认不出编号的不列；委托不外带', async () => {
+  await check('清单：在干活、空着、别家的都照实列，能翻看、能说、能停照节点写的，没写的只有它自己的能；归档的、认不出编号的不列；委托不外带', async () => {
     const got = await srv.call('GET', LIST + '?node=peer_01', owner);
     assert.equal(got.status, 200);
     assert(!got.text.includes(one.token));
     assert.deepEqual(got.json.machine, { id: 'node-one', name: '合成节点one' });
     assert.deepEqual(got.json.sessions, [
-      { id: session, name: '合成席位甲', harness: 'dsh', state: 'working', here: true, queued: 2, at: 1_790_000_000_000 },
-      { id: asleep, name: '合成席位乙', harness: 'dsh', state: 'idle', here: true },
-      { id: named, name: '合成席位丙', harness: 'dsh', state: 'idle', here: true, said: { text: said, at: 1_790_000_050_000 }, at: 1_790_000_060_000 },
-      { id: 'claude-code:abc', name: '合成别家甲', harness: 'claude-code', state: 'stopped', here: false, why: 'limit', machine: { id: 'm-1', name: '合成机器', seen_at: Date.parse('2026-12-24T08:00:00Z') },
+      { id: session, name: '合成席位甲', harness: 'dsh', state: 'working', here: true, can: ['read', 'say', 'stop'], queued: 2, at: 1_790_000_000_000 },
+      { id: asleep, name: '合成席位乙', harness: 'dsh', state: 'idle', here: true, can: ['read', 'say', 'stop'] },
+      { id: named, name: '合成席位丙', harness: 'dsh', state: 'idle', here: true, can: ['read', 'say'], said: { text: said, at: 1_790_000_050_000 }, at: 1_790_000_060_000 },
+      { id: other, name: '合成别家甲', harness: 'claude-code', state: 'stopped', here: false, can: ['read'], why: 'limit', machine: { id: 'm-1', name: '合成机器', seen_at: Date.parse('2026-12-24T08:00:00Z') },
         waiting: [{ what: '合成要拍板的事', by: '2026-12-26', since: Date.parse('2026-12-24T06:34:00Z') }], said: { text: said, at: Date.parse('2026-12-24T08:00:00Z') }, at: 1_790_000_100_000, url: 'https://chat.synthetic.invalid/s/abc' },
-      { id: 'future:1', name: '合成别家乙', harness: 'not-seen-before', state: 'pondering', here: false, machine: { name: '合成机器' } },
+      { id: 'future:1', name: '合成别家乙', harness: 'not-seen-before', state: 'pondering', here: false, can: [], machine: { name: '合成机器' } },
     ]);
   });
-  await check('读一页：带时间、带翻页参数，换行照原样；代办人写的是属主', async () => {
-    const got = await srv.call('GET', at('peer_01', session, '&before=9&limit=2&chars=500'), owner);
-    assert.deepEqual(got.json, { ok: true, entries: [{ i: 5, role: 'user', text: twoLines(asked), time: 1_790_000_000_000 }, { i: 6, role: 'assistant', text: twoLines(said) }], total: 7, from: 5, to: 7, stale: false });
+  await check('读一页：说的话、想的、调的工具、结果一件一条，只留认得的；代办人写的是属主', async () => {
+    const got = await srv.call('GET', at('peer_01', session, '&before=8000000000000&limit=30&chars=500'), owner);
+    assert.deepEqual(got.json, SHOWN);
+    assert.equal(got.cache, 'private, no-store');
     const sent = one.requests.at(-1);
-    assert.deepEqual(sent.query, { id: session, before: '9', limit: '2', chars: '500', lines: 'keep' });
+    assert.deepEqual(sent.query, { id: session, before: '8000000000000', limit: '30', chars: '500', format: 'events', lines: 'keep' });
     assert.equal(JSON.parse(sent.headers['x-dsh-on-behalf-of']).id, 'user:root-admin');
+  });
+  await check('要多少字就最多给多少字；只要两边说的话：steps=none 原样转给节点，节点多给了也不交出去', async () => {
+    const lengths = (got) => got.json.events.flatMap((e) => e.content.map((b) => [(b.text ?? b.arguments)?.length, b.cut]));
+    assert.deepEqual(lengths(await srv.call('GET', at('peer_01', session, '&chars=10'), owner)), [[10, true], [undefined, undefined], [4, undefined], [10, true], [10, true], [10, true]]);
+    const got = await srv.call('GET', at('peer_01', session, '&steps=none&chars=10'), owner);
+    assert.deepEqual(one.requests.at(-1).query, { id: session, chars: '10', format: 'events', lines: 'keep', steps: 'none' });
+    assert.deepEqual([got.json.events.map((e) => [e.type, e.content.map((b) => b.type)]), lengths(got), got.json.next], [[['user/message', ['text', 'image']], ['assistant/message', ['text']]], [[10, true], [undefined, undefined], [10, true]], 700]);
+  });
+  await check('还是旧版本的节点：两边说的话照样看得到，换行还在，还有更早的能接着翻；它的编号整段挪了，同一句话的位置不变', async () => {
+    const [first, second] = [{ role: 'user', text: twoLines(asked), time: 1_790_000_000_000 }, { role: 'assistant', text: twoLines(said), time: 1_790_000_000_000 }];
+    const shown = [{ type: 'user/message', seq: 1_790_000_000_000, time: first.time, content: [words(first.text)] }, { type: 'assistant/message', seq: 1_790_000_000_001, time: first.time, content: [words(second.text)] }];
+    const read = async (more = '') => (await srv.call('GET', at('peer_02', session, more), owner)).json;
+    assert.deepEqual(await read(), { ok: true, next: 5, events: shown });
+    two.entries = [{ i: 2, ...first }, { i: 3, ...second }];
+    assert.deepEqual(await read('&before=4'), { ok: true, next: 2, events: shown }, '翻更早的按它自己的编号要');
+    assert.equal(two.requests.at(-1).query.before, '4');
+    assert.equal((await read('&before=3')).code, 'seat_session_node_response', '给了比要的更新的');
+    two.entries = [{ i: 0, ...first }, { i: 1, role: 'assistant', text: said }];
+    assert.deepEqual(await read(), { ok: true, events: [{ ...shown[0], seq: 0 }, { type: 'assistant/message', seq: 1, content: [words(said)] }] }, '有一句没写时刻：都用第几条；到头了就没有更早的');
+    two.entries = undefined;
+  });
+  await check('别家 harness 的会话照样读得到；能不能对它说话由节点判', async () => {
+    assert.deepEqual((await srv.call('GET', at('peer_01', other), owner)).json, SHOWN);
+    assert.equal(one.requests.at(-1).query.id, other);
+    assert.equal((await srv.call('POST', MSG, { ...owner, body: say('stop', { session: other }) })).status, 200);
+    assert.equal(one.requests.at(-1).body.id, other);
+  });
+  await check('一页有一处对不上就整页不要：502，一个字都不交出去', async () => {
+    const [ask, answer, , result] = PAGE.events, message = (more) => ({ ...answer, data: { message: { ...answer.data.message, ...more } } });
+    const bad = {
+      '不是清单': { events: '不是清单' }, '一样都没有': { events: undefined }, '有一条不成样子': { events: [ask, null] },
+      '位置倒着走': { events: [answer, ask] }, '两件事一个位置': { events: [ask, { ...answer, seq: 700 }] }, '位置不是整数': { events: [{ ...ask, seq: 1.5 }] }, '位置是负的': { events: [{ ...ask, seq: -1 }] }, '位置大得算不准': { events: [{ ...ask, seq: 2 ** 43 }] },
+      '超过一百件': { events: Array.from({ length: 101 }, (_, seq) => ({ ...ask, seq })) },
+      '正文不是清单': { events: [message({ content: said })] }, '正文里夹着空的': { events: [message({ content: [null] })] }, '一段话不是字': { events: [message({ content: [words(7)] })] },
+      '一件事里五百多块': { events: [message({ content: Array.from({ length: 501 }, () => words('多')) })] },
+      '调用没写是哪一个': { events: [message({ content: [{ type: 'tool-call', name: 'bash', arguments: '{}' }] })] }, '调用没写叫什么': { events: [message({ content: [{ type: 'tool-call', id: 'x', arguments: '{}' }] })] },
+      '结果没写是哪个调用的': { events: [{ ...result, data: { message: { role: 'tool', content: [] } } }] },
+      '往前翻反而更新': { next: 701 }, '往前翻的位置不成样子': { next: 'x' }, '空的一页还要翻同一处': { events: [], next: 900 },
+    };
+    for (const [name, page] of Object.entries(bad)) {
+      one.page = { ...PAGE, ...page };
+      const got = await srv.call('GET', at('peer_01', session, '&before=900'.repeat(name.startsWith('空的') ? 1 : 0)), owner);
+      assert.deepEqual([got.status, got.json.code, 'events' in got.json], [502, 'seat_session_node_response', false], name);
+    }
+    one.page = PAGE;
+    assert.equal((await srv.call('GET', at('peer_01', session, '&before=4000000000'), owner)).status, 502, '给了比要的更新的');
+    one.page = { events: [], next: 899 };
+    assert.deepEqual((await srv.call('GET', at('peer_01', session, '&before=900'), owner)).json, { ok: true, events: [], next: 899 }, '这一段没有能看的，还能接着往前');
+    one.page = PAGE;
+    for (const entries of [[{ i: 5, role: 'user', text: said }], [{ i: 5, role: 'system', text: said }, { i: 6, role: 'user', text: said }], [{ i: 5, role: 'user' }, { i: 6, role: 'user', text: said }], [{ i: 5, role: 'user', text: said }, { i: 7, role: 'user', text: said }], '不是清单']) {
+      two.entries = entries;
+      assert.equal((await srv.call('GET', at('peer_02'), owner)).status, 502, '旧版本的一页');
+    }
+    two.entries = undefined;
+  });
+  await check('节点说读不了：照它给的代号回，不带它的委托', async () => {
+    for (const [status, code] of [[404, 'no-log'], [404, 'not-readable'], [413, 'too-large'], [504, 'machine-silent']]) {
+      one.refusal = [status, code];
+      const got = await srv.call('GET', at('peer_01', other), owner);
+      assert.deepEqual([got.status, got.json.code], [status, code]);
+    }
+    one.refusal = undefined;
   });
   await check('说一句、停当前轮：各发一次，原话不改，带请求号；正忙时改用选的方式再发一次', async () => {
     const before = one.requests.length;
@@ -204,22 +286,22 @@ try {
       ['prompt', session, 'trigger', asked, 'fixture-steer'], ['stop', session, undefined, undefined, 'fixture-stop'],
       ['prompt', session, 'trigger', asked, 'fixture-queue'], ['prompt', session, 'queue', asked, 'fixture-queue'],
     ]);
-    assert(one.requests.every((r) => r.path.endsWith('/user/session') === ('lines' in r.query)), '只有读会话才请节点留换行');
+    assert(one.requests.every((r) => r.path.endsWith('/user/session') === ('format' in r.query)), '只有读会话才请节点按事件给');
   });
-  await check('睡着的会话要先叫醒，九秒才回也算送到，不当成没应答', async () => {
+  await check('睡着的会话要先叫醒、别的机器上的要转头去问，九秒才回也算数，不当成没应答', async () => {
     one.wakeMs = 9_000;
-    const got = await srv.call('POST', MSG, { ...owner, body: say('queue', { session: asleep }) });
+    const [sent, read] = await Promise.all([srv.call('POST', MSG, { ...owner, body: say('queue', { session: asleep }) }), srv.call('GET', at('peer_01', other), owner)]);
     one.wakeMs = 0;
-    assert.equal(got.status, 200, got.text);
-    assert.equal(got.json.woken, true);
+    assert.deepEqual([sent.status, sent.json.woken], [200, true], sent.text);
+    assert.deepEqual([read.status, read.json.events?.length], [200, 3], read.text);
   });
 
   await check('伪造的节点、停用的节点、写法不对的会话编号和话：不往节点发', async () => {
     const before = heard();
     assert.deepEqual((await Promise.all([srv.call('GET', LIST + '?node=peer_ff', owner), srv.call('GET', LIST + '?node=peer_04', owner), srv.call('GET', at('peer_ff'), owner), srv.call('POST', MSG, { ...owner, body: say('queue', { node: 'peer_ff' }) })])).map((r) => r.status), [404, 404, 404, 404]);
-    const bad = [LIST + '?node=', LIST + '?node=../x', LIST + '?node=peer_01&node=peer_02', at('peer_01', 'claude-code:abc'), at('peer_01', '../../x'), at('peer_01', ''), at('peer_01', session, '&limit=101'), at('peer_01', session, '&before=-1')];
+    const bad = [LIST + '?node=', LIST + '?node=../x', LIST + '?node=peer_01&node=peer_02', at('peer_01', 'claude-code:'), at('peer_01', 'claude-code:a/b'), at('peer_01', '../../x'), at('peer_01', ''), at('peer_01', session, '&limit=101'), at('peer_01', session, '&before=-1'), at('peer_01', session, '&before=8796093022208'), at('peer_01', session, '&steps=all'), at('peer_01', session, '&steps=')];
     for (const path of bad) assert.equal((await srv.call('GET', path, owner)).status, 400, path);
-    for (const over of [{ session: 'claude-code:abc' }, { session: undefined }, { action: 'trigger' }, { action: undefined }, { text: '   ' }, { text: 7 }, { text: '长'.repeat(8001) }, { request_id: '' }, { request_id: '有空格 的' }]) {
+    for (const over of [{ session: 'claude-code:a b' }, { session: undefined }, { action: 'trigger' }, { action: undefined }, { text: '   ' }, { text: 7 }, { text: '长'.repeat(8001) }, { request_id: '' }, { request_id: '有空格 的' }]) {
       assert.equal((await srv.call('POST', MSG, { ...owner, body: say('queue', over) })).status, 400, JSON.stringify(over).slice(0, 40));
     }
     assert.equal(heard(), before);
@@ -236,7 +318,7 @@ try {
     const got = await srv.call('GET', LIST + '?node=peer_01', owner);
     one.many = false;
     assert.equal(got.status, 200, got.text.slice(0, 200));
-    assert.deepEqual(got.json.sessions.map((s) => s.said.text.length), Array.from({ length: 400 }, (_, i) => (i % 2 ? 2000 : 301)));
+    assert.deepEqual(got.json.sessions.map((s) => s.said.text.length), Array.from({ length: 400 }, (_, i) => (i % 2 ? 2000 : 301)), '打不开的（没写能翻看）留全');
   });
   await check('节点回的不是清单：502，不当成「没有会话」', async () => {
     one.bad = true;
@@ -261,7 +343,7 @@ try {
       const list = await withdrawnDuring('GET', LIST + '?node=peer_01');
       assert.deepEqual([list.status, list.json.code, 'sessions' in list.json], [403, 'node_session_owner_required', false]);
       const read = await withdrawnDuring('GET', at('peer_01'));
-      assert.deepEqual([read.status, read.json.code, 'entries' in read.json], [403, 'node_session_owner_required', false]);
+      assert.deepEqual([read.status, read.json.code, 'events' in read.json], [403, 'node_session_owner_required', false]);
       one.busy = true;
       const before = one.requests.length;
       assert.equal((await withdrawnDuring('POST', MSG, say('queue'))).status, 403);
@@ -274,7 +356,7 @@ try {
     one.during = () => status.run('disabled');
     try {
       const read = await srv.call('GET', at('peer_01'), owner);
-      assert.deepEqual([read.status, 'entries' in read.json], [409, false]);
+      assert.deepEqual([read.status, 'events' in read.json], [409, false]);
     } finally { one.during = undefined; status.run('active'); }
   });
   await check('每次操作留一行：谁、哪个节点、哪个会话、做了什么、结果；不含内容和凭据', async () => {

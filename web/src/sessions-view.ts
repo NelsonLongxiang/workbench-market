@@ -4,11 +4,12 @@
  */
 import { waited } from './attention-view.ts';
 import { findText, findWords, hasWords } from './bench-blocks/blocks-view.ts';
+import type { SessionEvent } from './seat-session.ts';
 
 export interface SessionRow {
   id: string; name: string; harness: string; state: string;
-  /** 能在这个窗口里打开 */
-  here: boolean;
+  /** 在这里能对它办的：翻看（read）、说一句（say）、停下这一轮（stop） */
+  can: readonly string[];
   why?: string;
   machine?: Machine;
   waiting?: { what: string; by?: string; since?: number }[];
@@ -19,24 +20,24 @@ type Machine = { id?: string; name?: string; seen_at?: number };
 export interface NodeRow { id: string; address: string; /** 那台 DSH 的网页 */ url: string; paired: boolean }
 /** 一个节点读到的清单；sessions 为 null：还没读到，或者没应答（problem 写着原因） */
 export interface NodeList { node: NodeRow; machine?: Machine; sessions: SessionRow[] | null; truncated?: boolean; problem?: string; /** 几时去读的（这个浏览器的钟） */ asked?: number }
-/** 清单里的一行：哪个节点报的、在哪台机器；site：它那台 DSH 的网页，别家的会话没有 */
-export interface Row extends SessionRow { node: string; key: string; where: string; site?: string }
+/** 清单里的一行：哪个节点报的、在哪台机器、这份清单几时去读的；site：它那台 DSH 的网页，别家的会话没有 */
+export interface Row extends SessionRow { node: string; key: string; where: string; asked: number; site?: string }
 
 /** 节点自己的会话在哪：机器名带上端口，一台机器上可以有几个节点。还没报机器名的写地址 */
 export const nodeText = ({ node, machine }: Pick<NodeList, 'node' | 'machine'>): string => (machine?.name ? machine.name + (/:\d+$/.exec(node.address)?.[0] ?? '') : node.address);
 
-/** 各节点报来的合成一张。别家的会话是从那台机器的盘上读的，几个节点会报同一个，按机器和编号认一次；一台机器有两个名字的，都写先见到的那个 */
+/** 各节点报来的合成一张。别家的会话是从那台机器的盘上读的，几个节点会报同一个，按机器和编号认一次，留能做的事多的那个节点；一台机器有两个名字的，都写先见到的那个 */
 export function allRows(lists: readonly NodeList[]): Row[] {
   const seen = new Map<string, Row>(), names = new Map<string, string>();
   for (const l of lists) for (const s of l.sessions ?? []) {
     const told = s.machine, at = told?.id ?? l.node.id, key = `${at} ${s.id}`;
     if (told?.name && !names.has(at)) names.set(at, told.name);
-    if (!seen.has(key)) seen.set(key, { ...s, node: l.node.id, key, where: told ? names.get(at) ?? l.node.address : nodeText(l), ...(told || s.harness !== 'dsh' ? {} : { site: l.node.url }) });
+    if ((seen.get(key)?.can.length ?? -1) < s.can.length) seen.set(key, { ...s, node: l.node.id, key, where: told ? names.get(at) ?? l.node.address : nodeText(l), asked: l.asked ?? 0, ...(told || s.harness !== 'dsh' ? {} : { site: l.node.url }) });
   }
   return [...seen.values()];
 }
 
-const HARNESS: Record<string, string> = { dsh: 'DSH', 'claude-code': 'Claude Code', codex: 'Codex' };
+const HARNESS: Record<string, string> = { dsh: 'DSH', 'claude-code': 'Claude Code', antigravity: 'Antigravity', codex: 'Codex' };
 export const harnessText = (h: string): string => HARNESS[h] ?? h;
 
 // —— 看到哪儿了、钉了哪几个：每个人记在自己的浏览器里，只有会话的编号和时刻 ——
@@ -73,18 +74,20 @@ export const withPin = (m: Marks, key: string, on: boolean): Marks => ({ ...m, p
 
 /** 最后有动静是什么时候。空着的看它最后一句是几时说的：宿主插的提示、重启也会改记录的时刻，不算它动过 */
 export const movedAt = (r: Pick<SessionRow, 'state' | 'said' | 'at'>): number | undefined => (r.state === 'idle' ? r.said?.at ?? r.at : r.at ?? r.said?.at);
+/** 窗口要知道的：它在不在干活、停没停、清单是几时的。还在等人的不算停；断了联系的不知道停没停，也不替它说「已停止」 */
+export const standingOf = (r: Row): { running: boolean; stopped: boolean; at?: number; asked: number } =>
+  ({ running: r.state === 'working', stopped: !r.waiting?.length && (r.state === 'idle' || r.state === 'stopped'), at: r.at, asked: r.asked });
 /** 这一轮停下了，也没在等人 */
 export const resting = (r: Row): boolean => r.state === 'idle' && !r.waiting?.length;
 /** 说完了你还没看：停下了，最后一句是你上次看过以后说的 */
 export const unread = (r: Row, m: Marks): boolean => resting(r) && (r.said?.at ?? 0) > seenTo(m, r.key);
 /** 记录在你上次看过以后变过，清单又没带它最后一句：要去会话里看一眼才知道是不是它说的 */
-export const unsure = (r: Row, m: Marks): boolean => resting(r) && r.here && !r.said && (r.at ?? 0) > seenTo(m, r.key);
+export const unsure = (r: Row, m: Marks): boolean => resting(r) && r.can.includes('read') && !r.said && (r.at ?? 0) > seenTo(m, r.key);
 /** 一段会话里它自己说的最后一句；没写时刻的不算 */
-export function lastSaid(entries: readonly { role: string; text: string; time?: number }[]): { text: string; at: number } | undefined {
-  const last = [...entries].reverse().find((e) => e.role === 'assistant' && e.text.trim() && e.time);
-  return last && { text: last.text.slice(0, 200), at: last.time! };
+export function lastSaid(events: readonly SessionEvent[]): { text: string; at: number } | undefined {
+  const last = [...events].reverse().find((e) => e.type === 'assistant/message' && e.time && wordsIn(e).trim());
+  return last && { text: wordsIn(last).slice(0, 200), at: last.time! };
 }
-
 // —— 清单 ——
 
 /** 清单的几段，按要不要人管排：你钉的、等你的、说完了你还没看的在前，空着的、三天没动的在最后 */
@@ -106,13 +109,13 @@ export function partOf(r: Row, look: Look): Part {
   return isNew(r, look) ? 'unread' : (look.now ?? Date.now()) - (movedAt(r) ?? 0) < OLD ? 'idle' : 'old';
 }
 
-const WHY: Record<string, string> = { limit: '额度用完', error: '出错', dialog: '等弹窗' };
+const WHY: Record<string, string> = { limit: '额度用完', error: '出错', dialog: '等弹窗', exited: '进程没了' };
 type Stated = Pick<SessionRow, 'state' | 'why' | 'at' | 'waiting'>;
 /** 在干活的，记录这么久没动过就要写出来：可能在跑一件长的，也可能卡住了，和正常干活的要看得出区别 */
 const STILL = 5 * 60_000;
-/** 多久没有新动静；在等人的不算 */
+/** 多久没有新记录；在等人的不算。写一段长回答、跑一条很久的命令时都不添记录，所以只说没有新记录，不说卡住了 */
 const still = ({ state, at, waiting }: Stated, now: number): string =>
-  (state === 'working' && !waiting?.length && at && now - at >= STILL ? `${waited(new Date(at).toISOString(), now)}没有新动静` : '');
+  (state === 'working' && !waiting?.length && at && now - at >= STILL ? `${waited(new Date(at).toISOString(), now)}没有新记录` : '');
 export function stateText(r: Stated, now = Date.now()): string {
   const known = STATES.find((s) => s === r.state), state = known ? titleOf(known) : r.state;
   return [r.why ? `${state}：${WHY[r.why] ?? r.why}` : state, still(r, now)].filter(Boolean).join(' · ');
@@ -176,11 +179,13 @@ export function addPhrase(draft: string, phrase: string): string {
 
 // —— 窗口里的一句话 ——
 
-export interface Message { key: string; role: 'user' | 'assistant'; text: string; time?: number }
-/** who：谁说的，它自己说的是空的；origin：节点写在正文前的来历原文，悬停能看到 */
-export interface Said { key: string; kind: 'said'; role: Message['role']; who: string; text: string; time?: number; origin?: string }
-/** 系统自己塞给会话的提示，不是人说的话：连着的收成一行，点开看 */
-export interface Notes { key: string; kind: 'notes'; notes: Message[] }
+/** 一件事里说的话；想的、调用的不算 */
+export const wordsIn = (e: Pick<SessionEvent, 'content'>): string => e.content.flatMap((b) => (b.type === 'text' && b.text ? [b.text] : [])).join('\n');
+/** 它说了一句，没有接着调工具：这一轮多半到这里为止 */
+export const answered = (e: SessionEvent): boolean => e.type === 'assistant/message' && !!wordsIn(e).trim() && !e.content.some((b) => b.type === 'tool-call');
+
+/** who：谁说的；origin：节点写在正文前的来历原文，悬停能看到 */
+export interface Said { who: string; text: string; origin?: string }
 
 /** 市场替人把话送过去用的委托名（server/src/services/seat-sessions.ts 的 SEAT_SESSION_DELEGATE） */
 const MARKET = 'WorkBench Market seat sessions';
@@ -204,8 +209,10 @@ function scheduled(text: string): string {
 const TEAM: Record<string, string> = { assignment: '团队派单', input: '单上补充', reply: '单上回复', report: '成员回报', question: '成员提问' };
 
 /** 会话里「用户」那一侧的一句话到底是谁说的。节点把来历写在正文前面，这里认出来、从正文里拿掉 */
-function saidBy(text: string): { who: string; text: string; origin?: string } {
-  if (text.startsWith('[SCHEDULE REMINDER')) return { who: '定时提醒', text: scheduled(text) };
+function saidBy(text: string, from?: string): Said {
+  if (from === 'schedule' || text.startsWith('[SCHEDULE REMINDER')) return { who: '定时提醒', text: scheduled(text) };
+  const session = /<cross-session-message [^>]*?from-name="([^"]*)"[^>]*>\s*(.*?)\s*<\/cross-session-message>/s.exec(text);
+  if (session || from === 'peer') return { who: session?.[1] || '别的会话发来', text: session?.[2] ?? text };
   const peer = /^\[A2A direct\] .*?from ("(?:[^"\\]|\\.)*") \(routed to .*?\) sent:\s*/s.exec(text);
   if (peer) {
     let name = peer[1];
@@ -224,31 +231,20 @@ function saidBy(text: string): { who: string; text: string; origin?: string } {
   const [way, name, ...rest] = mark?.[1].split(' · ') ?? [];
   const person = rest.slice(0, -1).join(' · ');
   const who = deputy ? `${deputy[1] ?? '智能体'}（替属主说）`
-    : !mark ? '节点页面上发来'
+    : !mark ? '在它自己的窗口里发来'
       : name === MARKET ? person || '市场'
         : way === '属主浏览器登录' ? '属主的浏览器发来' : person || name;
   return { who, text: deputy ? body.slice(deputy[0].length) : body, ...(mark ? { origin: text.slice(0, text.indexOf(']') + 1) } : {}) };
 }
 
-/** 宿主和插件自己塞的：报时、换模型、改定时、压缩后的摘要、目标走到哪、后台任务办完、同一个调用重复了、定时注入、重置留下的交接记录、A2A 的催办和对账、团队的健康自检 */
-const NOTE = /^(<system-reminder>|<goal_[a-z]+>|Time sampled while preparing turn \d|This is an automatically generated checkpoint |background job \S+ \(|You are repeating the exact same tool call |Repeated tool call detected:|⚙️ (定时注入|事件提醒) · 第 \d|\[(A2A (nudge|cancel|note|reconciliation reminder|reconciliation notice|receipt delivery blocked)\]|model changed: |SCHEDULE CHANGE\]|superagent health\]|原地重置生成的历史交接记录))/;
-const isNote = (m: Message) => m.role === 'user' && NOTE.test(m.text);
+/** 节点记的来历里，算有人（或者别的智能体）在说话的；别的都是宿主自己塞的 */
+const SPEAKS = new Set(['user', 'user-question-reply', 'a2a-owner-proxy', 'a2a-relay', 'peer', 'schedule']);
+/** 宿主和插件自己塞的：报时、换模型、改定时、压缩后的摘要、目标走到哪、后台任务办完、同一个调用重复了、定时注入、重置留下的交接记录、A2A 的催办和对账、团队的健康自检、被打断、敲的命令。
+ *  节点没写来历的（旧版本），或者写成了人说的，照开头这几个字认 */
+const NOTE = /^(<system-reminder>|<goal_[a-z]+>|<(local-)?command-|Time sampled while preparing turn \d|This is an automatically generated checkpoint |background job \S+ \(|You are repeating the exact same tool call |Repeated tool call detected:|⚙️ (定时注入|事件提醒) · 第 \d|\[(A2A (nudge|cancel|note|reconciliation reminder|reconciliation notice|receipt delivery blocked)\]|model changed: |SCHEDULE CHANGE\]|superagent health\]|Request interrupted by user|原地重置生成的历史交接记录))/;
 
-/** 一段会话画成什么：每句话写明谁说的；系统塞的提示折起来 */
-export function chatItems(messages: readonly Message[]): (Said | Notes)[] {
-  const out: (Said | Notes)[] = [];
-  for (const m of messages) {
-    const last = out.at(-1);
-    if (isNote(m)) {
-      if (last?.kind === 'notes') last.notes.push(m);
-      else out.push({ key: m.key, kind: 'notes', notes: [m] });
-    } else {
-      const said = m.role === 'user' ? saidBy(m.text) : { who: '', text: m.text };
-      out.push({ key: m.key, kind: 'said', role: m.role, time: m.time || undefined, ...said });
-    }
-  }
-  return out;
-}
+/** 「用户」那一侧的一件事是谁说的；系统自己塞给会话的提示不是谁说的话，是 null */
+export const spoken = (text: string, from?: string): Said | null => ((from && !SPEAKS.has(from)) || NOTE.test(text) ? null : saidBy(text, from));
 
 /** A2A-NET 0.8.26 以前的节点会把换行压成空格：没有换行的只认行内写法（加粗、代码、链接），免得一整段变成一个大标题 */
 export const inlineOnly = (text: string): boolean => !text.includes('\n');
