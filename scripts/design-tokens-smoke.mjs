@@ -2,7 +2,7 @@
 /** #315 token 管线冒烟：产物与 DESIGN.md 同步（--check）· 引用解析 · 改一处颜色产物随之变化 · 坏引用报错 ·
  *  main.tsx 主题与 App.tsx 侧栏不再写死色值。合成目录只放 DESIGN.md，不动仓库文件。 */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { globSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadTokens, render } from './gen-design-tokens.mjs';
 
@@ -47,6 +47,12 @@ const tagLine = theme.slice(theme.indexOf('Tag:'));
 ok('main.tsx 主题：链接跟主色走（不随 info 变蓝），控件高度取 DESIGN.md 的按钮规格', theme.includes('colorLink: T.colors.primary') && theme.includes("controlHeight: parseInt(T.components['button-primary'].height, 10)"));
 ok('main.tsx 主题：success / warning / error 的主值、*-text、*-bg 和 info 都映射到 DESIGN_TOKENS；状态标签用 *-text 写字', missing.length === 0
   && STATUS.every(([a, d]) => tagLine.includes(`color${a}: T.colors['${d}-text']`)), missing.join(','));
+// antd 写说明、画图标、写占位用的是第三档和占位那档，它自己推的是 45%、25% 的黑，对白底 3.36:1、1.84:1
+ok('main.tsx 主题：说明文字、图标、占位都用 text-secondary，停用的用 text-disabled', ["colorTextTertiary: T.colors['text-secondary']", "colorTextPlaceholder: T.colors['text-secondary']", "colorTextQuaternary: T.colors['text-disabled']"].every((x) => theme.includes(x)));
+// text-disabled 对白底只有 2.56:1，写不了要人看的字（DESIGN.md「用色」）。表头上可以排序的小三角不是字；dsh-theme.css 只是把名字对过来
+const paleRules = globSync('web/src/**/*.css').filter((f) => !/(tokens|dsh-theme)\.css$/.test(f))
+  .flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/([^{}]+)\{[^{}]*var\(--wm-color-text-disabled\)/g)].map((m) => m[1].replace(/\/\*[^]*?\*\//g, '').trim())).filter((s) => !/:disabled|\.wm-bb-sort-mark::/.test(s));
+ok('样式里 text-disabled 只给停用的', paleRules.length === 0, paleRules.join(' | '));
 const app = readFileSync('web/src/App.tsx', 'utf8');
 // 外壳（产品化原型起）：侧栏在 components/Shell.tsx，颜色只走 index.css 里的 nav-* 变量
 const shell = readFileSync('web/src/components/Shell.tsx', 'utf8');

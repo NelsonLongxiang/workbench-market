@@ -23,6 +23,7 @@ SHOTS = os.environ.get('DIALOG_SHOTS', '')
 WORKERS = int(os.environ.get('DIALOG_SCENES_N') or '3')
 SIZES = ((1366, 768), (1093, 614))
 TARGETS = open(os.path.join(HERE, 'lib', 'mouse-targets.js'), encoding='utf-8').read()
+PALE = open(os.path.join(HERE, 'lib', 'text-contrast.js'), encoding='utf-8').read()
 SETTLED = "() => !document.querySelector('.ant-spin-spinning, .ant-skeleton-active, [data-testid=use-entry-loading]')"
 # 弹出来的动画走完了没有（一直转的加载图标不算）。antd 先给这一层挂上 …-appear 这类名字，透明地停一会儿才开始动，那一段没有动画在跑，所以两样都看。
 # 只认这几层自己：按钮上的水波纹、收成 0 宽的加载图标偶尔会一直留着这种名字
@@ -106,6 +107,9 @@ def look(pg, scene_id, wrong):
         small = pg.evaluate(TARGETS, '[data-top-layer]') if shape else []
         if small:
             wrong.append(f'{w} 宽：小于 32 见方 {small[:4]}')
+        pale = pg.evaluate(PALE, '[data-top-layer]') if shape else []
+        if pale:
+            wrong.append(f'{w} 宽：看不清的字 {pale[:4]}')
     pg.set_viewport_size({'width': SIZES[0][0], 'height': SIZES[0][1]})
 
 

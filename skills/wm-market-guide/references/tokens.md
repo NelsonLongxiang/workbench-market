@@ -1,19 +1,23 @@
 # 市场 UI/UX Token 详表
 
-## antd theme
-colorPrimary '#1E3A5F' colorSuccess '#059669' colorError '#DC2626' colorTextSecondary '#5A6577' borderRadius 6
-fontFamily "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif"
+只列名字和用处。取值看 `/design/tokens@1.css`（`<head>` 里引入它，颜色写成 `var(--wm-color-<名字>)`）或仓库根 `DESIGN.md`。
 
-## 色板
-| 角色 | 值 |
+## 颜色
+| 用在哪 | 名字 |
 |---|---|
-| 主色/信息 | #1E3A5F |
-| 主字 | #0F172A · #1E293B |
-| 次字 | #64748B · #5A6577 · #94A3B8 |
-| 边框 | #E2E8F0 · #CBD5E1 |
-| 底 | #F8FAFC · #F5F5F5 · #FFFFFF |
-| 成功 | #059669 |
-| 错误 | #DC2626 |
+| 主按钮、链接、选中 | `primary`，悬停和按下 `primary-hover`，上面的字 `on-primary`，选中那一行的浅底 `primary-subtle` |
+| 正文、标题 | `text` |
+| 说明文字、图标、没填时的提示 | `text-secondary` |
+| 停用的 | `text-disabled`（对白底 2.56:1，写不了要人看的字） |
+| 页面底、卡片底 | `page`、`surface` |
+| 线 | `border`，要重一点的 `border-strong` |
+| 表头、悬停的那一行 | `table-header-bg`、`row-hover` |
+| 办成了、要跟进、出错、待复核 | `success`、`warning`、`danger`、`info` 画图标和边；写字用 `success-text`、`warning-text`、`danger-text`，待复核用 `info`；浅底用各自的 `-bg` |
+| 不分状态的灰标签 | 字 `neutral`，底 `neutral-bg` |
+| 键盘焦点的框 | `focus` |
+
+## 字、间距、圆角
+字体 `--wm-font-sans`，等宽 `--wm-font-mono`；间距 `--wm-space-1` 到 `--wm-space-8`；圆角 `--wm-radius-sm`、`--wm-radius-md`、`--wm-radius-lg`。
 
 ## 组件类
-.wm-card（白 1px rgba(30,58,95,.1) r8 p12）· .wm-card-head/-icon/-title/-url/-foot · .wm-cockpit-grid · .wm-panel/-head/-grip/-actions/-body · .wm-sider-collapse · .wm-num/.wm-mono · .wm-stat-card/.wm-stat-label · .wm-use-bar/.wm-use-frame/.wm-use-wrap
+.wm-cockpit-grid · .wm-panel/-head/-grip/-actions/-body · .wm-sider-collapse · .wm-num/.wm-mono · .wm-stat-label · .wm-use-bar/.wm-use-frame/.wm-use-wrap

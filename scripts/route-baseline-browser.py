@@ -2,9 +2,10 @@
 管理员口令在每个文档加载前写进 sessionStorage（离开页面时市场会抹掉它，所以逐页补上）。
 浏览器时钟钉在 2026-11-30 10:00（上海），视口 1440×900；只放行本实例的请求，其它地址一律中止。
 每条路由打开后等加载转圈、骨架屏都退掉，再记指纹：最终路径（卡片 id 换回 {card}）、标题、主标题（页面顶栏 .wm-top-title/面包屑，没有再取 h1/h2）、data-testid 集合、未捕获的脚本错误数。
+字和图标看不看得清也量一遍（pale，不进基线，有就算没过）。
 限定时间内没画完的，settled 记 false 并点名（由 mjs 判失败，--record 不写基线）。
 ROUTE_BASELINE_SETTLE_MS、ROUTE_BASELINE_SETTLED_JS 只给自测用：改等待时长和「画完」的判定。
-配置里带 viewports（mjs 的 --ui，即 pnpm run test:ui）时改走桌面两档视口：先自检量法，再逐页逐档量横向溢出和鼠标点得中的范围、记脚本错误和画没画完，
+配置里带 viewports（mjs 的 --ui，即 pnpm run test:ui）时改走桌面两档视口：先自检量法，再逐页逐档量横向溢出、鼠标点得中的范围、字看不看得清，记脚本错误和画没画完，
 每页截图到 shots/<档名>/，不记指纹。"""
 import json, os, sys
 from urllib.parse import urlparse
@@ -88,6 +89,7 @@ LAYOUT = """() => {
 }"""
 
 SMALL = open('scripts/lib/mouse-targets.js', encoding='utf-8').read()
+PALE = open('scripts/lib/text-contrast.js', encoding='utf-8').read()
 
 def layout_selftest(b):
     """量法自检（390 宽）：干净页、整页撑宽、宽内容放在横向滚动容器里、被外层 overflow:hidden 裁掉、固定定位的浮层，
@@ -132,13 +134,14 @@ def run_ui(b):
         for item in cfg['routes']:
             pg, errors, settled = open_page(ctx, item)
             m = pg.evaluate(LAYOUT)
+            pale = pg.evaluate(PALE, 'body')
             small = pg.evaluate(SMALL, 'body')
             shot = os.path.join(folder, shot_name(item))
             # 照模板的 ui-smoke：截图时停掉动画，免得截到过渡中途
             pg.screenshot(path=shot, full_page=True, animations='disabled')
             out.append({'route': item['route'], 'url': item['url'], 'viewport': vp['name'], 'path': urlparse(pg.url).path.replace('/' + CARD, '/{card}'),
                         'errors': len(errors), 'settled': settled, 'overflow': m['overflow'], 'clipped': m['clipped'], 'worst': m['worst'],
-                        'top_wrapped': m['topWrapped'], 'small': small, 'shot': shot})
+                        'top_wrapped': m['topWrapped'], 'small': small, 'pale': pale, 'shot': shot})
             if errors: print('  ! 未捕获的脚本错误', vp['name'], item['url'], errors[:2])
             pg.close()
         ctx.close()
@@ -157,7 +160,7 @@ with sync_playwright() as p:
         pg, errors, settled = open_page(ctx, item)
         f = pg.evaluate(FINGER)
         path = urlparse(pg.url).path.replace('/' + CARD, '/{card}')
-        out.append({'route': item['route'], 'url': item['url'], 'path': path, 'title': f['title'], 'heading': f['heading'], 'testids': f['testids'], 'errors': len(errors), 'settled': settled})
+        out.append({'route': item['route'], 'url': item['url'], 'path': path, 'title': f['title'], 'heading': f['heading'], 'testids': f['testids'], 'errors': len(errors), 'settled': settled, 'pale': pg.evaluate(PALE, 'body')})
         if errors: print('  ! 未捕获的脚本错误', item['url'], errors[:2])
         if cfg.get('shots'):
             os.makedirs(cfg['shots'], exist_ok=True)

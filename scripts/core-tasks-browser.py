@@ -4,7 +4,8 @@
   · 1、5 只用鼠标走完，一个字都不用打：页面自己记下真的按过的键；
   · 4 从全景出发，最多点 5 下；3 每一下按人的平均速度估，写出大约几秒；
   · 6 要点的东西一直看得见：不用悬停、右键、双击；要往下滚才看得见的，记成一次滚动；
-  · 8 从全景往里最多两级。
+  · 8 从全景往里最多两级；
+  · 每点一下之前、办完以后，眼前的字和图标都看得清（scripts/lib/text-contrast.js），弹窗、菜单、提示都在内。
 环境变量 WM_SHOT=<目录>：每点一下之前拍一张，拿来看人在那一步看见什么。"""
 import json, os, re, sys, time, traceback
 from urllib.parse import urlparse
@@ -15,6 +16,9 @@ M, (W, H), SHOT = cfg['base'], cfg.get('size', [1366, 768]), os.environ.get('WM_
 MOST = 5
 # 人点一下大约多久：想一下 1.35、移过去 1.1、按一下 0.2 秒（Card、Moran、Newell 1983 的按键级估算）；滚一次算同样多
 ONE = 2.65
+PALE = open('scripts/lib/text-contrast.js', encoding='utf-8').read()
+# 淡入淡出的走完了没有（一直转的加载图标不算）：走到一半量，字是淡的
+CALM = "() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)"
 HANDS = "for (const [on, what] of [['pointerdown', 'tap'], ['keydown', 'key']]) addEventListener(on, (e) => { if (e.isTrusted) window.wmHand(what); }, true);"
 IN_SIGHT = """(e) => { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
   return x >= 0 && y >= 0 && x < innerWidth && y < innerHeight && e.contains(document.elementFromPoint(x, y)); }"""
@@ -22,7 +26,7 @@ IN_SIGHT = """(e) => { const r = e.getBoundingClientRect(), x = r.left + r.width
 class Walk:
     """一件事：从全景出发，点到办成为止"""
     def __init__(self, ctx, name):
-        self.ctx, self.name, self.hands, self.scrolled, self.paths, self.steps = ctx, name, [], 0, [], []
+        self.ctx, self.name, self.hands, self.scrolled, self.paths, self.steps, self.pale = ctx, name, [], 0, [], [], {}
         pg = ctx.new_page()
         pg.expose_function('wmHand', lambda what: self.hands.append(what))
         pg.add_init_script(HANDS)
@@ -40,10 +44,14 @@ class Walk:
         tab.expose_function('wmHand', lambda what: self.hands.append(what))
         tab.evaluate(HANDS)
         self.watch(tab); self.paths.append(urlparse(tab.url).path)
+    def read(self):
+        self.pg.wait_for_function(CALM)
+        self.pale.update({x[4] + x[0]: x[:4] for x in self.pg.evaluate(PALE, 'body')})
     def tap(self, target, what):
         target = target.first
         target.wait_for(state='visible')
         self.pg.wait_for_timeout(250)
+        self.read()
         if SHOT: self.pg.screenshot(path=f'{SHOT}/{self.name}-{len(self.steps) + 1}.png')
         if not target.evaluate(IN_SIGHT): self.scrolled += 1; self.steps.append('滚')
         target.click(); self.steps.append(what)
@@ -60,8 +68,31 @@ def until(pg, test, ms=8000):
         pg.wait_for_timeout(100)
     return bool(test())
 
+def selftest(b):
+    """量法自检：该报的报、不该报的不报"""
+    pg, bad = b.new_page(), 0
+    for name, html, want in [
+        ('黑字白底不报', '<p>字</p>', []),
+        ('45% 的黑写字要报', '<p style="color:rgba(0,0,0,.45)">字</p>', [3.36]),
+        ('整块调淡了要报', '<div style="opacity:.4"><p>字</p></div>', [2.85]),
+        ('半透明的底照叠出来的颜色算', '<div style="background:rgba(0,0,0,.3)"><p style="color:#fff">字</p></div>', [2.12]),
+        ('大字按 3:1', '<p style="color:rgba(0,0,0,.45);font-size:24px">字</p>', []),
+        ('输入框里没填时的提示也量', '<style>::placeholder{color:#94a3b8;opacity:1}</style><input placeholder="在表里找">', [2.56]),
+        ('只有图标的按钮按 3:1', '<button style="color:#94a3b8;background:#fff"><svg width="16" height="16"><rect width="16" height="16"/></svg></button>', [2.56]),
+        ('开关关着时的底色按 3:1', '<button role="switch" style="background:#94a3b8;width:28px;height:16px;border:0"></button>', [2.56]),
+        ('停用的、看不见的不量', '<button disabled style="color:#ccc">字</button><p style="color:#eee;visibility:hidden">字</p>', []),
+        ('底是图片的不量', '<div style="background:linear-gradient(#000,#fff)"><p style="color:#777">字</p></div>', []),
+    ]:
+        pg.set_content(f'<!doctype html><body style="color:#000;background:#fff">{html}</body>')
+        got = [x[1] for x in pg.evaluate(PALE, 'body')]
+        bad += got != want
+        if got != want: print('  ✗ 量法自检：', name, '该是', want, '量出', got)
+    pg.close()
+    return bad
+
 def main(p):
     b = p.chromium.launch()
+    wrong = selftest(b)
     ctx = b.new_context(viewport={'width': W, 'height': H}, locale='zh-CN', timezone_id='Asia/Shanghai')
     ctx.add_cookies([{'name': 'session_id', 'value': cfg['owner'], 'url': M}])
     get = lambda path: ctx.request.get(M + path).json()
@@ -217,21 +248,24 @@ def main(p):
         try:
             w = Walk(ctx, name)
             done = until(w.pg, fn(w))
+            # 鼠标还停在刚点的那一处，那里是悬停的颜色；移开再量一次
+            w.read(); w.pg.mouse.move(1, 1); w.read()
             took = time.monotonic() - w.t0
         except Exception as e:
             done, took = False, 0
             print('  ✗', name, str(e).split('\n')[0][:200], '走到', w and w.steps)
             if SHOT and w: w.pg.screenshot(path=f'{SHOT}/{name}-停在这.png')
         taps, keys, pages = (w.hands.count('tap'), w.hands.count('key'), w.pages()) if w else (0, 0, [])
-        good = done and taps <= MOST and keys == 0 and len(pages) <= 2
+        pale = list(w.pale.values()) if w else []
+        good = done and taps <= MOST and keys == 0 and len(pages) <= 2 and not pale
         bad += not good
         rows.append((name, taps, w.scrolled, keys, len(pages), (taps + w.scrolled) * ONE, took, ' → '.join(w.steps), pages))
-        print(f"  {'✓' if good else '✗'} {name}：点 {taps} 下，滚 {w.scrolled} 次，打 {keys} 个字，进了 {len(pages)} 页，约 {(taps + w.scrolled) * ONE:.0f} 秒（机器 {took:.1f}）{'' if done else '，没办成'}：{' → '.join(w.steps)}  {pages}", flush=True)
+        print(f"  {'✓' if good else '✗'} {name}：点 {taps} 下，滚 {w.scrolled} 次，打 {keys} 个字，进了 {len(pages)} 页，约 {(taps + w.scrolled) * ONE:.0f} 秒（机器 {took:.1f}）{'' if done else '，没办成'}{f'，看不清的 {len(pale)} 处 {pale[:4]}' if pale else ''}：{' → '.join(w.steps)}  {pages}", flush=True)
         if SHOT: w.pg.screenshot(path=f'{SHOT}/{name}-办完.png')
         w.pg.close()
     b.close()
-    print(f'核心任务（{W}×{H}）：{len(rows) - bad} 过 / {bad} 败')
-    return bad
+    print(f'核心任务（{W}×{H}）：{len(rows) - bad} 过 / {bad} 败{"，量法自检没过" if wrong else ""}')
+    return bad + wrong
 
 try:
     with sync_playwright() as p: sys.exit(1 if main(p) else 0)
