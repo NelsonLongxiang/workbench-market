@@ -166,7 +166,7 @@ try {
     await owner('/api/teams/seat-session/pair', { action: 'poll', handle });
   }
   const cfg = join(WORK, 'browser.json');
-  writeFileSync(cfg, JSON.stringify({ base, ctl: `http://127.0.0.1:${ctl.address().port}/`, owner: SESSIONS.admin, person: SESSIONS.alpha, talk: dsh(1), ask: dsh(40) }));
+  writeFileSync(cfg, JSON.stringify({ base, ctl: `http://127.0.0.1:${ctl.address().port}/`, owner: SESSIONS.admin, person: SESSIONS.alpha, talk: dsh(1), ask: dsh(40), sites: Object.fromEntries(Object.entries(nodes).map(([name, n]) => [name, `http://127.0.0.1:${n.server.address().port}`])) }));
   const py = spawn(pythonBin(), [process.argv[2] ?? 'scripts/sessions-browser.py', cfg], { stdio: 'inherit' });
   code = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
 } catch (e) {

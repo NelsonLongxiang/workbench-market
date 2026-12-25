@@ -52,8 +52,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "98", "etag": "W/\"62-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "ok": true, "nodes": [{ "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "paired": false }] }
+            "headers": { "cache-control": "private, no-store", "content-length": "145", "etag": "W/\"91-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "nodes": [{ "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "url": "https://seat-session.synthetic.invalid", "paired": false }] }
           }
         },
         {
@@ -78,8 +78,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "97", "etag": "W/\"61-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "ok": true, "nodes": [{ "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "paired": true }] }
+            "headers": { "cache-control": "private, no-store", "content-length": "144", "etag": "W/\"90-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "nodes": [{ "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "url": "https://seat-session.synthetic.invalid", "paired": true }] }
           }
         },
         {

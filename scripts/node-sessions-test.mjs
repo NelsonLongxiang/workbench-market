@@ -158,7 +158,7 @@ try {
     assert.equal(listed.status, 200);
     assert.equal(listed.cache, 'private, no-store');
     assert.deepEqual(listed.json.nodes.map((n) => [n.id, n.paired]).sort(), [['peer_01', false], ['peer_02', false], ['peer_03', false]], '停用的不列');
-    assert.equal(listed.json.nodes.find((n) => n.id === 'peer_03').address, '127.0.0.1:9');
+    assert.deepEqual(listed.json.nodes.find((n) => n.id === 'peer_03'), { id: 'peer_03', address: '127.0.0.1:9', url: 'http://127.0.0.1:9', paired: false });
     const before = one.requests.length;
     for (const r of (await everything(srv, owner)).slice(1)) { assert.equal(r.status, 503); assert.equal(r.json.code, 'node_session_vault_unavailable'); }
     assert.equal(one.requests.length, before);

@@ -5,6 +5,8 @@
   · 在干活的：排在后面还是现在插话，是看得见的两个按钮；停下这一轮也是，点了先问；
   · 清单按 等你、说完了你还没看、停了、断了、在干活、空着、三天没动的 分，按机器筛、按名字找；没接通、没应答的节点各说一句，别的照列；
   · 说完了你还没看：一个接一个点着看，看完的走开；宿主插的提示不算它说话；刷新还记着，又说了再回来；「都看过了」能撤回；
+  · 要到 DSH 里办的：窗口右上角「在 DSH 打开」，选了一台机器旁边有「打开这台」，都开在新标签页；
+  · 标题上的状态跟着窗口走：窗口读一遍，清单里这个节点就跟着读一遍；在干活、可是很久没动静的写出多久；
   · 常用的钉在最上面，刷新还在；记的东西只在这个浏览器里，没有会话的内容；
   · 窗口里是 DSH 官方的消息列表：写明每句话谁说的、几点；长的先收起来；写的内容不当网页执行，外面的图不去取，钱不当公式；
   · 刚说的一句马上看得到，会话里有了就换成那一条；节点来了新话自己出现；往前翻时停在原处；读不到时内容留着，说明原因；刷新回到同一个会话；
@@ -96,15 +98,21 @@ def walk(p):
     check('三天没动的收成一行，点一下摊开', folded and old.get_by_test_id('session-row').first.is_visible(), old.inner_text()[:200])
     check('写着「3 天前」的都在三天没动的那一段，不还留在空着里', '3 天前' in old.inner_text() and '3 天前' not in pg.get_by_test_id('sessions-idle').inner_text(), pg.get_by_test_id('sessions-idle').inner_text()[-300:])
     check('没接通的节点说一句', '还没和它接通' in pg.get_by_test_id('session-node-problem').inner_text())
-    pg.get_by_test_id('sessions-machine').click(); pg.wait_for_timeout(400)
-    pg.locator('.ant-select-item-option', has_text='合成车间乙').click(); pg.wait_for_timeout(200)
+    go = lambda pg, name: [[a.get_attribute(k) for k in ('href', 'target', 'rel', 'title')] for a in pg.get_by_role('link', name=name, exact=True).all()]
+    def machine(pg, name):
+        pg.get_by_test_id('sessions-machine').click(); pg.wait_for_timeout(400)
+        pg.locator('.ant-select-dropdown:visible .ant-select-item-option', has_text=name).click(); pg.wait_for_timeout(300)
+    was = go(pg, '打开这台'); machine(pg, '合成车间乙')
     check('按机器筛：只剩这台上的', [r.split('\n')[0] for r in pg.get_by_test_id('session-row').all_inner_texts()] == ['点检排班', '夜班交接记录'], pg.get_by_test_id('session-row').all_inner_texts())
+    check('选了一台机器，旁边就有「打开这台」，新标签页开它的 DSH；没选时没有', was == [] and [a[:3] for a in go(pg, '打开这台')] == [[cfg['sites']['乙'], '_blank', 'noopener noreferrer']], [was, go(pg, '打开这台')])
+    machine(pg, '合成办公室电脑')
+    check('那台机器上只有别家的会话：没有「打开这台」', go(pg, '打开这台') == [] and '采购比价' in pg.get_by_test_id('session-row').first.inner_text(), go(pg, '打开这台'))
     pg.get_by_test_id('sessions-machine').hover(); pg.locator('[data-testid=sessions-machine] .ant-select-clear').click()
     pg.get_by_test_id('sessions-find').fill('比价')
     check('按名字找', pg.get_by_test_id('session-row').count() == 1 and '采购比价' in row(pg, '采购比价').inner_text())
     row(pg, '采购比价').click()
     check('别家的会话在这里还打不开：看得到它问什么、最后说了什么，和去它自己界面的按钮', '在这里还打不开' in pg.get_by_test_id('session-said').inner_text() and pg.get_by_role('link', name='去它自己的界面').get_attribute('rel') == 'noopener noreferrer'
-          and pg.locator('[data-composer-card]').count() == 0, pg.get_by_test_id('session-window').inner_text())
+          and pg.locator('[data-composer-card]').count() == 0 and go(pg, '在 DSH 打开') == [], pg.get_by_test_id('session-window').inner_text())
     pg.get_by_test_id('sessions-find').fill('')
 
     # —— 在干活的：谁说的、内容安全、插话、停下 ——
@@ -112,6 +120,9 @@ def walk(p):
     row(pg, '巡检记录整理').click()
     pg.get_by_test_id('session-how').wait_for()
     until(pg, lambda: '14 条排好' in said(pg).last.inner_text())
+    with pg.context.expect_page() as tab: pg.get_by_role('link', name='在 DSH 打开').click()
+    check('「在 DSH 打开」：新标签页开它所在那台的 DSH，这一页不动；悬停写明到了那边找哪个', until(pg, lambda: outside == [cfg['sites']['甲'] + '/']) and opened(pg, '巡检记录整理') and go(pg, '在 DSH 打开')[0][1:] == ['_blank', 'noopener noreferrer', '打开后按名字找：巡检记录整理'], [outside, go(pg, '在 DSH 打开')])
+    tab.value.close(); outside.clear()
     who = pg.evaluate("() => [...document.querySelectorAll('[data-testid=seat-conversation-who]')].map((e) => e.textContent)")
     check('对它说的每句话写着谁说的：定时提醒、本人、别的智能体、替属主说的', who[-4:] == ['定时提醒', '合成属主', '仓库助理', '巡检统筹（替属主说）'], who[-5:])
     sides = pg.evaluate("() => { const f = document.querySelector('[data-chat-flow]').getBoundingClientRect(), r = (s) => [...document.querySelectorAll(s)].at(-1).getBoundingClientRect(); return [f.right - r('[data-chat-flow-kind=user] [data-message-bubble]').right, r('[data-chat-flow-kind=assistant-step] p').left - f.left] }")
@@ -221,6 +232,19 @@ def walk(p):
     ctl(row=['甲', 100, {'status': 'running'}]); pg.clock.fast_forward(31_000); works = until(pg, lambda: '备件库存核对' in in_part(pg, 'working'))
     ctl(row=['甲', 100, {'status': 'idle'}]); pg.clock.fast_forward(31_000)
     check('开着的又干起活来、再停下：窗口里都看得到，不再算没看过', stays == ['备件库存核对'] and works and until(pg, lambda: '备件库存核对' in in_part(pg, 'idle')), [stays, works, parts(pg)])
+    # 标题上的状态跟着窗口走：窗口 5 秒一读，清单 30 秒才整个读一遍，中间说完了不能还写着在干活
+    state = pg.get_by_test_id('session-state'); lines = lambda name: row(pg, name).inner_text()
+    ctl(row=['甲', 1, {'status': 'running', 'mtimeMs': time.time() * 1000}]); row(pg, '巡检记录整理').click(); said(pg).first.wait_for()
+    pg.clock.fast_forward(31_000); works = until(pg, lambda: '在干活' in state.inner_text() and '巡检记录整理' in in_part(pg, 'working')); pg.wait_for_timeout(500)
+    ctl(say=[1, 'assistant', '停机前要核的都排好了。']); ctl(row=['甲', 1, {'status': 'idle'}]); pg.clock.fast_forward(6_000)
+    check('它说完了，窗口读到的同时，标题和清单也不再写在干活，不等清单下一圈', works and until(pg, lambda: '都排好了' in said(pg).last.inner_text() and '在干活' not in state.inner_text() and '巡检记录整理' not in in_part(pg, 'working'), 3000), [works, state.inner_text(), parts(pg)])
+    # 同一个节点同时读了两次，先问的后到：不拿旧的盖新的
+    late, node = [], re.search(r'node=([^&]+)', pg.url).group(1)
+    pg.route(f'**/api/node-sessions?node={node}', lambda r: r.fallback() if late else late.append((r, r.fetch())))
+    pg.clock.fast_forward(31_000); until(pg, lambda: late); ctl(row=['甲', 1, {'status': 'running', 'mtimeMs': pg.evaluate('Date.now()') - 750_000}])
+    pg.clock.fast_forward(16_000); works = until(pg, lambda: '在干活' in state.inner_text()); [r.fulfill(response=a) for r, a in late]; pg.wait_for_timeout(500)
+    check('同时读了两次，先问的后到：标题不退回旧的', works and '在干活' in state.inner_text(), [works, state.inner_text()])
+    check('写着在干活、可是很久没动静：标题和清单里都写出多久', re.search(r'在干活 · 1[23] 分钟没有新动静', state.inner_text()) and re.search(r'1[23] 分钟没有新动静', lines('巡检记录整理')) and '在干活' not in lines('巡检记录整理'), [state.inner_text(), lines('巡检记录整理')])
     pg.get_by_test_id('sessions-find').fill('书翻译')
     check('找的时候，三天没动的那一段自己摊开', pg.get_by_test_id('session-row').count() == 4 and row(pg, '说明书翻译 4').is_visible(), pg.get_by_test_id('session-row').all_inner_texts())
     check('这一段也没有脚本错误', not pg.errors, pg.errors); pg.context.close()
@@ -261,7 +285,11 @@ def walk(p):
     for w, h in [(1366, 768), (1093, 614), (1920, 940)]:
         pg = page(cfg['owner'], w, h); pg.goto(M + '/sessions'); said(pg).first.wait_for()
         pg.add_style_tag(content='::-webkit-scrollbar { width: 15px; height: 15px }')  # Windows 上滚动条要占地方，苹果电脑上不占
-        ctl(row=['甲', 1, {'status': 'running'}]); row(pg, '巡检记录整理').click(); said(pg).first.wait_for(); pg.wait_for_timeout(500)
+        ctl(row=['甲', 1, {'status': 'running'}]); row(pg, '巡检记录整理').click(); said(pg).first.wait_for(); machine(pg, '合成车间甲'); pg.wait_for_timeout(500)
+        line = pg.evaluate("() => { const [a, b, c] = ['[data-testid=sessions-machine]', '.wm-ss-find > a', '.wm-ss-find > :last-child'].map((s) => document.querySelector(s).getBoundingClientRect()); return [b.left - a.right, b.top - a.top, c.top >= a.bottom, a.width > 120, c.right - b.right] }")
+        check(f'{w}×{h}：选了机器，「打开这台」和它同一行，找会话的在下一行，都不出框', 0 < line[0] < 16 and abs(line[1]) < 1 and line[2] and line[3] and abs(line[4]) < 1, line)
+        head = pg.evaluate("() => [...document.querySelectorAll('.wm-ss-head > *')].map((e) => Math.round(e.getBoundingClientRect().height))")
+        check(f'{w}×{h}：标题那一行的三个按钮不把状态挤成一字一行', len(head) == 3 and max(head) <= 40, head)
         inside = pg.evaluate("() => ['[data-composer-card]', '[data-testid=session-phrases]'].every((s) => { const r = document.querySelector(s).getBoundingClientRect(); return r.top > 0 && r.bottom <= innerHeight && r.right <= innerWidth })")
         check(f'{w}×{h}：说话框和常用的话不用滚就看得见，页面不横着滚', inside and pg.evaluate("() => { const m = document.querySelector('.wm-main'); return m.scrollWidth <= m.clientWidth && m.scrollHeight <= m.clientHeight + 1 }"))
         edge = pg.evaluate("() => { const at = (s) => document.querySelector(s).getBoundingClientRect().bottom; return at('[data-conversation-scroll]') - at('[data-composer-card]') }")

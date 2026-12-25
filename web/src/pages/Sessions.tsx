@@ -85,10 +85,10 @@ export default function Sessions() {
   const [lists, setLists] = useState<NodeList[] | null>(null);
   const [problem, setProblem] = useState<SessionProblem | null>(null);
 
-  /** 读一个节点；没应答就留着上次读到的，写明没应答 */
+  /** 读一个节点；没应答就留着上次读到的，写明没应答。同时读了两次，先问的后到，不拿旧的盖新的 */
   const readNode = useCallback(async (node: NodeRow, signal: AbortSignal) => {
-    const r = await getSessions(node.id, signal);
-    if (!signal.aborted) setLists((all) => all && all.map((l) => (l.node.id !== node.id ? l : r.ok ? { node, ...r.data } : { ...l, node, problem: r.text })));
+    const asked = Date.now(), r = await getSessions(node.id, signal);
+    if (!signal.aborted) setLists((all) => all && all.map((l) => (l.node.id !== node.id || (l.asked ?? 0) > asked ? l : r.ok ? { node, ...r.data, asked } : { ...l, node, problem: r.text })));
   }, []);
   useRepeat(async (signal) => {
     const r = await getNodes(signal);
@@ -162,6 +162,7 @@ function List({ lists, rows, look, reading, picked, onPick, onAllSeen, undone, o
   const [where, setWhere] = useState<string>();
   const [find, setFind] = useState('');
   const machines = [...new Set(rows.map((r) => r.where))].sort((a, b) => a.localeCompare(b, 'zh'));
+  const site = where && rows.find((r) => r.where === where && r.site)?.site;
   const groups = parts(where ? rows.filter((r) => r.where === where) : rows, { ...look, find });
   const top = groups.filter((g) => g.part === 'pinned' || g.part === 'waiting');
   const group = ({ part, title, rows: mine }: typeof groups[number]) => {
@@ -182,6 +183,7 @@ function List({ lists, rows, look, reading, picked, onPick, onAllSeen, undone, o
   return <>
     <div className="wm-ss-find">
       <Select allowClear placeholder="全部机器" aria-label="哪台机器" value={where} onChange={setWhere} options={machines.map((m) => ({ value: m, label: m }))} data-testid="sessions-machine" />
+      {site && <Button href={site} target="_blank" rel="noopener noreferrer" title="在新标签页打开这台的 DSH 网页">打开这台</Button>}
       <Input allowClear placeholder="按名字找" aria-label="找会话" value={find} onChange={(e) => setFind(e.target.value)} data-testid="sessions-find" />
     </div>
     <div className="wm-ss-scroll">
@@ -206,9 +208,12 @@ function Window({ row, pinned, onPin, onRead, onActed }: { row: Row; pinned: boo
     <header className="wm-ss-head">
       <h2>{row.name}</h2>
       <span className="wm-ss-quiet" data-testid="session-state">{about(row, stateText(row))}</span>
-      <Button onClick={() => onPin(!pinned)} data-testid="session-pin">{pinned ? '不再钉住' : '钉在最上面'}</Button>
-      {row.url && <Button href={row.url} target="_blank" rel="noopener noreferrer">去它自己的界面</Button>}
-      {stop && row.state === 'working' && <Button danger onClick={stop} data-testid="session-stop">停下这一轮</Button>}
+      <div className="wm-ss-acts">
+        <Button onClick={() => onPin(!pinned)} data-testid="session-pin">{pinned ? '不再钉住' : '钉在最上面'}</Button>
+        {row.url ? <Button href={row.url} target="_blank" rel="noopener noreferrer">去它自己的界面</Button>
+          : row.site && <Button href={row.site} target="_blank" rel="noopener noreferrer" title={`打开后按名字找：${row.name}`}>在 DSH 打开</Button>}
+        {stop && row.state === 'working' && <Button danger onClick={stop} data-testid="session-stop">停下这一轮</Button>}
+      </div>
     </header>
     {row.waiting?.map((w, i) => <Alert key={i} banner type="warning" message={<>{askText(w)} {ago(w.since)}</>} data-testid="session-waiting" />)}
     {row.here ? <Conversation row={row} onRead={onRead} onActed={onActed} onStop={setStop} />
@@ -227,7 +232,7 @@ function Conversation({ row, onRead, onActed, onStop }: { row: Row; onRead: OnRe
   const readAt = useRef(0), saidAt = useRef(0);
   const working = row.state === 'working';
   const [how, setHow] = useState<'queue' | 'steer'>('queue');
-  /** 说成了一句、停了一轮：清单里它的状态也变了，马上再读一遍 */
+  /** 说成了一句、停了一轮、窗口又读了一遍：清单里它的状态也马上再读，标题上写的和窗口里看到的是同一刻的 */
   const acted = useRef(onActed), latest = useRef(row);
   acted.current = onActed;
   latest.current = row;
@@ -240,7 +245,7 @@ function Conversation({ row, onRead, onActed, onStop }: { row: Row; onRead: OnRe
         ...source,
         readPage: async (before, signal) => {
           const listed = latest.current, page = await source.readPage(before, signal);
-          if (before === undefined && !page.problem && !signal.aborted) onRead(listed, page.messages);
+          if (before === undefined && !page.problem && !signal.aborted) { onRead(listed, page.messages); acted.current(); }
           return page;
         },
         send: async (text, mode, signal) => done(await source.send(text, mode, signal)),

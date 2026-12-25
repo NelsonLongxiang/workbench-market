@@ -2,6 +2,7 @@
  * 「会话」页的判断都在这里，页面只管画：清单怎么分、怎么排、怎么找，窗口里一句话是谁说的。
  * 清单一行的样子由服务端给（server/src/services/node-sessions.ts 的 rowOf）；没见过的状态、原因、harness 原样写出来。
  */
+import { waited } from './attention-view.ts';
 import { findText, findWords, hasWords } from './bench-blocks/blocks-view.ts';
 
 export interface SessionRow {
@@ -15,11 +16,11 @@ export interface SessionRow {
   queued?: number; at?: number; url?: string;
 }
 type Machine = { id?: string; name?: string; seen_at?: number };
-export interface NodeRow { id: string; address: string; paired: boolean }
+export interface NodeRow { id: string; address: string; /** 那台 DSH 的网页 */ url: string; paired: boolean }
 /** 一个节点读到的清单；sessions 为 null：还没读到，或者没应答（problem 写着原因） */
-export interface NodeList { node: NodeRow; machine?: Machine; sessions: SessionRow[] | null; truncated?: boolean; problem?: string }
-/** 清单里的一行：哪个节点报的、在哪台机器 */
-export interface Row extends SessionRow { node: string; key: string; where: string }
+export interface NodeList { node: NodeRow; machine?: Machine; sessions: SessionRow[] | null; truncated?: boolean; problem?: string; /** 几时去读的（这个浏览器的钟） */ asked?: number }
+/** 清单里的一行：哪个节点报的、在哪台机器；site：它那台 DSH 的网页，别家的会话没有 */
+export interface Row extends SessionRow { node: string; key: string; where: string; site?: string }
 
 /** 节点自己的会话在哪：机器名带上端口，一台机器上可以有几个节点。还没报机器名的写地址 */
 export const nodeText = ({ node, machine }: Pick<NodeList, 'node' | 'machine'>): string => (machine?.name ? machine.name + (/:\d+$/.exec(node.address)?.[0] ?? '') : node.address);
@@ -30,7 +31,7 @@ export function allRows(lists: readonly NodeList[]): Row[] {
   for (const l of lists) for (const s of l.sessions ?? []) {
     const told = s.machine, at = told?.id ?? l.node.id, key = `${at} ${s.id}`;
     if (told?.name && !names.has(at)) names.set(at, told.name);
-    if (!seen.has(key)) seen.set(key, { ...s, node: l.node.id, key, where: told ? names.get(at) ?? l.node.address : nodeText(l) });
+    if (!seen.has(key)) seen.set(key, { ...s, node: l.node.id, key, where: told ? names.get(at) ?? l.node.address : nodeText(l), ...(told || s.harness !== 'dsh' ? {} : { site: l.node.url }) });
   }
   return [...seen.values()];
 }
@@ -106,14 +107,20 @@ export function partOf(r: Row, look: Look): Part {
 }
 
 const WHY: Record<string, string> = { limit: '额度用完', error: '出错', dialog: '等弹窗' };
-export function stateText(r: Pick<SessionRow, 'state' | 'why'>): string {
+type Stated = Pick<SessionRow, 'state' | 'why' | 'at' | 'waiting'>;
+/** 在干活的，记录这么久没动过就要写出来：可能在跑一件长的，也可能卡住了，和正常干活的要看得出区别 */
+const STILL = 5 * 60_000;
+/** 多久没有新动静；在等人的不算 */
+const still = ({ state, at, waiting }: Stated, now: number): string =>
+  (state === 'working' && !waiting?.length && at && now - at >= STILL ? `${waited(new Date(at).toISOString(), now)}没有新动静` : '');
+export function stateText(r: Stated, now = Date.now()): string {
   const known = STATES.find((s) => s === r.state), state = known ? titleOf(known) : r.state;
-  return r.why ? `${state}：${WHY[r.why] ?? r.why}` : state;
+  return [r.why ? `${state}：${WHY[r.why] ?? r.why}` : state, still(r, now)].filter(Boolean).join(' · ');
 }
-/** 一行里要不要再写状态：段名已经说了就不写，除非还有原因要说。钉住的几个什么状态都有，都写 */
+/** 一行里要不要再写状态：段名已经说了就不写，除非还有原因、或者很久没动静要说。钉住的几个什么状态都有，都写 */
 export function rowState(r: Row, part: Part, look: Look): string {
   if (part === 'pinned' && partOf(r, look) === 'unread') return titleOf('unread');
-  return part === 'pinned' || part === 'waiting' || part === 'other' || r.why ? stateText(r) : '';
+  return part === 'pinned' || part === 'waiting' || part === 'other' || r.why ? stateText(r, look.now) : still(r, look.now ?? Date.now());
 }
 
 /** 清单里那一句只写字：标题号、加粗、代码、链接、表格这些写法去掉 */
@@ -133,12 +140,13 @@ export function askText({ what, by }: { what: string; by?: string }): string {
 /** 等你的：有期限的在前、期限近的更前，然后是等得久的 */
 const urgent = (r: Row): string => `${r.waiting?.find((w) => w.by)?.by ?? '~'} ${String(r.waiting?.[0]?.since ?? r.at ?? 0).padStart(15, '0')}`;
 
-/** 按段分好：钉住的按钉的先后，等你的按紧急，别的最近有动静的在前。没有的段不出现 */
+/** 按段分好：钉住的按钉的先后，等你的按紧急，别的最近有动静的在前。在干活的一直在动，刚动过的几个按名字排，不在手底下换来换去。没有的段不出现 */
 export function parts(rows: readonly Row[], look: Look): { part: Part; title: string; rows: Row[] }[] {
-  const words = findWords(look.find ?? ''), pins = look.marks.pins;
+  const words = findWords(look.find ?? ''), pins = look.marks.pins, just = (look.now ?? Date.now()) - STILL;
+  const moved = (part: Part, r: Row): number => Math.min(movedAt(r) ?? 0, part === 'working' ? just : Infinity);
   const hit = words.length ? rows.filter((r) => hasWords(findText([r.name, r.where, harnessText(r.harness), ...(r.waiting ?? []).map((w) => w.what), r.said?.text ?? '']), words)) : rows;
   const order = (part: Part) => (a: Row, b: Row): number => (part === 'pinned' ? pins.indexOf(a.key) - pins.indexOf(b.key)
-    : part === 'waiting' ? (urgent(a) < urgent(b) ? -1 : 1) : (movedAt(b) ?? 0) - (movedAt(a) ?? 0));
+    : part === 'waiting' ? (urgent(a) < urgent(b) ? -1 : 1) : moved(part, b) - moved(part, a) || (part === 'working' ? a.name.localeCompare(b.name, 'zh') : 0));
   return PARTS.flatMap(([part, title]) => {
     const mine = hit.filter((r) => (pins.includes(r.key) ? 'pinned' : partOf(r, look)) === part).sort(order(part));
     return mine.length ? [{ part, title, rows: mine }] : [];
