@@ -10,7 +10,7 @@
   · 刚说的一句马上看得到，会话里有了就换成那一条；节点来了新话自己出现；往前翻时停在原处；读不到时内容留着，说明原因；刷新回到同一个会话；
   · 两档桌面视口里，点得到的地方都不小于 32×32，没有横向溢出，说话框和常用的话不用滚就看得见；
   · 普通员工：菜单里没有，直接打开地址也只有一句话，一次都不去问节点。"""
-import json, re, sys, traceback, urllib.request
+import json, re, sys, time, traceback, urllib.request
 from playwright.sync_api import sync_playwright
 from theme_look import pale as pale_in_both
 
@@ -278,7 +278,9 @@ def walk(p):
         pg.context.close()
 
     # —— 普通员工 ——
-    n = ctl()['reads']; pg = page(cfg['person']); asked = []
+    n = -1
+    while n != (n := ctl()['reads']): time.sleep(.4)   # 前几页关掉时还在路上的那一次先落地
+    pg = page(cfg['person']); asked = []
     pg.on('request', lambda r: asked.append(r.url) if 'node=' in r.url else None)
     pg.goto(M + '/'); pg.wait_for_selector('[data-testid=wm-side]'); pg.wait_for_timeout(500)
     check('普通员工：菜单里没有「会话」', pg.locator('nav[aria-label="工作"] .wm-nav-item', has_text='会话').count() == 0)

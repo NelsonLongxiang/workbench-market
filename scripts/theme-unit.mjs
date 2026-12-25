@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** 界面深浅的判断（web/src/theme.ts，属主 2026-12-25「尽快先上深色模式」）：默认浅色、记在本机、跟随系统、别的标签页换了跟着换、打印一律浅色；
+/** 界面深浅的判断（web/src/theme.ts）：默认浅色、记在本机、跟随系统、别的标签页换了跟着换、打印一律浅色；
  *  再把 web/index.html 里抢先跑的那一小段放进沙箱，同样的情形两处判出来要一样，不然刷新时会闪一下。假窗口，不起浏览器。 */
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -29,12 +29,12 @@ ok('三档按「浅色、深色、跟随系统」排', THEME_CHOICES.map((c) => 
 {
   const w = fakeWindow({ osDark: true }), s = themeStore(w);
   ok('没选过：浅色，电脑是深色也不跟；什么都没写进本机', s.choice() === 'light' && s.mode() === 'light' && shown(w) === 'light' && w.store.size === 0);
-  const seen = []; const off = s.subscribe(() => seen.push([s.mode(), s.painting(), shown(w), w.styles.now]));
+  const seen = []; const off = s.subscribe(() => seen.push([s.mode(), shown(w), w.styles.now]));
   s.choose('dark');
-  ok('选深色：只叫醒一次，那一刻页面已经标成深的、正在换色、过渡停着', JSON.stringify(seen) === '[["dark",true,"dark",1]]', seen);
-  ok('换完：不在换色了，停过渡的那段样式收走了，记下来了', s.painting() === false && w.styles.now === 0 && w.styles.most === 1 && w.store.get(THEME_KEY) === 'dark');
+  ok('选深色：只叫醒一次，那一刻页面已经标成深的、过渡停着', JSON.stringify(seen) === '[["dark","dark",1]]', seen);
+  ok('换完：停过渡的那段样式收走了，记下来了', w.styles.now === 0 && w.styles.most === 1 && w.store.get(THEME_KEY) === 'dark');
   s.choose('system');
-  ok('电脑也是深色时改成跟随系统：颜色不用动，按钮要跟着亮（叫醒一次，不算换色）', seen.length === 2 && seen[1][0] === 'dark' && seen[1][1] === false && s.choice() === 'system', seen);
+  ok('电脑也是深色时改成跟随系统：颜色不用动，按钮要跟着亮（叫醒一次，不算换色）', seen.length === 2 && seen[1][0] === 'dark' && seen[1][2] === 0 && s.choice() === 'system', seen);
   w.turnOs(false); ok('跟随系统：电脑换成浅色就换', s.mode() === 'light' && shown(w) === 'light');
   w.turnOs(true); ok('再换回深色也跟', s.mode() === 'dark' && shown(w) === 'dark');
   s.choose('light'); w.turnOs(false); w.turnOs(true); ok('选定浅色以后电脑怎么换都不动', s.mode() === 'light');
@@ -60,7 +60,7 @@ for (const bad of ['blue', '', 'DARK', '{"a":1}']) ok(`本机存着认不得的 
 {
   const w = fakeWindow({ kept: 'light' }), s = themeStore(w); s.subscribe(() => { throw new Error('画坏了'); });
   try { s.choose('dark'); } catch { /* 画的时候出错照样抛给调用方 */ }
-  ok('画的时候出错：停过渡的样式也收走，不会一直算「正在换色」', w.styles.now === 0 && s.painting() === false);
+  ok('画的时候出错：停过渡的样式也收走', w.styles.now === 0 && w.styles.most === 1);
 }
 
 const html = readFileSync('web/index.html', 'utf8');

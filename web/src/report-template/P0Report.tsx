@@ -6,7 +6,7 @@ import { DESIGN_TOKENS as T } from '../design-tokens';
 import type { FrozenReport, ResolvedNode } from './p0';
 import './p0.css';
 
-const TOKENS: ChartTokens = { series: [T.colors.primary, T.colors.success, T.colors.warning], muted: T.colors['border-strong'], tones: { danger: T.colors.danger, warning: T.colors.warning, success: T.colors.success }, text: T.colors.text, textSecondary: T.colors['text-secondary'], border: T.colors.border, surface: T.colors.surface, raised: T.colors.raised, fontFamily: T.typography['family-sans'], fontSize: parseInt(T.typography.caption.fontSize, 10) };
+const TOKENS: ChartTokens = { series: [T.colors.primary, T.colors.warning, T.colors.info], muted: T.colors['border-strong'], tones: { danger: T.colors.danger, warning: T.colors.warning, success: T.colors.success }, text: T.colors.text, textSecondary: T.colors['text-secondary'], border: T.colors.border, surface: T.colors.surface, raised: T.colors.raised, fontFamily: T.typography['family-sans'], fontSize: parseInt(T.typography.caption.fontSize, 10) };
 function Chart({ node }: { node: ResolvedNode }) {
  const ref = useRef<HTMLDivElement>(null);
  useEffect(() => {

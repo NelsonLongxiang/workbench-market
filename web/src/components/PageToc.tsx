@@ -62,7 +62,7 @@ function goTo(key: string) {
   flash(el);
 }
 
-/** 数据视图的本页目录：顶栏上一个按钮，点开选一块跳过去，宽度都留给内容（属主 2026-12-25「我发现视图没有把宽度完全展开」）。打开时标出正看着哪一块 */
+/** 数据视图的本页目录：顶栏上一个按钮，点开选一块跳过去，宽度都留给内容。打开时标出正看着哪一块 */
 export function TocMenu({ entries }: { entries: TocEntry[] }) {
   const [seen, setSeen] = useState<string | null>(null);
   if (!entries.length) return null;

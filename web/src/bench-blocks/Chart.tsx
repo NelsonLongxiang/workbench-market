@@ -4,15 +4,16 @@
  * 驾驶舱用它做下钻和预填。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { repainting, useTokens, type Tokens } from '../theme';
+import { useTokens, type Tokens } from '../theme';
 import { BlockFrame, type BlockFrameProps } from './Frame';
 import { MAX_SERIES, toSeries, toSlices, toneNote, toneOf, toneRules, fmtColumnNumber } from './blocks-view';
 import { cartesianOption, pieOption, type ChartTokens } from './chart-option';
 
 type Row = Record<string, unknown>;
 const chartTokens = (T: Tokens): ChartTokens => ({
-  // 系列的颜色只有 token 里这几种。危险色排最后：它本来的意思是「出问题了」，只有分到第五个系列才用上
-  series: [T.colors.primary, T.colors.success, T.colors.warning, T.colors['text-secondary'], T.colors.danger],
+  // 各系列按这个顺序取色：相邻两种差得最开，红绿色弱也分得清，深浅两套都是（scripts/design-tokens-smoke.mjs 重算）。
+  // 不用 success（和主色几乎同一种绿）和 danger（和 warning 几乎同一种，本意又是「出问题了」）
+  series: [T.colors.primary, T.colors.warning, T.colors.info, T.colors.text, T.colors['text-secondary']],
   muted: T.colors['border-strong'], tones: { danger: T.colors.danger, warning: T.colors.warning, success: T.colors.success }, text: T.colors.text, textSecondary: T.colors['text-secondary'], border: T.colors.border, surface: T.colors.surface, raised: T.colors.raised,
   fontFamily: T.typography['family-sans'], fontSize: parseInt(T.typography.caption.fontSize, 10),
 });
@@ -41,8 +42,7 @@ function Canvas({ option, onPick, label }: { option: Option; onPick?: (p: Picked
     // 只在挂上去的时候建一次；配置变了走下面那个 effect
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  // 换深浅、打印时重画不放入场动画：打印在这一下就截图，放动画会印出一张空图
-  useEffect(() => { chart.current?.setOption(repainting() ? { ...option, animation: false } : option, true); }, [option]);
+  useEffect(() => { chart.current?.setOption(option, true); }, [option]);
   if (failed) return <div className="wm-bb-truncated">图表没能加载出来，刷新页面再试。</div>;
   return <div ref={el} className={`wm-bb-canvas${onPick ? ' wm-bb-canvas-click' : ''}`} role="img" aria-label={label} />;
 }

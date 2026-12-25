@@ -44,6 +44,21 @@ for (const [name, colors] of [['浅色', t.colors], ['深色', t.dark.colors]]) 
   const low = PAIRS.map(([ink, on, need]) => [ink, on, contrast(colors[ink], colors[on]), need]).filter(([, , got, need]) => !(got >= need)).map(([ink, on, got, need]) => `${ink} 在 ${on} 上 ${got.toFixed(2)}，要 ${need}`);
   ok(`${name}：${PAIRS.length} 对字和底都看得清`, low.length === 0, low.join('；'));
 }
+// 图表各系列的颜色：相邻两种分得开。色差是 OKLab 里的距离 ×100，正常看要 15，红绿色弱（Machado 2009）要 8
+const LMS = [[0.4122214708, 0.5363325363, 0.0514459929], [0.2119034982, 0.6806995451, 0.1073969566], [0.0883024619, 0.2817188376, 0.6299787005]];
+const LAB = [[0.2104542553, 0.793617785, -0.0040720468], [1.9779984951, -2.428592205, 0.4505937099], [0.0259040371, 0.7827717662, -0.808675766]];
+const WEAK = [null, [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]], [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.01182, 0.04294, 0.968881]]];
+const times = (m, v) => m.map((r) => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]);
+const lab = (hex, eye) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return times(LAB, times(LMS, eye ? times(eye, c).map((x) => Math.min(1, Math.max(0, x))) : c).map(Math.cbrt)); };
+const apart = (a, b, eye) => { const [p, q] = [lab(a, eye), lab(b, eye)]; return 100 * Math.hypot(...p.map((x, i) => x - q[i])); };
+ok('色差算得对：黑和白差 100，灰不带颜色', Math.abs(apart('#000000', '#FFFFFF') - 100) < 0.01 && Math.hypot(...lab('#808080').slice(1)) < 0.001, [apart('#000000', '#FFFFFF'), lab('#808080')].join(' '));
+const series = (file) => [...(/series: \[((?:[^[\]\n]|\['[\w-]+'\])*)\]/.exec(readFileSync(file, 'utf8'))?.[1] ?? '').matchAll(/colors(?:\.([\w-]+)|\['([\w-]+)'\])/g)].map((m) => m[1] ?? m[2]);
+const order = series('web/src/bench-blocks/Chart.tsx'), report = series('web/src/report-template/P0Report.tsx');
+ok('报告里的图和数据视图的图，照同一个顺序取色', report.length > 1 && report.every((color, i) => color === order[i]), `${report.join('、')}；${order.join('、')}`);
+for (const [name, colors] of [['浅色', t.colors], ['深色', t.dark.colors]]) {
+  const near = order.slice(1).flatMap((b, i) => WEAK.map((eye, k) => [order[i], b, apart(colors[order[i]], colors[b], eye), k ? 8 : 15])).filter(([, , got, need]) => !(got >= need)).map(([a, b, got, need]) => `${a} 和 ${b} 只差 ${got.toFixed(1)}，要 ${need}`);
+  ok(`${name}：图表 5 个系列，相邻两种颜色分得开，红绿色弱也是`, order.length === 5 && near.length === 0, `${order.join('、')}：${near.join('；')}`);
+}
 
 const tmp = 'tmp/design-tokens-fixture';
 rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp, { recursive: true });
