@@ -113,7 +113,7 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/bench-real-loop-browser.mjs
-      - name: 台上的 MCP 申请真实闭环（#904：经 MCP 提申请→只读视图的人看不到入口→MCP 网关页找得到→台页面进管理页→批准留一句·驳回必须写理由·别处先批了 409 照说→会话调得了批准的、调不到驳回的、看得到理由→留痕；业务接口不截）
+      - name: 台上的 MCP 申请真实闭环（#904：经 MCP 提申请→只读视图的人看不到入口→MCP 网关页找得到→台页面进管理页→批准留一句·驳回必须写理由·别处先批了 409 照说→会话调得了批准的、调不到驳回的、看得到理由→留痕；改授权一行一挡，存下来的逐个对；业务接口不截）
         env:
           PYTHON: python
         run: node scripts/bench-mcp-ui-browser.mjs
@@ -239,6 +239,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/dialog-scenes-browser.mjs
+      - name: 每天要办的事只用鼠标走一遍（真服务端、合成数据、两档屏幕·每件从首页走到存下来，至多 5 下，不打字，不超过 2 级）
+        env:
+          PYTHON: python
+        run: node scripts/core-tasks-browser.mjs
       - name: 失败归因
         if: failure()
         run: |
@@ -641,6 +645,8 @@ jobs:
         run: node scripts/seat-conversation-text-unit.mjs
       - name: 「会话」页的判断单测（纯函数，清单怎么分怎么排·一句话是谁说的·常用的话怎么填；单列一步）
         run: node scripts/sessions-view-unit.mjs
+      - name: 「改授权」的分组和挡位单测（纯函数，和服务端的工具表逐个对·动一行只动这一行·「只看」「能改」里没有管理类·名单里别的一个不丢；单列一步）
+        run: node scripts/grant-rows-unit.mjs
       - name: 驾驶舱骨架单测（纯函数——三栏尺寸、放大还原、数据视图引用、页签；单列一步）
         run: node scripts/cockpit-frame-unit.mjs
       - name: 驾驶舱「AI 员工」单测（纯函数——分给我的成员·我负责的团队不重复·忙闲说法·点进去的地址；单列一步）

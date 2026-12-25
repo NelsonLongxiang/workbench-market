@@ -2,13 +2,13 @@
    放在这里不往 index.css 里加：市场和详情页各自 import。 */
 
 /* 卡片外面一层：放卡片（整张是「打开」的链接）和右下角的「详情」入口，两者是兄弟，不套链接。
-   右上角在原型里是质量评级那一格，不放东西；「详情」是右下「打开 →」旁边一个次要的文字链接 */
+   右上角在原型里是质量评级那一格，不放东西；「详情」（流程是「执行」）是右下「打开 →」旁边一个次要的文字链接 */
 .wm-mkt-cell { position: relative; display: flex; min-width: 0; }
 .wm-mkt-cell > .wm-mkt-card { flex: 1; min-width: 0; }
-/* 底行给右下角的「详情」让出位置：「打开 →」往左挪两个字加一格间距 */
+/* 底行给右下角的「详情」「执行」让出位置：「打开 →」往左挪两个字加一格间距 */
 .wm-mkt-cell:has(.wm-mkt-detail) .wm-mkt-go { margin-right: calc(2em + var(--wm-space-3)); }
 .wm-mkt-detail {
-  position: absolute; bottom: var(--wm-space-3); right: var(--wm-space-4);
+  position: absolute; bottom: calc(var(--wm-space-3) + 1px); right: calc(var(--wm-space-4) + 1px);
   min-width: 32px; padding: calc((32px - 1lh) / 2) var(--wm-space-1); margin: calc((1lh - 32px) / 2) calc(-1 * var(--wm-space-1)); border-radius: var(--wm-radius-sm); text-align: center;
   font-size: var(--wm-font-size-caption); line-height: inherit; color: var(--wm-color-text-secondary);
   transition: color var(--wm-motion-fast) var(--wm-motion-easing), background var(--wm-motion-fast) var(--wm-motion-easing);

@@ -1,5 +1,5 @@
 """#1063 设置页「个人令牌」：浏览器这一段；由 scripts/personal-tokens-browser.mjs 起合成实例、授好属主后调用，参数为配置 JSON 路径。个人令牌接口不截。
-  一、属主：空清单；签发对话框没填不能点；只选报告维度、不选台可以签；
+  一、属主：空清单；签发对话框别的都填好了，只差选台；只选报告维度、不选台可以签；
   二、只显示一次：原文 wmu_ 加 43 位、可复制，对话框关上；不进本地存储、会话存储、地址；本页存着管理口令也不随请求发出；点「我已保存」就没了，刷新后行还在、原文看不到；
   三、名字重复：对话框里照服务端说，对话框不关、不出原文；「算了」关上，再开清掉旧说法；
   四、撤销：二次确认后行变已撤销、撤销按钮没了，请求是 DELETE；之后拿这枚令牌请求一律 401；
@@ -24,6 +24,10 @@ def tick(pg, value, on):
     box = pg.locator(f'[data-testid=pt-draft-scopes] input[value="{value}"]')
     box.click()
     (expect(box).to_be_checked if on else expect(box).not_to_be_checked)(timeout=5000)
+
+def only_report(pg):
+    """先勾好的「读台数据」去掉，只留报告维度：不用选台就能签"""
+    tick(pg, 'bench:read', False); tick(pg, 'report-dimensions', True)
 
 with sync_playwright() as p:
     b = p.chromium.launch()
@@ -53,16 +57,17 @@ with sync_playwright() as p:
           and 'HTTPS' in guidance[0] and '部署维护方' in guidance[0], guidance)
     pg.locator('[data-testid=pt-new]').click(); pg.wait_for_selector('.ant-modal [data-testid=pt-draft-name]')
     issue = pg.locator('[data-testid=pt-issue]')
-    check('名字已经填好一个、有效期点着选；没选能做的事之前「签发」不能点，说先选', issue.is_disabled() and pg.locator('[data-testid=pt-draft-name]').input_value() == 'token-1'
-          and pg.locator('[data-testid=pt-draft-days] input[type=radio]').count() >= 2 and pg.locator('[data-testid=pt-draft-days] input[type=radio]:checked').count() == 1 and '能做的事' in pg.locator('[data-testid=pt-draft-problem]').inner_text(), pg.locator('[data-testid=pt-draft-problem]').inner_text())
+    scopes = pg.locator('[data-testid=pt-draft-scopes] input:checked')
+    expect(scopes).to_have_count(1)
+    check('名字、能做的事（只有「读台数据」）、有效期都先填好了；没选台之前「签发」不能点，旁边写着差什么', scopes.get_attribute('value') == 'bench:read' and issue.is_disabled() and pg.locator('[data-testid=pt-draft-name]').input_value() == 'token-1'
+          and pg.locator('[data-testid=pt-draft-days] input[type=radio]').count() >= 2 and pg.locator('[data-testid=pt-draft-days] input[type=radio]:checked').count() == 1 and '至少选一个台' in pg.locator('[data-testid=pt-draft-problem]').inner_text(), pg.locator('[data-testid=pt-draft-problem]').inner_text())
     pg.locator('[data-testid=pt-draft-name]').fill('')
     pg.wait_for_function("() => document.querySelector('[data-testid=pt-draft-problem]')?.textContent.includes('名字')")
     check('名字清空：不能点，说名字怎么写', issue.is_disabled())
     pg.locator('[data-testid=pt-draft-name]').fill('laptop wm')
-    tick(pg, 'view', True)
-    pg.wait_for_function("() => document.querySelector('[data-testid=pt-draft-problem]')?.textContent.includes('台')")
-    check('选了按台的作用域却没选台：不能点，说要选台', issue.is_disabled())
-    tick(pg, 'view', False)
+    tick(pg, 'bench:read', False)
+    pg.wait_for_function("() => document.querySelector('[data-testid=pt-draft-problem]')?.textContent.includes('能做的事')")
+    check('能做的事一项都没勾：不能点，说要选能做的事', issue.is_disabled())
     tick(pg, 'report-dimensions', True)
     pg.wait_for_function("() => document.querySelector('[data-testid=pt-issue]')?.disabled === false")
     check('只选报告维度、不选台：可以签', not issue.is_disabled())
@@ -86,7 +91,7 @@ with sync_playwright() as p:
     print('三、名字重复')
     pg.locator('[data-testid=pt-new]').click(); pg.wait_for_selector('.ant-modal [data-testid=pt-draft-name]')
     pg.locator('[data-testid=pt-draft-name]').fill('laptop wm')
-    tick(pg, 'report-dimensions', True)
+    only_report(pg)
     pg.locator('[data-testid=pt-issue]').click(); pg.wait_for_selector('.ant-modal [data-testid=pt-issue-err]')
     check('对话框里照服务端说「此令牌名称已使用」，对话框不关、不出原文', '此令牌名称已使用' in pg.locator('.ant-modal [data-testid=pt-issue-err]').inner_text()
           and pg.locator('[data-testid=pt-fresh]').count() == 0 and pg.locator('[data-testid=pt-err]').count() == 0)
@@ -179,7 +184,7 @@ with sync_playwright() as p:
     pristine_state = card_state()
     open_issue()
     pg.get_by_test_id('pt-draft-name').fill('late reply')
-    tick(pg, 'report-dimensions', True)
+    only_report(pg)
     with pg.expect_request(lambda request: request.url == endpoint and request.method == 'POST'):
         pg.get_by_test_id('pt-issue').click()
     cancel(pg)

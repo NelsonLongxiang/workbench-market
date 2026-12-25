@@ -359,8 +359,7 @@ with sync_playwright() as p:
     pg.wait_for_function("() => document.querySelector('[data-testid=work-item-panel-title]')?.textContent?.trim() === '合成事项 1'")
     check('点整行也能选；换一件不重拉清单', parse_qs(urlparse(pg.url).query).get('item') == ['wi-syn-1'] and row(1).get_attribute('aria-current') == 'true' and row(2).get_attribute('aria-current') is None and len(seen) == n, (len(seen), n))
     pg.locator('[data-testid=work-item-panel] [data-testid=work-item-priority-edit]').click(); pg.wait_for_selector('[data-testid=work-item-priority-editor]')
-    pg.locator('[data-testid=work-item-priority-pick] label', has_text='P3').click()
-    pg.locator('[data-testid=work-item-priority-save]').click()
+    pg.locator('[data-testid=work-item-priority-P3]').click()
     for _ in range(50):  # 等改的请求发出、清单重拉（最多 5 秒）
         if len(prios) and len(seen) > n: break
         pg.wait_for_timeout(100)

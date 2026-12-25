@@ -67,7 +67,10 @@ def verify(env):
     dialog = pg.get_by_test_id('undo-dialog')
     assert '#' + str(MINE) in dialog.inner_text() and '3' in dialog.inner_text(), '弹窗应写明批次号和行数'
     confirm = dialog.get_by_test_id('undo-confirm')
-    assert confirm.is_disabled(), '没填理由时确认不可点'
+    why = dialog.get_by_test_id('reason-pick')
+    assert why.locator('[aria-pressed=true]').inner_text().strip() == '写错了数据' and confirm.is_enabled(), '先选好一条最常见的原因，直接能点；不对就换'
+    why.locator('[aria-pressed=true]').click()
+    pg.wait_for_function("() => document.querySelector('[data-testid=undo-confirm]')?.disabled === true", timeout=5_000)
     dialog.get_by_role('button', name='算了').click()
     dialog.wait_for(state='hidden')
     assert posts == [], '点「算了」不能发出撤销请求'

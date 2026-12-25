@@ -15,6 +15,7 @@ import ReasonPick from '../components/ReasonPick';
 import Parts from '../components/Parts';
 import { PLAIN } from '../date-pick';
 import { REASONS, reasonsFor } from '../reasons';
+import { doneWithUndo } from '../undo-message';
 import type { WorkItemWithdrawParams } from '../components/WorkItemWithdrawDialog';
 import { useDialog } from '../cordis-shell/ShellContext';
 import { apiFetch } from '../admin-token';
@@ -191,17 +192,20 @@ function Artifacts({ list, empty }: { list: Artifact[]; empty: string }) {
 function DueLine({ itemId, due, overdue, state, editable, onSaved }: { itemId: string; due: string | null; overdue: boolean; state: string; editable: boolean; onSaved: () => void }) {
   const { message } = App.useApp();
   const [open, setOpen] = useState(false);
-  const [pick, setPick] = useState<string | null>(due);
   const [busy, setBusy] = useState(false);
-  const save = async (v: string | null) => {
-    setBusy(true);
+  /** 正在改成哪天。日历照它显示：日历合上时会把选的那天再报一遍，已经是这天了就不会再存第二次（在办的席位也就不会收到两遍通知） */
+  const [to, setTo] = useState(due);
+  useEffect(() => setTo(due), [due]);
+  /** 点一下就存；点错了从那句话后面撤回，不用再从头找一遍 */
+  const save = async (v: string | null, back = false) => {
+    setBusy(true); setTo(v);
     const r = await setWorkItemDue(itemId, v);
     setBusy(false);
     if (r.status >= 200 && r.status < 300) {
       setOpen(false);
-      void message.success(dueSavedText(v, r.body));
+      if (back) void message.success(`撤回了，期限还是${due ? ` ${due}` : '不限'}`); else doneWithUndo(message, dueSavedText(v, r.body), () => save(due, true));
       onSaved();
-    } else void message.error(dueErrorText(r.status, typeof r.body?.error === 'string' ? r.body.error : undefined));
+    } else { setTo(due); void message.error(dueErrorText(r.status, typeof r.body?.error === 'string' ? r.body.error : undefined)); }
   };
   return <Space size={6} wrap data-testid="work-item-due-line">
     {/* #1091：过期写「已过期 N 天（期限 MM-DD）」，结束了没办成、对方放弃、撤回的期限过了也算 */}
@@ -211,13 +215,12 @@ function DueLine({ itemId, due, overdue, state, editable, onSaved }: { itemId: s
         ? <Typography.Text type="danger" data-testid="work-item-due"><span data-testid="work-item-overdue">{st.text}</span></Typography.Text>
         : <span data-testid="work-item-due">{st ? st.text : '不限'}</span>;
     })()}
-    {editable && <Popover trigger="click" open={open} onOpenChange={(o) => { setOpen(o); if (o) setPick(due); }} title="改期限"
+    {editable && <Popover trigger="click" open={open} onOpenChange={setOpen} title="期限改到哪天，点了就存"
       content={<Space direction="vertical" data-testid="work-item-due-editor">
-        <Parts parts={dueChoices(dayjs().format('YYYY-MM-DD'))} value={pick ?? ''} onChange={setPick} label="一点就选好" testId="work-item-due-quick" />
-        <DatePicker {...PLAIN} value={pick ? dayjs(pick) : null} onChange={(d) => setPick(d ? d.format('YYYY-MM-DD') : null)} placeholder="别的日子" />
+        <Parts parts={dueChoices(dayjs().format('YYYY-MM-DD'))} value={to ?? ''} disabled={busy} onChange={(v) => { if (v === to) setOpen(false); else void save(v); }} label="一点就改好" testId="work-item-due-quick" />
         <Space>
-          <Button type="primary" size="small" loading={busy} disabled={!pick || pick === due} onClick={() => void save(pick)} data-testid="work-item-due-save">保存</Button>
-          {due && <Button size="small" disabled={busy} onClick={() => void save(null)} data-testid="work-item-due-clear">清掉期限</Button>}
+          <DatePicker {...PLAIN} value={to ? dayjs(to) : null} allowClear={false} disabled={busy} onChange={(d) => { if (d) void save(d.format('YYYY-MM-DD')); }} placeholder="别的日子" />
+          {due && <Button disabled={busy} onClick={() => void save(null)} data-testid="work-item-due-clear">清掉期限</Button>}
         </Space>
       </Space>}>
       <Typography.Link data-testid="work-item-due-edit">{due ? '改' : '加一个'}</Typography.Link>
@@ -229,25 +232,23 @@ function DueLine({ itemId, due, overdue, state, editable, onSaved }: { itemId: s
 function PriorityLine({ itemId, priority, editable, onSaved }: { itemId: string; priority: Priority; editable: boolean; onSaved: () => void }) {
   const { message } = App.useApp();
   const [open, setOpen] = useState(false);
-  const [pick, setPick] = useState<Priority>(priority);
   const [busy, setBusy] = useState(false);
-  const save = async () => {
+  const save = async (v: Priority, back = false) => {
     setBusy(true);
-    const r = await setWorkItemPriority(itemId, pick);
+    const r = await setWorkItemPriority(itemId, v);
     setBusy(false);
     if (r.status >= 200 && r.status < 300) {
       setOpen(false);
-      void message.success(`优先级改成 ${pick}`);
+      if (back) void message.success(`撤回了，优先级还是 ${v}`); else doneWithUndo(message, `优先级改成 ${v}`, () => save(priority, true));
       onSaved();
     } else void message.error(priorityErrorText(r.status, typeof r.body?.error === 'string' ? r.body.error : undefined));
   };
   return <Space size={6} wrap data-testid="work-item-priority-line">
     <Tag color={priorityColor(priority)} data-testid="work-item-priority">{priority}</Tag>
-    {editable && <Popover trigger="click" open={open} onOpenChange={(o) => { setOpen(o); if (o) setPick(priority); }} title="改优先级"
-      content={<Space direction="vertical" data-testid="work-item-priority-editor">
-        <Radio.Group value={pick} onChange={(e) => setPick(e.target.value as Priority)} optionType="button" options={PRIORITIES.map((p) => ({ value: p, label: p }))} data-testid="work-item-priority-pick" />
-        <Button type="primary" size="small" loading={busy} disabled={pick === priority} onClick={() => void save()} data-testid="work-item-priority-save">保存</Button>
-      </Space>}>
+    {editable && <Popover trigger="click" open={open} onOpenChange={setOpen} title="改成哪一级，点了就存"
+      content={<div data-testid="work-item-priority-editor">
+        <Parts parts={PRIORITIES.map((p) => ({ key: p, label: p }))} value={priority} disabled={busy} onChange={(v) => { if (v === priority) setOpen(false); else void save(v as Priority); }} label="优先级" testId="work-item-priority" />
+      </div>}>
       <Typography.Link data-testid="work-item-priority-edit">改</Typography.Link>
     </Popover>}
   </Space>;

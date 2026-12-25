@@ -74,20 +74,9 @@ async function main() {
   };
 
   const listed = await admin('GET', '/api/mcp/tools');
-  // delegated_only：只凭本人的代办委托用，授不了会话
-  const grantable = (listed.json ?? []).filter((t) => !t.always_allowed && !t.delegated_only).map((t) => t.name);
-  // 数据视图的工具不能整体授予（要限定到台），授予接口会拒；先试全部，被拒就按提示剔掉
-  let fullGrants = grantable;
-  const tokenAll = await (async () => {
-    for (let i = 0; i < 8; i++) {
-      try { return await session(`ctx-all-${i}`, fullGrants); } catch (e) {
-        const m = /([a-z_]+) 是数据视图的工具/.exec(String(e.message));
-        if (!m) throw e;
-        fullGrants = fullGrants.filter((n) => n !== m[1] && !/^(dataset_|view_|report_|image_)/.test(n)); // 报告的 report_* 与图片的 image_* 也是数据视图的工具（按台授权）
-      }
-    }
-    throw new Error('全授会话建不起来');
-  })();
+  // 能给一个会话的：不用给的、只凭本人代办委托用的、要到台上给的（数据视图的工具，这里给会被拒）都不算
+  const grantable = (listed.json ?? []).filter((t) => !t.always_allowed && !t.delegated_only && !t.bench_scoped).map((t) => t.name);
+  const tokenAll = await session('ctx-all', grantable);
   const tokenNone = await session('ctx-none', []);
 
   const one = async (token) => {
@@ -115,7 +104,7 @@ async function main() {
     };
   };
   const all = await one(tokenAll), none = await one(tokenNone);
-  return { measured_at: new Date().toISOString(), method: '估算 token：中日韩字符 1 个/字，其余 4 字符/个；字节为 UTF-8', grantable_count: grantable.length, granted_in_full: fullGrants.length, sessions: { full: all, default: none } };
+  return { measured_at: new Date().toISOString(), method: '估算 token：中日韩字符 1 个/字，其余 4 字符/个；字节为 UTF-8', grantable_count: grantable.length, sessions: { full: all, default: none } };
 }
 
 function table(r) {

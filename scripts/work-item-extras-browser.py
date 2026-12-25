@@ -2,11 +2,11 @@
 事项详情、改期限、改优先级都用合成的应答（page.route 截下）：
   · 详情：有期限写日期和离今天多远；过期照服务端的 overdue 标「已过期」；期限是 null 写「不限」；没有 due 这个键（旧服务端）不画这一行；
   · 附件：右栏「附件 N」，文件名取回、写大小；外链不出现；
-  · 改期限：照服务端的 can.due 给「改」；保存发 POST /due { due }，清掉发 { due: null }；结束了的事项、不是建立人都没有「改」；被拒说服务端的说法；
+  · 改期限：照服务端的 can.due 给「改」；点一下就存，发一次 POST /due { due }，后面能撤回；清掉发 { due: null }；结束了的事项、不是建立人都没有「改」；被拒说服务端的说法；
   · 优先级（#941 第 1a 步）：摘要里「优先级」一行；照服务端的 can.priority 给「改」，保存发 POST /priority { priority }；被拒说服务端的说法；没有 priority 这个键不画；
   · #1087 系统审计：批量收口／撤销收口显示中文事实名和已有中文原因，其余事实与未知事实回落不变；只读展示不新增操作。
 数据全是合成的。"""
-import json, re, sys
+import json, re, sys, time
 from datetime import date, datetime, timedelta, timezone
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 cfg = json.load(open(sys.argv[1]))
@@ -29,8 +29,12 @@ def until(pg, pred, timeout=10000):
 def notice(pg, text):
     """等某句提示出现"""
     soft(lambda: pg.locator('.ant-message-notice', has_text=text).first.wait_for(timeout=10000))
-# 选好日期：「保存」可点了（选的日期进了状态）
-PICKED = "() => { const s = document.querySelector('[data-testid=work-item-due-save]'); return !!s && !s.disabled; }"
+def said(pg):
+    """眼前这几句提示，不带后面的「撤回」"""
+    return [re.sub(r'\s*撤回$', '', m.strip()) for m in pg.locator('.ant-message-notice').all_inner_texts()]
+def on_day(pg, day):
+    """改期限的小框里挑别的日子：选中就存"""
+    inp = pg.locator('[data-testid=work-item-due-editor] input'); inp.click(); inp.fill(day); inp.press('Enter')
 
 def item(i, state='progress', can_due=True, **extra):
     base = {'id': f'wi-syn-{i}', 'title': f'合成事项 {i}', 'state': state, 'created_by': 'user:syn-a', 'creator_principal': 'user:syn-a', 'created_at': '2026-11-10 08:00:00', 'updated_at': '2026-11-12 08:00:00',
@@ -90,10 +94,12 @@ def on_priority(route):
 due_posts = []
 # 改期限的应答（#773）：notified 是告诉了几个在办的席位，pending_release 是还有没派出去的（等放行或排队）
 DUE_REPLY = {'notified': 1, 'pending_release': False}
+SLOW = {'ms': 0}  # 应答晚多少毫秒才到
 def on_due(route):
     body = json.loads(route.request.post_data or '{}'); due_posts.append(body)
     if DETAIL.search(route.request.url.replace('/due', '')) and route.request.url.endswith('wi-syn-4/due'):
         return route.fulfill(status=404, content_type='application/json', body=json.dumps({'error': 'work_item_not_found'}))
+    if SLOW['ms']: time.sleep(SLOW['ms'] / 1000)
     route.fulfill(status=200, content_type='application/json', body=json.dumps({'item_id': 'wi-syn-1', 'due': body.get('due'), 'overdue': False, **DUE_REPLY}))
 
 with sync_playwright() as p:
@@ -144,34 +150,38 @@ with sync_playwright() as p:
     edit = pg.locator('[data-testid=work-item-due-edit]')
     check('建立人：期限后面有「改」', edit.count() == 1 and edit.inner_text().strip() == '改')
     edit.click(); pg.wait_for_selector('[data-testid=work-item-due-editor]'); pg.wait_for_timeout(300)
-    quick, saver = pg.get_by_test_id('work-item-due-quick').locator('button'), pg.get_by_test_id('work-item-due-save')
+    quick = pg.get_by_test_id('work-item-due-quick').locator('button')
     tomorrow = pg.evaluate("() => { const d = new Date(Date.now() + 864e5); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, '0')).join('-'); }")
-    names, off = quick.all_inner_texts(), saver.is_disabled()
+    names = quick.all_inner_texts()
     small = pg.evaluate(open('scripts/lib/mouse-targets.js', encoding='utf-8').read(), '[data-testid=work-item-due-editor]')
-    quick.filter(has_text='明天').click(); until(pg, lambda: pg.locator('[data-testid=work-item-due-editor] input').input_value() == tomorrow)
-    check('改期限：今天、明天、下周五直接点，点了就填好、「保存」可以点了；点得中的都不小于 32 见方', names[:2] == ['今天', '明天'] and '下周五' in names and off and not saver.is_disabled() and small == []
-          and pg.locator('[data-testid=work-item-due-editor] input').input_value() == tomorrow and quick.filter(has_text='明天').get_attribute('aria-pressed') == 'true', (names, off, small, pg.locator('[data-testid=work-item-due-editor] input').input_value(), tomorrow))
-    inp = pg.locator('[data-testid=work-item-due-editor] input'); inp.click(); inp.fill('2099-12-01'); inp.press('Enter')
-    soft(lambda: pg.wait_for_function(PICKED, timeout=10000))
-    n = len(due_posts); pg.locator('[data-testid=work-item-due-save]').click()
-    until(pg, lambda: len(due_posts) > n); notice(pg, '已告诉在办的席位')
-    check('保存：发 POST /due { due: 新日期 }，提示里说已告诉在办的席位', due_posts[-1:] == [{'due': '2099-12-01'}] and pg.locator('.ant-message-notice', has_text='已告诉在办的席位').count() >= 1, due_posts)
+    n = len(due_posts); quick.filter(has_text='明天').click()
+    until(pg, lambda: len(due_posts) > n); notice(pg, f'期限改成 {tomorrow}'); soft(lambda: pg.locator('[data-testid=work-item-due-editor]').wait_for(state='hidden', timeout=10000))
+    check('改期限：今天、明天、下周五直接点，点了就存、小框自己收起；点得中的都不小于 32 见方', names[:2] == ['今天', '明天'] and '下周五' in names and small == []
+          and due_posts[n:] == [{'due': tomorrow}] and not pg.locator('[data-testid=work-item-due-editor]').is_visible(), (names, small, due_posts[n:], tomorrow))
+    check('提示里说已告诉在办的席位，后面能撤回', any('已告诉在办的席位' in m for m in said(pg)) and pg.get_by_test_id('undo-last').count() == 1, said(pg))
+    n = len(due_posts); pg.get_by_test_id('undo-last').click()
+    until(pg, lambda: len(due_posts) > n and '撤回了，期限还是 2099-12-31' in said(pg) and pg.get_by_test_id('undo-last').count() == 0)
+    check('点错了：点「撤回」就改回原来那天，说清楚；撤回的那一下不再留「撤回」', due_posts[n:] == [{'due': '2099-12-31'}] and '撤回了，期限还是 2099-12-31' in said(pg) and pg.get_by_test_id('undo-last').count() == 0, (due_posts[n:], said(pg)))
+    edit.click(); pg.wait_for_selector('[data-testid=work-item-due-editor]')
+    # 应答晚到：日历先合上、小框后收起，这中间日历会把选的那天再报一遍，只该存一次
+    n = len(due_posts); SLOW['ms'] = 300; on_day(pg, '2099-12-01')
+    until(pg, lambda: len(due_posts) > n); notice(pg, '期限改成 2099-12-01'); soft(lambda: pg.locator('[data-testid=work-item-due-editor]').wait_for(state='hidden', timeout=10000)); pg.wait_for_timeout(200)
+    SLOW['ms'] = 0
+    check('日历里挑别的日子：选中就存，只发一次 POST /due { due: 新日期 }（在办的席位不会收到两遍通知）', due_posts[n:] == [{'due': '2099-12-01'}], due_posts[n:])
     # 等放行（或已放行、排队还没发出）时改：notified 0、pending_release 真——不说「已告诉」，说派出时带上
     DUE_REPLY.update(notified=0, pending_release=True)
     edit.click(); pg.wait_for_selector('[data-testid=work-item-due-clear]')
     n = len(due_posts); pg.locator('[data-testid=work-item-due-clear]').click()
     until(pg, lambda: len(due_posts) > n); notice(pg, '期限清掉了，派出时按不限期发')
     check('清掉期限：发 { due: null }', due_posts[-1:] == [{'due': None}], due_posts)
-    msgs = pg.locator('.ant-message-notice').all_inner_texts()
-    check('还没派出（pending_release 真、notified 0）：提示「期限清掉了，派出时按不限期发」，不说「已告诉在办的席位」', any(m.strip() == '期限清掉了，派出时按不限期发' for m in msgs) and not any(m.startswith('期限清掉了') and '已告诉' in m for m in msgs), msgs)
+    msgs = said(pg)
+    check('还没派出（pending_release 真、notified 0）：提示「期限清掉了，派出时按不限期发」，不说「已告诉在办的席位」', '期限清掉了，派出时按不限期发' in msgs and not any(m.startswith('期限清掉了') and '已告诉' in m for m in msgs), msgs)
     DUE_REPLY.update(notified=2, pending_release=True)
     edit.click(); pg.wait_for_selector('[data-testid=work-item-due-editor]')
-    inp = pg.locator('[data-testid=work-item-due-editor] input'); inp.click(); inp.fill('2099-11-30'); inp.press('Enter')
-    soft(lambda: pg.wait_for_function(PICKED, timeout=10000))
-    n = len(due_posts); pg.locator('[data-testid=work-item-due-save]').click()
+    n = len(due_posts); on_day(pg, '2099-11-30')
     until(pg, lambda: len(due_posts) > n); notice(pg, '期限改成 2099-11-30；已告诉在办的席位，还没派出的派出时会带上新期限')
-    msgs = pg.locator('.ant-message-notice').all_inner_texts()
-    check('一部分已告诉、一部分还没派出（两个都有）：合成一句说清', any(m.strip() == '期限改成 2099-11-30；已告诉在办的席位，还没派出的派出时会带上新期限' for m in msgs), msgs)
+    msgs = said(pg)
+    check('一部分已告诉、一部分还没派出（两个都有）：合成一句说清', '期限改成 2099-11-30；已告诉在办的席位，还没派出的派出时会带上新期限' in msgs, msgs)
     DUE_REPLY.update(notified=1, pending_release=False)
     open_item(3)
     # #1091：过期那一行写「已过期 N 天（期限 MM-DD）」，不再只是一个「已过期」标签
@@ -179,11 +189,9 @@ with sync_playwright() as p:
     check('过期了：照服务端的 overdue 写「已过期…（期限 …）」', ov.count() == 1 and ov.inner_text().strip().startswith('已过期') and '（期限 ' in ov.inner_text(), ov.all_inner_texts())
     open_item(4)
     check('期限是 null：写「不限」，建立人能「加一个」', pg.locator('[data-testid=work-item-due]').inner_text().strip() == '不限' and pg.locator('[data-testid=work-item-due-edit]').inner_text().strip() == '加一个')
-    pg.locator('[data-testid=work-item-due-edit]').click(); inp = pg.locator('[data-testid=work-item-due-editor] input'); inp.click(); inp.fill('2099-01-01'); inp.press('Enter')
-    soft(lambda: pg.wait_for_function(PICKED, timeout=10000))
-    n = len(due_posts); pg.locator('[data-testid=work-item-due-save]').click()
-    until(pg, lambda: len(due_posts) > n); notice(pg, '只有建立人能改期限')
-    check('改期限被拒（404）：说只有建立人能改', pg.locator('.ant-message-notice', has_text='只有建立人能改期限').count() >= 1)
+    n = len(due_posts); pg.locator('[data-testid=work-item-due-edit]').click(); on_day(pg, '2099-01-01')
+    until(pg, lambda: len(due_posts) > n); notice(pg, '只有建立人能改期限'); pg.wait_for_timeout(500)  # 小框要是收了，等它收完再看
+    check('改期限被拒（404）：说只有建立人能改；没改成就没有「撤回」，小框留着', pg.locator('.ant-message-notice', has_text='只有建立人能改期限').count() >= 1 and pg.get_by_test_id('undo-last').count() == 0 and pg.locator('[data-testid=work-item-due-editor]').is_visible())
     open_item(5)
     check('事项结束了：期限照写，没有「改」', pg.locator('[data-testid=work-item-due]').count() == 1 and pg.locator('[data-testid=work-item-due-edit]').count() == 0)
     open_item(10)
@@ -197,15 +205,19 @@ with sync_playwright() as p:
     pr = pg.locator('[data-testid=work-item-priority]')
     check('优先级：摘要里「优先级」一行写几级；能改的有「改」', pr.count() == 1 and pr.inner_text().strip() == 'P1' and pg.locator('[data-testid=work-item-priority-edit]').inner_text().strip() == '改')
     pg.locator('[data-testid=work-item-priority-edit]').click(); pg.wait_for_selector('[data-testid=work-item-priority-editor]')
-    check('优先级：没选别的，「保存」不能点', pg.locator('[data-testid=work-item-priority-save]').is_disabled())
-    pg.locator('[data-testid=work-item-priority-pick] label', has_text='P3').click()
-    n = len(prio_posts); pg.locator('[data-testid=work-item-priority-save]').click()
+    n = len(prio_posts); on = pg.locator('[data-testid=work-item-priority-editor] [aria-pressed=true]').all_inner_texts()
+    pg.locator('[data-testid=work-item-priority-P3]').click()
     until(pg, lambda: len(prio_posts) > n); notice(pg, '优先级改成 P3')
-    check('优先级：保存发 POST /priority { priority }，提示改成几级', prio_posts[-1:] == [{'priority': 'P3'}] and pg.locator('.ant-message-notice', has_text='优先级改成 P3').count() >= 1, prio_posts)
+    check('优先级：现在是几级亮着；点一级就发 POST /priority { priority }，提示改成几级', on == ['P1'] and prio_posts[n:] == [{'priority': 'P3'}] and '优先级改成 P3' in said(pg), (on, prio_posts))
+    n = len(prio_posts); pg.get_by_test_id('undo-last').click()
+    until(pg, lambda: len(prio_posts) > n and '撤回了，优先级还是 P1' in said(pg))
+    check('优先级点错了：点「撤回」就改回原来那一级', prio_posts[n:] == [{'priority': 'P1'}] and '撤回了，优先级还是 P1' in said(pg), (prio_posts[n:], said(pg)))
+    pg.locator('[data-testid=work-item-priority-edit]').click(); pg.wait_for_selector('[data-testid=work-item-priority-editor]')
+    n = len(prio_posts); pg.locator('[data-testid=work-item-priority-P1]').click(); soft(lambda: pg.locator('[data-testid=work-item-priority-editor]').wait_for(state='hidden', timeout=10000))
+    check('优先级：点的就是现在这一级，只收起，不发请求', len(prio_posts) == n and not pg.locator('[data-testid=work-item-priority-editor]').is_visible())
     open_item(9)
     pg.locator('[data-testid=work-item-priority-edit]').click(); pg.wait_for_selector('[data-testid=work-item-priority-editor]')
-    pg.locator('[data-testid=work-item-priority-pick] label', has_text='P0').click()
-    n = len(prio_posts); pg.locator('[data-testid=work-item-priority-save]').click()
+    n = len(prio_posts); pg.locator('[data-testid=work-item-priority-P0]').click()
     until(pg, lambda: len(prio_posts) > n); notice(pg, '只有建立人或管理层能改优先级')
     check('优先级：被拒（403）说只有建立人或管理层能改', pg.locator('.ant-message-notice', has_text='只有建立人或管理层能改优先级').count() >= 1)
     open_item(8)

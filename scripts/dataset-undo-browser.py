@@ -1,7 +1,7 @@
 """#1456 第三片：数据集页「最近写入」与「撤销本批」的浏览器回归；由 scripts/dataset-undo-browser.mjs 起真实后端后调用，参数为配置 JSON 路径。业务接口不截。
   · 最近写入只列这个数据集的批次，新的在前；每行有批次号、方式、行数、提交人、时间；
-  · 点「撤销本批」开弹窗：没理由时确认不可点；点「算了」关掉，一次 POST 都不发；
-  · 再开、填理由、确认：只发一次 POST …/writes/:id/undo（带理由）；弹窗关、清单刷新；
+  · 点「撤销本批」开弹窗：最常见的理由先选好，直接就能确认；把它点掉又没写别的，确认不可点；点「算了」关掉，一次 POST 都不发；
+  · 再开、补一句、确认：只发一次 POST …/writes/:id/undo（带理由）；弹窗关、清单刷新；
   · 撤过的批次标「已撤销」、按钮没了；新出的撤销批次自己不可撤；数据确实回退（新插入的行删掉）；
   · 别人提交的批次：没有按钮，写明只有台管理员能撤。
 环境变量 DATASET_SHOTS 指一个目录时（经配置传入），存 1440 宽的截图。"""
@@ -69,7 +69,11 @@ with sync_playwright() as p:
     expect(dialog).to_be_visible()
     check('弹窗写了批次号、行数、提交人', f"#{cfg['write_seed']}" in dialog.inner_text() and cfg['actor_member'] in dialog.inner_text(), dialog.inner_text())
     confirm = dialog.get_by_test_id('undo-confirm')
-    check('没填理由时确认不可点', confirm.is_disabled())
+    usual = dialog.get_by_test_id('reason-pick').get_by_role('button', name='写错了数据')
+    check('最常见的理由先选好，直接就能确认', usual.get_attribute('aria-pressed') == 'true' and confirm.is_enabled())
+    usual.click()
+    expect(usual).to_have_attribute('aria-pressed', 'false')
+    check('把它点掉、又没写别的，就不可点', confirm.is_disabled())
     dialog.get_by_role('button', name='算了').click()
     expect(dialog).not_to_be_visible()
     check('点「算了」关掉弹窗，一次 POST 都没发', len(posts) == 0, posts)
@@ -104,6 +108,9 @@ with sync_playwright() as p:
     expect(tip).to_be_visible()
     check('悬停写原来几行有值、换之前的那一份在哪', tip.inner_text() == '这次换完，sku（原来 6 行有值）整列都空了。换之前的那一份留了快照。写的人说：第二天', tip.inner_text())
     check('写入时给的说明显示在说明列，悬停看得全', section.locator('tr[data-row-key]').nth(1).get_by_test_id('write-note').inner_text() == '第一天，从合成来源取的' and section.locator('tr[data-row-key]').nth(1).locator('td[title="第一天，从合成来源取的"]').count() == 1, section.locator('tr[data-row-key]').nth(1).inner_html())
+    api(f'/api/bench-views/{BENCH}/datasets/zz_daily/rows?op=append', [{'id': 99, 'sku': 'S99'}])
+    pg.goto(URL + '?v=writes'); expect(section.get_by_test_id('write-undo').first).to_be_visible()
+    check('从台上的「最近写入、撤销」进来：先列刚改过的那张表，不是排在最前的那张', 'zz_daily' in section.get_by_test_id('writes-pick').inner_text() and '1' in section.locator('tr[data-row-key]').first.inner_text(), section.get_by_test_id('writes-pick').inner_text())
     ctx.close()
     b.close()
 
@@ -113,7 +120,7 @@ with sync_playwright() as p:
     by = {w['id']: w for w in api(f'/api/bench-views/{BENCH}/datasets/undo_ds/writes')['writes']}
     check('读接口：撤过的批次 undone、撤销批次 op 不可撤、别人的批次 other', by[int(cfg['write_seed'])]['undo_blocked'] == 'undone' and by[int(cfg['write_seed']) + 1]['undo_blocked'] == 'op' and by[int(cfg['write_other'])]['undo_blocked'] == 'other', {k: v['undo_blocked'] for k, v in by.items()})
     log = api(f'/api/bench-views/{BENCH}/log', session_key='session_alpha')['changes']
-    check('台账记了撤销理由', any(c['kind'] == 'data.undo' and c['note'] == f"撤销批次 #{cfg['write_seed']}：写错了，整批撤回" for c in log), [c['note'] for c in log if c['kind'] == 'data.undo'])
+    check('台账记了撤销理由', any(c['kind'] == 'data.undo' and c['note'] == f"撤销批次 #{cfg['write_seed']}：写错了数据；写错了，整批撤回" for c in log), [c['note'] for c in log if c['kind'] == 'data.undo'])
 
 print(f'dataset-undo-browser: {ok} passed / {fail} failed')
 sys.exit(1 if fail else 0)

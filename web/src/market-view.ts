@@ -67,6 +67,8 @@ export interface MarketCard {
   checkedAt?: string;
   /** 卡片底部右边的去处 */
   href: string;
+  /** 流程的执行页（市场外壳之外的一页）；别的种类没有 */
+  run?: string;
   action: '打开' | '查看';
 }
 
@@ -148,7 +150,7 @@ export function sopCards(list: unknown, running: Map<string, number> | null): Ma
         tags: [],
         // 有在办的才写；没有、读不到都不写
         usage: n > 0 ? `在办 ${n} 件` : '',
-        href: `/sops/${encodeURIComponent(s.slug)}`, action: '打开' as const,
+        href: `/sops/${encodeURIComponent(s.slug)}`, action: '打开' as const, run: `/sop/${encodeURIComponent(s.slug)}/`,
       };
     });
 }

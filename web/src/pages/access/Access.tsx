@@ -235,7 +235,7 @@ export default function Access() {
 
   // AI 员工展开：能用的市场工具、每个台上能做什么，全写出来
   const staffDetail = (r: NonHumanAiStaffView) => <div className="wm-acc-grant-detail" data-testid="acc-staff-detail">
-    {r.market_tools.length > 0 && <p><b>市场工具</b>：{r.market_tools.join('、')}</p>}
+    {r.market_tools.length > 0 && <p><b>市场工具</b>：<span title={r.market_tools.join('、')}>{r.market_tools.map(benchToolSays).join('；')}</span></p>}
     {r.bench_grants.map((bg) => <p key={bg.bench}><b>{bg.bench_title}</b>：<span title={bg.tools.join('、')}>{bg.tools.map(benchToolSays).join('；')}</span></p>)}
   </div>;
 

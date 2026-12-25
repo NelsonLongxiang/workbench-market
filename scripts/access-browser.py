@@ -201,7 +201,7 @@ with sync_playwright() as p:
     check('AI 员工一行一个：市场工具写几种，台写名字和待审数；选的是哪类在地址里', all(t in brief for t in ('合成会话甲', '甲经理', '1 种', '合成台三', '另有 1 条待审申请')) and '查数据' not in brief and 'who=ai' in pg.url, (brief, pg.url))
     ai_table.locator('tr[data-row-key="mcp:1"] .ant-table-row-expand-icon').click(); expect(pg.get_by_test_id('acc-staff-detail')).to_be_visible()
     first, second = pg.get_by_test_id('acc-staff-detail').inner_text(), ai_table.locator('tr[data-row-key="mcp:2"]')
-    check('#1093 展开一个 AI 员工：市场工具、各台能做什么写全，用中文不写代号', all(t in first for t in ('skill_search', '合成台三', '查数据')) and 'dataset_query' not in first, first)
+    check('#1093 展开一个 AI 员工：市场工具、各台能做什么写全，用中文不写代号', all(t in first for t in ('按需求找技能', '合成台三', '查数据')) and not any(t in first for t in ('skill_search', 'dataset_query')), first)
     check('#1093 没挂人的标「未挂人」，上面那句写着有几个；什么都不能用的不给展开', second.get_by_test_id('acc-unassigned').inner_text().strip() == '未挂人' and '1 个还没挂人' in pg.get_by_test_id('acc-part-cap').inner_text() and second.locator('.ant-table-row-expand-icon:visible').count() == 0, pg.get_by_test_id('acc-part-cap').inner_text())
     pg.reload(); set_token(pg); pg.get_by_test_id('acc-ai-staff-table').wait_for()
     check('刷新以后还停在「AI 员工」', pg.get_by_test_id('acc-part-ai').get_attribute('aria-pressed') == 'true'); see('other')

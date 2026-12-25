@@ -2,5 +2,5 @@
   "url": "/settings",
   "person": true,
   "click": "[data-testid=pt-new]",
-  "expect": "[role=dialog]:visible [data-testid=pt-draft-name]"
+  "expect": "[role=dialog]:visible [data-testid=pt-draft-problem]"
 }

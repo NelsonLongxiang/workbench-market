@@ -238,7 +238,7 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
     if (!adminGuard(req, res)) return;
     // 本地 + 上游聚合面（上游不可达时只列本地，不报错）
     void mcpAggregatedTools()
-      .then((tools) => res.json(tools.map((t) => ({ name: t.name, description: t.description, category: t.category, ...(isScopableTool(t.name) ? { scopable: true } : {}), ...(t.exempt ? { always_allowed: true } : {}), ...(DELEGATED_ONLY_NAMES.has(t.name) ? { delegated_only: true } : {}) }))))
+      .then((tools) => res.json(tools.map((t) => ({ name: t.name, description: t.description, category: t.category, ...(isScopableTool(t.name) ? { scopable: true } : {}), ...(t.exempt ? { always_allowed: true } : {}), ...(DELEGATED_ONLY_NAMES.has(t.name) ? { delegated_only: true } : {}), ...(t.benchScoped ? { bench_scoped: true } : {}) }))))
       .catch(next);
   });
 

@@ -108,7 +108,8 @@ export default function BenchPage({ cardId, entry, refreshEntry }: { cardId: str
   const manage: BarAction[] = [
     ...(rename ? [{ key: 'rename', label: '改名', testId: 'bench-page-rename', onClick: rename }] : []),
     ...(link ? [{ key: 'link', label: '对应卡片', testId: 'bench-page-link', onClick: link }] : []),
-    ...(entry.can.dataset_lifecycle === true ? [{ key: 'datasets', label: '数据集管理', testId: 'bench-page-datasets', to: `/bench-datasets/${encodeURIComponent(entry.bench.slug)}` }] : []),
+    ...(entry.can.dataset_lifecycle === true ? [{ key: 'datasets', label: '数据集管理', testId: 'bench-page-datasets', to: `/bench-datasets/${encodeURIComponent(entry.bench.slug)}` },
+      { key: 'writes', label: '最近写入、撤销', testId: 'bench-page-writes', to: `/bench-datasets/${encodeURIComponent(entry.bench.slug)}?v=writes` }] : []),
     ...(entry.can.mcp ? [{ key: 'mcp', label: 'MCP 授权', testId: 'bench-page-mcp', to: `/bench-mcp/${encodeURIComponent(entry.bench.slug)}` }] : []),
     ...(canShowAll ? [{ key: 'all', label: effectiveShowAll ? '收起取数用的块' : '显示取数用的块', testId: 'bench-page-show-report-only', onClick: toggleShowAll }] : []),
     { key: 'detail', label: '详情', testId: 'bench-page-detail', to: `/market/wb/${encodeURIComponent(cardId)}` },

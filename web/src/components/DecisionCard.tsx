@@ -107,6 +107,8 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
     if (via) { const i = viaInput(via, a); return i ? { key: i.to, label: viaInputLabel(i), max: i.max, optional: !i.required, options: i.options } : null; }
     return NEEDS[item.source]?.[a] ?? null;
   };
+  /** 点了要先停下来填一项的那几个答法。批准带的那句是选填的，卡片上已经写全了要批什么：点了就办，不再多问一步 */
+  const asksFirst = (a: string) => { const need = needOf(a); return need?.optional && a === 'approve' ? null : need; };
   /** 这个答法有没有现成的理由可点（web/src/reasons.ts）；没有的照旧是一格输入 */
   const reasons = open ? reasonsFor(item.source, open, needOf(open)?.key) : [];
   const isAsk = item.source === 'seat-asks';
@@ -216,7 +218,7 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
     }
   };
   const click = (a: string) => {
-    if (needOf(a)) { setOpen(open === a ? null : a); setText(''); return; }
+    if (asksFirst(a)) { setOpen(open === a ? null : a); setText(''); return; }
     void send(a, {});
   };
   return <div className="wm-decision" data-testid="decision-card">
@@ -303,7 +305,7 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
         // 展开了某个答法要填的一格时，只留它的「确定」和「取消」，别的答法先收起来（免得误点、也看得出理由框是给谁的）
         if (open && open !== a && needOf(open)) return null;
         // 要先填一句的答法不再另外确认一次：填的那一步就是确认
-        const confirm = need ? null : confirmText(item, a);
+        const confirm = asksFirst(a) ? null : confirmText(item, a);
         const actionText = label(a);
         return <Button
           key={a}

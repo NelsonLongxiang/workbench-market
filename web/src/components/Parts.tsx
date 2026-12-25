@@ -17,11 +17,11 @@ export function usePart(parts: Part[], first: string, param = 'v'): [string, (ke
   return [parts.some((p) => p.key === want) ? want! : first, go];
 }
 
-export default function Parts({ parts, value, onChange, label, testId }: { parts: Part[]; value: string; onChange: (key: string) => void; label: string; testId: string }) {
+export default function Parts({ parts, value, onChange, label, testId, disabled }: { parts: Part[]; value: string; onChange: (key: string) => void; label: string; testId: string; disabled?: boolean }) {
   return (
     <div className="wm-parts" role="group" aria-label={label} data-testid={testId}>
       {parts.map((p) => (
-        <button key={p.key} type="button" className="wm-pick" aria-pressed={p.key === value} data-testid={`${testId}-${p.key}`} onClick={() => onChange(p.key)}>
+        <button key={p.key} type="button" className="wm-pick" aria-pressed={p.key === value} disabled={disabled} data-part={p.key} data-testid={`${testId}-${p.key}`} onClick={() => onChange(p.key)}>
           {p.label}{p.n === undefined ? '' : ` ${p.n}`}
         </button>
       ))}
