@@ -12,6 +12,7 @@ import { randomBytes } from 'node:crypto';
 import type express from 'express';
 import type { HttpService } from '../http.ts';
 import { svc } from '../context.ts';
+import type { GrantService } from '../services/grant.ts';
 import type { McpService } from '../services/mcp.ts';
 import { outcomeOf } from '../services/request-ttl.ts';
 import type { SettingService } from '../services/setting.ts';
@@ -24,6 +25,7 @@ import { SEAT_SUBJECT_PREFIX } from '../services/seat-tokens.ts';
 import { DELEGATED_ONLY_NAMES } from '../delegated-tools.ts';
 import { isSystemAdminOnly } from '../admin-tier.ts';
 import { actorPrincipal, requestPerson } from '../request-person.ts';
+import { isActivePerson } from '../work-item-access.ts';
 
 /** 上游配置（和 index.ts 里的 McpUpstream 同形） */
 type McpUpstream = { prefix: string; url: string; headers?: Record<string, string>; enabled?: boolean; toolCallTimeoutMs?: number; kind?: 'ygl-trees'; ygl_home?: string; ygl_project?: string; allowed_tools?: YglUpstreamTool[] };
@@ -308,9 +310,13 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
         if (r.status !== 'pending') throw new HttpError(409, decidedAlready(r, '批准'));
         const sess = mcp.sessionFull(r.session_id) as { id: number; name: string; grants: string; revoked_at: string; created_by: string } | undefined;
         if (!sess || sess.revoked_at) throw new HttpError(409, '会话已吊销，不能批准（可驳回）');
-        // 申请人和批准人不能是同一个人：建这个会话的主体不能批它的申请（完整的管理员也一样；口令、本机命令行不是主体，不在此限）
+        // 申请人和批准人不能是同一个人：建这个会话的主体不能批它的申请（口令、本机命令行不是主体，不在此限）。
+        // 属主也不在此限，和业务授予的两人制同一口径（docs/local-accounts.md 第 5 节）：属主本来就能用 PUT grants 直接给自己的会话加工具，而且可能没有第二位属主来批。
+        // 是不是属主按这一刻算：进了门还要等上游报工具清单，这期间授予被收回、人被停用的，照旧不能批自己的
         const creator = sess.created_by ? actorPrincipal(sess.created_by) : null;
-        if (creator && creator === actorPrincipal(actor)) throw new HttpError(403, '这个会话是你建的：它的访问申请要另一位管理员批准');
+        const approver = actorPrincipal(actor);
+        const ownerNow = isActivePerson(approver) && svc<GrantService>('grants').isOwner(approver);
+        if (creator && creator === approver && !ownerNow) throw new HttpError(403, '这个会话是你建的：它的访问申请要另一位管理员批准');
         const tools = parseToolList(r.tools);
         const before = parseToolList(sess.grants);
         // 与 PUT grants 同一口径（resolveGrants）：申请的工具当作「已持有」参与判定——上游暂不可达的保留，已下线的剔除；

@@ -16,7 +16,9 @@
  *     X1 两人制：系统管理员能起草、提交给业务数据的授予，不能放行；放行人要确认「凭据由系统管理员设置」
  *     X1b 起草、提交的人不能自己放行给业务数据的授予（第一档也查）
  *     N3 业务授予还在草稿、待放行时这个人就算业务侧：系统管理员不能重置他的密码
- *     N1 MCP 访问申请：系统管理员不能批准；建会话的人不能批自己会话的申请
+ *     N1 MCP 访问申请：系统管理员不能批准（自己建的、别人建的会话都不行）；另一位（属主、管理口令）批照常
+ *     N1a 属主批自己建的会话的申请：批准接口、「等你拍板」的答复都行（和业务授予的两人制同一口径：属主不在此限）
+ *     N1b 批的途中（等上游报工具清单时）属主授予被收回、人被停用：照旧不能批自己建的会话
  *     X2 系统管理员照常管系统：角色清单、主体清单 200；业务面 403
  *     X3 迁移来的 admin 授予（source=migration）不让人成系统管理员，授予列表上标 ignored_for_admin
  *     E9 导出真实值（/api/export?reveal=1）：系统管理员 403；属主、管理口令照常；不带 reveal 的导出系统管理员照常
@@ -31,6 +33,7 @@
  *   node scripts/system-admin-boundary-test.mjs
  */
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -113,6 +116,30 @@ async function boot(mode) {
   const person = async (username, pw, ip) => { const t = (await cli('POST', '/api/local-accounts', { username })).json?.temp_password ?? ''; return login(username, t, pw, ip); };
   const db = () => new DatabaseSync(join(data, 'workbench-market.db'), { timeout: BUSY_MS });
   return { base, browser, login, cli, grant, person, db };
+}
+
+/** 合成的慢上游：被问工具清单时先压着。批准访问申请要等它，用来在「批准正等着」的当口改身份 */
+async function heldUpstream() {
+  let turn = null;
+  const srv = createServer((req, res) => {
+    req.resume();
+    req.on('end', async () => { const t = turn; t?.asked(); await t?.until; res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { tools: [] } })); });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  return {
+    url: `http://127.0.0.1:${srv.address().port}/mcp`,
+    close: () => { srv.closeAllConnections(); srv.close(); },
+    /** 发起 run，等它走到问上游这一步，做完 change 才让上游回答。met：真的等到了 */
+    async during(run, change) {
+      let release; const until = new Promise((r) => { release = r; });
+      const reached = new Promise((asked) => { turn = { asked: () => asked(true), until }; });
+      const out = run();
+      const met = await Promise.race([reached, sleep(10000).then(() => false)]);
+      const changed = met ? await change() : null;
+      release(); turn = null;
+      return { met, changed: changed?.status, out: await out };
+    },
+  };
 }
 
 try {
@@ -210,27 +237,57 @@ try {
     check(roles.status === 200 && people.status === 200 && b === 403, 'X2 系统管理员照常管系统：角色清单、主体清单 200；业务面 403', { roles: roles.status, people: people.status, biz: b });
   }
   {
-    // N1：系统管理员不能先建会话、再用会话令牌申请业务工具、自己批准；建会话的人（完整的管理员也一样）不能批自己会话的申请
+    // N1：系统管理员不能先建会话、再用会话令牌申请业务工具、自己批准；别人建的会话，另一位批照常
     const tokenCall = (method, path, json) => fetch(new URL(path, A.base), { method, headers: { 'x-admin-token': ADMIN_TOKEN, 'content-type': 'application/json' }, body: json === undefined ? undefined : JSON.stringify(json) }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
-    const ask = async (token) => {
-      const r = await fetch(new URL('/mcp', A.base), { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}` },
+    const requests = async () => (await tokenCall('GET', '/api/mcp/access-requests')).json ?? [];
+    /** 这个人建一个会话，会话用自己的令牌申请一个业务工具：回会话编号、申请编号 */
+    const asked = async (who, name, session) => {
+      const s = await who.go('POST', '/api/mcp/sessions', { json: { name: session, responsible_principal: `user:${name}` } });
+      await fetch(new URL('/mcp', A.base), { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${s.json?.token}` },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'access_request', arguments: { tools: ['sop_run_list'], reason: '合成' } } }) });
-      return r.status;
+      return { session: s.json?.id, req: (await requests()).find((x) => x.session_name === session && x.status === 'pending')?.id };
     };
-    const pendingOf = async (sessionName) => ((await tokenCall('GET', '/api/mcp/access-requests?status=pending')).json ?? []).find((x) => x.session_name === sessionName)?.id;
-    const ms = await sam.go('POST', '/api/mcp/sessions', { json: { name: 'synthetic-sam-n1', responsible_principal: 'user:sam' } });
-    await ask(ms.json?.token);
-    const samReq = await pendingOf('synthetic-sam-n1');
-    const samApprove = samReq ? await sam.go('POST', `/api/mcp/access-requests/${samReq}/approve`, { json: { note: '合成' } }) : null;
-    const os = await olga.go('POST', '/api/mcp/sessions', { json: { name: 'synthetic-olga-n1', responsible_principal: 'user:olga' } });
-    await ask(os.json?.token);
-    const olgaReq = await pendingOf('synthetic-olga-n1');
-    const olgaSelf = olgaReq ? await olga.go('POST', `/api/mcp/access-requests/${olgaReq}/approve`, { json: { note: '合成' } }) : null;
-    const samOther = olgaReq ? await sam.go('POST', `/api/mcp/access-requests/${olgaReq}/approve`, { json: { note: '合成' } }) : null; // 不是他建的会话也不行
-    const byToken = olgaReq ? await tokenCall('POST', `/api/mcp/access-requests/${olgaReq}/approve`, { note: '合成' }) : null;
-    check(!!samReq && samApprove?.status === 403 && !!olgaReq && olgaSelf?.status === 403 && samOther?.status === 403 && samOther.json?.error === 'system_admin_business_tools' && byToken?.status === 200,
-      'N1 MCP 访问申请：系统管理员批准 403（建会话、替它申请、自己批走不通）；建会话的人（属主）批自己会话的申请 403；另一位（管理口令）批照常',
-      { samReq, samApprove: samApprove?.status, olgaReq, olgaSelf: olgaSelf?.status, samOther: samOther?.status, byToken: byToken?.status });
+    const approve = (who, req) => who.go('POST', `/api/mcp/access-requests/${req}/approve`, { json: { note: '合成' } });
+    /** 批完之后的样子：申请的状态、会话持有的工具、这条申请的审计 */
+    const outcome = async ({ session, req }) => {
+      const d = A.db();
+      try {
+        return { status: (await requests()).find((x) => x.id === req)?.status, grants: ((await tokenCall('GET', '/api/mcp/sessions')).json ?? []).find((x) => x.id === session)?.grants?.join(',') ?? null,
+          audit: d.prepare('SELECT action, actor, grants_before, grants_after FROM mcp_grant_audit WHERE request_id = ?').all(req).map((r) => Object.values(r).join(' ')).join('；') };
+      } finally { d.close(); }
+    };
+    const samOwn = await asked(sam, 'sam', 'synthetic-sam-n1'), olgaFirst = await asked(olga, 'olga', 'synthetic-olga-n1');
+    const samSelf = await approve(sam, samOwn.req), samOther = await approve(sam, olgaFirst.req); // 不是他建的会话也不行
+    const byOwner = await approve(olga, samOwn.req), byToken = await tokenCall('POST', `/api/mcp/access-requests/${olgaFirst.req}/approve`, { note: '合成' });
+    check(!!samOwn.req && !!olgaFirst.req && samSelf.status === 403 && samOther.status === 403 && samOther.json?.error === 'system_admin_business_tools' && byOwner.status === 200 && byToken.status === 200,
+      'N1 MCP 访问申请：系统管理员批准 403（建会话、替它申请、自己批走不通，别人建的会话也不行）；另一位（属主、管理口令）批别人建的会话照常',
+      { samOwn, olgaFirst, samSelf: samSelf.status, samOther: samOther.status, byOwner: byOwner.status, byToken: byToken.status });
+    // N1a：属主批自己建的会话。先走和 N1b 一样的慢上游（途中什么都没变），当作 N1b 的对照；再走「等你拍板」的答复
+    const upstream = await heldUpstream();
+    const slow = () => tokenCall('PUT', '/api/mcp/upstreams', { upstreams: [{ prefix: 'held', url: upstream.url }] }); // 换上游会清掉工具清单的缓存：下一次批准一定去问它
+    try {
+      const done = (name) => ({ status: 'approved', grants: 'sop_run_list', audit: `access_request_approve user:${name} [] ["sop_run_list"]` });
+      const direct = await asked(olga, 'olga', 'synthetic-olga-n1a'), card = await asked(olga, 'olga', 'synthetic-olga-n1a-card');
+      await slow();
+      const self = await upstream.during(() => approve(olga, direct.req), async () => ({ status: 200 }));
+      const answer = await olga.go('POST', '/api/attention/answer', { json: { source: 'mcp-access', source_id: String(card.req), answer: 'approve', input: {} } });
+      const seen = [await outcome(direct), await outcome(card)];
+      check(self.met && self.out.status === 200 && answer.status === 200 && JSON.stringify(seen) === JSON.stringify([done('olga'), done('olga')]),
+        'N1a 属主批自己建的会话的申请：批准接口、「等你拍板」的答复都 200，工具并进会话，审计记属主本人', { self: [self.met, self.out.status, self.out.json], answer: [answer.status, answer.json], seen });
+      // N1b：是不是属主按批的那一刻算，不按进门那一刻
+      for (const [name, ip, what, change] of [
+        ['rita', '192.0.2.91', '属主授予被收回', (grantId) => A.cli('POST', `/api/grants/${grantId}/revoke`, { reason: '合成' })],
+        ['ugo', '192.0.2.92', '人被停用', () => A.cli('POST', '/api/principals/disable', { id: 'user:ugo', reason: '合成' })],
+      ]) {
+        const who = await A.person(name, `Synthetic-${name}-001`, ip), g = await A.grant(`user:${name}`, 'owner');
+        const own = await asked(who, name, `synthetic-${name}-n1b`);
+        await slow();
+        const r = await upstream.during(() => approve(who, own.req), () => change(g.id));
+        const after = await outcome(own), again = await approve(who, own.req);
+        check(g.status === 200 && r.met && r.changed === 200 && r.out.status === 403 && /你建的/.test(r.out.text) && JSON.stringify(after) === JSON.stringify({ status: 'pending', grants: '', audit: '' }) && again.status === 403,
+          `N1b 批的途中${what}：不能再批自己建的会话（403），申请还在待批、会话没多出工具、没有审计；之后再批，进门就 403`, { grant: g.status, during: [r.met, r.changed, r.out.status, r.out.text.slice(0, 200)], after, again: again.status });
+      }
+    } finally { await tokenCall('PUT', '/api/mcp/upstreams', { upstreams: [] }); upstream.close(); }
   }
   {
     // 迁移来的 admin 授予：判定比对开着时按「身份来源说是管理员」补的；合成：另建一个人 mia，直接在库里给她放一条生效的
