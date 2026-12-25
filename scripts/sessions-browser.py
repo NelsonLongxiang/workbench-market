@@ -10,6 +10,7 @@
   · 要到 DSH 里办的：窗口右上角「在 DSH 打开」，选了一台机器旁边有「打开这台」，都开在新标签页；
   · 标题上的状态跟着窗口走：窗口读一遍，清单里这个节点就跟着读一遍；在干活、可是很久没动静的写出多久；
   · 常用的钉在最上面，刷新还在；记的东西只在这个浏览器里，没有会话的内容；
+  · 他亲手打、亲手点「发出」的，到节点算他本人说的，和智能体替他发的、页面脚本点的分得开；那台不认的，发之前就在输入框上面写明；它停着的目标，一下恢复；
   · 窗口里是 DSH 官方的消息列表：写明每句话谁说的、几点；长的先收起来；写的内容不当网页执行，外面的图不去取，钱不当公式；
   · 两句话之间它做了什么：正在办的一轮一步一行平铺；办完的一轮收成一行、写着用了多久、话都留着，点开是一组一行，再点开是每一步、那一步的命令和结果；在干活的在末尾写着用了多久；旧版节点和别家的会话照样能看；
   · 刚说的一句马上看得到，会话里有了就换成那一条；节点来了新话自己出现；往前翻时停在原处；读不到时内容留着，说明原因；刷新回到同一个会话；
@@ -95,8 +96,11 @@ def walk(p):
     echo, receipt = pg.locator('[data-chat-flow] [data-submission-echo]'), pg.get_by_test_id('seat-conversation-receipt')
     check('刚说的一句马上看得到，不等会话里有；节点怎么答的写在输入框上面', until(pg, lambda: receipt.all_inner_texts() == ['已叫醒它，正在处理这句话。']) and [t.split('\n')[0] for t in echo.all_inner_texts()] == ['按你推荐的做'] and at_end(pg), [echo.all_inner_texts(), receipt.all_inner_texts()]); release()
     check('节点收到这一句，是对着这个会话说的', until(pg, lambda: [(g['body']['id'], g['body']['text']) for g in ctl()['got']] == [(cfg['ask'], '按你推荐的做')]), ctl()['got'])
+    mine, me = ctl()['got'][-1], 'Synthetic root-admin'
+    check('他亲手发的：走单独那份委托，带着他的名字和这台电脑的时区，到节点就是他本人说的', mine['by'] == 1 and mine['body']['speaker'] == {'kind': 'owner', 'id': 'user:root-admin', 'name': me} and mine['body']['time_zone'] == 'Asia/Shanghai', mine)
     check('从首页到说完，点了三下', len(taps) == 3, taps)
-    check('这句话接着出现在窗口里，写着是自己说的', until(pg, lambda: '合成属主' in said(pg).last.inner_text() and '按你推荐的做' in said(pg).last.inner_text()), said(pg).last.inner_text())
+    who_last = lambda pg: said(pg).last.get_by_test_id('seat-conversation-who')
+    check('这句话接着出现在窗口里，写着是他本人说的；这台认，输入框上面不写代办', until(pg, lambda: '按你推荐的做' in said(pg).last.inner_text()) and who_last(pg).inner_text() == me + '（本人）' and '不是代办' in who_last(pg).get_attribute('title') and pg.get_by_test_id('seat-conversation-proxy').count() == 0, said(pg).last.inner_text())
     check('会话里有了就只剩那一条，答的那句也收起', until(pg, lambda: echo.count() == receipt.count() == 0) and said(pg).filter(has_text='按你推荐的做').count() == 1, pg.locator('.wm-ss-chat').inner_text()[-200:])
     check('输入框空了', box.inner_text().strip() == ''); ctl(say=[40, 'it', '好，按连上三天排。'])
 
@@ -146,7 +150,7 @@ def walk(p):
     check('「在 DSH 打开」：新标签页开它所在那台的 DSH，这一页不动；悬停写明到了那边找哪个', until(pg, lambda: outside == [cfg['sites']['甲'] + '/']) and opened(pg, '巡检记录整理') and go(pg, '在 DSH 打开')[0][1:] == ['_blank', 'noopener noreferrer', '打开后按名字找：巡检记录整理'], [outside, go(pg, '在 DSH 打开')])
     tab.value.close(); outside.clear()
     who = pg.evaluate("() => [...document.querySelectorAll('[data-testid=seat-conversation-who]')].map((e) => e.textContent)")
-    check('对它说的每句话写着谁说的：定时提醒、本人、别的智能体、替属主说的', who[-4:] == ['定时提醒', '合成属主', '仓库助理', '巡检统筹（替属主说）'], who[-5:])
+    check('对它说的每句话写着谁说的：定时提醒、经市场代办的、别的智能体、替属主说的', who[-4:] == ['定时提醒', '合成属主（代办）', '仓库助理', '巡检统筹（替属主说）'], who[-5:])
     sides = pg.evaluate("() => { const f = document.querySelector('[data-chat-flow]').getBoundingClientRect(), r = (s) => [...document.querySelectorAll(s)].at(-1).getBoundingClientRect(); return [f.right - r('[data-chat-flow-kind=user] [data-message-bubble]').right, r('[data-chat-flow-kind=assistant-step] p').left - f.left] }")
     check('对它说的靠右，它说的靠左', sides == [0, 0], sides)
     lines = lambda: [t.split('\n')[0] for t in groups(pg).all_inner_texts()]; whale = pg.locator('[data-chat-running]')
@@ -166,7 +170,7 @@ def walk(p):
     unfold(pg, '[data-step-process-body]:not([hidden]) [role=button]')
     told = steps(pg).all_inner_texts(); step = lambda word: next((t for t in told if word in t), '')
     check('再点开一步：跑了什么、回了什么；没成的写出退出码、写出错在哪', all(w in step('算三天的趋势') for w in ['python3 trend.py --pump 3', '缺 4 号点的读数', '退出码 1']) and 'return byDate(rows)' in step('TypeError') and '三天涨了 1.2' in step('补上 4 号点再算一遍'), told)
-    check('它想的、系统提示点开看得到原文', '<system-reminder>context: 41% used</system-reminder>' in step('41% used') and '[A2A nudge] 有一条回执还没确认' in step('回执还没确认') and '先看趋势，再看备件够不够。' in step('思考'), told)
+    check('它想的、系统提示点开看得到原文', '<system-reminder>context: 41% used</system-reminder>' in step('41% used') and '[A2A nudge] 有一条回执还没确认' in step('回执还没确认') and '先看三号泵的趋势，再看备件够不够。' in step('思考'), told)
     check('这里头没有能点出去的链接，也没有往外面取东西', pg.locator('[data-chat-call-id] a').count() == 0 and not outside, outside)
     check('能点开的每一行都有箭头，收着的、摊开的都一样，不用悬停就看得见', len(shut) > 8 and all(shut) and all(arrows()), [shut, arrows()])
     pg.context.grant_permissions(['clipboard-read']); at = steps(pg).locator('button', has_text='/巡检/三号泵.csv').first; wrote = pg.get_by_test_id('seat-conversation-receipt')
@@ -269,8 +273,10 @@ def walk(p):
     check('接着看别的，撤回的那一行就收了', until(pg, lambda: undo.count() == 0) and opened(pg, '工单归档'))
     said(pg).first.wait_for()
     check('旧版节点上的会话：没有步骤，说过的话和办完的一轮照样写着', groups(pg).count() == 0 and turns(pg) == ['已完成，用时 1分0秒'] and '做完了，结果在台上。' in said(pg).last.inner_text(), pg.locator('.wm-ss-chat').inner_text())
-    pg.get_by_test_id('session-phrases').get_by_role('button', name='接着做').click(); pg.locator('[data-composer-card] button:visible').click()
-    check('对它说一句也照样送到、照样出现', until(pg, lambda: '接着做' in said(pg).last.inner_text() and [g['body']['text'] for g in ctl()['got'] if g['body']['id'].endswith(f'{103:012d}')] == ['接着做']), pg.locator('.wm-ss-chat').inner_text()[-200:])
+    PROXY = '这台现在会把你的话当成代办。要算你本人说的，到它自己的 DSH 里说。'
+    check('这台还认不出他本人的话：没发之前就写在输入框上面', pg.get_by_test_id('seat-conversation-proxy').inner_text() == PROXY, pg.locator('.wm-ss-chat').inner_text()[-200:])
+    pg.get_by_test_id('session-phrases').get_by_role('button', name='接着做').click(); pg.locator('[data-composer-card] button:visible').click(); sent = lambda: [[g['body']['text'], g['by'], g['body'].get('speaker')] for g in ctl()['got'] if g['body']['id'].endswith(f'{103:012d}')]
+    check('对它说一句也照样送到、照样出现，写明是代办', until(pg, lambda: '接着做' in said(pg).last.inner_text() and sent() == [['接着做', 0, None]]) and who_last(pg).inner_text() == '合成属主（代办）', [sent(), pg.locator('.wm-ss-chat').inner_text()[-200:]])
     ctl(say=[103, 'it', '归档完了。']); pg.clock.fast_forward(16_000); until(pg, lambda: '归档完了' in said(pg).last.inner_text())
     pg.get_by_test_id('session-pin').click()
     check('钉住：「常用」在最上面，写着它的状态；别的段里不再出现', parts(pg)[0] == ['常用', 1] and in_part(pg, 'pinned') == ['工单归档'] and '空着' in row(pg, '工单归档').inner_text() and '工单归档' not in in_part(pg, 'idle'), parts(pg))
@@ -332,6 +338,24 @@ def walk(p):
     check('再点一次「发出」就成了，没发成的那句收起', until(pg, lambda: unsent.count() == 0 and box.inner_text().strip() == '' and '接着做' in said(pg).last.inner_text()), pg.locator('.wm-ss-chat').inner_text()[-200:])
     ctl(say=[40, 'it', '排好了。']); pg.context.close()
 
+    # —— 他本人的话：停着的目标一下恢复；页面脚本点的不算；那台不认了，先不发 ——
+    ctl(goal=True); pg = page(cfg['owner']); pg.goto(M + '/sessions'); row(pg, '轴承寿命试算').click(); part = lambda k: pg.get_by_test_id('seat-conversation-' + k)
+    box, out, unsent, receipt, goal, proxy = pg.locator('[data-composer-input]'), pg.locator('[data-composer-card] button:visible'), part('send-error'), part('receipt'), part('goal'), part('proxy'); got = lambda: [g for g in ctl()['got'] if g['path'].endswith('/prompt') and g['body']['id'].endswith(f'{43:012d}')][-1]
+    check('它的目标没做完、现在停着：输入框上面写明，旁边就是「恢复目标」', until(pg, lambda: opened(pg, '轴承寿命试算') and goal.count() == 1) and goal.inner_text().split() == ['它的目标还没做完，现在停着', '恢复目标'] and proxy.count() == 0, pg.locator('.wm-ss-chat').inner_text()[-200:])
+    goal.get_by_role('button').click()
+    check('点一下就恢复：节点收到的是他本人说的，当场办好，写在输入框上面，不当成一句话列出来；它干起活来，那一行收起', until(pg, lambda: receipt.all_inner_texts() == ['目标恢复了，它会接着做。'] and goal.count() == 0) and [got()['body']['text'], got()['by']] == ['/goal resume', 1] and pg.locator('[data-submission-echo], [data-queue-dock] li').count() == 0 and not any('/goal' in t for t in said(pg).all_inner_texts()), [got(), receipt.all_inner_texts(), goal.count()])
+    pg.get_by_test_id('session-stop').click(); pg.wait_for_timeout(300); pg.get_by_test_id('dsh-conversation-stop-submit').click(); until(pg, lambda: goal.count() == 1); goal.get_by_role('button').click()
+    check('恢复不了的：写明可能是哪几种、轮数用完了怎么说', until(pg, lambda: unsent.count() == 1) and '加几轮，继续做' in unsent.inner_text() and receipt.count() == 0, [unsent.all_inner_texts(), receipt.all_inner_texts()])
+    # 智能体在他的页面里用脚本点「发出」：浏览器知道这一下不是人按的。先歇过浏览器认「刚按过」的 5 秒
+    box.fill('合成脚本发的'); time.sleep(5.5); pg.context.new_cdp_session(pg).send('Runtime.evaluate', {'expression': "document.querySelector('[data-composer-card] button[aria-label=\"发送消息\"]').click()"})
+    check('页面脚本点的「发出」：照样送到，算代办，不算他本人说的', until(pg, lambda: got()['body']['text'] == '合成脚本发的') and got()['by'] == 0 and 'speaker' not in got()['body'] and until(pg, lambda: '合成脚本发的' in said(pg).last.inner_text()) and who_last(pg).inner_text() == '合成属主（代办）', [got(), said(pg).last.inner_text()])
+    ctl(voice=False); box.fill('先算第六套'); n = said(pg).count(); out.click()
+    check('那台不认他本人的话了：这句没发，写明原因，字还在；跟着就写明这台当代办，「恢复目标」收起', until(pg, lambda: unsent.all_inner_texts() == ['这台现在不认你本人的话，这句没有发出去。再发一次，会按代办发。'] and proxy.all_inner_texts() == [PROXY]) and box.inner_text().strip() == '先算第六套' and said(pg).count() == n and goal.count() == 0 and got()['by'] == 1, [unsent.all_inner_texts(), proxy.all_inner_texts(), got()])
+    out.click()
+    check('再点一次「发出」：按代办送到', until(pg, lambda: '先算第六套' in said(pg).last.inner_text() and unsent.count() == 0) and got()['by'] == 0 and who_last(pg).inner_text() == '合成属主（代办）', [got(), said(pg).last.inner_text()])
+    ctl(voice=True); pg.reload(); said(pg).first.wait_for(); check('重新配好以后：不再写代办', until(pg, lambda: opened(pg, '轴承寿命试算') and proxy.count() == 0) and not pg.errors, [proxy.count(), pg.errors])
+    pg.context.close(); ctl(goal=False)
+
     # —— 问了一句，它没答完就停了：和办完的分得开 ——
     # 那一行是提醒的底色和字色
     TINT = "() => { const e = document.querySelector('.wm-chat-left'), i = Object.assign(document.createElement('i'), { style: 'color: var(--wm-color-warning-text); background: var(--wm-color-warning-bg)' }); e.append(i); const [a, b] = [e, i].map((x) => getComputedStyle(x)), same = a.color === b.color && a.backgroundColor === b.backgroundColor; i.remove(); return same }"
@@ -382,7 +406,8 @@ def walk(p):
 
     # —— 两档桌面视口，再加一档宽屏 ——
     for t, s in [(-300_000, ['they', '库里还剩几套？', 'user']), (-299_000, ['it', '我看一下。', {'calls': [['n2', 'read', {'file_path': '/备件/库存.csv'}]]}]), (-290_000, ['back', 'n2', '214 件'])]: ctl(ahead=t, say=[42, *s])
-    ctl(ahead=0)
+    LONG = '轴承寿命试算：十二套轴承按三种转速、两种载荷各算一遍，再和上一年换下来的记录对一遍，差得多的单列出来'
+    ctl(ahead=0, goal=True); ctl(row=['甲', 43, {'name': LONG}])
     for w, h in [(1366, 768), (1093, 614), (1920, 940)]:
         pg = page(cfg['owner'], w, h); pg.goto(M + '/sessions'); said(pg).first.wait_for()
         pg.add_style_tag(content='::-webkit-scrollbar { width: 15px; height: 15px }')  # Windows 上滚动条要占地方，苹果电脑上不占
@@ -411,6 +436,14 @@ def walk(p):
         row(pg, '备件领用登记').click(); until(pg, lambda: left(pg)); pg.wait_for_timeout(300)
         head = pg.evaluate("() => [...document.querySelectorAll('.wm-ss-head > *')].map((e) => Math.round(e.getBoundingClientRect().height))"); small, pale = pg.evaluate(SMALL, '.wm-main'), pale_in_both(pg, '.wm-main')
         check(f'{w}×{h}：没答完就停了的那个：「不用管了」不把标题挤成一字一行，点得中；那几个字浅色深色都看得清', left(pg) == ['「库里还剩几套？」\n这句还没有回答，那一轮停了'] and pg.get_by_test_id('session-let-go').is_visible() and max(head) <= 40 and small == [] and pale == [], [left(pg), head, small[:6], pale[:6]])
+        above = lambda k: pg.evaluate("(k) => { const e = document.querySelector(`[data-testid=seat-conversation-${k}]`).getBoundingClientRect(), c = document.querySelector('[data-composer-card]').getBoundingClientRect(); return [Math.round(e.height), e.bottom <= c.top, c.bottom <= innerHeight] }", k)
+        for name, node, k, tall in [(LONG, '甲', 'goal', 32), ('备件库存核对', '乙', 'proxy', 24)]:
+            machine(pg, near(node)); row(pg, name).click(); pg.get_by_test_id('seat-conversation-' + k).wait_for(); pg.wait_for_timeout(300)
+            at, small, pale = above(k), pg.evaluate(SMALL, '.wm-ss-chat'), pale_in_both(pg, '.wm-ss-chat')
+            check(f'{w}×{h}：输入框上面的「{'恢复目标' if k == 'goal' else '当成代办'}」那一行只占一行，不挡输入框，点得中，浅色深色都看得清', at[0] <= tall and at[1:] == [True, True] and small == [] and pale == [], [at, small[:6], pale[:6]])
+            if k == 'goal':
+                bar = pg.evaluate("() => { const b = document.querySelector('.wm-ss-head'), h = b.querySelector('h2'), top = (e) => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2); return [h.title, h.scrollWidth > h.clientWidth, Math.round(h.clientWidth), [...b.children].map(top).every((y, _, all) => Math.abs(y - all[0]) <= 2), Math.round(b.getBoundingClientRect().height)] }")
+                check(f'{w}×{h}：名字很长也只占一行，放不下的截断，悬停看全名，按钮还在这一行', bar[0] == LONG and (bar[1] or w == 1920) and bar[2] >= 100 and bar[3] and bar[4] <= 60, bar)
         pg.context.close()
 
     # —— 普通员工 ——

@@ -249,6 +249,7 @@
       "GET /api/node-sessions  <- <anonymous>",
       "GET /api/node-sessions/messages  <- <anonymous>",
       "POST /api/node-sessions/messages  <- <anonymous>",
+      "POST /api/node-sessions/pair  <- <anonymous>",
       "POST /api/skills/:slug/install  <- <anonymous>",
       "GET /api/skills/:slug/verify  <- <anonymous>",
       "POST /api/skills/:slug/install/:ledgerId/revoke  <- <anonymous>",

@@ -1,14 +1,11 @@
 /**
  * 市场向节点配对、取用「限定动作范围的属主委托」的公用部分（从 seat-sessions.ts 抽出，#1107 A 片）。
- * 每种用途一份范围、一条凭据库条目：席位会话（session.*）和决策卡确认（team.read、decision.decide）互不替代，
- * 改一种的范围不影响另一种已经配好的凭据。凭据只进市场凭据库；配对中的状态只在内存里。
+ * 每种用途一份范围、一条凭据库条目：席位会话（session.*）、决策卡确认（team.read、decision.decide）、属主本人的话（session.owner-voice）
+ * 互不替代，改一种的范围不影响另一种已经配好的凭据。凭据只进市场凭据库；配对中的状态只在内存里。
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { Service } from '@deepseek-ai/cordis';
-import {
-  acceptScopedUserDelegate, checkUserScopeEcho, createUserClient,
-  type OwnerAction, type UserFailure, type UserResult,
-} from 'market-a2a-user-sdk/sdk/user';
+import { acceptScopedUserDelegate, createUserClient, type OwnerAction, type UserFailure, type UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { noteBlocked, outboundOff } from '../outbound-gate.ts';
 import { putVaultCredential, vaultCredential, vaultAvailable } from '../vault-api.ts';
 import { keyFingerprint, type A2aPeerService, type PeerRow } from './a2a-peers.ts';
@@ -27,7 +24,8 @@ export const object = (x: unknown): x is JsonObject => !!x && typeof x === 'obje
 
 /** 一种用途的委托：范围、节点上显示的名字、凭据条目标题、错误代号前缀和说法 */
 export type DelegateSpec = {
-  scope: readonly OwnerAction[];
+  /** SDK 认得的几种动作走它的客户端；节点后来加的（0.8.29 起）它不认得，请求在 ask 里拼 */
+  scope: readonly string[];
   pairName: string;
   titlePrefix: string;
   code: string;
@@ -35,6 +33,16 @@ export type DelegateSpec = {
   nodeChangedText: string;
   notFoundText: string;
 };
+
+/** 节点回的范围要和要的逐项一样：少一项、多一项、换了先后都不收 */
+const sameScope = (asked: readonly string[], echoed: unknown): boolean =>
+  Array.isArray(echoed) && echoed.length === asked.length && asked.every((action, n) => echoed[n] === action);
+
+/** 代办人、说话的人在节点上怎么写：编号至多 64 字，名字至多 32 字，不带方括号和看不见的字 */
+export const nameTag = (who: { principal: string; display_name: string }): { id: string; name: string } => ({
+  id: who.principal.length <= 64 ? who.principal : 'wm:' + createHash('sha256').update(who.principal).digest('base64url'),
+  name: [...who.display_name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\[\]]/gu, '').trim()].slice(0, 32).join('') || '市场用户',
+});
 
 function validPin(peer: PinnedPeer | undefined): peer is PinnedPeer {
   return !!peer && peer.status === 'active' && peer.public_key !== '' && peer.key_fingerprint === keyFingerprint(peer.public_key);
@@ -118,23 +126,39 @@ export abstract class NodeDelegateService extends Service {
     } catch { return false; }
   }
 
-  /** 取这个节点上本用途的委托。条目缺、钥匙指纹或范围对不上，都当没有 */
-  protected async storedDelegate(node: PinnedPeer) {
+  /** 和这份委托记在一条里、取的时候也要对上的：范围，本人的那份另有是谁配的 */
+  protected credentialFields(_by: string): Record<string, string> { return { scope: JSON.stringify(this.spec.scope) }; }
+
+  /** 取这个节点上本用途的令牌。条目缺、钥匙指纹或范围对不上，都当没有 */
+  protected async storedSecret(node: PinnedPeer, by = ''): Promise<string | null> {
     const stored = await vaultCredential(this.credentialTitle(node));
-    if (!stored || stored.id !== node.key_fingerprint || stored.fields.scope !== JSON.stringify(this.spec.scope)) return null;
-    const issued = acceptScopedUserDelegate(this.spec.scope, { state: 'approved', scope: this.spec.scope, token: stored.secret });
-    return issued.ok ? { delegate: issued.delegate, secret: stored.secret } : null;
+    return stored && stored.id === node.key_fingerprint && Object.entries(this.credentialFields(by)).every(([k, v]) => stored.fields[k] === v) ? stored.secret : null;
+  }
+
+  protected async storedDelegate(node: PinnedPeer) {
+    const secret = await this.storedSecret(node), scope = this.spec.scope as readonly OwnerAction[];
+    const issued = secret && acceptScopedUserDelegate(scope, { state: 'approved', scope, token: secret });
+    return secret && issued && issued.ok ? { delegate: issued.delegate, secret } : null;
+  }
+
+  /** 对节点上的会话办一件 SDK 还没有的事：写法照它，同样的头、不跟着跳转、答复有上限；没收到答复、节点不接，也回同样的失败 */
+  protected async ask(node: PinnedPeer, secret: string, path: string, body: JsonObject, timeoutMs = READ_TIMEOUT_MS): Promise<UserResult<JsonObject>> {
+    const refused = (status: number, code: unknown, error: unknown) => nodeFailure(
+      fail(status, typeof code === 'string' ? code : 'node-refused', typeof error === 'string' ? error : '节点没有接这个请求'), secret);
+    try {
+      const reply = await boundedFetch(timeoutMs)(node.root_url + '/__dsh_a2a/user/session/' + path, {
+        method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json', 'x-dsh-owner-delegate': secret }, body: JSON.stringify(body),
+      });
+      const fields: unknown = await reply.json().catch(() => null);
+      return reply.ok && object(fields) && fields.ok === true ? { ...fields, ok: true } : refused(reply.status, object(fields) && fields.code, object(fields) && fields.error);
+    } catch { return refused(502, 'node-unavailable', '没收到节点的答复'); }
   }
 
   /** 节点客户端。代办人只用于节点留痕，不参与授权 */
   protected clientFor(node: PinnedPeer, delegate: NonNullable<Awaited<ReturnType<NodeDelegateService['storedDelegate']>>>['delegate'],
     actor: { principal: string; display_name: string }, { timeoutMs = READ_TIMEOUT_MS, said = false }: { timeoutMs?: number; said?: boolean } = {}) {
     return createUserClient({
-      baseUrl: node.root_url, delegate,
-      onBehalfOf: {
-        id: actor.principal.length <= 64 ? actor.principal : 'wm:' + createHash('sha256').update(actor.principal).digest('base64url'),
-        name: [...actor.display_name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\[\]]/gu, '').trim()].slice(0, 32).join('') || '市场用户',
-      },
+      baseUrl: node.root_url, delegate, onBehalfOf: nameTag(actor),
       fetch: asEvents(boundedFetch(timeoutMs), said),
     });
   }
@@ -168,7 +192,7 @@ export abstract class NodeDelegateService extends Service {
     const result = await this.pairingRequest(peer, { action: 'start', name: this.spec.pairName, scope: this.spec.scope });
     if (!result.ok) return result;
     const { body } = result;
-    if (!checkUserScopeEcho(this.spec.scope, body.scope).ok) return this.scopeMissing();
+    if (!sameScope(this.spec.scope, body.scope)) return this.scopeMissing();
     const expiry = typeof body.expiresAt === 'string' ? Date.parse(body.expiresAt) : NaN;
     if (body.ok !== true || typeof body.id !== 'string' || !body.id || body.id.length > 200 ||
         typeof body.code !== 'string' || !body.code || body.code.length > 32 ||
@@ -200,13 +224,11 @@ export abstract class NodeDelegateService extends Service {
       if (state === 'waiting') return { ok: true as const, state };
       this.pairings.delete(handle);
       if (state === 'denied' || state === 'expired' || state === 'not-found') return { ok: true as const, state };
-      const verified = acceptScopedUserDelegate(this.spec.scope, result.body);
-      if (!verified.ok) return this.scopeMissing();
+      const { token, scope } = result.body;
+      if (state !== 'approved' || typeof token !== 'string' || !token || !sameScope(this.spec.scope, scope)) return this.scopeMissing();
       if (!this.current(pending.node)) return this.nodeChanged();
-      await putVaultCredential(this.credentialTitle(pending.node), pending.node.key_fingerprint, verified.delegate.token, {
-        scope: JSON.stringify(this.spec.scope),
-      });
-      return { ok: true as const, state: 'approved' as const };
+      await putVaultCredential(this.credentialTitle(pending.node), pending.node.key_fingerprint, token, this.credentialFields(by));
+      return { ok: true as const, state };
     } catch { return this.vaultLocked(); }
     finally { pending.polling = false; }
   }

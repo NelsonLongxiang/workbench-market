@@ -1749,6 +1749,22 @@ try {
   const other = await src.readPage({}, new AbortController().signal);
   ok('别的 5xx 照旧带上服务端原话（只换节点没接通这一类）', other.problem?.text === '节点或市场拒绝了请求：别的原因', JSON.stringify(other.problem));
   globalThis.fetch = realFetch;
+  // 本人的话：那台不认的、没说清的，照服务端的原话写，内容不收；「/goal」当场办的结果写成中文
+  const { actionResult, byHand, goalText, ownProblem } = await import('../web/src/seat-session.ts');
+  const own = { own: true, time_zone: 'Asia/Shanghai' };
+  globalThis.fetch = async (url, init) => { lastBody = JSON.parse(String(init.body)); return { ok: false, status: 409, json: async () => ({ ok: false, code: 'owner_voice_refused', error: '合成：这句没有发出去' }) }; };
+  const unheard = await src.send('先停一下', 'queue', new AbortController().signal, own);
+  ok('本人的话：own 和时区平着放进请求；那台不认了，写服务端的原话，内容不收，记着是不认', lastBody.own === true && lastBody.time_zone === 'Asia/Shanghai' && lastBody.text === '先停一下' && JSON.stringify(unheard) === JSON.stringify({ ok: false, text: '合成：这句没有发出去', unavailable: false, unheard: true }), JSON.stringify([lastBody, unheard]));
+  globalThis.fetch = realFetch;
+  ok('别的本人的话的毛病（没说清、不是属主）：也照原话写，不算不认；别的代号不归这里', JSON.stringify([ownProblem({ code: 'owner_voice_unconfirmed', error: '合成：没说清' }), ownProblem({ code: 'node_refused', error: 'x' }), ownProblem({ code: 'owner_voice_refused' }), ownProblem()]) === JSON.stringify([{ ok: false, text: '合成：没说清', unavailable: false }, null, null, null]));
+  ok('那台认、又是人按的，才带 own；不认、不是属主（不知道）都不带', byHand(true).own === true && typeof byHand(true).time_zone === 'string' && [false, null, undefined].every((v) => JSON.stringify(byHand(v)) === '{}'));
+  Object.defineProperty(navigator, 'userActivation', { value: { isActive: false }, configurable: true });
+  ok('页面脚本自己触发的（浏览器说这一下不是人按的）：不带 own', JSON.stringify(byHand(true)) === '{}');
+  delete navigator.userActivation;
+  const said = (body) => actionResult({ action: 'queue', text: '/goal resume' }, body, '叫醒了');
+  ok('「/goal」当场办了：办成的留在输入框上面，不等会话里出现；没办成的写原因，不收内容', JSON.stringify(said({ delivered: 'command', done: true, result: 'Goal resumed\nStatus: active' })) === JSON.stringify({ ok: true, data: '目标恢复了，它会接着做。', decision: true })
+    && JSON.stringify(said({ delivered: 'command', done: false, result: 'No goal is currently set; /goal resume requires one. Usage' })) === JSON.stringify({ ok: false, text: '它现在没有目标。', unavailable: false }) && said({ delivered: 'steered' }) === null, JSON.stringify(said({ delivered: 'command', done: true, result: 'Goal resumed' })));
+  ok('目标现在恢复不了：写出可能是哪几种、轮数用完了怎么说；没见过的照原文；什么都没说的也有一句', /加几轮，继续做/.test(goalText(false, 'The goal command is not valid for the current state. Run /goal to view available commands.')) && goalText(true, 'Goal cleared.') === 'Goal cleared.' && goalText(true, ' ') === '办好了。' && goalText(false, '') === '没办成，那台没说原因。');
   ok('S2-ready 边界：本段不 import 未 vendor 的 rc.5 包（conversation-datasource 只依赖 seat-session 与类型）',
     (await import('../web/src/cordis-shell/conversation-datasource.ts')) !== void 0);
 }

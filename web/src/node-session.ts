@@ -1,5 +1,5 @@
 /** 「会话」页读写各节点会话的接口（server/src/routes/node-sessions.ts）。是不是属主、能不能读能不能说，每次都由服务端判 */
-import { actionText, call, pageOf, pageQuery, requestId, type PageAsk, type SessionPage, type SessionProblem, type SessionResult } from './seat-session.ts';
+import { actionResult, call, ownProblem, pageOf, pageQuery, requestId, type PageAsk, type SessionPage, type SessionProblem, type SessionResult } from './seat-session.ts';
 import type { SessionChannel } from './cordis-shell/conversation-datasource.ts';
 import { lastSaid, tailOf, type NodeList, type NodeRow, type SessionRow, type Tail } from './sessions-view.ts';
 
@@ -19,6 +19,8 @@ const REFUSED: Record<string, string> = {
 function problem(status: number, body: Record<string, unknown> | null, writing = false): SessionProblem {
   const code = String(body?.code ?? body?.error ?? '');
   const said = (text: string, unavailable = false): SessionProblem => ({ ok: false, text, unavailable });
+  const own = ownProblem(body ?? undefined);
+  if (own) return own;
   if (status === 0) return said(writing ? '没收到结果，不知道发出去没有。先看看会话里有没有这句话。' : '连不上市场，稍后会再试。');
   if (code === 'node_session_login_required') return said('登录过期了，重新登录后再看。', true);
   if (code === 'node_session_owner_required') return said('只有市场属主能看各节点的会话。', true);
@@ -59,7 +61,6 @@ export const sessionChannel = (node: string, session: string): SessionChannel =>
   async act(action, signal) {
     const r = await call(MESSAGES, signal, { node, session, ...action, request_id: requestId() });
     if (r.status !== 200 || r.body?.ok !== true) return problem(r.status, r.body, true);
-    const text = actionText(action, r.body, '已叫醒它，正在处理这句话。');
-    return text ? { ok: true, data: text } : { ok: false, text: '节点没说清结果。先看看会话里有没有这句话。', unavailable: false };
+    return actionResult(action, r.body, '已叫醒它，正在处理这句话。') ?? { ok: false, text: '节点没说清结果。先看看会话里有没有这句话。', unavailable: false };
   },
 });

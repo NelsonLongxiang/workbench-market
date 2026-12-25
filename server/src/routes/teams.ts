@@ -40,6 +40,7 @@
  */
 import { actorPrincipal, requestPerson } from '../request-person.ts';
 import type { SeatSessionService } from '../services/seat-sessions.ts';
+import { ownWords } from '../services/owner-voice.ts';
 import { parseConversationDecision } from '../services/conversation-work-decisions.ts';
 import type express from 'express';
 import type { HttpService } from '../http.ts';
@@ -198,7 +199,7 @@ export function registerTeamRoutes(app: HttpService, deps: TeamRouteDeps): void 
     if (parseConversationDecision(body.text) && !req.headers.origin) {
       return res.status(403).json({ error: 'conversation_decision_origin_required' });
     }
-    return reply(res, await seatSessions().execute(person, seat, { kind: body.action, text: body.text, requestId }));
+    return reply(res, await seatSessions().execute(person, seat, { kind: body.action, text: body.text, requestId, own: ownWords(body, req.headers.origin) }));
   }));
   app.post('/api/teams/seat-session/pair', { action: 'team.seat-session-pair', kind: 'admin', statusNotVerdict: pairJudgment }, route(async (req, res) => {
     if (!sessionSurface(req, res)) return;

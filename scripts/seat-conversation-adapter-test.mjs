@@ -67,9 +67,9 @@ function fakeSource() {
       if (source.gate) await source.gate;
       if (source.problem) return { events: [], problem: source.problem };
       const seen = source.log.filter((e) => e.seq < (before ?? Infinity)), events = seen.slice(-Math.min(limit, source.size));
-      return { events, ...(seen.length > events.length ? { next: events[0].seq } : {}) };
+      return { events, ...(seen.length > events.length ? { next: events[0].seq } : {}), ...(source.voice === undefined ? {} : { voice: source.voice }) };
     },
-    send: async (text, mode) => { calls.push(['send', mode, text]); return { ok: true, data: 'ok' }; },
+    send: async (text, mode, _signal, hand) => { calls.push(['send', mode, text, ...(hand?.own ? ['本人'] : [])]); return source.refuse?.(hand) ?? { ok: true, data: 'ok' }; },
     stop: async () => { calls.push(['stop']); return { ok: true, data: source.stopText ?? 'ok' }; },
   };
   return source;
@@ -796,6 +796,52 @@ await test('停止走接口的 stop；改名、改队列、读附件如实说不
   assert.equal((await s.seat.binding.session.cancel()).ok, true);
   assert.ok(s.datasource.calls.some((c) => c[0] === 'stop'));
   for (const call of ['rename', 'updateQueue', 'readAttachment']) assert.equal((await s.seat.binding.session[call]()).ok, false, call);
+  await s.close();
+});
+await test('他本人的话：那台认的，亲手发的标成本人；那台不认的、看的人不是属主的，都不标', async () => {
+  for (const [voice, marked] of [[true, ['本人']], [false, []], [undefined, []]]) {
+    const s = await open();
+    s.datasource.voice = voice;
+    await s.seat.refresh();
+    assert.equal(s.snap().voice, voice ?? null);
+    await s.seat.binding.session.prompt([{ type: 'text', text: '先停一下' }], 'queue');
+    assert.deepEqual(s.datasource.calls.filter(([what]) => what === 'send'), [['send', 'queue', '先停一下', ...marked]]);
+    await s.close();
+  }
+});
+await test('那台不认他本人的话了：这句没送成，原因留着；自己再读一遍，知道是代办了，再发就不标本人', async () => {
+  const s = await open(), { session } = s.seat.binding;
+  s.datasource.voice = true;
+  await s.seat.refresh();
+  s.datasource.refuse = (hand) => { if (!hand?.own) return undefined; s.datasource.voice = false; return { ok: false, text: '这句没有发出去', unavailable: false }; };
+  const reads = s.datasource.calls.filter(([what]) => what === 'read').length;
+  assert.equal((await session.prompt([{ type: 'text', text: '先停一下' }], 'queue')).ok, false);
+  await frame();
+  assert.deepEqual([s.snap().promptError?.error.message, s.snap().voice, s.snap().pendingSubmissions.length, s.datasource.calls.filter(([what]) => what === 'read').length], ['这句没有发出去', false, 0, reads + 1]);
+  assert.equal((await session.prompt([{ type: 'text', text: '先停一下' }], 'queue')).ok, true);
+  assert.deepEqual(s.datasource.calls.filter(([what]) => what === 'send'), [['send', 'queue', '先停一下', '本人'], ['send', 'queue', '先停一下']]);
+  await s.close();
+});
+await test('代办的没送成：不多读一遍', async () => {
+  const s = await open();
+  await s.seat.refresh();
+  s.datasource.refuse = () => ({ ok: false, text: '节点没应答', unavailable: false });
+  const reads = s.datasource.calls.filter(([what]) => what === 'read').length;
+  await s.seat.binding.session.prompt([{ type: 'text', text: '先停一下' }], 'queue');
+  await frame();
+  assert.equal(s.datasource.calls.filter(([what]) => what === 'read').length, reads);
+  await s.close();
+});
+await test('停着、目标没做完才给「恢复目标」：在干活、在等人的不给，做完了就收起', async () => {
+  const s = await open();
+  s.datasource.log = [said(0, '把十二套都算一遍', { time: T0 }), said(1, '<goal_round>\nObjective: "算完"\nRound: 1/9', { from: 'goal', time: T0 + 1 }), answer(2, '算完五套', { time: T0 + 2 })];
+  s.datasource.size = 9;
+  await s.seat.refresh();
+  const goals = [s.snap().goal];
+  for (const how of [[true, T0 + 2], [false, T0 + 2, true], [false, T0 + 2]]) { s.stands(...how); goals.push(s.snap().goal); }
+  s.datasource.log = [...s.datasource.log, said(3, '<goal_complete>\nObjective: "算完"', { from: 'goal', time: T0 + 3 }), answer(4, '都算完了', { time: T0 + 4 })];
+  await s.seat.refresh();
+  assert.deepEqual([...goals, s.snap().goal], [false, false, false, true, false]);
   await s.close();
 });
 

@@ -3,8 +3,14 @@ import { Alert, Button, Drawer, Input, Skeleton, Space } from 'antd';
 import { useDialog, useShellHost } from '../../cordis-shell/ShellContext';
 import { dialogHandlesOf } from '../../cordis-shell/dialog-components';
 import type { SeatSessionStopParams } from './SeatSessionStopDialog';
-import { readSeatSession, sendSeatAction, type SeatAction, type SeatTarget, type SessionPage } from '../../seat-session';
-import { wordsIn } from '../../sessions-view';
+import { AS_PROXY, byHand, readSeatSession, sendSeatAction, type SeatAction, type SeatTarget, type SessionEvent, type SessionPage } from '../../seat-session';
+import { saidIn, wordsIn } from '../../sessions-view';
+
+/** 一句话：谁说的、说了什么。宿主自己塞的提示照原文写 */
+function Entry({ event }: { event: SessionEvent }) {
+  const said = event.type === 'user/message' ? saidIn(event) ?? { who: '系统提示', text: wordsIn(event), origin: undefined } : { who: '席位', text: wordsIn(event), origin: undefined };
+  return <li className="wm-seat-session-entry" data-testid="seat-session-entry"><strong title={said.origin}>{said.who}</strong><div>{said.text}</div></li>;
+}
 
 export default function SeatSessionDrawer({ target, name, onClose }: { target: SeatTarget; name: string; onClose: () => void }) {
   const { host, team, seat, seat_id } = target;
@@ -52,13 +58,14 @@ export default function SeatSessionDrawer({ target, name, onClose }: { target: S
     const pending = new AbortController();
     command.current = pending;
     setWriting(true); setNotice(null);
-    const result = await sendSeatAction(target, action, pending.signal);
+    const result = await sendSeatAction(target, action.action === 'stop' ? action : { ...action, ...byHand(page?.voice) }, pending.signal);
     if (pending.signal.aborted) return;
     command.current = null;
     setWriting(false);
     setNotice({ ok: result.ok, text: result.ok ? result.data : result.text });
     if (result.ok && action.action !== 'stop') setInput('');
     if (!result.ok && result.unavailable) setPage(null);
+    if (!result.ok && result.unheard) setPage((p) => p && { ...p, voice: false });
   }
 
   function move(next: number[]) {
@@ -77,14 +84,12 @@ export default function SeatSessionDrawer({ target, name, onClose }: { target: S
         {readError && <Alert showIcon type="warning" message={readError} data-testid="seat-session-read-error" />}
         {reading && <Skeleton active paragraph={{ rows: 2 }} />}
         {page && page.events.length > 0 && <ol className="wm-seat-session-entries" aria-label="会话内容">
-          {page.events.map(event => <li key={event.seq} className="wm-seat-session-entry" data-testid="seat-session-entry">
-            <strong>{event.type === 'user/message' ? '用户' : '席位'}</strong>
-            <div>{wordsIn(event)}</div>
-          </li>)}
+          {page.events.map(event => <Entry key={event.seq} event={event} />)}
         </ol>}
         <Input.TextArea aria-label="发给席位的内容" placeholder="输入要发给席位的内容" value={input} disabled={disabled}
           onChange={event => setInput(event.target.value)} autoSize={{ minRows: 2, maxRows: 6 }} status={tooLong ? 'error' : undefined} />
         {tooLong && <Alert type="warning" message="一次最多发送 8000 字。" />}
+        {page?.voice === false && <span className="wm-ss-quiet" data-testid="seat-session-proxy">{AS_PROXY}</span>}
         <Space wrap>
           <Button type="primary" disabled={!canSend} onClick={() => void submit({ action: 'steer', text: input })}>发给当前轮</Button>
           <Button disabled={!canSend} onClick={() => void submit({ action: 'queue', text: input })}>加入队列</Button>

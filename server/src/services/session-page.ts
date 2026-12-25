@@ -20,6 +20,12 @@ const TYPES = new Set<unknown>(['user/message', 'assistant/message', 'tool/resul
 const place = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= MAX_PLACE;
 const moment = (v: unknown): { time?: number } => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? { time: v } : {});
 const label = (v: unknown, max: number): string | null => (typeof v === 'string' && v !== '' ? v.slice(0, max) : null);
+/** 节点写明了是谁说的（0.8.29 起）：属主本人、业务同事、智能体。只留是哪一种和名字 */
+const SPEAKERS = new Set<unknown>(['owner', 'colleague', 'agent']);
+function speakerOf(raw: unknown): JsonObject {
+  const name = object(raw) && SPEAKERS.has(raw.kind) ? label(raw.name, 64) : null;
+  return name ? { speaker: { kind: (raw as JsonObject).kind, name } } : {};
+}
 
 /** 文字、它想的、一次调用照写，最多要了多长就多长；图、文件这些只留是哪一种 */
 function blockOf(raw: unknown, chars: number): JsonObject | null {
@@ -40,9 +46,9 @@ function eventOf(raw: JsonObject, chars: number): JsonObject | null {
   const blocks = Array.isArray(content) && content.length <= MAX_BLOCKS ? content.map((block) => blockOf(block, chars)) : [null];
   const call = raw.type === 'tool/result' ? label(message.toolCallId, 300) : undefined;
   if (call === null || blocks.includes(null)) return null;
-  const from = raw.type === 'user/message' && object(data.source) ? label(data.source.kind, 64) : null;
+  const source = raw.type === 'user/message' && object(data.source) ? data.source : {}, from = label(source.kind, 64);
   return {
-    type: raw.type, seq: raw.seq, ...moment(raw.time), ...(from ? { from } : {}),
+    type: raw.type, seq: raw.seq, ...moment(raw.time), ...(from ? { from } : {}), ...speakerOf(source.speaker),
     ...(call ? { call, ...(message.isError === true ? { failed: true } : {}) } : {}), content: blocks,
   };
 }

@@ -1,5 +1,6 @@
 import type { createUserClient, OwnerAction, UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { fail, NodeDelegateService, nodeFailure, object, PAGE_TIMEOUT_MS, PROMPT_TIMEOUT_MS, type DelegateSpec, type JsonObject } from './node-delegate.ts';
+import { isGoalCommand, type OwnerVoiceService, type OwnWords, type Prompt } from './owner-voice.ts';
 import { sessionPage, type PageAsked } from './session-page.ts';
 import type { SeatKey, TeamService } from './team.ts';
 import { executeConversationDecision, parseConversationDecision } from './conversation-work-decisions.ts';
@@ -27,9 +28,13 @@ export const ASK_FIRST_LINE = '【工作台市场·本人对自己的助理】�
 
 /** said：只要两边说的话，中间做了什么不要；steps：每句后面又做了几步也写上，只给属主 */
 export type SessionOperation = { kind: 'read'; page: PageAsked; said?: boolean; steps?: boolean }
-  | { kind: 'steer' | 'queue'; text: string; requestId: string }
+  /** own：属主本人在页面上亲手发的（owner-voice.ts）；没有就是代办 */
+  | { kind: 'steer' | 'queue'; text: string; requestId: string; own?: OwnWords }
   | { kind: 'stop'; requestId: string };
-type SessionClient = ReturnType<typeof createUserClient>;
+type SdkClient = ReturnType<typeof createUserClient>;
+export type SessionClient = Pick<SdkClient, 'read' | 'stop'> & { prompt: Prompt };
+/** SDK 的类型只写了 steer / queue；trigger 走同一条路由、同一个 session.prompt 权限，节点按 mode 分 */
+export const sessionClient = ({ read, stop, prompt }: SdkClient): SessionClient => ({ read, stop, prompt: prompt as unknown as Prompt });
 /** 这件事该用什么样的客户端：各等多久、读的时候要不要过程 */
 export const clientOptions = (op: SessionOperation) => (op.kind === 'read' ? { timeoutMs: PAGE_TIMEOUT_MS, said: op.said } : op.kind === 'stop' ? {} : { timeoutMs: PROMPT_TIMEOUT_MS });
 
@@ -50,11 +55,16 @@ export async function actOnSession(client: SessionClient, id: string, op: Sessio
     return { ok: true, stopped: result.stopped, replayed: result.replayed === true };
   }
   const delivered = op.kind === 'steer' ? 'steered' : 'queued';
-  // SDK 的类型只写了 steer / queue；trigger 走同一条路由、同一个 session.prompt 权限，节点按 mode 分
-  const woke = await client.prompt(id, { mode: 'trigger' as unknown as 'steer', text: op.text, requestId: op.requestId });
+  const woke = await client.prompt(id, { mode: 'trigger', text: op.text, requestId: op.requestId });
   if (woke.ok) {
+    // 本人说的「/goal …」：宿主当场办了，不进对话
+    if (woke.delivered === 'command') {
+      const { kind, text } = object(woke.result) ? woke.result : {};
+      if (kind !== 'success' && kind !== 'error') return fail(502, 'seat_session_node_response', '节点没说那条命令办成没有');
+      return { ok: true, delivered: 'command', done: kind === 'success', result: typeof text === 'string' ? text.slice(0, 2000) : '', replayed: woke.replayed === true };
+    }
     if (woke.delivered !== 'steered') return fail(502, 'seat_session_node_response', '节点返回了无效操作结果');
-    return { ok: true, delivered, woken: (woke as { woken?: unknown }).woken === true, replayed: woke.replayed === true };
+    return { ok: true, delivered, woken: woke.woken === true, replayed: woke.replayed === true };
   }
   if (!TRIGGER_FALLBACK.has(String(woke.code))) return nodeFailure(woke, secret);
   const gone = still();
@@ -96,13 +106,14 @@ export class SeatSessionService extends NodeDelegateService {
   }
 
   private get teams(): TeamService { return this.ctx.get('teams') as TeamService; }
+  private get voice(): OwnerVoiceService { return this.ctx.get('ownerVoice') as OwnerVoiceService; }
 
   async execute(principal: string, seat: SeatKey, op: SessionOperation): Promise<UserResult<JsonObject>> {
     const target = this.teams.resolveSeatSessionTarget(principal, seat);
     if (!target.ok) return fail(target.http, target.code, target.message);
     const audit = <T extends UserResult<JsonObject>>(result: T): T => {
       console.log(JSON.stringify({ source: 'seat-sessions', by: principal, host: target.seat.host, team: target.seat.team,
-        seat: target.seat.seat, seat_id: target.seat.seat_id, action: op.kind, status: result.ok ? 200 : result.status, at: new Date().toISOString() }));
+        seat: target.seat.seat, seat_id: target.seat.seat_id, action: op.kind, ...('own' in op && op.own ? { own: true } : {}), status: result.ok ? 200 : result.status, at: new Date().toISOString() }));
       return result;
     };
     const decision = op.kind !== 'read' && op.kind !== 'stop' && parseConversationDecision(op.text);
@@ -141,9 +152,14 @@ export class SeatSessionService extends NodeDelegateService {
       return audit(result.body.ok === true ? { ...result.body, ok: true, conversation_decision: true } :
         fail(result.status, String(result.body.error), '指令未执行，请确认事项状态、权限和输入。'));
     }
-    const says = op.kind === 'steer' || op.kind === 'queue';
-    const todo = says && this.teams.assistantAssignment(principal, target.seat) !== null ? { ...op, text: ASK_FIRST_LINE + '\n' + op.text } : op;
-    const client = this.clientFor(node, stored.delegate, beforeAction.actor, clientOptions(op));
-    return audit(await actOnSession(client, id, todo, stored.secret, () => (recheck() ? undefined : this.nodeChanged())));
+    const says = op.kind === 'steer' || op.kind === 'queue', own = says ? op.own : undefined;
+    const todo = says && !(own && isGoalCommand(op.text)) && this.teams.assistantAssignment(principal, target.seat) !== null ? { ...op, text: ASK_FIRST_LINE + '\n' + op.text } : op;
+    const client = await this.voice.through(sessionClient(this.clientFor(node, stored.delegate, beforeAction.actor, clientOptions(op))), own, node, beforeAction.actor);
+    if ('ok' in client) return audit(client);
+    const voice = op.kind === 'read' ? await this.voice.heard(node, principal) : undefined;
+    const still = () => (recheck() ? undefined : this.nodeChanged()), gone = still();
+    if (gone) return audit(gone);
+    const result = await actOnSession(client, id, todo, stored.secret, still);
+    return audit(result.ok && voice !== undefined ? { ...result, voice } : result);
   }
 }

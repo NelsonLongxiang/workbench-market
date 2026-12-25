@@ -3,7 +3,7 @@
 // 对抗组：没登录、只有管理口令、本机命令行、普通人、系统管理员、跨站、伪造的节点和会话编号、没配对的节点、
 // 等节点期间收回属主或停用节点、对外断开——一律拿不到内容，也不往节点发请求（节点那边一条都没收到）。
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { once } from 'node:events';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -21,7 +21,7 @@ mkdirSync(scratch, { recursive: true });
 const work = mkdtempSync(join(scratch, 'run-'));
 const ADMIN = 'fixture-market-admin-only';
 const OWNER = SESSIONS.admin; // 假来源的 root-admin，带属主授予
-const scope = ['session.list', 'session.read', 'session.prompt', 'session.stop'];
+const scope = ['session.list', 'session.read', 'session.prompt', 'session.stop'], VOICE = ['session.owner-voice'];
 const session = 'session-11223344-5566-7788-9900-aabbccddeeff';
 const asleep = 'session-55667788-5566-7788-9900-aabbccddeeff', named = 'session-77889900-5566-7788-9900-aabbccddeeff';
 const other = 'claude-code:abc';
@@ -36,8 +36,8 @@ const PAGE = { next: 700, events: [
   { type: 'step/end', seq: 1501, data: { turn: 3 } },
   { type: 'tool/result', seq: 4_000_000_000, data: { message: { role: 'tool', toolCallId: 'call-1', isError: true, content: [words('长'.repeat(30), { cut: true })] } } },
 ] };
-/** 市场交出来的同一页 */
-const SHOWN = { ok: true, next: 700, events: [
+/** 市场交出来的同一页；voice：他在这里亲手发的话，这个节点算不算他本人说的 */
+const SHOWN = { ok: true, voice: false, next: 700, events: [
   { type: 'user/message', seq: 700, time: 1_790_000_000_000, from: 'user', content: [words(twoLines(asked)), { type: 'image' }] },
   { type: 'assistant/message', seq: 1500, time: 1_790_000_001_000, content: [{ type: 'reasoning', text: '合成想法' }, words(said), { type: 'tool-call', id: 'call-1', name: 'bash', arguments: '{"command":"ls"}' }] },
   { type: 'tool/result', seq: 4_000_000_000, call: 'call-1', failed: true, content: [words('长'.repeat(30), { cut: true })] },
@@ -63,8 +63,8 @@ const manyRows = () => Array.from({ length: 200 }, (_, i) => [
   { id: `claude-code:${i}`, name: `合成别家${i}`, harness: 'claude-code', state: 'idle', machine: { id: 'm-1', name: '合成机器', seenAt: 1_790_000_000_000 }, said: { text: long, at: 1_790_000_000_000 } },
 ]).flat();
 
-/** 假节点怎么答清单、读、说、停。during：答之前插一段（等节点期间收回属主、停用节点）；busy：正忙；bad：清单不成样子；page：读到的一页；old：0.8.28 以前的，不认 format */
-const fakeNode = (name, old = false) => Object.assign(fakeDshNode(name, scope, {
+/** 假节点怎么答清单、读、说、停。新的那种（A2A-NET 0.8.29）另给一份「属主本人的话」的委托，带着 speaker 的只收那一份送来的，照它的写法拒绝和执行 /goal。during：答之前插一段（等节点期间收回属主、停用节点）；busy：正忙；bad：清单不成样子；page：读到的一页；old：0.8.28 以前的，不认 format */
+const fakeNode = (name, old = false) => Object.assign(fakeDshNode(name, old ? scope : [scope, VOICE], {
   '/__dsh_a2a/user/sessions': async ({ node }) => {
     await node.during?.();
     return [200, { ok: true, count: 0, truncated: false, sessions: node.bad ? '不是清单' : node.many ? manyRows() : rows(), machine: { id: 'node-' + name, name: '合成节点' + name }, secret: node.token }];
@@ -78,14 +78,25 @@ const fakeNode = (name, old = false) => Object.assign(fakeDshNode(name, scope, {
     const entries = node.entries ?? [{ i: 5, role: 'user', text: as(twoLines(asked)), time: 1_790_000_000_000 }, { i: 6, role: 'assistant', text: as(twoLines(said)), time: 1_790_000_000_000 }], from = entries[0].i ?? 5;
     return [200, { total: from + 2, from, to: from + 2, stale: false, entries, secret: node.token }];
   },
-  '/__dsh_a2a/user/session/prompt': async ({ node, body }) => {
+  '/__dsh_a2a/user/session/prompt': async ({ node, body, by }) => {
     await node.during?.();
     if (node.wakeMs) await sleep(node.wakeMs);
+    if (body.speaker) {
+      if (node.revoked) return [403, { ok: false, code: 'owner-delegate', error: 'revoked ' + node.tokens[1] }];
+      if (by !== 1) return [403, { ok: false, code: 'owner-voice-required', error: 'synthetic refusal' }];
+      if (body.time_zone === 'Mars/Base') return [400, { ok: false, code: 'time-zone', error: 'time_zone must be UTC or an IANA name' }];
+      if (node.breaks) return [500, { ok: false, code: 'deliver-failed', error: '合成没送到 ' + node.tokens[1] }];
+      const told = { ok: true, speaker: body.speaker, ...node.mumbles };
+      if (body.text.startsWith('/goal')) return [200, { ...told, delivered: 'command', result: node.goal }];
+      if (body.mode === 'trigger') return node.busy ? [409, { ok: false, code: 'busy', error: 'trigger requires an idle session' }] : [200, { ...told, delivered: 'steered', woken: true }];
+      return [200, { ...told, delivered: body.mode === 'steer' ? 'steered' : 'queued' }];
+    }
+    if (by === 1) return [403, { ok: false, code: 'owner-delegate-scope', error: 'synthetic refusal' }];
     if (body.mode === 'trigger') return node.busy ? [409, { ok: false, code: 'busy', error: 'trigger requires an idle session' }] : [200, { delivered: 'steered', woken: true }];
     return [200, { delivered: body.mode === 'steer' ? 'steered' : 'queued' }];
   },
   '/__dsh_a2a/user/session/stop': () => [200, { stopped: true }],
-}), { busy: false, wakeMs: 0, during: undefined, bad: false, many: false, page: PAGE, refusal: undefined, entries: undefined });
+}), { busy: false, wakeMs: 0, during: undefined, bad: false, many: false, page: PAGE, refusal: undefined, entries: undefined, revoked: false, breaks: false, mumbles: undefined, goal: { kind: 'success', text: 'Goal resumed\nStatus: active' } });
 const one = fakeNode('one'), two = fakeNode('two', true);
 const heard = () => one.requests.length + two.requests.length + one.cards + two.cards;
 
@@ -233,13 +244,13 @@ try {
     const [first, second] = [{ role: 'user', text: twoLines(asked), time: 1_790_000_000_000 }, { role: 'assistant', text: twoLines(said), time: 1_790_000_000_000 }];
     const shown = [{ type: 'user/message', seq: 1_790_000_000_000, time: first.time, content: [words(first.text)] }, { type: 'assistant/message', seq: 1_790_000_000_001, time: first.time, content: [words(second.text)] }];
     const read = async (more = '') => (await srv.call('GET', at('peer_02', session, more), owner)).json;
-    assert.deepEqual(await read(), { ok: true, next: 5, events: shown });
+    assert.deepEqual(await read(), { ok: true, voice: false, next: 5, events: shown });
     two.entries = [{ i: 2, ...first }, { i: 3, ...second }];
-    assert.deepEqual(await read('&before=4'), { ok: true, next: 2, events: shown }, '翻更早的按它自己的编号要');
+    assert.deepEqual(await read('&before=4'), { ok: true, voice: false, next: 2, events: shown }, '翻更早的按它自己的编号要');
     assert.equal(two.requests.at(-1).query.before, '4');
     assert.equal((await read('&before=3')).code, 'seat_session_node_response', '给了比要的更新的');
     two.entries = [{ i: 0, ...first }, { i: 1, role: 'assistant', text: said }];
-    assert.deepEqual(await read(), { ok: true, events: [{ ...shown[0], seq: 0 }, { type: 'assistant/message', seq: 1, content: [words(said)] }] }, '有一句没写时刻：都用第几条；到头了就没有更早的');
+    assert.deepEqual(await read(), { ok: true, voice: false, events: [{ ...shown[0], seq: 0 }, { type: 'assistant/message', seq: 1, content: [words(said)] }] }, '有一句没写时刻：都用第几条；到头了就没有更早的');
     two.entries = undefined;
   });
   await check('别家 harness 的会话照样读得到；能不能对它说话由节点判', async () => {
@@ -268,7 +279,7 @@ try {
     one.page = PAGE;
     assert.equal((await srv.call('GET', at('peer_01', session, '&before=4000000000'), owner)).status, 502, '给了比要的更新的');
     one.page = { events: [], next: 899 };
-    assert.deepEqual((await srv.call('GET', at('peer_01', session, '&before=900'), owner)).json, { ok: true, events: [], next: 899 }, '这一段没有能看的，还能接着往前');
+    assert.deepEqual((await srv.call('GET', at('peer_01', session, '&before=900'), owner)).json, { ok: true, voice: false, events: [], next: 899 }, '这一段没有能看的，还能接着往前');
     one.page = PAGE;
     for (const entries of [[{ i: 5, role: 'user', text: said }], [{ i: 5, role: 'system', text: said }, { i: 6, role: 'user', text: said }], [{ i: 5, role: 'user' }, { i: 6, role: 'user', text: said }], [{ i: 5, role: 'user', text: said }, { i: 7, role: 'user', text: said }], '不是清单']) {
       two.entries = entries;
@@ -337,15 +348,163 @@ try {
     assert(!('sessions' in got.json));
   });
 
+  const PAIR = '/api/node-sessions/pair';
+  const pair = (body, opts = owner) => srv.call('POST', PAIR, { ...opts, body: { use: 'voice', ...body } });
+  /** 标着「亲手发的」的一句 */
+  const mine = (over = {}, action = 'queue') => say(action, { own: true, time_zone: 'Asia/Shanghai', ...over });
+  const post = async (body, opts = owner) => { const r = await srv.call('POST', MSG, { ...opts, body }); return [r.status, r.json.code ?? r.json]; };
+  const voiceOn = async (node = 'peer_01', opts = owner) => (await srv.call('GET', at(node), opts)).json.voice;
+  /** 从第几个请求起，节点收到的话：第几份委托送来的、写着谁说的、哪个时区、怎么送、代办人是谁 */
+  const heardSince = (before) => one.requests.slice(before).filter((r) => r.path.endsWith('/prompt')).map((r) => [r.by, r.body.mode, r.body.speaker?.id ?? null, r.body.time_zone ?? null, r.headers['x-dsh-on-behalf-of'] ? JSON.parse(r.headers['x-dsh-on-behalf-of']).id : null]);
+  const ME = 'user:root-admin', ZONE = 'Asia/Shanghai';
+  /** 属主给一个节点配「本人的话」 */
+  const pairVoice = async (opts = owner) => {
+    const started = await pair({ action: 'start', node: 'peer_01' }, opts);
+    assert.equal(started.status, 200, started.text);
+    assert.deepEqual((await pair({ action: 'poll', handle: started.json.handle }, opts)).json, { ok: true, state: 'approved' });
+    return started.json;
+  };
+  /** 甲临时当属主，回的是撤掉它的办法（授予只能往前走，撤了不能放回去） */
+  const makeOwner = async () => {
+    const id = (await cli('POST', '/api/grants', { principal: 'user:alpha', role: 'owner', scope: '*', reason: '合成：临时属主' })).json.grant.id;
+    await cli('POST', `/api/grants/${id}/submit`);
+    assert.equal((await cli('POST', `/api/grants/${id}/approve`)).status, 200);
+    return async () => assert.equal((await cli('POST', `/api/grants/${id}/revoke`, { reason: '合成：撤' })).status, 200);
+  };
+  const alpha = { viewer: SESSIONS.alpha };
+  await check('没配「本人的话」的节点：读的时候就说明；标着亲手发的一句不送，也不悄悄改成代办，没标的照旧', async () => {
+    assert.deepEqual([await voiceOn(), await voiceOn('peer_02')], [false, false]);
+    const before = one.requests.length;
+    assert.deepEqual(await post(mine()), [409, 'owner_voice_refused']);
+    assert.equal(one.requests.length, before);
+    assert.equal((await post(say()))[0], 200);
+    assert.deepEqual(heardSince(before), [[0, 'trigger', null, null, ME]]);
+  });
+  await check('「亲手发的」只收市场页面上来的、写成 true 的；没登录、管理口令、命令行、智能体的令牌、别的登录人、别的网站带着它照样进不来', async () => {
+    const minted = await srv.call('POST', '/api/mcp/sessions', { body: { name: 'synthetic-agent', responsibility: 'system' }, headers: { 'x-forwarded-for': null, origin: null, 'sec-fetch-site': null, 'x-admin-token': ADMIN } });
+    assert(minted.json.token, minted.text);
+    const before = heard();
+    for (const own of [false, 'true', 1, null, {}]) assert.deepEqual(await post(mine({ own })), [400, 'own_invalid'], String(own));
+    for (const time_zone of ['', 8, 'Asia/Shang hai', 'Asia/上海', 'A'.repeat(65)]) assert.deepEqual(await post(mine({ time_zone })), [400, 'time_zone_invalid'], String(time_zone));
+    assert.deepEqual(await post(mine(), { ...owner, headers: { origin: null, 'sec-fetch-site': null } }), [403, 'owner_voice_page_required'], '拿着登录凭据、不是从页面来的');
+    const agent = { authorization: 'Bearer ' + minted.json.token };
+    for (const [opts, status] of [[{}, 403], [{ headers: { 'x-admin-token': ADMIN } }, 401], [{ headers: agent }, 403], [{ headers: { ...agent, 'x-forwarded-for': null, origin: null, 'sec-fetch-site': null } }, 401],
+      [alpha, 403], [{ viewer: SESSIONS.beta }, 403], [{ ...owner, headers: { origin: 'https://cross-site.invalid', 'sec-fetch-site': 'cross-site' } }, 403]]) {
+      assert.equal((await post(mine({ principal: ME, speaker: { kind: 'owner', id: ME, name: '自称的' } }), opts))[0], status, JSON.stringify(opts));
+    }
+    assert.equal((await cli('POST', MSG, mine())).status, 401);
+    assert.equal(heard(), before);
+  });
+  await check('配「本人的话」：没登录、管理口令、命令行、普通人、系统管理员、别的网站都不行；写法不对的不往节点发', async () => {
+    const before = heard(), start = { action: 'start', node: 'peer_01' };
+    for (const [opts, status] of [[{}, 403], [{ headers: { 'x-admin-token': ADMIN } }, 401], [alpha, 403], [{ viewer: SESSIONS.beta }, 403], [{ ...owner, headers: { origin: 'https://cross-site.invalid', 'sec-fetch-site': 'cross-site' } }, 403]]) {
+      for (const body of [start, { action: 'poll', handle: '00000000-0000-0000-0000-000000000000' }]) assert.equal((await pair(body, opts)).status, status, JSON.stringify(opts));
+    }
+    assert.equal((await cli('POST', PAIR, { use: 'voice', ...start })).status, 401);
+    for (const bad of [{ use: undefined }, { use: 'files' }, { use: ['voice'] }, { action: undefined }, { action: 'approve' }, { node: undefined }, { node: 'peer_zz' }, { action: 'poll' }, { action: 'poll', handle: '../x' }]) {
+      assert.equal((await pair({ ...start, ...bad })).status, 400, JSON.stringify(bad));
+    }
+    assert.deepEqual([(await pair({ ...start, node: 'peer_ff' })).status, (await pair({ action: 'poll', handle: '00000000-0000-0000-0000-000000000000' })).status], [409, 404]);
+    assert.equal(heard(), before);
+  });
+  await check('属主配上：单独一份、只要「本人的话」这一样，看会话还是走原来那份；旧版本的节点配不出', async () => {
+    const more = [...VOICE, 'session.prompt'], begin = { action: 'start', node: 'peer_01' };
+    one.pairs = (answer) => ({ ...answer, scope: more });
+    assert.deepEqual([(await pair(begin)).json.code, await voiceOn()], ['owner_voice_node_version', false], '答应的范围多一样，也不配');
+    for (const odd of [{ scope: more }, { state: 'pending' }, { state: undefined }, { token: undefined }]) {
+      one.pairs = (answer) => ('state' in answer ? { ...answer, ...odd } : answer);
+      assert.deepEqual([(await pair({ action: 'poll', handle: (await pair(begin)).json.handle })).json.code, await voiceOn()], ['owner_voice_node_version', false], JSON.stringify(odd));
+    }
+    one.pairs = (answer) => answer;
+    const before = one.requests.length, started = await pairVoice();
+    assert.deepEqual(Object.keys(started).sort(), ['code', 'expires_at', 'handle', 'ok']);
+    assert.deepEqual(one.requests[before].body, { action: 'start', name: 'WorkBench Market owner voice', scope: VOICE });
+    assert.deepEqual((await srv.call('GET', at('peer_01'), owner)).json, { ...SHOWN, voice: true });
+    assert.equal(one.requests.at(-1).by, 0);
+    const old = await pair({ action: 'start', node: 'peer_02' });
+    assert.deepEqual([old.status, old.json.code, await voiceOn('peer_02')], [409, 'owner_voice_node_version', false]);
+    assert(!readFileSync(join(srv.data, 'vault', 'default.json'), 'utf8').includes(one.tokens[1]));
+  });
+  await check('本人亲手发的：走他那一份，写明是谁、按哪个时区；正忙改用选的方式再发，请求号不变；没标的照旧是代办', async () => {
+    const before = one.requests.length;
+    assert.deepEqual(await post(mine()), [200, { ok: true, delivered: 'queued', woken: true, replayed: false }]);
+    one.busy = true;
+    assert.deepEqual(await post(mine({}, 'steer')), [200, { ok: true, delivered: 'steered', woken: false, replayed: false }]);
+    one.busy = false;
+    assert.equal((await post(say()))[0], 200);
+    assert.deepEqual(heardSince(before), [[1, 'trigger', ME, ZONE, null], [1, 'trigger', ME, ZONE, null], [1, 'steer', ME, ZONE, null], [0, 'trigger', null, null, ME]]);
+    const [first, , again] = one.requests.slice(before).map((r) => r.body);
+    assert.deepEqual(first, { id: session, mode: 'trigger', text: asked, request_id: 'fixture-queue', speaker: { kind: 'owner', id: ME, name: first.speaker.name }, time_zone: ZONE });
+    assert(first.speaker.name && first.speaker.name !== '市场用户');
+    assert.equal(again.request_id, 'fixture-steer');
+  });
+  await check('那台宿主不认识的时区名：去掉它再发一次，请求号不变；没给时区就不带', async () => {
+    const before = one.requests.length;
+    assert.equal((await post(mine({ time_zone: 'Mars/Base' })))[0], 200);
+    assert.equal((await post(mine({ time_zone: undefined })))[0], 200);
+    assert.deepEqual(heardSince(before), [[1, 'trigger', ME, 'Mars/Base', null], [1, 'trigger', ME, null, null], [1, 'trigger', ME, null, null]]);
+    assert.equal(new Set(one.requests.slice(before).map((r) => r.body.request_id)).size, 1);
+  });
+  await check('恢复目标：本人说的「/goal …」由宿主当场办，办成没办成照实回；代办说的只是一句话', async () => {
+    const goal = async (result) => { one.goal = result; return post(mine({ text: '/goal resume' })); };
+    assert.deepEqual(await goal({ kind: 'success', text: 'Goal resumed' }), [200, { ok: true, delivered: 'command', done: true, result: 'Goal resumed', replayed: false }]);
+    assert.deepEqual(await goal({ kind: 'error', text: '长'.repeat(3000) }), [200, { ok: true, delivered: 'command', done: false, result: '长'.repeat(2000), replayed: false }]);
+    for (const odd of [undefined, { kind: 'future' }, '好了']) assert.deepEqual(await goal(odd), [502, 'seat_session_node_response']);
+    assert.deepEqual(await post(say('queue', { text: '/goal resume' })), [200, { ok: true, delivered: 'queued', woken: true, replayed: false }]);
+  });
+  await check('是谁配的就只认谁：别的属主借不到他的名义，也领不走他起头的配对；不当属主了就什么都不能', async () => {
+    const revoke = await makeOwner(), started = await pair({ action: 'start', node: 'peer_01' });
+    assert.equal((await pair({ action: 'poll', handle: started.json.handle }, alpha)).status, 404);
+    assert.equal(await voiceOn('peer_01', alpha), false);
+    const before = one.requests.length;
+    assert.deepEqual(await post(mine(), alpha), [409, 'owner_voice_refused']);
+    assert.equal(one.requests.length, before);
+    assert.equal((await post(say(), alpha))[0], 200);
+    assert.deepEqual(heardSince(before), [[0, 'trigger', null, null, 'user:alpha']]);
+    const own = await pair({ action: 'start', node: 'peer_01' }, alpha);
+    await revoke();
+    assert.deepEqual([(await pair({ action: 'poll', handle: own.json.handle }, alpha)).status, (await post(mine(), alpha))[0]], [403, 403]);
+    assert.equal((await pair({ action: 'poll', handle: started.json.handle })).json.state, 'approved');
+    assert.equal(await voiceOn(), true);
+  });
+  await check('节点不认这一份了：这句不送、也不改成代办，之后读的时候就说明、不再去试；重新配好就恢复', async () => {
+    one.revoked = true;
+    const before = one.requests.length, got = await srv.call('POST', MSG, { ...owner, body: mine() });
+    assert.deepEqual([got.status, got.json.code, got.text.includes(one.tokens[1])], [409, 'owner_voice_refused', false]);
+    assert.equal(await voiceOn(), false);
+    assert.deepEqual(await post(mine()), [409, 'owner_voice_refused']);
+    assert.equal((await post(say()))[0], 200);
+    assert.deepEqual(heardSince(before), [[1, 'trigger', ME, ZONE, null], [0, 'trigger', null, null, ME]]);
+    one.revoked = false;
+    assert.equal(await voiceOn(), false, '节点又认了也不去猜，要重新配');
+    await pairVoice();
+    assert.deepEqual([await voiceOn(), (await post(mine()))[0]], [true, 200]);
+  });
+  await check('节点收下了、却没说是他本人说的，或者没说收没收：502，照实说；没送到就写原因，原因里带着的令牌去掉', async () => {
+    for (const [told, code] of [[{ speaker: undefined }, 'owner_voice_unconfirmed'], [{ speaker: { kind: 'agent' } }, 'owner_voice_unconfirmed'], [{ ok: undefined }, 'node-refused'], [{ ok: 'yes' }, 'node-refused']]) {
+      one.mumbles = told;
+      assert.deepEqual(await post(mine()), [502, code], JSON.stringify(told));
+    }
+    Object.assign(one, { mumbles: undefined, breaks: true });
+    const got = await srv.call('POST', MSG, { ...owner, body: mine() });
+    assert.deepEqual([got.status, got.json.code, got.json.error], [500, 'deliver-failed', '合成没送到 [redacted]']);
+    one.breaks = false;
+  });
+  await check('节点写明了是谁说的：照给是哪一种和名字，编号不给；没见过的种类、没名字的当没写', async () => {
+    const speakers = [{ kind: 'owner', id: 'user:x', name: '合成属主' }, { kind: 'colleague', name: '合成同事' }, { kind: 'agent', name: '名'.repeat(80) }, { kind: 'host', name: '合成' }, { kind: 'owner' }, '合成属主'];
+    one.page = { events: speakers.map((speaker, seq) => ({ type: 'user/message', seq, data: { source: { kind: 'user', speaker }, content: [words('合成')] } })) };
+    const { events } = (await srv.call('GET', at('peer_01'), owner)).json;
+    assert.deepEqual(events.map((e) => e.speaker), [{ kind: 'owner', name: '合成属主' }, { kind: 'colleague', name: '合成同事' }, { kind: 'agent', name: '名'.repeat(64) }, undefined, undefined, undefined]);
+    one.page = PAGE;
+  });
+
   await check('等节点期间收回了属主：内容不交出去，也不再发第二次', async () => {
-    // 甲临时当属主：每一轮给一条新的授予，等节点时把它撤掉（授予只能往前走，撤了不能放回去）
-    const alpha = { viewer: SESSIONS.alpha };
-    const withdrawnDuring = async (method, path, body) => {
-      const id = (await cli('POST', '/api/grants', { principal: 'user:alpha', role: 'owner', scope: '*', reason: '合成：临时属主' })).json.grant.id;
-      await cli('POST', `/api/grants/${id}/submit`);
-      assert.equal((await cli('POST', `/api/grants/${id}/approve`)).status, 200);
+    // 每一轮给甲一条新的授予，等节点时把它撤掉
+    const withdrawnDuring = async (method, path, body, first) => {
+      const revoke = await makeOwner();
       assert.equal((await srv.call('GET', LIST, alpha)).status, 200, '撤之前是属主');
-      one.during = async () => { assert.equal((await cli('POST', `/api/grants/${id}/revoke`, { reason: '合成：撤' })).status, 200); one.during = undefined; };
+      await first?.();
+      one.during = async () => { one.during = undefined; await revoke(); };
       return srv.call(method, path, { ...alpha, body });
     };
     try {
@@ -357,29 +516,41 @@ try {
       const before = one.requests.length;
       assert.equal((await withdrawnDuring('POST', MSG, say('queue'))).status, 403);
       assert.deepEqual(one.requests.slice(before).map((r) => r.body.mode), ['trigger'], '只有先试的那一次');
+      one.busy = false;
+      const own = one.requests.length + 2;
+      assert.equal((await withdrawnDuring('POST', MSG, mine({ time_zone: 'Mars/Base' }), () => pairVoice(alpha))).status, 403);
+      assert.deepEqual(heardSince(own), [[1, 'trigger', 'user:alpha', 'Mars/Base', null]], '亲手发的也一样：时区不认，也不再发第二次');
     } finally { one.during = undefined; one.busy = false; }
     assert.equal((await srv.call('GET', LIST + '?node=peer_01', owner)).status, 200);
   });
-  await check('等节点期间节点被停用：409，内容不交出去', async () => {
+  await check('等节点期间节点被停用：409，内容不交出去，亲手发的也不再发第二次', async () => {
     const status = srv.db.prepare("UPDATE a2a_peers SET status = ? WHERE id = 'peer_01'");
-    one.during = () => status.run('disabled');
+    await pairVoice();
+    one.during = () => { one.during = undefined; status.run('disabled'); };
     try {
       const read = await srv.call('GET', at('peer_01'), owner);
       assert.deepEqual([read.status, 'events' in read.json], [409, false]);
+      status.run('active');
+      one.during = () => { one.during = undefined; status.run('disabled'); };
+      const before = one.requests.length;
+      assert.equal((await post(mine({ time_zone: 'Mars/Base' })))[0], 409);
+      assert.equal(heardSince(before).length, 1);
     } finally { one.during = undefined; status.run('active'); }
   });
   await check('每次操作留一行：谁、哪个节点、哪个会话、做了什么、结果；不含内容和凭据', async () => {
     const audit = srv.log.split('\n').filter((l) => l.startsWith('{') && l.includes('"source":"node-sessions"')).map((l) => JSON.parse(l));
     for (const action of ['list', 'read', 'steer', 'queue', 'stop']) assert(audit.some((r) => r.action === action && r.by === 'user:root-admin' && r.node === 'peer_01' && r.status === 200), action);
     assert(audit.some((r) => r.status === 403 && r.by === 'user:alpha'), '被拒的也留');
-    for (const r of audit) assert.deepEqual(Object.keys(r).sort(), ['action', 'at', 'by', 'node', 'session', 'source', 'status']);
-    for (const hidden of [said, asked, one.token, two.token, one.secret]) assert(!srv.log.includes(hidden), hidden.slice(0, 8));
+    for (const r of audit) assert.deepEqual(Object.keys(r).sort(), ['action', 'at', 'by', 'node', ...('own' in r ? ['own'] : []), 'session', 'source', 'status']);
+    const own = audit.filter((r) => r.own);
+    assert(own.length > 9 && own.every((r) => r.own === true && ['steer', 'queue'].includes(r.action)) && own.some((r) => r.status === 409), '标着亲手发的，留的那行写明；不送的也留');
+    for (const hidden of [said, asked, ...one.tokens, two.token, one.secret]) assert(!srv.log.includes(hidden), hidden.slice(0, 8));
   });
 
   const off = await startWithEnvironmentRetry((i) => start('off-' + i, 'off'));
-  await check('对外断开：四样都 503，一条请求都没发', async () => {
+  await check('对外断开：看、说、配对都 503，一条请求都没发', async () => {
     const before = heard();
-    for (const r of await everything(off, owner)) { assert.equal(r.status, 503); assert.equal(r.json.code, 'outbound_off'); }
+    for (const r of [...await everything(off, owner), await off.call('POST', MSG, { ...owner, body: mine() }), await off.call('POST', PAIR, { ...owner, body: { use: 'voice', action: 'start', node: 'peer_01' } })]) { assert.equal(r.status, 503); assert.equal(r.json.code, 'outbound_off'); }
     assert.equal(heard(), before);
   });
   console.log(`node-sessions-test: ${count} passed / 0 failed`);

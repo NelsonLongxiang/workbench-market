@@ -7,8 +7,8 @@
  * 接不上的能力（过渡期）：没有推送（要新内容就 `refresh`）、不知道在不在跑（知道的人用 `setStanding` 告诉它）、只能发纯文本、
  * 看不到队列、不能改名和执行命令。
  */
-import type { PageAsk, SessionEvent, SessionPage } from '../../seat-session.ts';
-import { answered, SOON, unanswered, wordsIn } from '../../sessions-view.ts';
+import { byHand, type PageAsk, type SessionEvent, type SessionPage } from '../../seat-session.ts';
+import { answered, goalOpen, SOON, unanswered, wordsIn } from '../../sessions-view.ts';
 import type { ConversationDataSource, ConversationPage } from '../conversation-datasource.ts';
 import { endOf, eventDrawer, LEFT, opened, SeatEventSource, SEQ_SPAN, type End } from './events.ts';
 
@@ -53,6 +53,10 @@ export interface SeatSnapshot {
   readonly left: number | null;
   /** 往前补读了几段，还没见到最近一次有人对它说的那句 */
   readonly long: boolean;
+  /** 停着，它的目标还没做完 */
+  readonly goal: boolean;
+  /** 看的人从这里说的话，那台当他本人说的（true）还是当代办（false）；看的人不是属主就是 null */
+  readonly voice: boolean | null;
   /** 写在输入框上面的：接口对刚才那句的答复原话（叫醒了它、发给了当前轮、照这句办了），或者点了一个文件以后写的路径 */
   readonly receipt: string | null;
   /** 已经有内容以后，某一次重读没成：内容照样留着 */
@@ -130,7 +134,7 @@ export function createSeatSessions<Scope>(options: {
     sessionId, pendingSubmissions: [], running: false, subagent: null, removed: false,
     openState: 'loading', openError: null, hasMore: false, historyWasPartial: false, loadingOlder: false,
     historyLoadStatus: 'idle', promptError: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false,
-    left: null, long: false, receipt: null, readError: null,
+    left: null, long: false, goal: false, voice: null, receipt: null, readError: null,
   });
   const patch = (change: Partial<SeatSnapshot>) => snapshot.set({ ...snapshot.getSnapshot(), ...change });
 
@@ -155,8 +159,8 @@ export function createSeatSessions<Scope>(options: {
   const draw = () => {
     const entries = drawEvents(held, { more: next !== undefined, ends, sentAs }), end = entries.at(-2)?.event;
     const left = standing?.stopped && end?.type === LEFT ? end.seq : null;
-    const long = snapshot.getSnapshot().long && next !== undefined && !opened(held);
-    if (snapshot.getSnapshot().left !== left || snapshot.getSnapshot().long !== long) patch({ left, long });
+    const was = snapshot.getSnapshot(), long = was.long && next !== undefined && !opened(held), goal = !!standing?.stopped && goalOpen(held);
+    if (was.left !== left || was.long !== long || was.goal !== goal) patch({ left, long, goal });
     eventSource.show(entries, next !== undefined);
   };
   /** 手上的都不要了，换成这一页：之后读到的都算新的 */
@@ -218,6 +222,7 @@ export function createSeatSessions<Scope>(options: {
       return;
     }
     asked = turn;
+    const { voice = null } = page;
     if (!fresh) {
       page = await toOpening(page);
       if (disposed || mine !== generation) return;
@@ -230,7 +235,7 @@ export function createSeatSessions<Scope>(options: {
     draw();
     retire();
     // 重读成功＝人已经能核对上一次到底发没发出去，那句提示收掉
-    patch({ openState: 'open', openError: null, readError: null, ...(quiet ? {} : { promptError: null }), hasMore: next !== undefined, blank: !held.length && next === undefined });
+    patch({ openState: 'open', openError: null, readError: null, voice, ...(quiet ? {} : { promptError: null }), hasMore: next !== undefined, blank: !held.length && next === undefined });
   }
 
   /** defer：消息列表要自己挑时候接，读回来先放着，等它调 consumeOlder */
@@ -309,10 +314,15 @@ export function createSeatSessions<Scope>(options: {
       const placement = !chosen && !snapshot.getSnapshot().running ? 'transcript' : how === 'steer' ? 'steering' : 'queued';
       const text = content.map((part) => part.text).join('');
       const after = held.at(-1)?.seq ?? -1;
-      const result = await act(() => datasource.send(text, how, abort.signal));
+      const hand = byHand(snapshot.getSnapshot().voice);
+      const result = await act(() => datasource.send(text, how, abort.signal, hand));
       if (disposed) return result;
       patch({ promptError: result.ok ? null : { error: result.error }, promptAttempted: true, receipt: null });
-      if (!result.ok) return result;
+      if (!result.ok) {
+        // 本人的话没送成：那台可能不认了。再读一遍，输入框上面照现状写
+        if (hand.own) void refresh(true);
+        return result;
+      }
       halted = false;
       accepted?.();
       const decided = !!result.value.decision;

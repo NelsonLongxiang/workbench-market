@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** 「会话」页：真实后端 → 浏览器闭环，见 scripts/sessions-browser.py。
  *  全新的合成实例 + 回环上的三个假节点（两个配好对、一个没配对）：清单、读、说、停都真的经过服务端走到节点。
- *  甲是新版（A2A-NET 0.8.28）：会话读得到每一步。乙是旧版：只有两边说的话，按第几条编号，清单上也不写能办哪几样。
+ *  甲是新版：会话读得到每一步，也给了「属主本人的话」那份委托。乙是旧版：只有两边说的话，按第几条编号，清单上也不写能办哪几样，从市场说的都算代办。
  *  闲着的会话有新有旧：最近一天说完话的三个，只被宿主提示碰过的一个，三天以内的十五个，更早的六个。
  *  浏览器脚本经一个小口子（POST <ctl>）让节点断开、让一个会话读不到、往会话里添话，并取节点收到的请求来核。需先 pnpm --filter web build。
  *  node scripts/sessions-browser.mjs [别的脚本.py]：同一套实例跑另一个脚本（出图用）。 */
@@ -19,7 +19,7 @@ import { pythonBin } from './python-bin.mjs';
 
 if (!existsSync('web/dist/index.html')) { console.error('缺 web/dist：先跑 pnpm --filter web build'); process.exit(2); }
 const ROOT = resolve('.'), WORK = resolve(`tmp/sessions-browser-${Date.now().toString(36)}-${process.pid}`), ADMIN_TOKEN = 'synthetic-sessions-admin';
-const SCOPE = ['session.list', 'session.read', 'session.prompt', 'session.stop'];
+const SCOPE = ['session.list', 'session.read', 'session.prompt', 'session.stop'], VOICE = ['session.owner-voice'];
 const MIN = 60_000, HOUR = 60 * MIN, ago = (ms) => Date.now() - ms;
 const dsh = (n) => `session-00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const mark = (name, who, how) => `[来源：属主授权的运维 CLI · ${name} · ${who ? who + ' · ' : ''}${how}]\n`;
@@ -38,7 +38,7 @@ const REPORT = `三号泵的振动值连续三天在涨，建议**先停机检�
 记录在 [巡检单](https://docs.synthetic.invalid/check/3)，现场照片 ![三号泵](https://img.synthetic.invalid/3.png)，趋势在 [原始数据](D:/巡检/三号泵.csv:12)。`;
 const LONG = Array.from({ length: 14 }, (_, i) => `第 ${i + 1} 条：核对 ${i + 1} 号位的铭牌、润滑和紧固，写进记录。`).join('\n');
 /** 会话里的事，一件一条：对它说的、它说的（夹着它想的、调的工具）、工具回的 */
-const they = (text, time, kind = 'a2a-owner-proxy') => ({ type: 'user/message', time, data: { content: [{ type: 'text', text }], source: { kind } } });
+const they = (text, time, from = 'a2a-owner-proxy') => ({ type: 'user/message', time, data: { content: [{ type: 'text', text }], source: typeof from === 'string' ? { kind: from } : from } });
 const it = (text, time, { think, calls = [] } = {}) => ({ type: 'assistant/message', time, data: { message: { content: [
   ...(think ? [{ type: 'reasoning', text: think }] : []), ...(text ? [{ type: 'text', text }] : []),
   ...calls.map(([id, name, args]) => ({ type: 'tool-call', id, name, arguments: JSON.stringify(args) }))] } } });
@@ -58,7 +58,7 @@ const talk = log([
   they(mark('WorkBench Market seat sessions', '合成属主', 'queue') + '三号泵什么情况？要不要停机？', ago(40 * MIN)),
   they('<system-reminder>context: 41% used</system-reminder>', ago(40 * MIN), 'runtime-context'),
   they('Time sampled while preparing turn 72, step 1: 2026-12-24T09:00:00+08:00[Asia/Shanghai]\nElapsed since the preceding model-visible message: 38m.', ago(40 * MIN), 'time-context'),
-  it('先看它这几天的读数，再对一下上次的检修单。', ago(39.5 * MIN), { think: '先看趋势，再看备件够不够。', calls: [['c1', 'read', { file_path: '/巡检/三号泵.csv' }], ['c2', 'grep', { pattern: '三号泵', path: '/巡检/检修单' }]] }),
+  it('先看它这几天的读数，再对一下上次的检修单。', ago(39.5 * MIN), { think: '先看[三号泵的趋势](/巡检/三号泵.csv)，再看备件够不够。', calls: [['c1', 'read', { file_path: '/巡检/三号泵.csv' }], ['c2', 'grep', { pattern: '三号泵', path: '/巡检/检修单' }]] }),
   back('c1', '日期,振动\n12-22,3.1\n12-23,3.6\n12-24,4.3', ago(39.4 * MIN)),
   back('c2', '检修单 0417：换过联轴器', ago(39.3 * MIN)),
   it('', ago(39 * MIN), { calls: [['c3', 'bash', { command: 'python3 trend.py --pump 3', description: '算三天的趋势' }]] }),
@@ -82,6 +82,9 @@ const TALKS = {
   // 说话之前、说完以后，系统各塞过提示，都没有人理
   [dsh(41)]: log([they('[SCHEDULE CHANGE] 改到每晚 21:00', ago(30 * HOUR), 'schedule-change'), they('[SCHEDULE CHANGE] 改到每晚 22:00', ago(29 * HOUR), 'schedule-change'),
     they('昨晚交接了什么？', ago(9.1 * HOUR), 'user'), it('三号泵停机检查，备件已经领了。\n\n**[交接单](https://docs.synthetic.invalid/shift/1)**\n\n`https://docs.synthetic.invalid/shift/1`\n\n[夜班的原话](D:/交接/夜班.md)也留着', ago(9.05 * HOUR)), they('<system-reminder>context: 12% used</system-reminder>', ago(9 * HOUR), 'runtime-context')]),
+  // 有个没做完的目标，停在第 2 轮。要看它时才列出来（ctl 的 goal）
+  [dsh(43)]: log([they('把 12 套轴承的剩余寿命都算一遍。', ago(40 * MIN), 'user'), it('先立个目标。', ago(39 * MIN), { calls: [['g1', 'create_goal', { objective: '算完 12 套' }]] }), back('g1', '立好了', ago(39 * MIN)),
+    they('<goal_round>\nObjective: "算完 12 套"\nRound: 2/9', ago(30 * MIN), 'goal'), it('前 5 套算完了，都在寿命以内。', ago(20 * MIN))]),
   'claude-code:c1': log([they('把 12 份合同的付款日期对一遍。', ago(90 * MIN), 'user'), it('', ago(88 * MIN), { calls: [['k1', 'Read', { file_path: '/合同/07.md' }]] }), back('k1', '付款日期：每月 5 日', ago(87 * MIN)),
     it('', ago(86 * MIN), { calls: [['k2', 'Bash', { command: 'grep -n 付款 *.md', description: '找付款日期' }]] }), back('k2', '第 7 条 每月 5 日\n第 12 条 每月 10 日', ago(85 * MIN)), it('第 7 条和第 12 条的付款日期对不上，已经标出来。剩下 5 份等额度恢复再看。', ago(50 * MIN))]),
 };
@@ -139,6 +142,9 @@ function wordsPage(all, { limit, lines, before }) {
 /** 没应答的节点；读不到的会话；节点的钟比真的快多少（页面的钟往前拨时一起拨） */
 const down = new Set(), mute = new Set();
 let ahead = 0;
+/** 甲节点还认不认他本人的话；哪几个会话有停着的目标 */
+let heeds = true, pairVoice;
+const goals = new Set();
 const answers = (name) => ({
   '/__dsh_a2a/user/sessions': () => (down.has(name) ? [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }]
     : [200, { ok: true, count: 0, truncated: false, sessions: rowsOf(name), machine: { id: 'node-' + name, name: `合成车间${name}` } }]),
@@ -146,12 +152,20 @@ const answers = (name) => ({
     if (down.has(name) || mute.has(query.id)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
     return [200, { ok: true, id: query.id, ...(name === '乙' ? wordsPage : eventsPage)(short(query.id), { ...query, limit: Number(query.limit), chars: Number(query.chars) }) }];
   },
-  '/__dsh_a2a/user/session/prompt': ({ body }) => {
+  '/__dsh_a2a/user/session/prompt': ({ body, by }) => {
     if (down.has(name)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
-    const all = short(body.id), row = LISTS[name].find((s) => s.id === body.id), now = Date.now() + ahead;
+    const all = short(body.id), row = LISTS[name].find((s) => s.id === body.id), now = Date.now() + ahead, own = by === 1;
+    // 本人的话只认单独那份委托，那份也只送本人的话；委托撤了就都不认
+    if (own !== (body.speaker?.kind === 'owner')) return [403, { ok: false, code: 'owner-voice-required', error: 'nothing was delivered' }];
+    if (own && !heeds) return [403, { ok: false, code: 'owner-delegate', error: 'revoked' }];
+    if (own && body.text === '/goal resume') {
+      const goal = goals.delete(body.id);
+      if (goal) Object.assign(row, { status: 'running', mtimeMs: now });
+      return [200, { ok: true, delivered: 'command', speaker: body.speaker, result: goal ? { kind: 'success', text: 'Goal resumed\nStatus: active' } : { kind: 'error', text: 'The goal command is not valid for the current state. Run /goal to view available commands.' } }];
+    }
     if (body.mode === 'trigger' && row.status === 'running') return [409, { ok: false, code: 'busy', error: 'trigger requires an idle session' }];
-    add(all, they(mark('WorkBench Market seat sessions', '合成属主', body.mode) + body.text, now)); row.mtimeMs = now;
-    return [200, body.mode === 'trigger' ? { delivered: 'steered', woken: true } : { delivered: body.mode === 'steer' ? 'steered' : 'queued' }];
+    add(all, own ? they(body.text, now, { kind: 'user', speaker: body.speaker }) : they(mark('WorkBench Market seat sessions', '合成属主', body.mode) + body.text, now)); row.mtimeMs = now;
+    return [200, { ok: true, ...(own ? { speaker: body.speaker } : {}), ...(body.mode === 'trigger' ? { delivered: 'steered', woken: true } : { delivered: body.mode === 'steer' ? 'steered' : 'queued' }) }];
   },
   '/__dsh_a2a/user/session/stop': ({ body }) => {
     const row = LISTS[name].find((s) => s.id === body.id), was = row.status === 'running';
@@ -159,9 +173,10 @@ const answers = (name) => ({
     return [200, { stopped: was }];
   },
 });
-const nodes = { 甲: fakeDshNode('jia', SCOPE, answers('甲')), 乙: fakeDshNode('yi', SCOPE, answers('乙')), 丙: fakeDshNode('bing', SCOPE, {}) };
+const nodes = { 甲: fakeDshNode('jia', [SCOPE, VOICE], answers('甲')), 乙: fakeDshNode('yi', SCOPE, answers('乙')), 丙: fakeDshNode('bing', SCOPE, {}) };
 
-/** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒 }，回节点收到过的说和停，和乙节点被读过的会话 */
+/** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
+ *  goal: 列不列那个有目标的会话, voice: 甲节点认不认他本人的话（重新认要再配一次对） }，回节点收到过的说和停（by：用第几份委托来的），和乙节点被读过的会话 */
 const ctl = createServer(async (req, res) => {
   let text = '';
   for await (const c of req) text += c;
@@ -180,8 +195,13 @@ const ctl = createServer(async (req, res) => {
     add(all, they('把这一批都核一遍。', begun, 'user'));
     for (let i = 1; i <= steps; i++) { add(all, it('', begun + i * 1000, { calls: [[`work-${i}`, 'run_code', { description: `核第 ${i} 件`, code: 'return check()' }]] })); add(all, back(`work-${i}`, '对得上', begun + i * 1000)); }
   }
+  if (ask.goal !== undefined) {
+    LISTS.甲 = LISTS.甲.filter((s) => s.id !== dsh(43));
+    if (ask.goal) { LISTS.甲.push({ id: dsh(43), name: '轴承寿命试算', joined: true, live: true, archived: false, status: 'idle', mtimeMs: ago(20 * MIN) }); goals.add(dsh(43)); }
+  }
+  if (ask.voice !== undefined) { heeds = ask.voice; if (heeds) await pairVoice(); }
   if (ask.row) Object.assign(LISTS[ask.row[0]].find((s) => [ask.row[1], dsh(ask.row[1])].includes(s.id)), ask.row[2]);
-  const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body })));
+  const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body, by: r.by })));
   res.setHeader('content-type', 'application/json');
   const reads = nodes.乙.requests.filter((r) => r.path.endsWith('/user/session')).map((r) => [Number(r.query.id.slice(-12)), Number(r.query.chars)]);
   res.end(JSON.stringify({ got, reads }));
@@ -218,6 +238,12 @@ try {
     if (name === '丙') continue;
     const { handle } = await owner('/api/teams/seat-session/pair', { action: 'start', peer_id: peer.id });
     await owner('/api/teams/seat-session/pair', { action: 'poll', handle });
+    if (name !== '甲') continue;
+    pairVoice = async () => {
+      const voice = await owner('/api/node-sessions/pair', { use: 'voice', action: 'start', node: peer.id });
+      await owner('/api/node-sessions/pair', { use: 'voice', action: 'poll', handle: voice.handle });
+    };
+    await pairVoice();
   }
   const cfg = join(WORK, 'browser.json');
   writeFileSync(cfg, JSON.stringify({ base, ctl: `http://127.0.0.1:${ctl.address().port}/`, owner: SESSIONS.admin, person: SESSIONS.alpha, talk: dsh(1), ask: dsh(40), sites: Object.fromEntries(Object.entries(nodes).map(([name, n]) => [name, `http://127.0.0.1:${n.server.address().port}`])) }));
