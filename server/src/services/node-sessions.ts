@@ -5,7 +5,7 @@
  * 只有启用的市场属主能用。每次等过节点或凭据库之后，把内容交出去、再往节点发之前，都按现状再核一遍人和节点。
  * 一个节点一个请求：哪台没应答只影响它自己。会话内容只经过这里，不入库、不进日志。
  *
- * 清单一行的样子由 A2A-NET 定（GET /__dsh_a2a/user/sessions），别家 harness 的会话以后也报到同一处。
+ * 清单一行的样子由 A2A-NET 定（GET /__dsh_a2a/user/sessions，0.8.28 起齐全），别家 harness 的会话也报到同一处。
  * 还没报 harness、state 的节点，按它现有的 live、status 推；没见过的 harness、state、why 原样交出去。
  */
 import type { UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
@@ -40,20 +40,22 @@ const machineOf = (v: unknown): JsonObject | undefined => {
 /** 节点给的一行收成页面要的样子。认不出编号的、归档了的不要 */
 function rowOf(raw: unknown): JsonObject | null {
   if (!object(raw) || typeof raw.id !== 'string' || !/^[\x21-\x7e]{1,300}$/.test(raw.id) || raw.archived === true) return null;
-  const machine = machineOf(raw.machine);
+  // 节点自己的 DSH 会话，编号是这种写法。它在哪台机器，清单开头写了；0.8.28 起行里也写，不重复交出去
+  const own = SESSION_ID.test(raw.id), machine = own ? undefined : machineOf(raw.machine);
   const waiting = Array.isArray(raw.waiting) ? raw.waiting.slice(0, 20).flatMap((x) => {
     const what = object(x) ? clip(x.what, 500) : undefined;
     return what ? [{ what, by: clip((x as JsonObject).by, 40), since: instant((x as JsonObject).since) }] : [];
   }) : [];
-  const said = object(raw.said) ? clip(raw.said.text, 2000) : undefined;
+  // 打得开的，清单上只要最后一句的开头；打不开的，页面上就靠这一句
+  const said = object(raw.said) ? clip(raw.said.text, own ? 300 : 2000) : undefined;
   return {
     id: raw.id,
     name: clip(raw.name, 200) ?? raw.id,
     harness: clip(raw.harness, 40) ?? 'dsh',
     // 在干活的会话一定在内存里；收起来的（live 为 false）一叫就醒，等于空着
     state: clip(raw.state, 40) ?? (raw.live === true && raw.status === 'running' ? 'working' : 'idle'),
-    // 能在这里打开的：节点自己的 DSH 会话。别家的只有最后一句和去它自己界面的链接
-    here: !machine && SESSION_ID.test(raw.id),
+    // 能在这里打开的：节点自己的。别家的只有最后一句和去它自己界面的链接
+    here: own,
     why: clip(raw.why, 40), machine, ...(waiting.length ? { waiting } : {}),
     ...(said ? { said: { text: said, at: instant((raw.said as JsonObject).at) } } : {}),
     queued: Number.isSafeInteger(raw.queued) && (raw.queued as number) > 0 ? raw.queued : undefined,

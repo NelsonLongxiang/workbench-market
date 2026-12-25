@@ -19,19 +19,26 @@ const listOf = (...sessions) => allRows([{ node: node('peer_a'), sessions }]);
 const ids = (rows, l = look) => parts(rows, l).map((g) => [g.part, ...g.rows.map((r) => r.id)]);
 
 console.log('一、清单');
-test('各节点的合成一张：写着在哪台机器，没有机器名就写节点地址；没应答的节点不挡别的', () => {
+test('各节点的合成一张：写着在哪台机器，节点自己的带上端口，没有机器名就写节点地址；没应答的节点不挡别的', () => {
   const rows = allRows([
     { node: node('peer_a'), sessions: [session('s1')] },
     { node: node('peer_b'), machine: { id: 'm2', name: '机器二' }, sessions: [session('s2'), session('s3', { machine: { id: 'm3', name: '机器三' } })] },
     { node: node('peer_c'), sessions: null, problem: '没应答' },
+    { node: node('peer_d', 'peer_d.example'), machine: { id: 'm2', name: '机器二' }, sessions: [session('s4')] },
   ]);
-  assert.deepEqual(rows.map((r) => [r.id, r.node, r.where]), [['s1', 'peer_a', 'peer_a.example:1'], ['s2', 'peer_b', '机器二'], ['s3', 'peer_b', '机器三']]);
+  assert.deepEqual(rows.map((r) => [r.id, r.node, r.where]), [['s1', 'peer_a', 'peer_a.example:1'], ['s2', 'peer_b', '机器二:1'], ['s3', 'peer_b', '机器三'], ['s4', 'peer_d', '机器二']]);
 });
 test('同一台机器上两个节点报了同一个别家会话，只列一次；两个节点各自的会话编号一样也各算各的', () => {
   const other = session('claude-code:1', { harness: 'claude-code', here: false, machine: { id: 'm1', name: '机器一' } });
   const rows = allRows([{ node: node('peer_a'), sessions: [other, session('s1')] }, { node: node('peer_b'), sessions: [other, session('s1')] }]);
   assert.deepEqual(rows.map((r) => [r.id, r.node]), [['claude-code:1', 'peer_a'], ['s1', 'peer_a'], ['s1', 'peer_b']]);
   assert.equal(new Set(rows.map((r) => r.key)).size, 3);
+});
+test('节点开始报机器名以后，钉住的、看过的还认得；一台机器有两个名字，写成一个', () => {
+  const before = allRows([{ node: node('peer_a'), sessions: [session('s1')] }]), after = allRows([{ node: node('peer_a'), machine: { id: 'm1', name: '机器一' }, sessions: [session('s1')] }]);
+  assert.equal(after[0].key, before[0].key);
+  const told = (id, name) => session(id, { harness: 'antigravity', here: false, machine: { id: 'm1', name } });
+  assert.deepEqual(allRows([{ node: node('peer_a'), sessions: [told('antigravity:1', '机器一'), told('antigravity:2', '机器一的 Linux')] }]).map((r) => r.where), ['机器一', '机器一']);
 });
 test('在等人的不管什么状态都进「等你」；没见过的状态进「其他」，原样写出来', () => {
   const at = (more) => partOf(listOf(session('s', more))[0], look);

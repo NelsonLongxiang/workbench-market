@@ -220,8 +220,8 @@ def walk(p):
     ctl(row=['甲', 100, {'status': 'running'}]); pg.clock.fast_forward(31_000); works = until(pg, lambda: '备件库存核对' in in_part(pg, 'working'))
     ctl(row=['甲', 100, {'status': 'idle'}]); pg.clock.fast_forward(31_000)
     check('开着的又干起活来、再停下：窗口里都看得到，不再算没看过', stays == ['备件库存核对'] and works and until(pg, lambda: '备件库存核对' in in_part(pg, 'idle')), [stays, works, parts(pg)])
-    pg.get_by_test_id('sessions-find').fill('翻译 4')
-    check('找的时候，三天没动的那一段自己摊开', pg.get_by_test_id('session-row').count() == 1 and row(pg, '说明书翻译 4').is_visible(), pg.get_by_test_id('session-row').all_inner_texts())
+    pg.get_by_test_id('sessions-find').fill('书翻译')
+    check('找的时候，三天没动的那一段自己摊开', pg.get_by_test_id('session-row').count() == 4 and row(pg, '说明书翻译 4').is_visible(), pg.get_by_test_id('session-row').all_inner_texts())
     check('这一段也没有脚本错误', not pg.errors, pg.errors); pg.context.close()
     ask = [dict(what='班次怎么排：每人连上三天，还是隔天轮？')]
     ctl(row=['乙', 40, {'waiting': []}]); ctl(row=['甲', 'claude-code:c2', {'waiting': []}])

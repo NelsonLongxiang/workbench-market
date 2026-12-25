@@ -23,7 +23,7 @@ const ADMIN = 'fixture-market-admin-only';
 const OWNER = SESSIONS.admin; // 假来源的 root-admin，带属主授予
 const scope = ['session.list', 'session.read', 'session.prompt', 'session.stop'];
 const session = 'session-11223344-5566-7788-9900-aabbccddeeff';
-const asleep = 'session-55667788-5566-7788-9900-aabbccddeeff';
+const asleep = 'session-55667788-5566-7788-9900-aabbccddeeff', named = 'session-77889900-5566-7788-9900-aabbccddeeff';
 const said = '合成过程正文-不该进日志', asked = '合成要说的话-不该进日志';
 const twoLines = (text) => `${text}\n- 第二行`;
 const DEAD = 'http://127.0.0.1:9'; // 没人应答
@@ -33,17 +33,26 @@ const rows = () => [
   { id: asleep, name: '合成席位乙', team: null, joined: true, live: false, archived: false },
   { id: 'session-99887766-5566-7788-9900-aabbccddeeff', name: '归档了的', live: false, archived: true },
   { name: '没有编号的' }, null,
+  // 0.8.28 起自己的会话也写在哪台机器、能办哪几样
+  { id: named, name: '合成席位丙', harness: 'dsh', machine: { id: 'node-one', name: '合成节点one' }, state: 'idle', can: ['read', 'say'], live: false, archived: false, said: { text: said, at: 1_790_000_050_000 }, mtimeMs: 1_790_000_060_000 },
   // 别家 harness 报来的，字段由 A2A-NET 定；没见过的值原样出来，不是网页地址的链接去掉
   { id: 'claude-code:abc', name: '合成别家甲', harness: 'claude-code', machine: { id: 'm-1', name: '合成机器', seenAt: '2026-12-24T08:00:00Z' }, state: 'stopped', why: 'limit',
     waiting: [{ what: '合成要拍板的事', by: '2026-12-26', since: '2026-12-24T06:34:00Z' }, { nothing: true }], said: { text: said, at: '2026-12-24T08:00:00Z' }, mtimeMs: 1_790_000_100_000, url: 'https://chat.synthetic.invalid/s/abc' },
   { id: 'future:1', name: '合成别家乙', harness: 'not-seen-before', machine: { name: '合成机器' }, state: 'pondering', url: 'javascript:alert(1)' },
 ];
 
+/** 节点给得最满的一份清单：自己的、别处报来的各两百行，每行最后说的都是两千字 */
+const long = '长'.repeat(2000);
+const manyRows = () => Array.from({ length: 200 }, (_, i) => [
+  { id: `session-${String(i).padStart(8, '0')}`, name: `合成席位${i}`, harness: 'dsh', state: 'idle', said: { text: long, at: 1_790_000_000_000 } },
+  { id: `claude-code:${i}`, name: `合成别家${i}`, harness: 'claude-code', state: 'idle', machine: { id: 'm-1', name: '合成机器', seenAt: 1_790_000_000_000 }, said: { text: long, at: 1_790_000_000_000 } },
+]).flat();
+
 /** 假节点怎么答清单、读、说、停。during：答之前插一段（等节点期间收回属主、停用节点）；busy：正忙；bad：清单不成样子 */
 const fakeNode = (name) => Object.assign(fakeDshNode(name, scope, {
   '/__dsh_a2a/user/sessions': async ({ node }) => {
     await node.during?.();
-    return [200, { ok: true, count: 0, truncated: false, sessions: node.bad ? '不是清单' : rows(), machine: { id: 'node-' + name, name: '合成节点' + name }, secret: node.token }];
+    return [200, { ok: true, count: 0, truncated: false, sessions: node.bad ? '不是清单' : node.many ? manyRows() : rows(), machine: { id: 'node-' + name, name: '合成节点' + name }, secret: node.token }];
   },
   '/__dsh_a2a/user/session': async ({ node, query }) => {
     await node.during?.();
@@ -57,7 +66,7 @@ const fakeNode = (name) => Object.assign(fakeDshNode(name, scope, {
     return [200, { delivered: body.mode === 'steer' ? 'steered' : 'queued' }];
   },
   '/__dsh_a2a/user/session/stop': () => [200, { stopped: true }],
-}), { busy: false, wakeMs: 0, during: undefined, bad: false });
+}), { busy: false, wakeMs: 0, during: undefined, bad: false, many: false });
 const one = fakeNode('one'), two = fakeNode('two');
 const heard = () => one.requests.length + two.requests.length + one.cards + two.cards;
 
@@ -163,7 +172,7 @@ try {
     assert.deepEqual((await srv.call('GET', LIST, owner)).json.nodes.map((n) => [n.id, n.paired]).sort(), [['peer_01', true], ['peer_02', true], ['peer_03', false]]);
   });
 
-  await check('清单：在干活、空着、别家的都照实列；归档的、认不出编号的不列；委托不外带', async () => {
+  await check('清单：在干活、空着、别家的都照实列，节点自己的都能在这里打开；归档的、认不出编号的不列；委托不外带', async () => {
     const got = await srv.call('GET', LIST + '?node=peer_01', owner);
     assert.equal(got.status, 200);
     assert(!got.text.includes(one.token));
@@ -171,6 +180,7 @@ try {
     assert.deepEqual(got.json.sessions, [
       { id: session, name: '合成席位甲', harness: 'dsh', state: 'working', here: true, queued: 2, at: 1_790_000_000_000 },
       { id: asleep, name: '合成席位乙', harness: 'dsh', state: 'idle', here: true },
+      { id: named, name: '合成席位丙', harness: 'dsh', state: 'idle', here: true, said: { text: said, at: 1_790_000_050_000 }, at: 1_790_000_060_000 },
       { id: 'claude-code:abc', name: '合成别家甲', harness: 'claude-code', state: 'stopped', here: false, why: 'limit', machine: { id: 'm-1', name: '合成机器', seen_at: Date.parse('2026-12-24T08:00:00Z') },
         waiting: [{ what: '合成要拍板的事', by: '2026-12-26', since: Date.parse('2026-12-24T06:34:00Z') }], said: { text: said, at: Date.parse('2026-12-24T08:00:00Z') }, at: 1_790_000_100_000, url: 'https://chat.synthetic.invalid/s/abc' },
       { id: 'future:1', name: '合成别家乙', harness: 'not-seen-before', state: 'pondering', here: false, machine: { name: '合成机器' } },
@@ -219,7 +229,14 @@ try {
     assert.equal(dead.status, 409);
     assert.equal(dead.json.code, 'node_session_node_changed');
     assert.equal(alive.status, 200);
-    assert.equal(alive.json.sessions.length, 4);
+    assert.equal(alive.json.sessions.length, 5);
+  });
+  await check('节点给得最满的清单也读得到；打得开的只要最后一句的开头，打不开的留全', async () => {
+    one.many = true;
+    const got = await srv.call('GET', LIST + '?node=peer_01', owner);
+    one.many = false;
+    assert.equal(got.status, 200, got.text.slice(0, 200));
+    assert.deepEqual(got.json.sessions.map((s) => s.said.text.length), Array.from({ length: 400 }, (_, i) => (i % 2 ? 2000 : 301)));
   });
   await check('节点回的不是清单：502，不当成「没有会话」', async () => {
     one.bad = true;

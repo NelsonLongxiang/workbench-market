@@ -15,7 +15,8 @@ import { keyFingerprint, type A2aPeerService, type PeerRow } from './a2a-peers.t
 import type { NodeBinding } from './team.ts';
 
 const PAIR_PATH = '/__dsh_a2a/owner-delegates/pair';
-const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+/** 最大的一份是会话清单：自己的、别处报来的各至多两百行，每行带它最后说的两千字 */
+const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const PAIR_TTL_MS = 10 * 60_000;
 
 type Pairing = { node: PeerRow; by: string; id: string; secret: string; expires: number; polling: boolean };
