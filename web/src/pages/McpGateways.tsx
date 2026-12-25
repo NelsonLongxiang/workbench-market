@@ -402,7 +402,7 @@ export default function McpGateways() {
       render: (_, s) => (s.responsible_principal ? principalName(s.responsible_principal, byId) : ({ seat: '跟着席位走', system: '系统会话' } as Record<string, string>)[s.responsibility_kind] ?? '—'),
     },
     {
-      title: '能用什么', dataIndex: 'grants', width: 200,
+      title: '能用什么', dataIndex: 'grants',
       render: (_, s) => {
         const items = resolveGrantViewItems(s.grants, s.grants_view, cards);
         const summary = summarizeSessionGrants(s.grants, items, cards);

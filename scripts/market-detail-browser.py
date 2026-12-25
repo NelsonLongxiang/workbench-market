@@ -81,6 +81,9 @@ with sync_playwright() as p:
     else:
         check('头部有在线状态；有说明显示原文', pg.locator('[data-testid=wbd-status]').count() == 1 and desc_text == desc_now, desc_text)
     check('不是管理员：没有「管理」那一栏，写一句由管理员来', pg.locator('[data-testid=wbd-admin]').count() == 0 and pg.locator('[data-testid=wbd-readonly]').count() == 1)
+    # 主要内容左边、管理右边，合起来占满；没有管理那一栏时主要内容占满。返回 [左边缩进, 右边空着, 管理和主要内容并排]
+    laid = lambda: pg.evaluate("() => { const r = (s) => document.querySelector(s)?.getBoundingClientRect(), b = r('.wm-page-body'), m = r('[data-testid=wbd-main]'), a = r('[data-testid=wbd-admin]'); return [Math.round(m.left - b.left), Math.round(b.right - (a ?? m).right), !!a && a.left > m.right && Math.abs(a.top - m.top) < 1]; }")
+    check('不是管理员：内容占满这一页', laid() == [0, 0, False], laid())
     pg.locator('[data-testid=wbd-open]').click(); pg.wait_for_url(re.compile(rf'/use/{W["id"]}$'))
     check('「打开」去 /use/<id>', pg.url.endswith(f'/use/{W["id"]}'))
     # #1289 跟进（评审必改）：上面挑的台走到这里已经被前面的脚本写上了说明，缺说明那一支在 CI 里一次都没真跑过——
@@ -179,6 +182,7 @@ with sync_playwright() as p:
     # 管理员
     pg.goto(M + f'/market/wb/{W["id"]}'); pg.wait_for_selector('[data-testid=wbd-main]')
     set_token(pg); pg.wait_for_selector('[data-testid=wbd-admin]')
+    check('管理员：管理在右边一栏，和主要内容并排占满这一页', laid() == [0, 0, True], laid())
     writes = []
     def on_check(r): writes.append(('check', r.request.method)); r.fulfill(status=200, content_type='application/json', body=json.dumps(dict(W, last_status='up', last_checked_at='2026-11-12 09:00:00')))
     def on_put(r):

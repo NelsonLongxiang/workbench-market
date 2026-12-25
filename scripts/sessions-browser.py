@@ -257,8 +257,8 @@ def walk(p):
     check('再点一次「发出」就成了，没发成的那句收起', until(pg, lambda: unsent.count() == 0 and box.inner_text().strip() == '' and '接着做' in said(pg).last.inner_text()), pg.locator('.wm-ss-chat').inner_text()[-200:])
     pg.context.close()
 
-    # —— 两档桌面视口 ——
-    for w, h in [(1366, 768), (1093, 614)]:
+    # —— 两档桌面视口，再加一档宽屏 ——
+    for w, h in [(1366, 768), (1093, 614), (1920, 940)]:
         pg = page(cfg['owner'], w, h); pg.goto(M + '/sessions'); said(pg).first.wait_for()
         pg.add_style_tag(content='::-webkit-scrollbar { width: 15px; height: 15px }')  # Windows 上滚动条要占地方，苹果电脑上不占
         ctl(row=['甲', 1, {'status': 'running'}]); row(pg, '巡检记录整理').click(); said(pg).first.wait_for(); pg.wait_for_timeout(500)
@@ -266,6 +266,9 @@ def walk(p):
         check(f'{w}×{h}：说话框和常用的话不用滚就看得见，页面不横着滚', inside and pg.evaluate("() => { const m = document.querySelector('.wm-main'); return m.scrollWidth <= m.clientWidth && m.scrollHeight <= m.clientHeight + 1 }"))
         edge = pg.evaluate("() => { const at = (s) => document.querySelector(s).getBoundingClientRect().bottom; return at('[data-conversation-scroll]') - at('[data-composer-card]') }")
         check(f'{w}×{h}：输入框的下边线和滚动区的边隔着 1 像素，翻上去看时不会被切掉', edge >= 0.9, edge)
+        # 上游把这一栏限在 680～920 宽、居中。这里跟着窗口走：输入框、常用的话左右对齐，表格用满，字一行到 960 为止
+        col = pg.evaluate("() => { const r = (e) => { const b = (typeof e === 'string' ? document.querySelector(e) : e).getBoundingClientRect(); return [Math.round(b.left), Math.round(b.right)] }, wide = (e) => Math.round(e.getBoundingClientRect().width), box = r('.wm-ss-chat'), card = r('[data-composer-card]'), flow = r('[data-chat-flow]'); return { sides: [card[0] - box[0], box[1] - card[1]], phrase: r('[data-testid=session-phrases] button')[0] - card[0], flow: [flow[0] - card[0], card[1] - flow[1]], table: Math.max(...[...document.querySelectorAll('.wm-chat-answer table')].map(wide)) - (flow[1] - flow[0]), text: Math.max(...[...document.querySelectorAll('.wm-chat-answer > * > p')].map(wide)), room: flow[1] - flow[0], handles: [...document.querySelectorAll('[data-width-handle]')].filter((e) => wide(e)).length } }")
+        check(f'{w}×{h}：聊天那一栏跟着窗口宽，表格用满，字一行不超过 960，输入框和常用的话左边对齐', max(col['sides']) <= 36 and col['phrase'] == 0 and col['flow'] == [8, 8] and col['table'] == 0 and col['text'] == min(col['room'], 960) and col['handles'] == 0, col)
         small = pg.evaluate(SMALL, '.wm-main')
         check(f'{w}×{h}：点得到的地方都不小于 32×32', small == [], small)
         pale = pg.evaluate(PALE, '.wm-main')

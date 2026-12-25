@@ -138,7 +138,7 @@ export default function Sessions() {
   };
   const unsee = () => { if (undo) change((m) => ({ ...m, seen: undo.seen })); setUndo(null); };
 
-  return <WmPage wide className="wm-ss" subTitle={rows.length ? summary(rows, look) : '各台机器上的会话：看它最近做了什么，直接说一句。'}>
+  return <WmPage className="wm-ss" subTitle={rows.length ? summary(rows, look) : '各台机器上的会话：看它最近做了什么，直接说一句。'}>
     {problem && <Alert showIcon type="warning" message={problem.text} data-testid="sessions-problem" />}
     {!problem?.unavailable && <div className="wm-ss-two">
       <section className="wm-box" aria-label="会话清单"><List lists={lists} rows={rows} look={look} reading={reading} picked={row?.key} onPick={pick} onAllSeen={allSeen} undone={undo?.n} onUndo={unsee} /></section>

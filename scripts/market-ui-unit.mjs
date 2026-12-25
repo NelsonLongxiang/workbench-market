@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** 工作台市场页的纯函数单测（web/src/market-view.ts）：三个来源合成卡片、分类计数、读不到和空着时怎么说。数据都是合成的。 */
 import { readFileSync } from 'node:fs'
-import { TOPICS_MAX, inTopic, topicsOf, COPY_PURPOSE_EXTRA, copyWorkbenchInitial, PURPOSE_PLACEHOLDER, PURPOSE_REQUIRED, purposeProblem, purposeRules, directoryCards, menuCockpits, isTestOrDemo, needsDescription, workbenchListParams, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillFileOf, skillHref, skillLink, skillOf, skillProblem, skillSlugs, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, SECTION_MAX, sectionsOf, connectorCards, detailProblem, filterCards, findViews, viewIndexOf, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
+import { TOPICS_MAX, inTopic, topicsOf, COPY_PURPOSE_EXTRA, copyWorkbenchInitial, PURPOSE_PLACEHOLDER, PURPOSE_REQUIRED, purposeProblem, purposeRules, directoryCards, menuCockpits, isTestOrDemo, needsDescription, workbenchListParams, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillFileOf, skillHref, skillLink, skillOf, skillProblem, skillSlugs, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, PAGE_ROWS, sectionsOf, connectorCards, detailProblem, filterCards, findViews, viewIndexOf, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
 import { PAGE_SIZE, PAGING, paging } from '../web/src/paging.ts'
 
 let pass = 0, fail = 0;
@@ -70,16 +70,16 @@ ok('分类页签：不是管理员没有「连接器」，管理员有、排最�
 {
   const many = [...Array.from({ length: 9 }, (_, i) => ({ key: `k${i}`, kind: '技能' })), ...Array.from({ length: 8 }, (_, i) => ({ key: `w${i}`, kind: '工作台' })), { key: 'p1', kind: '流程' }];
   const shape = (list) => list.map((s) => `${s.kind} ${s.cards.length}/${s.total}`).join('，');
-  ok('「全部」按页签的次序分段，空的类不占位置；工作台全列，别的类只列一行', SECTION_MAX === 3 && shape(sectionsOf(many, false)) === '工作台 8/8，流程 1/1，技能 3/9', shape(sectionsOf(many, false)));
-  ok('在搜索、在筛选时一条不藏；段里照原来的次序；一条都没有就没有段', shape(sectionsOf(many, true)) === '工作台 8/8，流程 1/1，技能 9/9' && sectionsOf(many, false)[2].cards.map((c) => c.key).join() === 'k0,k1,k2' && sectionsOf([], false).length === 0);
-  ok('正好三个：全列，没有「还有几个」', shape(sectionsOf(many.slice(0, 3), false)) === '技能 3/3');
+  ok('「全部」按页签的次序分段，空的类不占位置；工作台全列，别的类只列一行（宽屏一行四张）', shape(sectionsOf(many, false, 3)) === '工作台 8/8，流程 1/1，技能 3/9' && shape(sectionsOf(many, false, 4)) === '工作台 8/8，流程 1/1，技能 4/9', shape(sectionsOf(many, false, 3)));
+  ok('在搜索、在筛选时一条不藏；段里照原来的次序；一条都没有就没有段', shape(sectionsOf(many, true, 3)) === '工作台 8/8，流程 1/1，技能 9/9' && sectionsOf(many, false, 3)[2].cards.map((c) => c.key).join() === 'k0,k1,k2' && sectionsOf([], false, 3).length === 0);
+  ok('正好三个：全列，没有「还有几个」', shape(sectionsOf(many.slice(0, 3), false, 3)) === '技能 3/3');
 }
 {
   const card = (name, caption = '', tags = []) => ({ key: name, kind: '工作台', name, caption, tags });
   const few = [...Array.from({ length: 6 }, (_, i) => card(`财务甲 ${i}`)), card('乙', '采购'), card('丙', '', ['采购']), card('只此一份的物流')];
   const many = [...few, card('丁')];
-  ok('主题：名字、分类、标签里带着就算，多的在前；只有一个的、全都带着的不列', J(topicsOf(many)) === '[{"word":"财务","n":6},{"word":"采购","n":2}]' && inTopic(many[7], '采购') && !inTopic(many[7], '财务') && topicsOf([...many.slice(0, 6), ...Array.from({ length: 6 }, (_, i) => card(`财务乙 ${i}`))]).length === 0, J(topicsOf(many)));
-  ok('主题：一屏看得完的不列；最多六个', topicsOf(few).length === 0 && TOPICS_MAX === 6);
+  ok('主题：名字、分类、标签里带着就算，多的在前；只有一个的、全都带着的不列', J(topicsOf(many, 3)) === '[{"word":"财务","n":6},{"word":"采购","n":2}]' && inTopic(many[7], '采购') && !inTopic(many[7], '财务') && topicsOf([...many.slice(0, 6), ...Array.from({ length: 6 }, (_, i) => card(`财务乙 ${i}`))], 3).length === 0, J(topicsOf(many, 3)));
+  ok('主题：一屏看得完的不列，宽屏一屏十二张；最多六个', topicsOf(few, 3).length === 0 && topicsOf(many, 4).length === 0 && PAGE_ROWS === 3 && TOPICS_MAX === 6);
 }
 ok('翻页：十个以内不分页，多一个就分，写着一共几条，一页能看 10、20、50', PAGE_SIZE === 10 && paging(10) === false && paging(0) === false && paging(11) === PAGING && PAGING.showTotal(11, [1, 10]) === '共 11 条' && J(PAGING.pageSizeOptions) === '[10,20,50]');
 const conns = connectorCards([{ prefix: 'zz', reachable: false }, { prefix: 'aa', kind: 'ygl-trees', reachable: true, tools: 4, last_checked_at: '2026-11-12 08:00:00' }, { prefix: 'mm', enabled: false, reachable: true, tools: 2 }, { prefix: 'nn' }, { prefix: '' }, null]);

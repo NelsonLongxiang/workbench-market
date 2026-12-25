@@ -9,7 +9,7 @@ import { JSONUIProvider, Renderer } from '@json-render/react';
 import { viewResultToSpec } from './jr/to-spec';
 import { benchRegistry, BenchBlockContext, blockPlace } from './jr/registry';
 import { ImageSourceContext } from './BenchImage';
-import { layoutSpans, type BlockData, type BlockError } from './blocks-view';
+import type { BlockData, BlockError } from './blocks-view';
 import { cellsOf, drawTo, keepSame, nextTo } from './draw-steps';
 import { FilterKeyContext, PrintingContext } from './use-page';
 import { pickedRows } from './page-rows';
@@ -55,11 +55,6 @@ export function BenchView(props: BenchViewProps) {
   const last = useRef<ViewResult | null>(null);
   const result = useMemo(() => (last.current = keepSame(last.current, props.result)), [props.result]);
   const blocks = result?.blocks ?? NO_BLOCKS;
-  const spanOf = useMemo(() => {
-    const shown = blocks.map((b, i) => ({ b, i })).filter(({ b }) => !(b.type === 'filter-bar' && hideFilters) && (showReportOnly || b.report_only !== true));
-    const laid = layoutSpans(shown.map(({ b }) => b));
-    return new Map(shown.map(({ i }, k) => [i, laid[k]]));
-  }, [blocks, hideFilters, showReportOnly]);
   const spec = useMemo(() => viewResultToSpec(result, hideFilters, showReportOnly), [result, hideFilters, showReportOnly]);
   const imageSource = useMemo(() => (imageBench && result ? { bench: imageBench, view: result.view.key, version: result.version, params: result.params } : null), [imageBench, result?.view, result?.version, result?.params]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -75,7 +70,7 @@ export function BenchView(props: BenchViewProps) {
 
   // 先画首屏（第一步），剩下的一步一步补；每一步都让得开点击和滚动。打印时一次补齐
   const viewKey = result?.view.key ?? '';
-  const cells = useMemo(() => blocks.map((b, i) => (spanOf.has(i) ? cellsOf(b, pickedRows(blockPlace(imageBench, viewKey, i))) : 0)), [blocks, spanOf, imageBench, viewKey]);
+  const cells = useMemo(() => blocks.map((b, i) => ((b.type === 'filter-bar' && hideFilters) || (b.report_only === true && !showReportOnly) ? 0 : cellsOf(b, pickedRows(blockPlace(imageBench, viewKey, i))))), [blocks, hideFilters, showReportOnly, imageBench, viewKey]);
   const [drawn, setDrawn] = useState(0);
   const to = Math.max(drawn, drawTo(cells)), busy = to < cells.length;
   useEffect(() => { if (busy) startTransition(() => setDrawn(nextTo(cells, to))); }, [busy, cells, to]);
@@ -87,8 +82,8 @@ export function BenchView(props: BenchViewProps) {
   }, [cells]);
 
   const searchValues = useSearchValues(useMemo(() => [result], [result]));
-  const context = useMemo(() => ({ result, response: props.result, spanOf, settings, drawnTo: to, busy, live: { filterValue, tableDisabled, viewHref, searchValues } }),
-    [result, props.result, spanOf, settings, to, busy, filterValue, tableDisabled, viewHref, searchValues]);
+  const context = useMemo(() => ({ result, response: props.result, settings, drawnTo: to, busy, live: { filterValue, tableDisabled, viewHref, searchValues } }),
+    [result, props.result, settings, to, busy, filterValue, tableDisabled, viewHref, searchValues]);
   return (
     <ImageSourceContext.Provider value={imageSource}>
       <FilterKeyContext.Provider value={JSON.stringify(result?.params ?? {})}>

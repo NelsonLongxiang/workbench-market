@@ -215,6 +215,10 @@ with sync_playwright() as p:
     check('主题：最近用过的排第一，再是名字、分类里带着的词，多的在前；只有一个台的（物流）不列', said4 == ['最近用过 2', '财务 11', '采购 9'], said4)
     fit = pg4.evaluate("() => { const c = [...document.querySelectorAll('[data-testid=mkt-card][data-kind=工作台]')].map((e) => e.getBoundingClientRect()); return [c.length, Math.round(Math.max(...c.map((r) => r.bottom))), innerHeight]; }")
     check('1366×768：工作台一页九张，九张都在一屏里', fit[0] == 9 and fit[1] <= fit[2], fit)
+    pg4.set_viewport_size({'width': 1920, 'height': 940}); wait4(12)
+    big = pg4.evaluate("() => { const c = [...document.querySelectorAll('[data-testid=mkt-card][data-kind=工作台]')].map((e) => e.getBoundingClientRect()), g = document.querySelector('.wm-page-body').getBoundingClientRect(); return [c.length, new Set(c.map((r) => Math.round(r.left))).size, Math.round(g.right - Math.max(...c.map((r) => r.right))), Math.round(Math.max(...c.map((r) => r.bottom))) <= innerHeight]; }")
+    check('1920×940：一行四张、一页十二张，铺满这一行，都在一屏里', big == [12, 4, 0, True], big)
+    pg4.set_viewport_size({'width': 1366, 'height': 768}); wait4(9)
     quiet = [t for t in pg4.locator('[data-testid=mkt-card][data-kind=工作台] .wm-mkt-usage').all_inner_texts() if t.strip()]
     check('在线的台不写状态：卡片上只说要人知道的', quiet == [], quiet)
     pages4.first.locator('li[title="2"]').click(); soft(lambda: pg4.wait_for_function("() => new URLSearchParams(location.search).get('p') === '2'"))

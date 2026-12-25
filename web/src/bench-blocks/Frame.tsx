@@ -2,7 +2,7 @@
  * 数据视图组件的外框和四种状态。每个块都包这一层，驾驶舱不用再包：
  * 标题在左，右上角是调用方给的操作和「数据截至 HH:mm」；读取中、出错、空、数据不全各有固定的样子。
  * 空的只占一行：一句话写在标题旁边，不画图、不留白（一页里常有好几块是空的，各占两百像素要多翻两屏）。
- * 外框的类名沿用现有看板的（.wm-dash-card、.wm-span-N），放进 12 列栅格（DashGrid）里，宽度只取 3 / 4 / 6 / 12。
+ * 外框的类名沿用现有看板的（.wm-dash-card、.wm-span-N），放进一行 12 栏的 DashGrid 里，宽度只取 3 / 4 / 6 / 12，一行没占满就撑满。
  */
 import { CopyAnchorButton, useBlockAnchor } from '../components/PageToc';
 import { createContext, useContext, type KeyboardEvent, type ReactNode } from 'react';

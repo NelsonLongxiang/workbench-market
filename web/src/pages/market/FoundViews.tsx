@@ -1,15 +1,13 @@
-/** 市场搜索里对上的数据视图：一份一格，写明在哪个台，点了直接打开那一份。先给 9 份（桌面三排），其余点「再看」。
+/** 市场搜索里对上的数据视图：一份一格，写明在哪个台，点了直接打开那一份。先给三排（first 份），其余点「再看」。
  *  怎么算对上在 web/src/market-view.ts（有单测）。 */
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert, Button } from 'antd';
 import type { ViewHit, ViewIndex } from '../../market-view';
 
-const FIRST = 9;
-
-export default function FoundViews({ found, index, onRetry }: { found: ViewHit[]; index: ViewIndex; onRetry: () => void }) {
+export default function FoundViews({ found, first, index, onRetry }: { found: ViewHit[]; first: number; index: ViewIndex; onRetry: () => void }) {
   const [all, setAll] = useState(false);
-  const rows = all ? found : found.slice(0, FIRST), more = found.length - rows.length;
+  const rows = all ? found : found.slice(0, first), more = found.length - rows.length;
   return (
     <>
       {(index.failed || index.unread > 0) && (

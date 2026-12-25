@@ -1,5 +1,5 @@
 /** 页面骨架（产品化原型 3fbfd0b）：主区顶上一条 52px 的顶栏——左边页面名（详情页是「页面 / 详情」两级，可返回），
- *  右边页面的操作；下面是内容区，居中、有最大宽度。页面名缺省取菜单里的名字（nav.tsx 是唯一来源）。 */
+ *  右边页面的操作；下面是内容区，铺满主区。页面名缺省取菜单里的名字（nav.tsx 是唯一来源）。 */
 import type { ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Button, Spin } from 'antd';
@@ -22,8 +22,6 @@ export interface WmPageProps {
   trail?: Array<{ title: ReactNode; to?: string }>;
   onBack?: () => void;
   loading?: boolean;
-  /** 内容区放宽：表格多的页面用 */
-  wide?: boolean;
   icon?: ReactNode;
   /** 页面名后面的标签（状态等） */
   tags?: ReactNode;
@@ -31,7 +29,7 @@ export interface WmPageProps {
   children?: ReactNode;
 }
 
-export default function WmPage({ title, subTitle, content, extra, detail, trail, onBack, loading, wide, tags, className, children }: WmPageProps) {
+export default function WmPage({ title, subTitle, content, extra, detail, trail, onBack, loading, tags, className, children }: WmPageProps) {
   const nav = findNav(useLocation().pathname);
   const tail = trail ?? (detail ? [{ title: detail }] : []);
   const name = nav?.page.name ?? title;
@@ -48,7 +46,7 @@ export default function WmPage({ title, subTitle, content, extra, detail, trail,
         {subTitle && <span className="wm-top-sub" title={typeof subTitle === 'string' ? subTitle : undefined}>{subTitle}</span>}
         <span className="wm-top-actions">{extra}</span>
       </div>
-      <div className={wide ? 'wm-page-body wm-page-body-wide' : 'wm-page-body'}>
+      <div className="wm-page-body">
         {content && <div className="wm-page-intro">{content}</div>}
         {loading ? <Spin className="wm-page-spin" /> : children}
       </div>

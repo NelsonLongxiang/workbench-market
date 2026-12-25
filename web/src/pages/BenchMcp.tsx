@@ -90,7 +90,7 @@ export default function BenchMcp() {
     ]),
   ];
   return (
-    <WmPage title="台的 MCP 授权" detail={d.bench.title} extra={refreshButton} wide>
+    <WmPage title="台的 MCP 授权" detail={d.bench.title} extra={refreshButton}>
       <Typography.Paragraph type="secondary" className="wm-caption" data-testid="bench-mcp-bench">
         台：{d.bench.title}（标识 <Typography.Text code>{d.bench.slug}</Typography.Text>{d.bench.workbench_id !== null ? `，卡片 ${d.bench.workbench_id}` : ''}）。
         AI 会话经 MCP 申请在这个台上用工具；批准后立即生效，会话看得到结果和理由。{d.can.decide ? '' : '你能看、不能批（要有这个台的拍板授予）。'}

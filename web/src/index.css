@@ -77,7 +77,7 @@ body .ant-card:not(.ant-card-hoverable) { box-shadow: var(--wm-shadow-1); }
 body .ant-tag.wm-wrap-any { white-space: normal; }
 .wm-grid-full { grid-column: 1 / -1; }
 .wm-w-full { width: 100%; }
-.wm-reading { width: 100%; max-width: 960px; } /* 一次读一件事的页面（「关注」、事项页）：桌面宽屏下不铺满 */
+.wm-reading { width: 100%; max-width: 960px; } /* 长文（一条经验、一个技能）：一行太长读着累，宽屏下不铺满，左边和标题对齐 */
 .wm-mt-0 { margin-top: 0; }
 .wm-mt-1 { margin-top: var(--wm-space-1); }
 .wm-mt-3 { margin-top: var(--wm-space-3); }
@@ -573,23 +573,19 @@ body .wm-anchor-copy .ant-typography-copy { margin-block: 0; color: inherit; }
 /* 侧栏菜单项右侧的角标（「全景」上的等你拍板数） */
 .wm-menu-link .wm-ml-auto { margin-left: auto; }
 
-/* ---------- #320 数据看板（PATTERNS.md §6）：12 列栅格，卡片宽度只取 3/4/6/12，间距 spacing.3 ---------- */
-.wm-dash-grid {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: var(--wm-space-3);
-}
-.wm-dash-grid-top { align-items: start; }
-.wm-span-3 { grid-column: span 3; }
-.wm-span-4 { grid-column: span 4; }
-.wm-span-6 { grid-column: span 6; }
-.wm-span-12 { grid-column: span 12; }
+/* ---------- #320 数据看板（PATTERNS.md §6）：一行 12 栏，卡片宽度只取 3/4/6/12，间距 spacing.3；一行没占满，就按各自的栏数撑满，右边不留空 ---------- */
+.wm-dash-grid { display: flex; flex-wrap: wrap; gap: var(--wm-space-3); }
+.wm-dash-grid-top { align-items: flex-start; }
+.wm-dash-grid > * { box-sizing: border-box; min-width: 0; }
+.wm-span-3 { flex: 3 1 calc(25% - var(--wm-space-3)); }
+.wm-span-4 { flex: 4 1 calc(100% / 3 - var(--wm-space-3)); }
+.wm-span-6 { flex: 6 1 calc(50% - var(--wm-space-3)); }
+.wm-span-12 { flex: 12 1 calc(100% - var(--wm-space-3)); }
 @media (max-width: 1199px) {
-  .wm-span-3 { grid-column: span 6; }
-  .wm-span-4 { grid-column: span 6; }
+  .wm-span-3, .wm-span-4 { flex: 6 1 calc(50% - var(--wm-space-3)); }
 }
 @media (max-width: 767px) {
-  .wm-span-3, .wm-span-4, .wm-span-6 { grid-column: span 12; }
+  .wm-span-3, .wm-span-4, .wm-span-6 { flex: 12 1 calc(100% - var(--wm-space-3)); }
 }
 .wm-dash-card {
   display: flex;
@@ -777,9 +773,9 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
   .wm-side-foot { margin: 0 0 0 auto; padding: 0; flex-direction: row; position: static; border-top: 0; background: transparent; }
   .wm-me-name { display: none; }
 }
-/* 页面大标题（模板的 heading）：灰底上 25px 标题，下一行 13px 说明，本页操作在右边；不吸顶。宽度与正文一致 */
-.wm-top, .wm-page-body { box-sizing: border-box; width: min(94%, 1104px); margin-inline: auto; }
-.wm-page:has(> .wm-page-body-wide) > .wm-top, .wm-page-body-wide { width: min(94%, 1344px); }
+/* 页面大标题（模板的 heading）：灰底上 25px 标题，下一行 13px 说明，本页操作在右边；不吸顶。宽度与正文一致。
+   铺满主区，左右各留 24px（属主 2026-12-25「我发现视图没有把宽度完全展开」）。一行太长读着累的几样自己限宽：.wm-reading、.wm-set-form、.wm-rp-doc */
+.wm-top, .wm-page-body { box-sizing: border-box; width: max(94%, 100% - 2 * var(--wm-space-6)); margin-inline: auto; }
 .wm-top { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--wm-space-3); padding: var(--wm-space-5) 0 var(--wm-space-4); }
 /* 标题放不下时照模板正常折行：标题行可以换行，按钮放不下先挪到下一行，所以标题不会被挤成一字一行 */
 .wm-top-title { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: var(--wm-font-size-title); line-height: var(--wm-line-height-title); font-weight: var(--wm-font-weight-title); color: var(--wm-color-text); }
@@ -823,6 +819,7 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-mkt-tab:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
 .wm-mkt-alert { margin-bottom: var(--wm-space-3); }
 .wm-mkt-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--wm-space-3); }
+@media (min-width: 1600px) { .wm-mkt-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .wm-mkt-card {
   display: flex; flex-direction: column; gap: var(--wm-space-2); min-height: 144px; padding: var(--wm-space-3) var(--wm-space-4); box-sizing: border-box;
   background: var(--wm-color-surface); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); color: var(--wm-color-text);
@@ -889,7 +886,6 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-acc-ask-approval { margin-top: 4px; font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); }
 .wm-acc-role-approval { font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); }
 .wm-acc-ask-denied { align-self: center; font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); }
-.wm-acc-mine { max-width: 720px; }
 .wm-acc-mine-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-md); background: var(--wm-color-surface); }
 .wm-acc-mine-list li { display: grid; grid-template-columns: minmax(8em, 1fr) minmax(10em, 1.4fr) minmax(8em, 1fr) auto; gap: 12px; align-items: center; padding: 12px 16px; }
 .wm-acc-mine-list li + li { border-top: 1px solid var(--wm-color-border); }
@@ -946,7 +942,7 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-ml-1 { margin-left: var(--wm-space-1); }
 /* 全景的「接着用」：一个台一格，整格都能点，名字写全（长了折行，不截断）；最近那一个放大、带主按钮 */
 .wm-home > :first-child .wm-sec-h, .wm-home > .wm-sec-h:first-child { margin-top: 0; }
-.wm-go-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: var(--wm-space-3); }
+.wm-go-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: var(--wm-space-3); }
 .wm-go { display: flex; flex-direction: column; gap: var(--wm-space-1); padding: var(--wm-space-4); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); background: var(--wm-color-surface); box-shadow: var(--wm-shadow-1); color: var(--wm-color-text); }
 .wm-go:hover { border-color: var(--wm-color-primary); color: var(--wm-color-text); }
 .wm-go b { overflow-wrap: anywhere; }
@@ -964,8 +960,7 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-sec-h h3 { margin: 0; font-size: var(--wm-font-size-subtitle); }
 .wm-sec-n { font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); padding: 0 6px; border-radius: var(--wm-radius-full); background: var(--wm-color-page); }
 .wm-sec-more { margin-left: auto; font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); }
-.wm-decisions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--wm-space-3); align-items: start; }
-@media (max-width: 767px) { .wm-decisions { grid-template-columns: minmax(0, 1fr); } }
+.wm-decisions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: var(--wm-space-3); align-items: start; }
 /* 一次处理一条（/attention?view=one，#1588 T4 片 2）：左边清单、右边这一条；窄屏一次只显示一边，返回清单时清单原样留着（只藏不卸） */
 .wm-one { display: grid; grid-template-columns: minmax(280px, 2fr) minmax(0, 3fr); gap: var(--wm-space-4); align-items: start; margin-top: var(--wm-space-3); }
 .wm-one-narrow { grid-template-columns: minmax(0, 1fr); }
@@ -1165,17 +1160,17 @@ body .wm-bb-table .ant-table .ant-table-tbody > tr.wm-bb-note > td { padding: va
 .wm-bb-table .ant-table { font-size: var(--wm-font-size-body); }
 .wm-bb-table .ant-table-thead > tr > th { font-size: var(--wm-font-size-caption); font-weight: 600; color: var(--wm-color-text-secondary); background: var(--wm-color-surface); }
 .wm-bb-filter-bar { box-shadow: none; }
-/* 记录卡（records，#858）：桌面上排成网格，窄了自动单列；长字段、长网址都不撑破卡片 */
+/* 记录卡（records，#858）：桌面上排成网格，窄了自动单列，条数少就撑满这一行；卡片宽了，里面的字段自己分成几栏。长字段、长网址都不撑破卡片 */
 .wm-rec-count { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); margin-bottom: var(--wm-space-2); }
-.wm-rec-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--wm-space-3); }
+.wm-rec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--wm-space-3); }
 .wm-rec-card { border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); background: var(--wm-color-surface); padding: var(--wm-space-3); display: flex; flex-direction: column; gap: var(--wm-space-2); min-width: 0; overflow-wrap: anywhere; }
 .wm-rec-dense .wm-rec-card { padding: var(--wm-space-2); }
 .wm-rec-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--wm-space-2); }
 .wm-rec-title { margin: 0; font-size: var(--wm-font-size-body); font-weight: var(--wm-font-weight-body-strong); color: var(--wm-color-text); min-width: 0; }
 .wm-rec-date { flex: none; font-size: var(--wm-font-size-caption); color: var(--wm-color-text-secondary); white-space: nowrap; }
 .wm-rec-badges { display: flex; flex-wrap: wrap; gap: var(--wm-space-1); }
-.wm-rec-fields { margin: 0; display: grid; gap: var(--wm-space-1); }
-.wm-rec-field { display: grid; grid-template-columns: minmax(64px, 30%) 1fr; gap: var(--wm-space-2); }
+.wm-rec-fields { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--wm-space-1) var(--wm-space-6); }
+.wm-rec-field { display: grid; grid-template-columns: minmax(64px, min(30%, 120px)) 1fr; gap: var(--wm-space-2); align-content: start; }
 .wm-rec-field dt { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
 .wm-rec-field dd { margin: 0; font-size: var(--wm-font-size-body); color: var(--wm-color-text); white-space: pre-wrap; min-width: 0; }
 .wm-rec-clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
@@ -1186,14 +1181,14 @@ body .wm-bb-table .ant-table .ant-table-tbody > tr.wm-bb-note > td { padding: va
 .wm-rec-link { display: inline-block; color: var(--wm-color-primary); font-size: var(--wm-font-size-caption); }
 .wm-rec-toggle:focus-visible, .wm-rec-link:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; border-radius: var(--wm-radius-sm); }
 .wm-rec-link-invalid { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
-/* 图片列（docs/image-step1.md 用例 9）：表格 48px 见方、记录卡 160px 高占满宽，裁切不变形；取不到时虚线占位 */
+/* 图片列（docs/image-step1.md 用例 9）：表格 48px 见方、记录卡 160px 高、最宽 320px，裁切不变形；取不到时虚线占位 */
 .wm-img { object-fit: cover; border-radius: var(--wm-radius-sm); background: var(--wm-color-surface); cursor: zoom-in; }
 .wm-img-cell { width: 48px; height: 48px; }
-.wm-img-card { width: 100%; height: 160px; border-radius: var(--wm-radius-md); }
+.wm-img-card { width: 100%; max-width: 320px; height: 160px; border-radius: var(--wm-radius-md); }
 .wm-img-root-card { display: block; width: 100%; }
 .wm-img-missing { display: inline-flex; align-items: center; justify-content: center; border: 1px dashed var(--wm-color-border); border-radius: var(--wm-radius-sm); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
 .wm-img-missing-cell { min-width: 48px; height: 48px; padding: 0 var(--wm-space-1); }
-.wm-img-missing-card { width: 100%; height: 160px; border-radius: var(--wm-radius-md); }
+.wm-img-missing-card { width: 100%; max-width: 320px; height: 160px; border-radius: var(--wm-radius-md); }
 .wm-rec-image { grid-column: 1 / -1; }
 /* 报告里的图片节点（docs/image-step1.md 用例 8）：按原比例放进正文宽度；取不到、已变时同样大小的占位 */
 .wm-rp-figure { margin: var(--wm-space-4) 0; }
@@ -1279,8 +1274,7 @@ body .ant-btn.wm-ck-del:hover, body .ant-btn.wm-ck-del:focus-visible { color: va
 .wm-ck-pad { padding: var(--wm-space-3); }
 @media (max-width: 960px) { .wm-ck { height: auto; } .wm-ck-grid { display: block; } .wm-ck-mid { display: block; } .wm-ck-pane { margin-bottom: var(--wm-space-2); min-height: 240px; } .wm-ck-split { display: none; } }
 .wm-ck-edit { min-width: 320px; }
-/* 驾驶舱：页面两边少留一点，宽度让给中间栏；内嵌的工作台按栏宽单列排，不能拖、不能拉伸 */
-.wm-page-body:has(.wm-ck) { padding-left: var(--wm-space-4); padding-right: var(--wm-space-4); }
+/* 驾驶舱里内嵌的工作台按栏宽单列排，不能拖、不能拉伸 */
 .wm-ck-benches { display: flex; flex-direction: column; gap: var(--wm-space-3); width: 100%; }
 .wm-ck-benches .wm-panel { height: 520px; }
 .wm-ck-benches .wm-panel-head { cursor: default; }
@@ -1427,8 +1421,11 @@ summary.wm-ss-part { display: list-item; padding-block: var(--wm-space-2); list-
 .wm-ss-chat [data-composer-card] > :last-child { flex: none; container-type: normal; padding: var(--wm-space-1); }
 .wm-ss-chat [data-input-scroll] { flex: 1; align-self: center; }
 .wm-ss-chat button[aria-label="停止生成"] { display: none; }
-/* 上游把输入框限在 712 宽、居中，宽屏上常用的话跟着它（多出来的是左右内边距） */
-.wm-ss-say { flex: none; display: flex; flex-wrap: wrap; box-sizing: border-box; width: 100%; max-width: 744px; margin: 0 auto; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-2) var(--wm-space-4) var(--wm-space-3); }
+/* 上游把这一栏限在 680～920 宽、居中，两边留着空。这里跟着窗口走：字一行到 960 为止，表格用满，输入框和下面常用的话左右对齐 */
+.wm-ss-chat [data-conversation-scroll] { --dsh-chat-content-width: 100%; --dsh-composer-card-max-width: 100%; --dsh-composer-side-clearance: 0px; }
+.wm-ss-chat [data-width-handle] { display: none; }
+.wm-ss-chat .wm-chat-answer > * > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 960px; }
+.wm-ss-say { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-2) var(--wm-space-4) var(--wm-space-3); }
 .wm-ss-say > .ant-segmented { margin-left: auto; }
 @media (max-width: 991px) { .wm-page.wm-ss { height: auto; } .wm-ss-two { grid-template-columns: minmax(0, 1fr); } .wm-ss-two > .wm-box { max-height: 80vh; } }
 

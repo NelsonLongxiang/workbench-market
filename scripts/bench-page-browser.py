@@ -89,8 +89,16 @@ def empties(view, params):
         {'type': 'table', 'title': '有数的表', 'span': 12, 'query': {'dataset': 'd'}, 'data': {**NONE, 'rows': [{'site': '东区'}]}},
     ]}
 
+# 每块占几栏（None：没写）：前三行正好占满，后面的行都没占满
+SPANS = [('stat', 3), ('stat', 3), ('stat', 3), ('stat', 3), ('stat', 3), ('stat', 3), ('bar', 6), ('bar', 6), ('line', 6), ('stat', 3), ('stat', 3), ('stat', 3), ('bar', 6), ('table', 12), ('stat', 3), ('bar', 6), ('table', 12), ('stat', 4), ('stat', 4), ('bar', None), ('stat', None)]
+def spans(view, params):
+    data = {'columns': [{'name': 'site', 'type': 'text', 'label': '区域'}, {'name': 'n', 'type': 'integer', 'label': '次数'}], 'rows': [{'site': '东区', 'n': 21}, {'site': '西区', 'n': 42}], 'truncated': False}
+    of = {'stat': {'value': 'n'}, 'bar': {'x': 'site', 'y': 'n'}, 'line': {'x': 'site', 'y': 'n'}, 'table': {}}
+    return {**ENTRY, 'view': {'key': view, 'title': '巡检看板'}, 'params': params, 'blocks': [{'type': t, 'title': f'第 {i + 1} 块', **of[t], **({'span': n} if n else {}), 'data': data} for i, (t, n) in enumerate(SPANS)]}
+
 def view_result(view, params):
     if mode.get('big'): return big_result(view, params)
+    if mode.get('spans'): return spans(view, params)
     if mode.get('empties'): return empties(view, params)
     if mode.get('synced'):
         return {**ENTRY, 'view': {'key': view, 'title': '巡检看板'}, 'params': params, 'blocks': [{'type': 'table', 'title': '合成同步记录', 'data': {'columns': [{'name': 's', 'type': 'text', 'label': '来源'}, {'name': 'at', 'type': 'datetime', 'label': '同步时间'}], 'rows': [{'s': '合成来源', 'at': mode['synced']}]}}]}
@@ -108,8 +116,8 @@ def view_result(view, params):
             {'type': 'stat', 'title': '合成金额', 'value': 'amount', 'data': data},
             {'type': 'table', 'title': '合成明细', 'data': data, 'table_context': FORMAT_CONTEXT},
         ]}
-    if mode.get('records') in ('on', 'truncated'):
-        block = RECORDS if mode['records'] == 'on' else {**RECORDS, 'data': {**RECORDS['data'], 'truncated': True}}
+    if mode.get('records') in ('on', 'truncated', 'one'):
+        block = RECORDS if mode['records'] == 'on' else {**RECORDS, 'data': {**RECORDS['data'], **({'truncated': True} if mode['records'] == 'truncated' else {'rows': RECORDS['data']['rows'][:1]})}}
         return {'title': ENTRY['title'], 'version': 5, 'view': {'key': view, 'title': '巡检看板'}, 'params': params, 'blocks': [block]}
     vt = next((v['title'] for v in MANY['views'] + ENTRY2['views'] if v['key'] == view), view)
     n = 63 if not params.get('site') else 7
@@ -638,7 +646,25 @@ with sync_playwright() as p:
     check('截断了：框架说一次「数据不止这些，只显示了前 7 行」；不写「共 7 条」，也没有第二处截断提示',
           rec.locator('.wm-bb-truncated').count() == 1 and '只显示了前 7 行' in rec.locator('.wm-bb-truncated').inner_text() and rec.locator('[data-testid=rec-count]').count() == 0 and rec.inner_text().count('只显示') == 1,
           (rec.locator('.wm-bb-truncated').all_inner_texts(), rec.locator('[data-testid=rec-count]').all_inner_texts()))
-    mode['records'] = 'off'
+    # 只有一条：卡片撑满这一行，字段横着分几栏排，不是左边一根细柱子
+    mode['records'] = 'one'
+    for w, h in [(1366, 768), (1920, 940)]:
+        pg.set_viewport_size({'width': w, 'height': h}); pg.goto(f'{M}/use/{CARD}'); pg.wait_for_selector('[data-testid=rec-card]')
+        one = pg.evaluate("() => { const w = (e) => Math.round(e.getBoundingClientRect().width), c = document.querySelectorAll('[data-testid=rec-card]'), f = [...c[0].querySelectorAll('.wm-rec-field')].map((e) => Math.round(e.getBoundingClientRect().left)); return [c.length, w(document.querySelector('.wm-rec')) - w(c[0]), f.length, new Set(f).size]; }")
+        check(f'{w} 宽、只有一条记录：卡片占满这一行，字段横着分几栏', one[0] == 1 and one[1] == 0 and one[3] == min(one[2], (3 if w == 1366 else 5)), one)
+    pg.set_viewport_size({'width': 1440, 'height': 900}); mode['records'] = 'off'
+
+    print('九之一、一行没占满就撑满')
+    mode['spans'] = True
+    for w, h in [(1366, 768), (1093, 614), (1920, 940)]:
+        pg.set_viewport_size({'width': w, 'height': h}); pg.goto(f'{M}/use/{CARD}'); until(pg, lambda: pg.locator('.wm-dash-grid > [data-bb-state=ready]').count() == len(SPANS))
+        W, rows = pg.evaluate("() => { const g = document.querySelector('.wm-dash-grid').getBoundingClientRect(), rows = []; let top = null; for (const e of document.querySelectorAll('.wm-dash-grid > [data-bb]')) { const r = e.getBoundingClientRect(); if (top === null || Math.abs(top - r.top) > 1) { rows.push([]); top = r.top } rows.at(-1).push([Number(e.dataset.span), r.left - g.left, r.width]) } return [g.width, rows]; }")
+        cols = [[12 if n == 12 else 6 if w < 1200 else n for n, *_ in r] for r in rows]  # 窗口窄于 1200 时，小卡片一行两张
+        # 正好占满的行和 12 栏的栅格一样宽；没占满的按各自的栏数分完，左右都到边
+        off = [(c, [round(x[2]) for x in r]) for c, r in zip(cols, rows) if abs(r[0][1]) > 1 or abs(r[-1][1] + r[-1][2] - W) > 1 or any(abs(x[2] - ((W + 12) * n / sum(c) - 12)) > 1 for n, x in zip(c, r))]
+        want = [[3, 3, 3, 3], [3, 3, 6], [6, 6], [3, 3, 3], [6], [12], [3, 6], [12], [4, 4], [6, 3]] if w >= 1200 else [[6, 6], [6, 6], [6, 6], [6, 6], [6, 6], [6, 6], [6], [12], [6, 6], [12], [6, 6], [6, 6]]
+        check(f'{w} 宽：每一行都占满，右边不留空；正好占满的行，各块还是原来那么宽', cols == want and off == [], (cols, off))
+    pg.set_viewport_size({'width': 1440, 'height': 900}); mode['spans'] = False
 
     print('九之二、空块只占一行')
     # 每个空块：外框多高、那句话在哪、有没有画出图来；标题和那句话是不是排在一行

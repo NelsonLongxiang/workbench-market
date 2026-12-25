@@ -207,7 +207,6 @@ export default function Market() {
   return (
     <WmPage
       detail="管理工作台"
-      wide
       subTitle={!admin ? '登记、编辑、停用由管理员来；要打开一个台，点那一行的「使用」'
         : patrolOff ? '没有开定期巡检，状态写的是上次测的结果；要看现在通不通，点「全部检测」' : '市场里登记的工作台，登记、编辑、停用、删除都在这里'}
       extra={(
