@@ -4,7 +4,7 @@
  *  每动一下就存一次。存下来的只是引用（台标识 + 视图键）：别人打开时看不看得到数据，取数那一刻按他的权限判。 */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowDownOutlined, ArrowUpOutlined } from '@ant-design/icons';
-import { Button, Empty, Modal, Segmented, Select, Typography, message } from 'antd';
+import { App, Button, Empty, Modal, Segmented, Select, Typography } from 'antd';
 import { api, getBenchViewDoc, listBenchViews } from '../../api';
 import { benchViewRefs, type BenchViewRef } from '../../cockpit-frame-view';
 import { NO_BENCH, TAB_LABEL, addRef, benchListState, moveRef, orderedRefs, removeRef, retabRef, rowName, viewChoices, type BenchListState, type Tab, type ViewChoice } from '../../cockpit-bench-view';
@@ -26,6 +26,7 @@ export default function CockpitViewsDialog({ state, dialog }: { state: DialogSta
 }
 
 function BenchViewManage({ cockpit, open, onClose, onSaved }: CockpitViewsParams & { open: boolean; onClose: () => void }) {
+  const { message } = App.useApp();
   const [panels, setPanels] = useState<unknown[]>(cockpit.panels);
   const [saving, setSaving] = useState(false);
   const [list, setList] = useState<BenchListState | null>(null);

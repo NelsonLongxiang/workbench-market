@@ -4,26 +4,27 @@
  * 驾驶舱用它做下钻和预填。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { DESIGN_TOKENS as T } from '../design-tokens';
+import { repainting, useTokens, type Tokens } from '../theme';
 import { BlockFrame, type BlockFrameProps } from './Frame';
 import { MAX_SERIES, toSeries, toSlices, toneNote, toneOf, toneRules, fmtColumnNumber } from './blocks-view';
 import { cartesianOption, pieOption, type ChartTokens } from './chart-option';
 
 type Row = Record<string, unknown>;
-const TOKENS: ChartTokens = {
+const chartTokens = (T: Tokens): ChartTokens => ({
   // 系列的颜色只有 token 里这几种。危险色排最后：它本来的意思是「出问题了」，只有分到第五个系列才用上
   series: [T.colors.primary, T.colors.success, T.colors.warning, T.colors['text-secondary'], T.colors.danger],
-  muted: T.colors['border-strong'], tones: { danger: T.colors.danger, warning: T.colors.warning, success: T.colors.success }, text: T.colors.text, textSecondary: T.colors['text-secondary'], border: T.colors.border, surface: T.colors.surface,
+  muted: T.colors['border-strong'], tones: { danger: T.colors.danger, warning: T.colors.warning, success: T.colors.success }, text: T.colors.text, textSecondary: T.colors['text-secondary'], border: T.colors.border, surface: T.colors.surface, raised: T.colors.raised,
   fontFamily: T.typography['family-sans'], fontSize: parseInt(T.typography.caption.fontSize, 10),
-};
+});
+const useChartTokens = () => { const T = useTokens(); return useMemo(() => chartTokens(T), [T]); };
 
 type Picked = { name?: string; seriesName?: string; dataIndex?: number };
 type Option = Record<string, unknown>;
 function Canvas({ option, onPick, label }: { option: Option; onPick?: (p: Picked) => void; label: string }) {
   const el = useRef<HTMLDivElement>(null);
   const chart = useRef<{ setOption: (o: Option, notMerge?: boolean) => void; resize: () => void; dispose: () => void; on: (e: string, f: (p: Picked) => void) => void; off: (e: string) => void } | null>(null);
-  const pick = useRef(onPick);
-  pick.current = onPick;
+  const pick = useRef(onPick), latest = useRef(option);
+  pick.current = onPick; latest.current = option;
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let gone = false, ro: ResizeObserver | null = null;
@@ -31,7 +32,7 @@ function Canvas({ option, onPick, label }: { option: Option; onPick?: (p: Picked
       if (gone || !el.current) return;
       const c = echarts.init(el.current);
       chart.current = c as never;
-      c.setOption(option, true);
+      c.setOption(latest.current, true); // 图表库还在下载时数据、深浅可能已经换过
       c.on('click', (p) => pick.current?.(p as Picked));
       ro = new ResizeObserver(() => c.resize());
       ro.observe(el.current);
@@ -40,7 +41,8 @@ function Canvas({ option, onPick, label }: { option: Option; onPick?: (p: Picked
     // 只在挂上去的时候建一次；配置变了走下面那个 effect
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => { chart.current?.setOption(option, true); }, [option]);
+  // 换深浅、打印时重画不放入场动画：打印在这一下就截图，放动画会印出一张空图
+  useEffect(() => { chart.current?.setOption(repainting() ? { ...option, animation: false } : option, true); }, [option]);
   if (failed) return <div className="wm-bb-truncated">图表没能加载出来，刷新页面再试。</div>;
   return <div ref={el} className={`wm-bb-canvas${onPick ? ' wm-bb-canvas-click' : ''}`} role="img" aria-label={label} />;
 }
@@ -77,7 +79,8 @@ function Cartesian({ kind, x, y, series, valueLabels, onSelect, flags, rules, un
       }) : undefined;
     return { valueFmt, seriesFmt };
   }, [frame.data, m, series, y]);
-  const option = useMemo(() => cartesianOption(kind, m, TOKENS, { ...flags, tones, ...formats }), [kind, m, tones, formats, flags.stacked, flags.horizontal, flags.area]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tokens = useChartTokens();
+  const option = useMemo(() => cartesianOption(kind, m, tokens, { ...flags, tones, ...formats }), [kind, m, tokens, tones, formats, flags.stacked, flags.horizontal, flags.area]); // eslint-disable-line react-hooks/exhaustive-deps
   const label = `${typeof frame.title === 'string' ? frame.title : '图表'}：${m.categories.map((c, i) => `${c} ${m.series.map((s) => `${s.name} ${s.values[i] ?? '无'}`).join('，')}`).join('；')}`;
   return (
     <BlockFrame {...frame} kind={kind}>
@@ -102,7 +105,8 @@ export function PieBlock({ label, value, donut, onSelect, ...frame }: PieBlockPr
   const m = useMemo(() => toSlices(frame.data, label, value), [frame.data, label, value]);
   // 块窄（占 3、4 栏）时图例放不下右边，放到下面
   const legendBelow = (frame.span ?? 6) <= 4;
-  const option = useMemo(() => pieOption(m.slices, TOKENS, { donut, merged: m.merged, legendBelow }), [m, donut, legendBelow]);
+  const tokens = useChartTokens();
+  const option = useMemo(() => pieOption(m.slices, tokens, { donut, merged: m.merged, legendBelow }), [m, tokens, donut, legendBelow]);
   const aria = `${typeof frame.title === 'string' ? frame.title : '占比'}：${m.slices.map((s) => `${s.name} ${s.value}`).join('；')}`;
   return (
     <BlockFrame {...frame} kind="pie" data={m.slices.length ? frame.data : null} empty={frame.data?.rows?.length ? '没有大于 0 的数，画不出占比' : frame.empty}>

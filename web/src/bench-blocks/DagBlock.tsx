@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Descriptions, Drawer, Segmented, Table } from 'antd';
-import { DESIGN_TOKENS as T } from '../design-tokens';
+import { useTokens, type Tokens } from '../theme';
 import { BlockFrame, type BlockFrameProps } from './Frame';
 import { valueLabel } from './blocks-view';
 import { buildGraph, nodeSymbol, changedNodes, graphEdgeKey, graphHighlight, graphTableRows, layoutGraph, type Diagnostic, type GraphModel, type GraphSpec, type GNode } from './task-graph';
@@ -18,8 +18,8 @@ export interface DagBlockProps extends BlockFrameProps {
   valueLabels?: unknown;
 }
 
-const tone: Record<string, string> = { success: T.colors.success, warning: T.colors.warning, danger: T.colors.danger, default: T.colors['text-secondary'] };
-const derivedColor = { done: T.colors.success, ready: T.colors.primary, waiting: T.colors['border-strong'] } as const;
+const TONE: Record<string, keyof Tokens['colors']> = { success: 'success', warning: 'warning', danger: 'danger', default: 'text-secondary' };
+const DERIVED = { done: 'success', ready: 'primary', waiting: 'border-strong' } as const;
 
 export function diagnosticText(d: Diagnostic): string {
   const list = (ids: string[]) => ids.slice(0, 8).join('、') + (ids.length > 8 ? ` 等 ${ids.length} 个` : '');
@@ -52,12 +52,12 @@ export function partialText(m: GraphModel): string | null {
   return `当前是部分任务（${why.join('；')}），终点核对和完成率只在看全部任务时做。`;
 }
 
-function nodeColor(n: GNode, m: GraphModel, labels: unknown, statusCol?: string): string {
-  if (n.placeholder) return T.colors.border;
+function nodeColor(n: GNode, m: GraphModel, labels: unknown, statusCol?: string): keyof Tokens['colors'] {
+  if (n.placeholder) return 'border';
   const hit = statusCol && n.status !== null ? valueLabel(labels, statusCol, n.status) : null;
-  if (hit?.tone && tone[hit.tone]) return tone[hit.tone];
+  if (hit?.tone && TONE[hit.tone]) return TONE[hit.tone];
   const d = m.derived.get(n.id);
-  return d ? derivedColor[d] : T.colors.primary;
+  return d ? DERIVED[d] : 'primary';
 }
 
 function GraphCanvas({ option, onPick, onHover, label }: { option: Record<string, unknown>; onPick: (id: string) => void; onHover: (id: string | null) => void; label: string }) {
@@ -125,11 +125,12 @@ export function DagBlock({ spec, graphMeta, valueLabels, kind = 'dag', ...frame 
     return () => clearTimeout(t);
   }, [model]);
   const labelOf = (col: string) => frame.data?.columns.find((c) => c.name === col)?.label || col;
+  const T = useTokens();
   const option = useMemo(() => {
     if (!lay) return {};
     const node = (n: GNode) => {
       const p = lay.placed.get(n.id)!;
-      const color = nodeColor(n, model, valueLabels, spec.status_col);
+      const color = T.colors[nodeColor(n, model, valueLabels, spec.status_col)];
       return { id: n.id, name: n.placeholder ? `${n.placeholder === 'missing' ? '缺失' : '范围外'}：${n.id}` : n.label, x: p.x, y: p.y, symbol: nodeSymbol(n, spec.shape_col),
         symbolSize: nodeSymbol(n, spec.shape_col) === 'diamond' ? [170, 64] : [150, 40], itemStyle: { color: T.colors.surface, borderColor: model.red.has(n.id) ? T.colors.danger : color, borderWidth: flash.has(n.id) ? 4 : model.red.has(n.id) || n.role ? 3 : 2, shadowBlur: flash.has(n.id) ? 12 : 0, shadowColor: T.colors.primary, borderType: n.placeholder ? 'dashed' : 'solid', opacity: highlight && !highlight.nodes.has(n.id) ? 0.25 : 1 },
         label: { show: true, color: T.colors.text, fontSize: parseInt(T.typography.caption.fontSize, 10), formatter: n.progress === null ? '{b}' : `{b}\n${n.progress}%` } };
@@ -146,7 +147,7 @@ export function DagBlock({ spec, graphMeta, valueLabels, kind = 'dag', ...frame 
             ...(e.label ? { label: { show: true, formatter: e.label, color: T.colors['text-secondary'], fontSize: parseInt(T.typography.caption.fontSize, 10) } } : {}) };
         }) }],
     };
-  }, [lay, model, valueLabels, spec.status_col, highlight, flash]);
+  }, [lay, model, valueLabels, spec.status_col, highlight, flash, T]);
   const table = useMemo(() => graphTableRows(model), [model]);
   const s = model.summary;
   const partial = partialText(model);

@@ -12,11 +12,11 @@
   · 普通员工：菜单里没有，直接打开地址也只有一句话，一次都不去问节点。"""
 import json, re, sys, traceback, urllib.request
 from playwright.sync_api import sync_playwright
+from theme_look import pale as pale_in_both
 
 cfg = json.load(open(sys.argv[1]))
 M = cfg['base']
 SMALL = open('scripts/lib/mouse-targets.js', encoding='utf-8').read()
-PALE = open('scripts/lib/text-contrast.js', encoding='utf-8').read()
 ok = fail = 0
 def check(n, c, x=''):
     global ok, fail
@@ -271,8 +271,8 @@ def walk(p):
         check(f'{w}×{h}：聊天那一栏跟着窗口宽，表格用满，字一行不超过 960，输入框和常用的话左边对齐', max(col['sides']) <= 36 and col['phrase'] == 0 and col['flow'] == [8, 8] and col['table'] == 0 and col['text'] == min(col['room'], 960) and col['handles'] == 0, col)
         small = pg.evaluate(SMALL, '.wm-main')
         check(f'{w}×{h}：点得到的地方都不小于 32×32', small == [], small)
-        pale = pg.evaluate(PALE, '.wm-main')
-        check(f'{w}×{h}：字和图标都看得清', pale == [], pale[:6])
+        pale = pale_in_both(pg, '.wm-main')
+        check(f'{w}×{h}：字和图标都看得清，浅色深色都是', pale == [], pale[:6])
         table = said(pg).locator('table'); table.hover(); wide = table.evaluate("(t) => [t.rows[0].cells.length, t.parentElement.scrollWidth - t.parentElement.clientWidth, getComputedStyle(t.parentElement).overflowX, Math.min(...[...t.rows[0].cells].map((c) => c.clientWidth))]")
         check(f'{w}×{h}：七列的表不用横着滚就看得全，最窄的一列也放得下四个字；真放不下的，横滚条一直在', wide[:3] == [7, 0, 'auto'] and wide[3] >= 52, wide)
         pg.context.close()

@@ -10,6 +10,7 @@ ROUTE_BASELINE_SETTLE_MS、ROUTE_BASELINE_SETTLED_JS 只给自测用：改等待
 import json, os, sys
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
+from theme_look import pale as pale_in_both
 
 cfg = json.load(open(sys.argv[1]))
 BASE, CARD = cfg['base'], cfg['card']
@@ -89,7 +90,6 @@ LAYOUT = """() => {
 }"""
 
 SMALL = open('scripts/lib/mouse-targets.js', encoding='utf-8').read()
-PALE = open('scripts/lib/text-contrast.js', encoding='utf-8').read()
 
 def layout_selftest(b):
     """量法自检（390 宽）：干净页、整页撑宽、宽内容放在横向滚动容器里、被外层 overflow:hidden 裁掉、固定定位的浮层，
@@ -134,11 +134,11 @@ def run_ui(b):
         for item in cfg['routes']:
             pg, errors, settled = open_page(ctx, item)
             m = pg.evaluate(LAYOUT)
-            pale = pg.evaluate(PALE, 'body')
             small = pg.evaluate(SMALL, 'body')
             shot = os.path.join(folder, shot_name(item))
             # 照模板的 ui-smoke：截图时停掉动画，免得截到过渡中途
             pg.screenshot(path=shot, full_page=True, animations='disabled')
+            pale = pale_in_both(pg, shot=shot.replace('.png', '-dark.png'))
             out.append({'route': item['route'], 'url': item['url'], 'viewport': vp['name'], 'path': urlparse(pg.url).path.replace('/' + CARD, '/{card}'),
                         'errors': len(errors), 'settled': settled, 'overflow': m['overflow'], 'clipped': m['clipped'], 'worst': m['worst'],
                         'top_wrapped': m['topWrapped'], 'small': small, 'pale': pale, 'shot': shot})
@@ -160,7 +160,7 @@ with sync_playwright() as p:
         pg, errors, settled = open_page(ctx, item)
         f = pg.evaluate(FINGER)
         path = urlparse(pg.url).path.replace('/' + CARD, '/{card}')
-        out.append({'route': item['route'], 'url': item['url'], 'path': path, 'title': f['title'], 'heading': f['heading'], 'testids': f['testids'], 'errors': len(errors), 'settled': settled, 'pale': pg.evaluate(PALE, 'body')})
+        out.append({'route': item['route'], 'url': item['url'], 'path': path, 'title': f['title'], 'heading': f['heading'], 'testids': f['testids'], 'errors': len(errors), 'settled': settled, 'pale': pale_in_both(pg)})
         if errors: print('  ! 未捕获的脚本错误', item['url'], errors[:2])
         if cfg.get('shots'):
             os.makedirs(cfg['shots'], exist_ok=True)

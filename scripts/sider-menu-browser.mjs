@@ -70,6 +70,7 @@ try {
     'scripts/shell-interaction-browser.py',
     'scripts/page-crash-browser.py',
     'scripts/admin-pages-browser.py',
+    'scripts/theme-browser.py',
   ].filter((s) => !only.length || only.some((w) => s.includes(w)));
   if (!scripts.length) throw new Error(`没有名字里带「${only.join('、')}」的脚本`);
   for (const script of scripts) {

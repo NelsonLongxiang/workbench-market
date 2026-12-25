@@ -13,6 +13,7 @@ import { menuCockpits } from '../market-view';
 import { IDENTITY_DOWN_TEXT, identityDown, retryIdentityNow, subscribeIdentity } from '../identity-status';
 import { personLabel } from '../people';
 import { dataCenterHref } from '../site-switch';
+import { THEME_CHOICES, chooseTheme, useThemeChoice } from '../theme';
 import { OaSwitcherMount } from './OaSwitcherMount';
 
 /** 数据中心的地址：构建时由 WM_DATA_CENTER_URL 给；没给就不显示切换 */
@@ -28,6 +29,14 @@ function NavItem({ to, icon, name, on, count }: { to: string; icon: ReactNode; n
     {count === 'down' || count === 'failed' ? <span className="wm-nav-cnt wm-nav-cnt-off" data-testid="nav-pending" data-state={count} title="等你拍板的事暂时取不到" aria-label="等你拍板的事暂时取不到">—</span>
       : count ? <span className="wm-nav-cnt" data-testid="nav-pending">{count}</span> : null}
   </Link>;
+}
+
+/** 界面深浅三档：一直看得见，一点就换，记在这台电脑上 */
+function ThemeSwitch() {
+  const choice = useThemeChoice();
+  return <div className="wm-switch wm-theme" role="group" aria-label="界面深浅" data-testid="theme-switch">
+    {THEME_CHOICES.map((c) => <button key={c.key} type="button" data-choice={c.key} aria-pressed={choice === c.key} className={choice === c.key ? 'wm-switch-on' : 'wm-switch-to'} onClick={() => chooseTheme(c.key)}>{c.name}</button>)}
+  </div>;
 }
 
 /** footer：放进用户卡弹出层里的身份工具（登录状态、管理员口令、退出），侧栏底部只露一张用户卡 */
@@ -95,6 +104,7 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
               <span className="wm-nav-icon"><SettingOutlined /></span><span>设置 / 管理</span>
             </button>
           </Dropdown>}
+          <ThemeSwitch />
           <Popover placement="topLeft" trigger="click" open={meOpen} onOpenChange={setMeOpen} content={<div className="wm-me-pop">{footer}</div>}>
             <button type="button" className="wm-me" data-testid="wm-me" aria-haspopup="dialog" aria-expanded={meOpen}>
               <span className="wm-avatar" data-testid="wm-me-avatar">{login === undefined ? '' : (Array.from(login ?? '?')[0] ?? '?').toUpperCase()}</span>

@@ -8,7 +8,7 @@
   SECRET = True      出错只报哪一行、什么错，不印原文
 
 每个场景都查：弹窗真的打开了；「你是谁」晚一步才读到，点开的弹窗还在；页面脚本没报错；整页不比屏幕宽；1366×768 和 125% 缩放（1093×614）下，
-弹窗里点得到的都不小于 32 见方、主按钮至多一个、「关掉」和主按钮不用往下翻就看得见（属主 2026-12-24 的 OA 产品设计规范）。
+弹窗里点得到的都不小于 32 见方、主按钮至多一个、「关掉」和主按钮不用往下翻就看得见（属主 2026-12-24 的 OA 产品设计规范），浅色深色里的字都看得清。
 同一个实例上开几个浏览器分着跑，谁闲谁拿下一个。DIALOG_SCENES=<名,名> 只跑几个；DIALOG_SHOTS=<目录> 顺便存图给人看。"""
 import importlib.util, json, os, queue, sys, threading, time, traceback
 from playwright.sync_api import sync_playwright
@@ -16,6 +16,7 @@ from playwright.sync_api import sync_playwright
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCENES = os.path.join(HERE, 'dialog-scenes')
 sys.path.insert(0, SCENES)  # 情节文件里 from _helpers import …
+from theme_look import pale as pale_in_both
 CFG = json.load(open(sys.argv[1], encoding='utf-8'))
 BASE = CFG['base']
 ONLY = [s for s in os.environ.get('DIALOG_SCENES', '').split(',') if s]
@@ -23,7 +24,6 @@ SHOTS = os.environ.get('DIALOG_SHOTS', '')
 WORKERS = int(os.environ.get('DIALOG_SCENES_N') or '3')
 SIZES = ((1366, 768), (1093, 614))
 TARGETS = open(os.path.join(HERE, 'lib', 'mouse-targets.js'), encoding='utf-8').read()
-PALE = open(os.path.join(HERE, 'lib', 'text-contrast.js'), encoding='utf-8').read()
 SETTLED = "() => !document.querySelector('.ant-spin-spinning, .ant-skeleton-active, [data-testid=use-entry-loading]')"
 # 弹出来的动画走完了没有（一直转的加载图标不算）。antd 先给这一层挂上 …-appear 这类名字，透明地停一会儿才开始动，那一段没有动画在跑，所以两样都看。
 # 只认这几层自己：按钮上的水波纹、收成 0 宽的加载图标偶尔会一直留着这种名字
@@ -107,7 +107,7 @@ def look(pg, scene_id, wrong):
         small = pg.evaluate(TARGETS, '[data-top-layer]') if shape else []
         if small:
             wrong.append(f'{w} 宽：小于 32 见方 {small[:4]}')
-        pale = pg.evaluate(PALE, '[data-top-layer]') if shape else []
+        pale = pale_in_both(pg, '[data-top-layer]', SHOTS and os.path.join(SHOTS, f'{scene_id}-{w}-dark.png')) if shape else []
         if pale:
             wrong.append(f'{w} 宽：看不清的字 {pale[:4]}')
     pg.set_viewport_size({'width': SIZES[0][0], 'height': SIZES[0][1]})

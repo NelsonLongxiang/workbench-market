@@ -5,7 +5,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 const ROOT = 'web/src';
-const SKIP = new Set(['tokens.css', 'design-tokens.ts']);
+const SKIP = new Set(['tokens.css', 'tokens-dark.css', 'design-tokens.ts']);
 const files = [];
 (function walk(d) { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else if (/\.(tsx?|css)$/.test(n) && !SKIP.has(n)) files.push(p); } })(ROOT);
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');

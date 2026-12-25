@@ -22,7 +22,7 @@ pnpm start            # 生产模式（只跑 server，访问 http://127.0.0.1:9
 pnpm run doctor       # 开工前自检（要带 run：pnpm 自带同名的 doctor 命令）：Node 版本（基线见 .node-version）、node:sqlite、pnpm 版本、锁文件、依赖；另报数据目录、端口、Playwright
 pnpm run verify       # 提交前门禁：pnpm check 加路线体检的自检与 --strict
 pnpm run test:ui      # 桌面两档视口（1366×768、125% 缩放）逐页查横向溢出、脚本错误、没画完、鼠标点得中的范围、字看不看得清，并截图到 tmp/test-ui/；--route /attention 只看几页
-node scripts/gen-design-tokens.mjs   # 改了 DESIGN.md 的 token 后重新生成 web/src/tokens.css 与 design-tokens.ts（--check 只比对）
+node scripts/gen-design-tokens.mjs   # 改了 DESIGN.md 的 token 后重新生成 web/src/tokens.css、tokens-dark.css 与 design-tokens.ts（--check 只比对）
 node scripts/gen-view-doc-schema.mjs # 改了视图契约（bench-views.ts / bench-mcp-tools.ts）后重新生成技能 wm-data-views 的 references/view-doc-schema.json（--check 只比对）
 node scripts/tech-route-check.mjs    # 路线体检：结构数字对照 tech-route.json 里的基线（预算与红线超了会失败；--selftest 自检）
 node scripts/report-template-p0-browser.mjs  # 报告模板 P0 合成试排（不接生产；范围与可选 PDF 内容核对见 docs/report-template-p0.md）
@@ -395,7 +395,7 @@ MCP仍拒auth、cookie_set_id、access、access_logins写入，带凭据台不�
 
 ## 设计 token（给 SOP 执行页与自产台）
 
-唯一事实源是仓库根的 `DESIGN.md`。`node scripts/gen-design-tokens.mjs` 生成 `web/src/tokens.css`，即 `--wm-*` 变量。市场前端、SOP 执行页、自产台用的都是这一份。
+唯一事实源是仓库根的 `DESIGN.md`。`node scripts/gen-design-tokens.mjs` 生成 `web/src/tokens.css`，即 `--wm-*` 变量。市场前端、SOP 执行页、自产台用的都是这一份。市场前端另有深色一套（`tokens-dark.css`，左下角切换），执行页和自产台只有浅色。
 
 - **自产台**：在页面 `<head>` 里引入 `<link rel="stylesheet" href="/design/tokens@1.css">`。经市场门户（`/apps/<slug>/`、`/go/<id>/`）打开时是同源的。正文、状态、面与线只用 `--wm-*` 变量，不抄色值；可以另加自己的品牌色。完整示例见 [docs/examples/self-built-tokens.html](docs/examples/self-built-tokens.html)。
 - **路径与契约**（DESIGN.md「CSS 变量契约」：**名字稳定、值可变**）：

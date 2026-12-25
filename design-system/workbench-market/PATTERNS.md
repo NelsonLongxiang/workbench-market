@@ -134,7 +134,7 @@ PageContainer
 | 一组链接都不选中 | 锚点导航 | 只统一样式，不加 tab 语义 |
 
 - 选中态统一：`primary-subtle` 底 + `primary` 字 + 600 字重；项内计数/徽标继承选中色，不再各写一套。
-- 深色只允许出现在导航条（顶栏/页头）：底 `nav-bg`，字 `nav-text` / `nav-text-active`。内容区一律浅色，不提供 `prefers-color-scheme: dark`。
+- 自产台一律浅色，不提供 `prefers-color-scheme: dark`：对外的 `/design/tokens@1.css` 只有浅色这一套。市场自己的页面有深浅两套（`DESIGN.md` 的 `dark`，2026-12-25 起），自产台嵌在深色的市场里时照旧按白底显示。
 - 台内链接一律同源相对路径（`/apps/…`、`/api/…`），不写死 `http://<内网 IP>:9800`——门户可能经任意入口访问。
 
 ### 7.2 焦点

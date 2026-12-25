@@ -2,7 +2,6 @@
 import { Progress } from 'antd';
 import { BlockFrame, type BlockFrameProps } from './Frame';
 import { fmtColumnNumber, progressOf } from './blocks-view';
-import { DESIGN_TOKENS as T } from '../design-tokens';
 
 export interface ProgressBlockProps extends BlockFrameProps { value: string; total: string | number; unit?: string }
 
@@ -17,7 +16,7 @@ export function ProgressBlock({ value, total, unit, span = 3, ...frame }: Progre
       </div>
       <Progress
         percent={p?.ratio == null ? 0 : Math.round(p.ratio * 100)} showInfo={p?.ratio != null} size="small"
-        strokeColor={p?.ratio === 1 ? T.colors.success : T.colors.primary} trailColor={T.colors.page}
+        strokeColor={p?.ratio === 1 ? 'var(--wm-color-success)' : 'var(--wm-color-primary)'} trailColor="var(--wm-color-page)"
       />
     </BlockFrame>
   );
