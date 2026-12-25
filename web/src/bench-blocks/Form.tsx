@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { Alert, Button, DatePicker, Form, Input, InputNumber, Select, Switch } from 'antd';
 import type { Dayjs } from 'dayjs';
 import { BlockFrame, type BlockFrameProps } from './Frame';
+import { DAY, TIME } from '../date-pick';
 import { errorText, type BlockColType, type BlockError } from './blocks-view';
 
 export type FormField = {
@@ -61,8 +62,8 @@ export function FormBlock({ fields, submitLabel = '提交', onSubmit, disabledRe
             {f.values !== undefined && f.type === 'text' ? <Select className="wm-bb-form-wide" showSearch allowClear={!f.required} optionFilterProp="label" options={Object.entries(f.values).map(([value, label]) => ({ value, label }))} />
               : f.type === 'integer' ? <InputNumber precision={0} className="wm-bb-form-wide" placeholder={f.auto ? AUTO_HINT : undefined} />
               : f.type === 'decimal' ? <InputNumber className="wm-bb-form-wide" />
-                : f.type === 'date' ? <DatePicker className="wm-bb-form-wide" />
-                  : f.type === 'datetime' ? <DatePicker showTime className="wm-bb-form-wide" />
+                : f.type === 'date' ? <DatePicker {...DAY} className="wm-bb-form-wide" />
+                  : f.type === 'datetime' ? <DatePicker {...TIME} className="wm-bb-form-wide" />
                     : f.type === 'boolean' ? <Switch />
                       : <Input.TextArea autoSize={{ minRows: 1, maxRows: 6 }} maxLength={10000} />}
           </Form.Item>

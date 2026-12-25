@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-/** 事项的期限和附件（web/src/work-item-extras.ts）：字段没到不画、格式不对当没有、链接只认本站 /api/、大小怎么说。 */
-import { listPriorityTag, priorityColor, priorityEditable, priorityErrorText, priorityOf, PRIORITIES, dueSavedText, listDueTag, attachmentsOf, dueEditable, dueErrorText, dueLabel, dueStatus, agoText, endedLine, dueOf, hasDueField, overdueOf, safeFileUrl, sizeLabel } from '../web/src/work-item-extras.ts';
+/** 事项的期限和附件（web/src/work-item-extras.ts）：字段没到不画、格式不对当没有、链接只认本站 /api/、大小怎么说；日期控件旁边一点就填好的几个（web/src/date-pick.ts）。 */
+import { listPriorityTag, priorityColor, priorityEditable, priorityErrorText, priorityOf, PRIORITIES, dueSavedText, listDueTag, attachmentsOf, dueEditable, dueErrorText, dueChoices, dueLabel, dueStatus, agoText, endedLine, dueOf, hasDueField, overdueOf, safeFileUrl, sizeLabel } from '../web/src/work-item-extras.ts';
+import { DAY, MONTH, SINCE, TIME } from '../web/src/date-pick.ts';
+import { mock } from 'node:test';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -10,6 +12,20 @@ ok('期限：YYYY-MM-DD 才认；没有、空、null、格式不对都当没有�
   && dueOf({}) === null && dueOf({ due: '' }) === null && dueOf({ due: null }) === null && dueOf({ due: '11/30' }) === null && dueOf(null) === null && dueOf({ due: 20261130 }) === null);
 ok('期限说离今天多远：还有 N 天 / 今天到期 / 过了 N 天', dueLabel('2026-11-30', '2026-11-12') === '2026-11-30（还有 18 天）' && dueLabel('2026-11-12', '2026-11-12') === '2026-11-12（今天到期）'
   && dueLabel('2026-11-10', '2026-11-12') === '2026-11-10（过了 2 天）' && dueLabel('2026-12-01', '2026-11-30') === '2026-12-01（还有 1 天）');
+// 一点就选好的几个日子：2026-11 的 12 是周四，30 是周一
+const pickable = (today) => dueChoices(today).map((x) => `${x.label} ${x.key.slice(5)}`).join('，');
+ok('改期限能直接点的日子：一周从星期一算起；过去了的不列，重了的只列前一个', pickable('2026-11-10') === '今天 11-10，明天 11-11，这周五 11-13，下周五 11-20，月底 11-30'
+  && pickable('2026-11-12') === '今天 11-12，明天 11-13，下周五 11-20，月底 11-30' && pickable('2026-11-13') === '今天 11-13，明天 11-14，下周五 11-20，月底 11-30'
+  && pickable('2026-11-15') === '今天 11-15，明天 11-16，下周五 11-20，月底 11-30' && pickable('2026-11-30') === '今天 11-30，明天 12-01，这周五 12-04，下周五 12-11', [pickable('2026-11-10'), pickable('2026-11-12'), pickable('2026-11-13'), pickable('2026-11-15'), pickable('2026-11-30')].join(' | '));
+ok('跨年、闰年的二月也对', pickable('2026-12-31') === '今天 12-31，明天 01-01，下周五 01-08' && dueChoices('2026-12-31')[1].key === '2027-01-01' && pickable('2028-02-28') === '今天 02-28，明天 02-29，这周五 03-03，下周五 03-10', [pickable('2026-12-31'), pickable('2028-02-28')].join(' | '));
+// 日期控件旁边一点就填好的几个：页面开着过了一夜，「今天」也得是今天
+mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 10, 12, 4) });
+const hours = (set) => set.presets.map(({ label, value }) => `${label} ${(value() - Date.now()) / 3_600_000}`).join('，');
+const wanted = ['今天 0，昨天 -24，前天 -48，明天 24', '现在 0，一小时前 -1，昨天这时候 -24，明天这时候 24', '一小时前 -1，三小时前 -3，昨天这时候 -24，一周前 -168'];
+const first = [DAY, TIME, SINCE].map(hours), month = MONTH.presets.map(({ value }) => value().format('YYYY-MM')).join('，');
+mock.timers.setTime(Date.UTC(2027, 0, 13, 4));
+ok('日历旁边一点就填好的几个，都从点的那一刻算起', String(first) === String(wanted) && String([DAY, TIME, SINCE].map(hours)) === String(wanted) && month === '2026-11，2026-10' && MONTH.presets[1].value().format('YYYY-MM') === '2026-12', [first, month].join(' | '));
+mock.timers.reset();
 // #1091：过期和结局要一起读
 const TD = '2026-11-26';
 ok('#1091 过期写「已过期 N 天（期限 MM-DD）」：没结束的照 overdue 或本地已过那天', J(dueStatus('2026-11-19', TD, 'progress', true)) === J({ text: '已过期 7 天（期限 11-19）', overdue: true })

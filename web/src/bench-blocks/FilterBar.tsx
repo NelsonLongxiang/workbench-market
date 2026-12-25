@@ -8,6 +8,7 @@ import dayjs from 'dayjs';
 import { BlockFrame, type BlockFrameProps } from './Frame';
 import { filterOptions } from './blocks-view';
 import { SearchPick } from './SearchPick';
+import { DAY, MONTH } from '../date-pick';
 import type { SearchValues } from './search-values';
 
 export type FilterField = {
@@ -25,10 +26,6 @@ export interface FilterBarProps extends Omit<BlockFrameProps, 'data' | 'empty'> 
   searchValues?: SearchValues;
 }
 
-/** 日历旁边一点就填好的几个 */
-const quick = (unit: 'day' | 'month', list: [string, number][]) => list.map(([label, n]) => ({ label, value: () => dayjs().add(n, unit) }));
-const DAYS = quick('day', [['今天', 0], ['昨天', -1], ['前天', -2], ['明天', 1]]), MONTHS = quick('month', [['这个月', 0], ['上个月', -1]]);
-
 export function FilterBar({ fields, value, onChange, valueLabels, searchValues, span = 12, ...frame }: FilterBarProps) {
   const set = (name: string, v: string) => {
     const next = { ...value };
@@ -45,7 +42,7 @@ export function FilterBar({ fields, value, onChange, valueLabels, searchValues, 
               <span className="wm-bb-filter-label">{label}</span>
               {f.kind === 'month' || f.kind === 'date' ? (
                 <DatePicker
-                  picker={f.kind === 'month' ? 'month' : 'date'} allowClear placeholder="全部" presets={f.kind === 'month' ? MONTHS : DAYS} showNow={false}
+                  {...(f.kind === 'month' ? MONTH : DAY)} allowClear placeholder="全部"
                   value={v && dayjs(v).isValid() ? dayjs(v) : null}
                   onChange={(d) => set(f.name, d ? d.format(f.kind === 'month' ? 'YYYY-MM' : 'YYYY-MM-DD') : '')}
                 />

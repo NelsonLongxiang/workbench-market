@@ -377,7 +377,9 @@ body .ant-empty-image { display: none; }
 .wm-anchor-flash { animation: wm-anchor-flash 1.8s ease-out; }
 @keyframes wm-anchor-flash { 0%, 35% { box-shadow: 0 0 0 3px var(--wm-color-primary-subtle); background-color: var(--wm-color-primary-subtle); } 100% { box-shadow: 0 0 0 3px transparent; } }
 .wm-anchor-copy { margin-left: var(--wm-space-1); opacity: 0.55; vertical-align: middle; }
-.wm-anchor-copy:hover, .wm-anchor-copy:focus-visible { opacity: 1; }
+.wm-anchor-copy:is(:hover, :focus-within) { opacity: 1; }
+/* 标题那一行会裁掉撑出去的，按钮照原样占 32 */
+body .wm-anchor-copy .ant-typography-copy { margin-block: 0; color: inherit; }
 .wm-back-top { position: fixed; right: var(--wm-space-6); bottom: var(--wm-space-6); z-index: 10; }
 .wm-bp-report-tag { margin-left: var(--wm-space-1); padding: 0 var(--wm-space-1); border-radius: var(--wm-radius-sm); background: var(--wm-color-warning-bg); color: var(--wm-color-warning-text); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-caption); }
 .wm-bp-body { flex: 1; min-height: 0; overflow: auto; padding: var(--wm-space-4) var(--wm-space-6) var(--wm-space-6); }
@@ -1441,6 +1443,7 @@ summary.wm-ss-part { display: list-item; padding-block: var(--wm-space-2); list-
 .wm-pick[aria-pressed=true] { background: var(--wm-color-primary-subtle); border-color: var(--wm-color-primary); color: var(--wm-color-primary); }
 /* 一次只看一块：一排写着数的按钮（components/Parts.tsx） */
 .wm-parts { display: flex; flex-wrap: wrap; gap: var(--wm-space-2); margin-bottom: var(--wm-space-3); }
+.ant-space-item > .wm-parts { margin-bottom: 0; } /* Space 自己留了间隔 */
 .wm-pick .anticon { position: absolute; left: 5px; top: 50%; transform: translateY(-50%); font-size: var(--wm-font-size-caption); }
 .wm-pick:disabled { color: var(--wm-color-text-disabled); cursor: not-allowed; }
 
@@ -1478,6 +1481,8 @@ body .ant-tag .ant-tag-close-icon { margin: -11px -11px -11px -4px; padding: 11p
 body .ant-input-affix-wrapper .ant-input-clear-icon { width: 32px; height: 32px; margin: -5px -8px -5px 0; }
 /* 选了东西，「清除」就一直在，不等鼠标移上去；原来那个位置的箭头、日历图标让开 */
 body .ant-select .ant-select-clear, body .ant-picker .ant-picker-clear { display: grid; place-items: center; top: 0; inset-inline-end: 0; width: 32px; height: 100%; margin-top: 0; transform: none; opacity: 1; color: var(--wm-color-text-secondary); }
+/* 日期框里装字的那一层只有一行字高，叉从正中往上下各撑出去 */
+body .ant-picker .ant-picker-clear { top: calc(50% - 16px); height: 32px; }
 body .ant-select:has(> .ant-select-clear) > .ant-select-arrow, body .ant-picker:has(.ant-picker-clear) .ant-picker-suffix { opacity: 0; }
 /* 日历：翻月、翻年、选月份的按钮，和旁边的「今天」「昨天」 */
 body .ant-picker-dropdown .ant-picker-header button { min-width: 32px; }

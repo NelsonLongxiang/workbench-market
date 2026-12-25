@@ -4,7 +4,7 @@ import type { DialogState, RegisteredDialog } from '../cordis-shell/dialog-plan.
 import dayjs from 'dayjs';
 import { Alert, App, Button, Card, Descriptions, Drawer, Empty, Form, Input, InputNumber, Modal, Progress, Result, Select, Space, Spin, Switch, Tabs, Tag, Tooltip, Typography, theme } from 'antd';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
-import { CopyOutlined, DeleteOutlined, EditOutlined, UndoOutlined, EyeInvisibleOutlined, EyeOutlined, LockOutlined, PlusOutlined, StarFilled, ThunderboltOutlined, UnlockOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, UndoOutlined, EyeInvisibleOutlined, EyeOutlined, LockOutlined, PlusOutlined, StarFilled, ThunderboltOutlined, UnlockOutlined } from '@ant-design/icons';
 import { VAULT_KINDS, VaultError, vaultApi, type MasterCheck, type Strength, type VaultEntry, type VaultEvent, type VaultHealth, type VaultKind, type VaultStats, type VaultStatus, type VaultSummary } from '../vault-api';
 import { adminActive, subscribeAdminToken } from '../admin-token';
 import { DESIGN_TOKENS as T } from '../design-tokens';
@@ -277,15 +277,13 @@ function UnlockedView({ status, onLocked, onError }: { status: VaultStatus; onLo
 /** 密钥字段：默认打码，显示/复制要点一下 */
 function SecretValue({ value, multiline }: { value: string; multiline?: boolean }) {
   const [shown, setShown] = useState(false);
-  const { message } = App.useApp();
-  const copy = () => navigator.clipboard.writeText(value).then(() => message.success('已复制')).catch(() => message.error('复制失败（浏览器未授权剪贴板）'));
   return (
     <Space align="start" size={4} className="wm-w-full">
       {shown
         ? <Typography.Text className={multiline ? 'wm-mono wm-caption wm-break wm-prewrap' : 'wm-mono wm-caption wm-break'}>{value}</Typography.Text>
         : <Typography.Text type="secondary">••••••••••</Typography.Text>}
       <Tooltip title={shown ? '隐藏' : '显示'}><Button type="text" size="small" icon={shown ? <EyeInvisibleOutlined /> : <EyeOutlined />} onClick={() => setShown(!shown)} /></Tooltip>
-      <Tooltip title="复制"><Button type="text" size="small" icon={<CopyOutlined />} onClick={copy} /></Tooltip>
+      <Typography.Text copyable={{ text: value }} />
     </Space>
   );
 }

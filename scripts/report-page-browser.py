@@ -11,6 +11,7 @@
 import json, re, sys
 from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
+from copy_button import copied_by
 
 # 固定等待改成等条件（#954 批 E）：等不到不在等待处抛错，照常往下，由后面原来的断言带着当时的值报
 def soft(fn):
@@ -206,7 +207,7 @@ def wait_n(pg, sel, n): pg.wait_for_function(f"() => document.querySelectorAll('
 
 with sync_playwright() as p:
     b = p.chromium.launch()
-    ctx = b.new_context(viewport={'width': 1440, 'height': 900})
+    ctx = b.new_context(viewport={'width': 1440, 'height': 900}, permissions=['clipboard-read'])
     ctx.add_cookies([{'name': 'session_id', 'value': cfg['alpha_session'], 'url': M}])
     pg = ctx.new_page(); pg.set_default_timeout(10000)
     pg.route('**/api/bench-views/**', on_bv)
@@ -537,11 +538,8 @@ with sync_playwright() as p:
     links.filter(has_text='第4节').click()
     soft(lambda: pg.wait_for_function("key => { const e = document.getElementById(key); const body = document.querySelector('.wm-bp-body'); return e && Math.abs(e.getBoundingClientRect().top - body.getBoundingClientRect().top) < 120; }", arg=root_key, timeout=3000))
     check('B2：点 root 章节目录也定位到章节', urlparse(pg.url).fragment == root_key and bool(jump_state(root_key)) and jump_state(root_key)['inView'], pg.url)
-    pg.evaluate("() => { window.__copied = null; navigator.clipboard.writeText = (t) => { window.__copied = t; return Promise.resolve(); }; }")
-    copy = pg.locator('.wm-rp-body section').nth(2).get_by_test_id('copy-anchor')
-    if copy.count(): copy.click()
-    soft(lambda: pg.wait_for_function('() => window.__copied !== null', timeout=3000))
-    copied = pg.evaluate('() => window.__copied')
+    copy = pg.locator('.wm-rp-body section').nth(2).get_by_test_id('copy-anchor').locator('button')
+    copied = copied_by(pg, copy) if copy.count() else None
     check('B2：复制 repeat 展开章节时用可解析的页面锚点', copied == f'{report_url}#{nested_key}', copied)
     pg.goto(copied or f'{report_url}#{nested_key}')
     pg.wait_for_selector('[data-testid=report-doc][data-report="4"] .wm-rp-body section')

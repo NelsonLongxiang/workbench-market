@@ -12,6 +12,8 @@ import { ReloadOutlined } from '@ant-design/icons';
 import WmPage from '../components/WmPage';
 import RelTime from '../components/RelTime';
 import ReasonPick from '../components/ReasonPick';
+import Parts from '../components/Parts';
+import { PLAIN } from '../date-pick';
 import { REASONS, reasonsFor } from '../reasons';
 import type { WorkItemWithdrawParams } from '../components/WorkItemWithdrawDialog';
 import { useDialog } from '../cordis-shell/ShellContext';
@@ -26,7 +28,7 @@ import WorkItemTimeline, { STATE, stateTag } from '../components/WorkItemTimelin
 export { STATE };
 import { choicesFor, routeFor, viewerOf, type Can, seatLine, showProgress, subitemsOf, ticketStateLabel } from '../work-item-view';
 import { teamLabel } from '../people';
-import { attachmentsOf, dueEditable, dueErrorText, dueSavedText, dueStatus, endedLine, dueOf, hasDueField, overdueOf, PRIORITIES, priorityColor, priorityEditable, priorityErrorText, priorityOf, sizeLabel, type Priority } from '../work-item-extras';
+import { attachmentsOf, dueChoices, dueEditable, dueErrorText, dueSavedText, dueStatus, endedLine, dueOf, hasDueField, overdueOf, PRIORITIES, priorityColor, priorityEditable, priorityErrorText, priorityOf, sizeLabel, type Priority } from '../work-item-extras';
 import { setWorkItemDue, setWorkItemPriority } from '../api';
 import { cleanSeatName, rosterNames, withRoster } from '../names';
 import { actorLabel, seatLabel, askerLabel, textOf, who, PROGRESS_STATE, TERMINAL, creatorLabel, hiddenInTimeline, artifactHref, artifactsFromLog, mergeArtifacts, askAnswerBody, initialChoice, lastAskAnswered, parseArtifacts, pendingFor, progressLine, stateHint, type Artifact, type SeatAsk, type SeatProgress } from '../work-item-view';
@@ -211,7 +213,8 @@ function DueLine({ itemId, due, overdue, state, editable, onSaved }: { itemId: s
     })()}
     {editable && <Popover trigger="click" open={open} onOpenChange={(o) => { setOpen(o); if (o) setPick(due); }} title="改期限"
       content={<Space direction="vertical" data-testid="work-item-due-editor">
-        <DatePicker value={pick ? dayjs(pick) : null} onChange={(d) => setPick(d ? d.format('YYYY-MM-DD') : null)} placeholder="选一个日期" />
+        <Parts parts={dueChoices(dayjs().format('YYYY-MM-DD'))} value={pick ?? ''} onChange={setPick} label="一点就选好" testId="work-item-due-quick" />
+        <DatePicker {...PLAIN} value={pick ? dayjs(pick) : null} onChange={(d) => setPick(d ? d.format('YYYY-MM-DD') : null)} placeholder="别的日子" />
         <Space>
           <Button type="primary" size="small" loading={busy} disabled={!pick || pick === due} onClick={() => void save(pick)} data-testid="work-item-due-save">保存</Button>
           {due && <Button size="small" disabled={busy} onClick={() => void save(null)} data-testid="work-item-due-clear">清掉期限</Button>}
