@@ -415,15 +415,17 @@ await test('正在干活、这一轮已经做了一百多件：往前读到它�
   assert.deepEqual(await show(110, false), [1, ['closed', 'aborted', undefined, T0 + 120_000], 49, 'open'], '没在干活的，不多读');
   assert.deepEqual(await show(400, true), [5, ['unknown', undefined, undefined, undefined], 249, 'open']);
   assert.deepEqual(await show(110, true, true), [2, ['unknown', undefined, undefined, undefined], 49, 'open'], '往前读没成的，先画手上这一页');
-  // 打开时它在等人，等到了又接着干：那时再往前接
-  const s = await open();
-  Object.assign(s.datasource, { log: long(110), size: 100 });
-  s.stands(false, T0 + 900_000, true);
-  await s.seat.refresh();
-  const was = s.datasource.calls.length;
-  for (let i = 0; i < 3; i++) { s.stands(true, T0 + 900_000); await frame(); }
-  assert.deepEqual([was, s.datasource.calls.length, s.turns().at(-1), s.rows().length], [1, 3, ['open', undefined, T0 + 10_000, undefined], 113]);
-  await s.close();
+  // 打开时它在等人，等到了又接着干：那时再往前接，也最多四段
+  for (const [n, ...want] of [[110, 3, ['open', undefined, T0 + 10_000, undefined], 113], [400, 5, ['unknown', undefined, undefined, undefined], 249]]) {
+    const s = await open();
+    Object.assign(s.datasource, { log: long(n), size: 100 });
+    s.stands(false, T0 + 900_000, true);
+    await s.seat.refresh();
+    const was = s.datasource.calls.length;
+    for (let i = 0; i < 3; i++) { s.stands(true, T0 + 900_000); await frame(); }
+    assert.deepEqual([was, s.datasource.calls.length, s.turns().at(-1), s.rows().length], [1, ...want]);
+    await s.close();
+  }
 });
 await test('同时调几个工具、一个工具记一行的（Claude Code）：先回来的先写上，还没回来的照旧等着，不写成「已中断」', async () => {
   const both = [said(1, '查两样', at(1)), answer(2, '', { ...at(2), calls: [['p1', 'Bash', { command: 'sleep 9' }]] }), answer(3, '', { ...at(3), calls: [['p2', 'Read', { file_path: '/甲' }]] }), result(4, 'p2', '甲', at(4))];

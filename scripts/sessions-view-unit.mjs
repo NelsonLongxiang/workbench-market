@@ -63,12 +63,12 @@ test('停了写明为什么；没见过的原因原样写', () => {
   assert.equal(harnessText('claude-code'), 'Claude Code');
   assert.equal(harnessText('new-one'), 'new-one');
 });
-test('在干活、可是五分钟没有新动静的写出多久，段名说了在干活也写；动过的、没报时刻的、在等人的、不在干活的不写', () => {
+test('在干活、可是五分钟没有新记录的写出多久，段名说了在干活也写；动过的、没报时刻的、在等人的、不在干活的不写', () => {
   const text = (minutes, more = {}) => stateText(session('s', { state: 'working', at: minutes === undefined ? undefined : NOW - minutes * 60_000, ...more }), NOW);
-  assert.deepEqual([text(12), text(5), text(4.9), text(130), text()], ['在干活 · 12 分钟没有新动静', '在干活 · 5 分钟没有新动静', '在干活', '在干活 · 2 小时没有新动静', '在干活']);
+  assert.deepEqual([text(12), text(5), text(4.9), text(130), text()], ['在干活 · 12 分钟没有新记录', '在干活 · 5 分钟没有新记录', '在干活', '在干活 · 2 小时没有新记录', '在干活']);
   assert.deepEqual([text(12, { waiting: [{ what: '选' }] }), text(12, { state: 'idle' }), text(12, { state: 'lost' })], ['在干活', '空着', '断了']);
   const state = (part, minutes) => rowState(listOf(session('s', { state: 'working', at: NOW - minutes * 60_000 }))[0], part, look);
-  assert.deepEqual([state('working', 12), state('working', 1), state('pinned', 12)], ['12 分钟没有新动静', '', '在干活 · 12 分钟没有新动静']);
+  assert.deepEqual([state('working', 12), state('working', 1), state('pinned', 12)], ['12 分钟没有新记录', '', '在干活 · 12 分钟没有新记录']);
 });
 test('在干活的几个都刚动过：按名字排，谁先动一下都不换位置；很久没动的在后面', () => {
   const at = (...minutes) => ids(listOf(...minutes.map((m, i) => session('s' + i, { name: ['丙席', '甲席', '乙席'][i], state: 'working', at: NOW - m * 60_000 }))))[0].slice(1);

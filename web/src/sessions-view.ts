@@ -113,9 +113,9 @@ const WHY: Record<string, string> = { limit: '额度用完', error: '出错', di
 type Stated = Pick<SessionRow, 'state' | 'why' | 'at' | 'waiting'>;
 /** 在干活的，记录这么久没动过就要写出来：可能在跑一件长的，也可能卡住了，和正常干活的要看得出区别 */
 const STILL = 5 * 60_000;
-/** 多久没有新动静；在等人的不算 */
+/** 多久没有新记录；在等人的不算。写一段长回答、跑一条很久的命令时都不添记录，所以只说没有新记录，不说卡住了 */
 const still = ({ state, at, waiting }: Stated, now: number): string =>
-  (state === 'working' && !waiting?.length && at && now - at >= STILL ? `${waited(new Date(at).toISOString(), now)}没有新动静` : '');
+  (state === 'working' && !waiting?.length && at && now - at >= STILL ? `${waited(new Date(at).toISOString(), now)}没有新记录` : '');
 export function stateText(r: Stated, now = Date.now()): string {
   const known = STATES.find((s) => s === r.state), state = known ? titleOf(known) : r.state;
   return [r.why ? `${state}：${WHY[r.why] ?? r.why}` : state, still(r, now)].filter(Boolean).join(' · ');
