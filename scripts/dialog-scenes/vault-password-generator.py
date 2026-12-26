@@ -56,7 +56,7 @@ def verify(env):
     pg.get_by_text('凭据库只给管理员', exact=True).wait_for()
     set_admin_token(env, env['cfg']['admin_token'])
     pg.get_by_text('合成·登录条目', exact=True).wait_for()
-    pg.locator(':text-is("编辑")').click()
+    pg.get_by_role('row').filter(has_text='合成·登录条目').get_by_text('编辑', exact=True).click()  # 同一个实例里别的场景会真的加条目
     pg.locator(':text-is("生成")').click()
     title.wait_for()
     assert field.input_value() == '', '恢复以后应是空表单'
