@@ -1502,6 +1502,8 @@ details > div.wm-ss-part { min-height: 0; padding-top: 0; }
 .wm-ss-task ~ .wm-ss-chat { min-height: 260px; }
 .wm-ss-task ~ .wm-ss-chat [data-input-scroll] { max-height: min(336px, 22vh); }
 .wm-ss-pad { margin: 0; padding: var(--wm-space-4); }
+/* 过程还没取来，先摆着清单上带的最后一句 */
+.wm-ss-first { flex: none; max-height: 45vh; overflow: auto; }
 .wm-ss-chat { flex: 1; min-height: 0; padding: 0 var(--wm-space-4); }
 /* 上游的对话面板按「有确定高度的盒子」排：自己滚动消息，输入框贴底 */
 .wm-ss-chat > div, .wm-ss-chat [data-testid=seat-conversation-frame] { height: 100%; }

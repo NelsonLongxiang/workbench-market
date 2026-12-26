@@ -22,13 +22,15 @@ import { createDesk, keptIn } from '../cordis-shell/seat-conversation/drafts';
 import { choiceText, nameOf, type Choice } from '../choice-view';
 import { decideDraft, sessionChannel } from '../node-session';
 import type { SessionEvent, SessionResult } from '../seat-session';
-import { addPhrase, askedAt, askLine, AT_DIALOG, askText, choosing, ENDLESS, firstUp, goalLine, harnessText, letGo, MORE_ROUNDS, movedAt, nextRead, noteAsleep, offerText, outsideRows, parts, PHRASES, placesOf, plain, resting, rowState, seenTo, siteOf, standingOf, stateText, stillAsked, stillAsleep, summary, swapPhrase,
+import { addPhrase, askedAt, askLine, AT_DIALOG, askText, choosing, ENDLESS, far, firstUp, goalLine, harnessText, letGo, MORE_ROUNDS, movedAt, nextRead, noteAsleep, offerText, outsideRows, parts, PHRASES, placesOf, plain, resting, rowState, seenTo, siteOf, standingOf, stateText, stillAsked, stillAsleep, summary, swapPhrase,
   tailOf, taskText, taskWords, unread, withPin, withSeen, wordsFor, type Look, type Marks, type NodeList, type Row, type TaskSaid } from '../sessions-view';
 import { doneWithUndo } from '../undo-message';
 import { useRepeat } from '../use-repeat';
 import { useSessions, type Drafts } from '../use-sessions';
 
 const ago = (ms?: number) => (ms ? <RelTime value={new Date(ms).toISOString()} /> : null);
+/** 它最后说的：清单上就带着，不用另外去取 */
+const lastWords = ({ said }: Row) => said && <><p className="wm-ss-quiet">它最后说的 · {ago(said.at)}</p><p className="wm-ss-words">{said.text}</p></>;
 /** 在哪台机器、是哪家的（自家的 DSH 不写）、状态、排着几句 */
 const about = (r: Row, state: string) => [r.where, r.harness === 'dsh' ? '' : harnessText(r.harness), state, r.queued ? `排着 ${r.queued} 句` : ''].filter(Boolean).join(' · ');
 /** 窗口矮（笔记本屏幕放大到 125%）的，「当前任务」先收着，把地方留给对话 */
@@ -197,7 +199,7 @@ function Window({ row, pinned, onPin, onLetGo, onRead, ...acts }: Acts & { row: 
     {choice && !row.can.includes('say') && <Alert banner type="warning" message={choiceText(choice)} description={choice.questions.map((q) => q.options.map((o) => nameOf(o).name).join(' / ')).join('；')} data-testid="session-choice" />}
     {opens ? <Conversation row={row} onRead={onRead} {...acts} onStop={setStop} />
       : <div className="wm-ss-pad" data-testid="session-said">
-        {row.said ? <><p className="wm-ss-quiet">它最后说的 · {ago(row.said.at)}</p><p className="wm-ss-words">{row.said.text}</p></> : null}
+        {lastWords(row)}
         <p className="wm-ss-quiet">这是 {harnessText(row.harness)} 的会话，{row.said ? '在这里还打不开，先看到这些。' : '在这里只看得到它的状态。要跟它说话，去它自己的窗口里说。'}</p>
       </div>}
   </>;
@@ -209,7 +211,9 @@ function Conversation({ row, onRead, onActed, onStopped, onChoice, onTold, aslee
   useEffect(() => () => close(), [close]);
   const box = useRef<HTMLDivElement>(null);
   const readAt = useRef(0), saidAt = useRef(0);
-  const working = row.state === 'working', says = row.can.includes('say');
+  const working = row.state === 'working', says = row.can.includes('say'), slow = far(row);
+  /** 最新一页读成的那一次，清单上它的记录是几时的；还没读成过是 null */
+  const upTo = useRef<number | undefined | null>(null);
   const [how, setHow] = useState<'queue' | 'steer'>('queue');
   /** 它停下来等他选、或者没等到自己往下做了：排在后面的，要等它做完这一轮才读得到，所以先换成现在插话 */
   const asking = !!row.choice;
@@ -233,12 +237,12 @@ function Conversation({ row, onRead, onActed, onStopped, onChoice, onTold, aslee
     const source = conversationDataSource(sessionChannel(row.node, row.id));
     const done = (r: SessionResult<string>) => { if (r.ok) { saidAt.current = Date.now(); acted.current(); } return r; };
     const mounted = await dsh.mountConversation(container, {
-      id: row.id, name: row.name, standing: standing.current, desk, onTask: setTask, onChoice: (choice) => onChoice(latest.current, choice), onChoose: (words, was) => choose.current?.(words, was),
+      id: row.id, name: row.name, slow, standing: standing.current, desk, onTask: setTask, onChoice: (choice) => onChoice(latest.current, choice), onChoose: (words, was) => choose.current?.(words, was),
       datasource: {
         ...source,
         readPage: async (ask, signal) => {
           const listed = latest.current, page = await source.readPage(ask, signal);
-          if (ask.before === undefined && !page.problem && !signal.aborted) onRead(listed, page.events);
+          if (ask.before === undefined && !page.problem && !signal.aborted) { upTo.current = listed.at; onRead(listed, page.events); }
           return page;
         },
         send: async (text, mode, signal, hand) => {
@@ -270,7 +274,9 @@ function Conversation({ row, onRead, onActed, onStopped, onChoice, onTold, aslee
     return () => onStop(null);
   }, [conversation, onStop]);
   useRepeat(async () => {
-    if (!conversation || Date.now() - readAt.current < nextRead(working, Date.now() - saidAt.current)) return;
+    if (!conversation || Date.now() - readAt.current < nextRead(working, Date.now() - saidAt.current, slow)) return;
+    // 停着的，清单上它的记录没动过，就不去占那条线
+    if (slow && !working && upTo.current === row.at) return;
     await conversation.refresh(true);
     readAt.current = Date.now(); acted.current();
   }, 5_000, conversation !== null);
@@ -279,6 +285,8 @@ function Conversation({ row, onRead, onActed, onStopped, onChoice, onTold, aslee
   const voice = useSyncExternalStore(onState, () => conversation?.state.getSnapshot().voice ?? null);
   const more = useSyncExternalStore(onState, () => conversation && wordsFor(row, conversation.state.getSnapshot().goal, asleep)), called = more === ENDLESS ? '让它自己一直做' : '再加 20 轮，接着做';
   const [copied, setCopied] = useState<boolean>();
+  /** 窗口里有内容了；第一次没读成的，还空着 */
+  const opened = useSyncExternalStore(onState, () => conversation?.state.getSnapshot().openState === 'open');
   /** 点一下就填进输入框的现成话：还没动过的换成新点的这句 */
   const ready = [...PHRASES, ENDLESS, MORE_ROUNDS, ...taskWords(task), ...taskWords(row.asks?.task)];
   const put = (words: string) => conversation?.edit((draft) => addPhrase(draft, words, ready));
@@ -287,7 +295,9 @@ function Conversation({ row, onRead, onActed, onStopped, onChoice, onTold, aslee
   return <>
     {task && <TaskLines task={task} folded={fold ?? low} onFold={onFold} onPut={says ? put : undefined} />}
     {problem && <Alert showIcon type="warning" message={problem} data-testid="conversation-problem" />}
-    {!conversation && !problem && <div role="status" className="wm-ss-pad" data-testid="conversation-loading"><Skeleton active /></div>}
+    {/* 线路慢的、那台没应答的，先看得到它最后说的；没读成的原因写在下面，过一会儿自己再读 */}
+    {!opened && !problem && row.said && (slow || conversation) && <div className="wm-ss-pad wm-ss-first" data-testid="session-first">{lastWords(row)}</div>}
+    {!conversation && !problem && <div role="status" className="wm-ss-pad" data-testid="conversation-loading">{slow ? <span className="wm-ss-quiet">正在从那台机器取它最近做了什么，线路慢的话要几秒。</span> : <Skeleton active />}</div>}
     <div ref={box} className={says ? 'wm-dsh-conversation wm-ss-chat' : 'wm-dsh-conversation wm-ss-chat mute'} data-testid="session-conversation" />
     {conversation && !says && <p className="wm-ss-pad wm-ss-quiet" data-testid="session-mute">这个会话在这里只能看。要说话，去它自己的窗口里说。</p>}
     {conversation && says && <div className="wm-ss-say" data-testid="session-phrases">

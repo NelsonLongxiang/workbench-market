@@ -53,6 +53,8 @@ export interface ConversationOptions {
   /** 它停下来让人选：认出来、有变化都说一声，页面定了再用 setChoice 摆出来；点了哪一样，写进输入框也由页面办（onChoose）。只有「会话」页有 */
   readonly onChoice?: (choice: Choice | null) => void;
   readonly onChoose?: Choose;
+  /** 去那台的线路很慢：打开时只读一页，更早的由人往前翻 */
+  readonly slow?: boolean;
 }
 
 export interface MountedConversation {
@@ -148,7 +150,7 @@ function Frame(props: { renderSlot: (name: string, p: object, o: { entryKey: str
 export const mountSeatConversation = (container: HTMLElement, target: SeatTarget): Promise<MountedConversation> =>
   mountConversation(container, { id: target.seat_id, name: '席位', datasource: createSeatConversationDataSource(target) });
 
-export async function mountConversation(container: HTMLElement, { id, name, datasource, standing, confirmStop, desk, onTask, onChoice, onChoose }: ConversationOptions): Promise<MountedConversation> {
+export async function mountConversation(container: HTMLElement, { id, name, datasource, standing, confirmStop, desk, onTask, onChoice, onChoose, slow }: ConversationOptions): Promise<MountedConversation> {
   const renderer = await loadDshUiRenderer();
   const locale = await plugin('@deepseek-ai/dsh-client-locale', () => import('@deepseek-ai/dsh-client-locale/client' as string));
   const uiSession = await plugin('@deepseek-ai/dsh-client-ui-session', () => import('@deepseek-ai/dsh-client-ui-session/client' as string));
@@ -199,7 +201,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
       name: 'wm.seat.services',
       apply(ctx: any) {
         for (const [name, value] of Object.entries(standIns(enter, openFile))) ctx.provide(name, value);
-        seat = createSeatSessions<unknown>({ sessionId: id, datasource, scope: ctx, sendMode, confirmStop, onTask, onChoice });
+        seat = createSeatSessions<unknown>({ sessionId: id, datasource, scope: ctx, sendMode, confirmStop, onTask, onChoice, slow });
         if (standing) seat.setStanding(standing);
         ctx.provide('sessions', seat.sessions);
       },

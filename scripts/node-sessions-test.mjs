@@ -63,7 +63,7 @@ const rows = () => [
 const long = '长'.repeat(2000);
 const manyRows = () => Array.from({ length: 200 }, (_, i) => [
   { id: `session-${String(i).padStart(8, '0')}`, name: `合成席位${i}`, harness: 'dsh', state: 'idle', can: ['read', 'say', 'stop'], said: { text: long, at: 1_790_000_000_000 } },
-  { id: `claude-code:${i}`, name: `合成别家${i}`, harness: 'claude-code', state: 'idle', machine: { id: 'm-1', name: '合成机器', seenAt: 1_790_000_000_000 }, said: { text: long, at: 1_790_000_000_000 } },
+  { id: `claude-code:${i}`, name: `合成别家${i}`, harness: 'claude-code', state: 'idle', machine: { id: 'm-1', name: '合成机器', ...(i % 3 ? { seenAt: 1_790_000_000_000 } : {}) }, ...(i % 3 < 2 ? { can: ['read'] } : {}), said: { text: long, at: 1_790_000_000_000 } },
 ]).flat();
 
 /** 假节点怎么答清单、读、说、停。新的那种（A2A-NET 0.8.29）另给一份「属主本人的话」的委托，带着 speaker 的只收那一份送来的，照它的写法拒绝和执行 /goal。during：答之前插一段（等节点期间收回属主、停用节点）；busy：正忙；bad：清单不成样子；list、outside：清单上就这几行、没入网的这几个；page：读到的一页；old：0.8.28 以前的，不认 format */
@@ -372,12 +372,12 @@ try {
     assert.equal(alive.status, 200);
     assert.equal(alive.json.sessions.length, 5);
   });
-  await check('节点给得最满的清单也读得到；打得开的只要最后一句的开头，打不开的留全', async () => {
+  await check('节点给得最满的清单也读得到；就在节点那台、打得开的只要最后一句的开头，打不开的、别的机器报上来的留全', async () => {
     one.many = true;
     const got = await srv.call('GET', LIST + '?node=peer_01', owner);
     one.many = false;
     assert.equal(got.status, 200, got.text.slice(0, 200));
-    assert.deepEqual(got.json.sessions.map((s) => s.said.text.length), Array.from({ length: 400 }, (_, i) => (i % 2 ? 2000 : 301)), '打不开的（没写能翻看）留全');
+    assert.deepEqual(got.json.sessions.map((s) => s.said.text.length), Array.from({ length: 400 }, (_, i) => (i % 2 && (i - 1) / 2 % 3 ? 2000 : 301)), '打不开的（没写能翻看）、写着几时报过的留全');
   });
   await check('节点回的不是清单：502，不当成「没有会话」', async () => {
     one.bad = true;

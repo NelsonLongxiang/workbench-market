@@ -77,6 +77,7 @@ const talk = log([
   they(mark('运维脚本', '', 'steer') + '总调度安排（非属主本人）：【来件：巡检统筹】停机窗口定了，今晚 20:00。\n' + LONG, ago(18 * MIN)),
   it('收到，今晚 20:00 停机。我先把停机前要核的 14 条排好。', ago(2 * MIN), { calls: [['c7', 'run_code', { description: '把 14 条写进停机单', code: 'return save(list)' }]] }),
 ]);
+const AWAY = '60 张都核完了，第 4 张的孔距和总图差 2 毫米。\n\n先按总图改，还是先问供方？';
 const TALKS = {
   [dsh(1)]: talk,
   [dsh(40)]: log([it('上周的班次发过了。'), they('排一下下周的点检班次。', undefined, 'user'), it('两种排法都行：每人连上三天，或者隔天轮。连上三天交接少，隔天轮不累。选哪种？', ago(170 * MIN))]),
@@ -88,6 +89,8 @@ const TALKS = {
     they('<goal_round>\nObjective: "算完 12 套"\nRound: 2/9', ago(30 * MIN), 'goal'), it('前 5 套算完了，都在寿命以内。', ago(20 * MIN))]),
   // 要看草稿时才列出来（ctl 的 bench）
   [dsh(44)]: log([they('把几台泵的润滑周期排成一张表。', ago(30 * HOUR), 'user'), it('排好了，三号泵的周期缩短了一半，其余照旧。', ago(29 * HOUR))]),
+  // 一轮很长，问的那句在一整页以前。要看它时才列出来（ctl 的 away）
+  'claude-code:c4': log([they('把 60 张装配图的孔距都核一遍。', ago(3 * HOUR), 'user'), Array.from({ length: 60 }, (_, i) => [it('', ago((179 - 2 * i) * MIN), { calls: [[`a${i}`, 'Bash', { command: `check ${i + 1}`, description: `核第 ${i + 1} 张` }]] }), back(`a${i}`, '对得上', ago((179 - 2 * i) * MIN))]), it(AWAY, ago(50 * MIN))]),
   'claude-code:c1': log([they('把 12 份合同的付款日期对一遍。', ago(90 * MIN), 'user'), it('', ago(88 * MIN), { calls: [['k1', 'Read', { file_path: '/合同/07.md' }]] }), back('k1', '付款日期：每月 5 日', ago(87 * MIN)),
     it('', ago(86 * MIN), { calls: [['k2', 'Bash', { command: 'grep -n 付款 *.md', description: '找付款日期' }]] }), back('k2', '第 7 条 每月 5 日\n第 12 条 每月 10 日', ago(85 * MIN)), it('第 7 条和第 12 条的付款日期对不上，已经标出来。剩下 5 份等额度恢复再看。', ago(50 * MIN))]),
 };
@@ -118,6 +121,8 @@ const LISTS = {
     same,
   ],
 };
+/** 那台报上来、内容要现取的一个（ctl 的 away） */
+const away = { id: 'claude-code:c4', name: '装配图校对', harness: 'claude-code', machine: office, state: 'idle', can: ['read'], said: { text: AWAY, at: ago(50 * MIN) }, mtimeMs: ago(50 * MIN) };
 /** 只报状态的一台：一个停在自己窗口的弹窗上，一个在干活（ctl 的 mac，写它几毫秒以前报过，空的就没有这台） */
 const macRows = (heard) => {
   const machine = { id: 'm-mac', name: '合成 Mac', seenAt: new Date(ago(heard)).toISOString() };
@@ -195,7 +200,7 @@ const nodes = { 甲: fakeDshNode('jia', [SCOPE, VOICE], answers('甲')), 乙: fa
 nodes.甲.version = '0.8.30'; nodes.乙.version = '0.8.27';
 
 /** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
- *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）, outside: [[会话号, 名字, 目标], …] 它没入网的, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）,
+ *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）, outside: [[会话号, 名字, 目标], …] 它没入网的, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）, away: 列不列别的机器报上来、内容要现取的那个,
  *  agent: [第几个智能体, 工具, 参数] }，回节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪）、智能体那一下的结果 */
 let agents = [];
 const ctl = createServer(async (req, res) => {
@@ -228,6 +233,7 @@ const ctl = createServer(async (req, res) => {
     LISTS.甲 = LISTS.甲.filter((s) => s.id !== dsh(44));
     if (ask.bench) LISTS.甲.push({ id: dsh(44), name: '润滑周期表', joined: true, live: true, archived: false, status: 'idle', mtimeMs: short(dsh(44)).at(-1).time });
   }
+  if (ask.away !== undefined) LISTS.甲 = [...LISTS.甲.filter((s) => s.id !== away.id), ...(ask.away ? [{ ...away }] : [])];
   if (ask.voice !== undefined) { heeds = ask.voice; if (heeds) await pairVoice(); }
   if (ask.row) Object.assign(LISTS[ask.row[0]].find((s) => [ask.row[1], dsh(ask.row[1])].includes(s.id)), ask.row[2]);
   const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body, by: r.by })));
