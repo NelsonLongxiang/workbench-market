@@ -27,8 +27,8 @@ export type PeerRow = {
   registered_by: string; registered_at: string; updated_at: string; disabled_by: string; disabled_at: string; disabled_reason: string;
   card_fetched_at: string; card_error: string;
 };
-/** 验过签的名片里登记要用的几项 */
-export type SeenCard = { publicKey: string; team: string; name?: string; capabilities?: unknown };
+/** 验过签的名片里登记要用的几项；version 是那台自己写的 A2A-NET 版本，不在签名里，只能拿来决定显示什么 */
+export type SeenCard = { publicKey: string; team: string; name?: string; capabilities?: unknown; version?: string };
 export type PeerHealth = {
   last_sent_at: string; last_failure_at: string; last_failure_reason: string; last_receipt_at: string; in_flight: number; card_fetched_at: string;
 };
@@ -161,11 +161,11 @@ export class A2aPeerService extends Service {
   async fetchVerifiedCard(root: string): Promise<SeenCard> {
     let text: string;
     try { text = await this.fetchCard(root); } catch (e) { throw new PeerRegisterError('card_unreachable', `取不到 ${root} 的名片：${(e as Error)?.message ?? e}`); }
-    let v: { ok: boolean; card?: { publicKey?: unknown; team?: unknown; name?: unknown; capabilities?: unknown }; reason?: string };
+    let v: { ok: boolean; card?: { publicKey?: unknown; team?: unknown; name?: unknown; capabilities?: unknown; version?: unknown }; reason?: string };
     try { v = verifyMarketCard(JSON.parse(text), Date.now()) as never; } catch { throw new PeerRegisterError('card_invalid', `${root} 的名片不是合法的 JSON`); }
     const c = v.card;
     if (!v.ok || !c || typeof c.publicKey !== 'string' || c.publicKey === '' || typeof c.team !== 'string') throw new PeerRegisterError('card_invalid', `${root} 的名片验签不过（${v.reason ?? '缺公钥或团队'}）`);
-    return { publicKey: c.publicKey, team: c.team, name: typeof c.name === 'string' ? c.name : '', capabilities: c.capabilities };
+    return { publicKey: c.publicKey, team: c.team, name: typeof c.name === 'string' ? c.name : '', capabilities: c.capabilities, ...(typeof c.version === 'string' ? { version: c.version } : {}) };
   }
 
   /**

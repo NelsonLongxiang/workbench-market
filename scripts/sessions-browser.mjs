@@ -180,6 +180,7 @@ const answers = (name) => ({
   },
 });
 const nodes = { 甲: fakeDshNode('jia', [SCOPE, VOICE], answers('甲')), 乙: fakeDshNode('yi', SCOPE, answers('乙')), 丙: fakeDshNode('bing', SCOPE, {}) };
+nodes.甲.version = '0.8.30'; nodes.乙.version = '0.8.27';
 
 /** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
  *  goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, voice: 甲节点认不认他本人的话（重新认要再配一次对）,

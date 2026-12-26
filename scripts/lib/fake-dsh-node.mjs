@@ -9,6 +9,7 @@ function json(res, status, value) { res.writeHead(status, { 'content-type': 'app
  * scope：配对时答应给的动作；能给几份不同的，写成几组（[[…], […]]），一份一个令牌（node.tokens），要的不在里面就不给。
  * answers：{ 路径: async ({ query, body, node, by }) => [状态码, 答复] }，by 是用第几份委托来的。
  * node.pairs：配对的答复另改成什么样（(答复) => 答复），试答得不对的。
+ * node.version：名片上写的版本，不给就不写。
  * 收到的每个请求记在 node.requests 里（取名片另计在 node.cards），配对之外的请求没带对委托一律 403。
  */
 export function fakeDshNode(name, scope, answers) {
@@ -20,7 +21,7 @@ export function fakeDshNode(name, scope, answers) {
     const url = new URL(req.url, 'http://127.0.0.1');
     if (url.pathname === '/.well-known/agent-card.json') {
       node.cards++;
-      return json(res, 200, signCard({ capabilities: {}, expiresAt: Date.now() + 60_000, name: 'fixture', session: 'fixture', team: 'fixture' }, privateKey));
+      return json(res, 200, signCard({ capabilities: {}, expiresAt: Date.now() + 60_000, name: 'fixture', session: 'fixture', team: 'fixture', ...(node.version ? { version: node.version } : {}) }, privateKey));
     }
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);

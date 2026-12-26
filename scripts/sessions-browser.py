@@ -10,10 +10,11 @@
   · 头一次打开：各台的清单、每个停下来的停在哪都看清了再一起摆，不在手底下换位置；哪台慢，最多等两秒半；
   · 说完了你还没看：一个接一个点着看，看完的走开；宿主插的提示不算它说话；刷新还记着，又说了再回来；「都看过了」能撤回；
   · 问了一句、它没答完就停了的：进「等你」，写着问的是哪句；窗口里停的地方写一行；「不用管了」能撤回；自己按停的不进；
-  · 要到 DSH 里办的：窗口右上角「在 DSH 打开」，选了一台机器旁边有「打开这台」，都开在新标签页；
+  · 要到 DSH 里办的：窗口右上角「在 DSH 打开」，那台认得的直接打开这个会话；选了一台机器旁边有「打开这台」，都开在新标签页；
   · 标题上的状态跟着窗口走：窗口读一遍，清单里这个节点就跟着读一遍；在干活、可是很久没动静的写出多久；
   · 常用的钉在最上面，刷新还在；记的东西只在这个浏览器里，没有会话的内容；
   · 他亲手打、亲手点「发出」的，到节点算他本人说的，和智能体替他发的、页面脚本点的分得开；那台不认的，发之前就在输入框上面写明；它停着的目标，一下恢复；
+  · 空着、没有目标的会话，一下就能叫它自己一直做：整段话放进输入框，他看过再发；那台不认他本人的话，就请他到那边说，话能复制；
   · 智能体替他拟好的话：放在那个会话的输入框里、写明是谁拟的，他看过、改不改都行，点一次「发出」才算数；框里有他的字、他点进去正要打的只摆在旁边；智能体收回了就跟着拿走，他改过的留着；
   · 窗口里是 DSH 官方的消息列表：写明每句话谁说的、几点；长的先收起来；写的内容不当网页执行，外面的图不去取，钱不当公式；
   · 两句话之间它做了什么：正在办的一轮一步一行平铺；办完的一轮收成一行、写着用了多久、话都留着，点开是一组一行，再点开是每一步、那一步的命令和结果；在干活的在末尾写着用了多久；旧版节点和别家的会话照样能看；
@@ -153,7 +154,7 @@ def walk(p):
     pg.get_by_test_id('session-how').wait_for()
     until(pg, lambda: '14 条排好' in said(pg).last.inner_text())
     with pg.context.expect_page() as tab: pg.get_by_role('link', name='在 DSH 打开').click()
-    check('「在 DSH 打开」：新标签页开它所在那台的 DSH，这一页不动；悬停写明到了那边找哪个', until(pg, lambda: outside == [cfg['sites']['甲'] + '/']) and opened(pg, '巡检记录整理') and go(pg, '在 DSH 打开')[0][1:] == ['_blank', 'noopener noreferrer', '打开后按名字找：巡检记录整理'], [outside, go(pg, '在 DSH 打开')])
+    check('「在 DSH 打开」：新标签页到它所在那台，直接打开这个会话，这一页不动；悬停写明没登录的要再点一次', until(pg, lambda: [u.split('#')[0] for u in outside] == [cfg['sites']['甲'] + '/']) and opened(pg, '巡检记录整理') and go(pg, '在 DSH 打开') == [[f"{cfg['sites']['甲']}/#a2a-session={cfg['talk']}", '_blank', 'noopener noreferrer', '直接打开这个会话。那台还没登录的话，先登录，再点一次']], [outside, go(pg, '在 DSH 打开')])
     tab.value.close(); outside.clear()
     who = pg.evaluate("() => [...document.querySelectorAll('[data-testid=seat-conversation-who]')].map((e) => e.textContent)")
     check('对它说的每句话写着谁说的：定时提醒、经市场代办的、别的智能体、替属主说的', who[-4:] == ['定时提醒', '合成属主（代办）', '仓库助理', '巡检统筹（替属主说）'], who[-5:])
@@ -347,6 +348,22 @@ def walk(p):
     check('再点一次「发出」就成了，没发成的那句收起', until(pg, lambda: unsent.count() == 0 and box.inner_text().strip() == '' and '接着做' in said(pg).last.inner_text()), pg.locator('.wm-ss-chat').inner_text()[-200:])
     ctl(say=[40, 'it', '排好了。']); pg.context.close()
 
+    # —— 让它自己一直做：空着、没有目标的才有；那台不认他本人的话，立不了目标，请他到那边说 ——
+    ctl(goal=True); pg = page(cfg['owner']); pg.context.grant_permissions(['clipboard-read', 'clipboard-write']); pg.goto(M + '/sessions'); n, box = len(ctl()['got']), pg.locator('[data-composer-input]')
+    endless, there, saying = pg.get_by_test_id('session-endless'), pg.get_by_test_id('session-endless-there'), pg.get_by_test_id('session-phrases'); at = lambda name: (row(pg, name).click(), until(pg, lambda: opened(pg, name) and saying.count() == 1), pg.wait_for_timeout(200), [endless.count(), there.count()])[-1]
+    check('空着、没有目标的，常用的话后面多一个「让它自己一直做」；目标停着的给「恢复目标」，在干活的没有', [at('备件领用登记'), at('轴承寿命试算'), pg.get_by_test_id('seat-conversation-goal').count(), at('巡检记录整理'), at('备件领用登记')] == [[1, 0], [0, 0], 1, [0, 0], [1, 0]], [endless.count(), there.count()])
+    endless.click(); whole = box.inner_text().strip()
+    check('点一下，整段话放进输入框：立个长期目标、每轮看结果改规则、要紧的仍等他点头；只是放好，没有发出去', whole.startswith('给自己建一个长期目标') and all(t in whole for t in ['改一条自己的规则', '仍等我点头', '现在就开始。']) and len(ctl()['got']) == n, whole)
+    saying.get_by_role('button', name='接着做', exact=True).click(); check('没改过的，点别的常用话就整段换掉', box.inner_text().strip() == '接着做', box.inner_text())
+    shows, text = [at('备件库存核对'), there.inner_text()], lambda: pg.evaluate("() => navigator.clipboard.readText()"); pg.evaluate("() => navigator.clipboard.writeText('别的')"); outside.clear()
+    with pg.context.expect_page() as tab: there.click()
+    check('旧版的那台只当代办，立不了目标：同一个位置写明去 DSH 说；点一下，要说的那段话复制好，和放进输入框的一字不差，在新标签页打开那台', until(pg, lambda: outside == [cfg['sites']['乙'] + '/']) and shows == [[0, 1], '让它自己一直做（复制好，去 DSH 说）'] and [text(), there.inner_text()] == [whole, '已复制，在那边贴上、发出'] and go(pg, '在 DSH 打开')[0][0::3] == [cfg['sites']['乙'], '打开后按名字找：备件库存核对'], [shows, text(), there.inner_text(), outside, go(pg, '在 DSH 打开')])
+    tab.value.close(); at('说明书翻译'); pg.evaluate("() => navigator.clipboard.writeText('别的')"); outside.clear()
+    with pg.context.expect_page() as tab: got = copied_by(pg, there)
+    check('按 http 打开、浏览器不给剪贴板的，一样复制得好；什么都没有发出去', got == whole and outside == [cfg['sites']['乙'] + '/'] and box.inner_text().strip() == '' and len(ctl()['got']) == n and not pg.errors, [got, outside, pg.errors])
+    tab.value.close(); outside.clear()
+    pg.context.close(); ctl(goal=False)
+
     # —— 他本人的话：停着的目标一下恢复；页面脚本点的不算；那台不认了，先不发 ——
     ctl(goal=True); pg = page(cfg['owner']); pg.goto(M + '/sessions'); row(pg, '轴承寿命试算').click(); part = lambda k: pg.get_by_test_id('seat-conversation-' + k)
     box, out, unsent, receipt, goal, proxy = pg.locator('[data-composer-input]'), pg.locator('[data-composer-card] button:visible'), part('send-error'), part('receipt'), part('goal'), part('proxy'); got = lambda: [g for g in ctl()['got'] if g['path'].endswith('/prompt') and g['body']['id'].endswith(f'{43:012d}')][-1]
@@ -535,8 +552,8 @@ def walk(p):
     check('点开看：题目还在，点一个照样写进输入框，发过去就是改；看过、换到别的，才从「等你」里走', shown == '没人答，它已经自己往下做了。要改，点一个发给它' and kept and late == '你问的「轴承」，我选：两套' and until(pg, lambda: NIGHT not in waits()), [shown, kept, late, waits()])
     # 页面没开着的时候问过、过了时间：最近二十件里已经没有那一次
     pg.goto('about:blank'); later(900_000); choose('q3', SETS, ms=60_000); later(960_000); missed('q3')
-    for i in range(12): ctl(say=[41, 'it', '', {'calls': [[f's{i}', 'run_code', {'description': f'比对第 {i + 1} 件', 'code': 'return check()'}]]}]); ctl(say=[41, 'back', f's{i}', '对得上'])
-    ctl(say=[41, 'it', '十二件都核完了。']); ctl(row=['甲', 41, {'status': 'idle'}]); later(1_000_000); pg.goto(M + '/sessions'); said(pg).first.wait_for()
+    for i in range(60): ctl(say=[41, 'it', '', {'calls': [[f's{i}', 'run_code', {'description': f'比对第 {i + 1} 件', 'code': 'return check()'}]]}]); ctl(say=[41, 'back', f's{i}', '对得上'])
+    ctl(say=[41, 'it', '六十件都核完了。']); ctl(row=['甲', 41, {'status': 'idle'}]); later(1_000_000); pg.goto(M + '/sessions'); said(pg).first.wait_for()
     check('页面没开着的时候问过、没人答的：清单先摆出来，再往前翻，翻到了也放进「等你」', until(pg, lambda: NIGHT in waits() and lines_of(NIGHT)[-2] == near('甲') + ' · 没人答，它已经自己往下做了', 12_000), [waits(), lines_of(NIGHT)])
     row(pg, NIGHT).click(); until(pg, lambda: opened(pg, NIGHT) and card.count() == 1); gone.click()
     check('「不用管了」：从「等你」里走，题目也收起', until(pg, lambda: NIGHT not in waits() and card.count() == 0 and gone.count() == 0), [waits(), card.count(), gone.count()])
@@ -592,7 +609,7 @@ def walk(p):
     check('清单上的时刻比窗口里最后一件旧：窗口和清单不来回催着重读', rests and len(asks) - n <= 4, [rests, len(asks) - n])
     pg.context.close(); ctl(say=[41, 'it', '这一批都核完了。'], row=['甲', 41, {'status': 'idle', 'mtimeMs': time.time() * 1000}])
     pg = page(cfg['owner']); pg.goto(M + '/sessions'); row(pg, '夜班交接记录').click()
-    check('办完的一轮很长：打开就有问它的那句，写得出用时，不用自己往前翻', until(pg, lambda: opened(pg, '夜班交接记录') and '这一批都核完了。' in pg.locator('.wm-ss-chat').inner_text()) and any('把这一批都核一遍。' in t for t in said(pg).all_inner_texts()) and re.match(r'已完成，用时 \d+分', (turns(pg) or [''])[-1]) and pg.get_by_test_id('seat-conversation-long').count() == 0, [turns(pg)[-2:], said(pg).all_inner_texts()[-3:]])
+    check('办完的一轮很长：打开就有问它的那句，写得出用时，不用自己往前翻', until(pg, lambda: opened(pg, '夜班交接记录') and '这一批都核完了。' in pg.locator('.wm-ss-chat').inner_text() and any('把这一批都核一遍。' in t for t in said(pg).all_inner_texts()) and re.match(r'已完成，用时 \d+分', (turns(pg) or [''])[-1])) and pg.get_by_test_id('seat-conversation-long').count() == 0, [turns(pg)[-2:], said(pg).all_inner_texts()[-3:]])
     ctl(work=[41, 280]); ctl(say=[41, 'it', '又核完一批。']); pg.reload(); long = pg.get_by_test_id('seat-conversation-long'); long.wait_for(); more = pg.locator('[data-chat-history] button'); was = turns(pg)[-1]
     more.scroll_into_view_if_needed(); more.click()
     check('再长的，往前补五段还没见到问它的那句：写明在哪里看；翻到了那一行就收起', was == '已完成' and until(pg, lambda: long.count() == 0 and re.match(r'已完成，用时 \d+分', (turns(pg) or [''])[-1])), [was, turns(pg)[-2:], long.all_inner_texts()])

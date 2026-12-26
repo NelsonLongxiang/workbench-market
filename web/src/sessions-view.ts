@@ -22,15 +22,15 @@ export interface SessionRow {
 type Machine = { id?: string; name?: string; seen_at?: number };
 export interface NodeRow { id: string; address: string; /** 那台 DSH 的网页 */ url: string; paired: boolean }
 /** 一个节点读到的清单；sessions 为 null：还没读到，或者没应答（problem 写着原因） */
-export interface NodeList { node: NodeRow; machine?: Machine; sessions: SessionRow[] | null; truncated?: boolean; problem?: string; /** 几时去读的（这个浏览器的钟） */ asked?: number }
+export interface NodeList { node: NodeRow; machine?: Machine; sessions: SessionRow[] | null; truncated?: boolean; /** 那台的网页能直接打开某一个会话 */ direct?: boolean; problem?: string; /** 几时去读的（这个浏览器的钟） */ asked?: number }
 /** 在哪台机器。where：清单上写的，短的；place：全名，鼠标放上去看 */
 export interface Place { where: string; place: string }
 /** 人问了一句，它没答完就停了：问的是什么、几时问的 */
 export interface Left { ask: string; at: number }
 /** 它说完了，在等人回话：问的是哪一句、几时说的；task：等的是它的「建议改成」，那份「当前任务」都带着 */
 export interface Asks extends Left { task?: Task }
-/** 清单里的一行：哪个节点报的、在哪台机器、这份清单几时去读的；site：它那台 DSH 的网页，别家的会话没有；draft：智能体替他拟好一句、等他发，谁拟的、几时放的；calm：最后这句是定时的例行回报，写明没有变化；choice：它停下来让人选的一次 */
-export interface Row extends SessionRow, Place { node: string; key: string; asked: number; site?: string; left?: Left; asks?: Asks; calm?: true; draft?: { by: string; at: number }; choice?: Choice }
+/** 清单里的一行：哪个节点报的、在哪台机器、这份清单几时去读的；site：它那台 DSH 的网页，direct：能直接打开这个会话，别家的会话两样都没有；draft：智能体替他拟好一句、等他发，谁拟的、几时放的；calm：最后这句是定时的例行回报，写明没有变化；choice：它停下来让人选的一次 */
+export interface Row extends SessionRow, Place { node: string; key: string; asked: number; site?: string; direct?: boolean; left?: Left; asks?: Asks; calm?: true; draft?: { by: string; at: number }; choice?: Choice }
 
 /** 地址拆成主机和端口；主机写短，只留末段（「.65」），不是这种地址的照原样 */
 const hostOf = (address: string): [host: string, short: string, port: string] => {
@@ -56,10 +56,13 @@ export function allRows(lists: readonly NodeList[]): Row[] {
       const near = lists.find((x) => x.machine?.id === at), [host = '', short = ''] = near ? hostOf(near.node.address) : [], name = s.machine.name ?? '';
       if (short || name) told.set(at, { where: short || name, place: [name, host].filter(Boolean).join(' · ') });
     }
-    if ((seen.get(key)?.can.length ?? -1) < s.can.length) seen.set(key, { ...s, node: l.node.id, key, ...(told.get(at) ?? places.get(l.node.id)!), asked: l.asked ?? 0, ...(s.machine || s.harness !== 'dsh' ? {} : { site: l.node.url }) });
+    if ((seen.get(key)?.can.length ?? -1) < s.can.length) seen.set(key, { ...s, node: l.node.id, key, ...(told.get(at) ?? places.get(l.node.id)!), asked: l.asked ?? 0, ...(s.machine || s.harness !== 'dsh' ? {} : { site: l.node.url, direct: l.direct }) });
   }
   return [...seen.values()];
 }
+/** 「在 DSH 打开」去哪、悬停写什么：那台认得的（A2A-NET 0.8.30 起）直接打开这个会话，不认得的开它的首页 */
+export const siteOf = (r: Pick<Row, 'site' | 'direct' | 'id' | 'name'>): { href?: string; title: string } => (r.direct
+  ? { href: `${r.site}/#a2a-session=${encodeURIComponent(r.id)}`, title: '直接打开这个会话。那台还没登录的话，先登录，再点一次' } : { href: r.site, title: `打开后按名字找：${r.name}` });
 
 /** 清单上添上等他发的草稿，几份的写先放的那份。只能看的会话发不出去，不提 */
 export const withDrafts = (rows: readonly Row[], drafts: readonly { session: string; by: string; at: number }[]): Row[] => rows.map((r) => {
@@ -299,6 +302,8 @@ export function summary(rows: readonly Row[], look: Look): string {
 
 /** 常用的话：点一下填进输入框，看过再发 */
 export const PHRASES = ['按你推荐的做', '接着做', '说说做到哪了、卡在哪', '先别动，等我看完'] as const;
+/** 空着、没有目标的会话，「接着做」只多做一轮。要它一轮接一轮自己做下去，得给它立个目标；立目标只认他本人的话，所以整段写好，他看过再发 */
+export const ENDLESS = '给自己建一个长期目标，内容你自己写：你负责什么、什么算成果、下一件从哪里取。每轮先看上一轮的真实结果，改一条自己的规则，再接下一件。连着三轮没有新成果就换方法，再不行就收住，告诉我缺什么。写业务系统、对外发送仍等我点头。现在就开始。';
 /** 输入框空着、或者里面就是一句现成的（ready：点一下填进去的那几句）：换成这句；写了别的就接在后面 */
 export function addPhrase(draft: string, phrase: string, ready: readonly string[] = PHRASES): string {
   const now = draft.trim();

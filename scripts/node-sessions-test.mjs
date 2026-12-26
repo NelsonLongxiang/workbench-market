@@ -219,6 +219,13 @@ try {
       { id: 'future:1', name: '合成别家乙', harness: 'not-seen-before', state: 'pondering', here: false, can: [], machine: { name: '合成机器' }, said: { text: TASK + said } },
     ]);
   });
+  await check('清单写明那台的网页能不能直接打开某个会话：名片上的版本到了 0.8.30 才写，更早的、试用版、没写版本、写得不成样子的都不写，写成别的东西也不会读不出清单', async () => {
+    const direct = async (version) => { one.version = version; const got = await srv.call('GET', LIST + '?node=peer_01', owner); assert.equal(got.status, 200, got.text); return got.json.direct; };
+    const told = {};
+    for (const v of ['0.8.30', '0.8.31', '0.9.0', '1.0.0', '0.8.29', '0.7.99', '0.8.30-rc.1', '0.8.30-rc', '0.8', '30', 'x.y.z', '0.8.30.1', '', 31, ['0.8.31'], { major: 1 }]) told[JSON.stringify(v)] = await direct(v);
+    assert.deepEqual(Object.keys(told).filter((v) => told[v] === true), ['"0.8.30"', '"0.8.31"', '"0.9.0"', '"1.0.0"']);
+    assert(Object.values(told).every((v) => v === true || v === undefined) && Object.keys(told).length === 16, JSON.stringify(told)); one.version = undefined;
+  });
   await check('读一页：说的话、想的、调的工具、结果一件一条，只留认得的；代办人写的是属主', async () => {
     const got = await srv.call('GET', at('peer_01', session, '&before=8000000000000&limit=30&chars=500'), owner);
     assert.deepEqual(got.json, SHOWN);

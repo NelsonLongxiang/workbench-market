@@ -74,6 +74,13 @@ function rowOf(raw: unknown): JsonObject | null {
   };
 }
 
+/** 装的版本到没到 0.8.30（逐段比，它自己的试用版不算）：到了的，网页地址后面带上会话编号就直接打开那个会话 */
+const DIRECT = [0, 8, 30];
+const opensDirectly = (version = ''): boolean => {
+  const have = version.split('.').map(Number), n = DIRECT.findIndex((want, k) => have[k] !== want);
+  return have.length === 3 && (n < 0 || have[n] > DIRECT[n]);
+};
+
 type Actor = { principal: string; display_name: string };
 
 export class NodeSessionService extends NodeDelegateService {
@@ -127,7 +134,8 @@ export class NodeSessionService extends NodeDelegateService {
     const row = this.peers.byId(peerId);
     const node = row && this.pin({ peer_root: row.root_url, key_fingerprint: row.key_fingerprint });
     if (!node) return this.missing();
-    if (!await this.checkCard(node)) return this.nodeChanged();
+    const card = await this.checkCard(node);
+    if (!card) return this.nodeChanged();
     const stored = await this.storedDelegate(node);
     if (!stored) return this.vaultLocked();
     const still = () => {
@@ -136,7 +144,7 @@ export class NodeSessionService extends NodeDelegateService {
     };
     const gone = still();
     if (gone) return gone;
-    return { peer: node, actor: may, secret: stored.secret, still, client: (options?: ReturnType<typeof clientOptions>) => this.clientFor(node, stored.delegate, may, options) };
+    return { peer: node, card, actor: may, secret: stored.secret, still, client: (options?: ReturnType<typeof clientOptions>) => this.clientFor(node, stored.delegate, may, options) };
   }
 
   /** 智能体要往一个会话里放草稿，先问：那台上有没有这个会话、在市场里能不能对它说话。只答这一句，清单不交出去；没接通、没应答是 unknown */
@@ -149,7 +157,7 @@ export class NodeSessionService extends NodeDelegateService {
     return row ? ((row.can as string[]).includes('say') ? 'yes' : 'mute') : listed.truncated === true ? 'unknown' : 'none';
   }
 
-  /** 一个节点上的会话 */
+  /** 一个节点上的会话。direct：那台的网页认得「直接打开某个会话」的地址 */
   async sessions(principal: string, peerId: string): Promise<UserResult<JsonObject>> {
     const list = async (): Promise<UserResult<JsonObject>> => {
       const node = await this.open(() => this.permit(principal), peerId);
@@ -161,7 +169,7 @@ export class NodeSessionService extends NodeDelegateService {
       const rows: unknown = listed.sessions;
       if (!Array.isArray(rows)) return fail(502, 'node_session_node_response', '节点返回了无效的会话清单');
       const sessions = rows.slice(0, MAX_ROWS).flatMap((raw) => rowOf(raw) ?? []);
-      return { ok: true, sessions, truncated: listed.truncated === true || rows.length > MAX_ROWS, machine: machineOf((listed as unknown as JsonObject).machine) };
+      return { ok: true, sessions, truncated: listed.truncated === true || rows.length > MAX_ROWS, machine: machineOf((listed as unknown as JsonObject).machine), ...(opensDirectly(node.card.version) ? { direct: true } : {}) };
     };
     return this.audit(principal, peerId, 'list', null, await list());
   }
