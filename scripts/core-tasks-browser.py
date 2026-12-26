@@ -106,9 +106,7 @@ def main(p):
     drop = lambda w: w.pg.locator('.ant-select-dropdown:visible:not(.ant-slide-up-leave)').last
 
     def grant(w):
-        w.tap(w.pg.get_by_text('到「等你拍板」看全部'), '看全部')
-        w.tap(w.pg.get_by_text('MCP 会话 inspect-bot'), '那一条')
-        w.tap(button(w.pg, '批准'), '批准')
+        w.tap(button(card(w, 'AI 会话「inspect-bot」'), '批准'), '批准')
         return lambda: len(get('/api/attention')['items']) == 3
     def release(w):
         w.tap(button(card(w, '换三号泵的轴承'), '派出去'), '派出去')

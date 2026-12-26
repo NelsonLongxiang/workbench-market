@@ -33,6 +33,9 @@ export function ownWords(body: JsonObject, origin: string | undefined): OwnWords
 
 /** 「/goal …」：本人说的，宿主当场照办，不当成一句话 */
 export const isGoalCommand = (text: string): boolean => /^\/(?:goal|目标)(?=$|\s)/.test(text.trim());
+/** 不是他亲手发的「/goal …」，到了会话里只是一句话：目标一动不动，看着却像办了。所以不发，照实说 */
+export const goalByHand = (text: string, own: OwnWords | undefined): UserFailure | undefined =>
+  (own || !isGoalCommand(text) ? undefined : fail(409, 'owner_voice_by_hand', '它的目标只认市场属主本人亲手点：这句没有发出去，目标没动。'));
 
 export class OwnerVoiceService extends NodeDelegateService {
   /** 节点已经说过不认的那几份 */

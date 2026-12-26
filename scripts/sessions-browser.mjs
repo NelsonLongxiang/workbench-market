@@ -163,9 +163,11 @@ const goals = new Set(), asleep = new Map();
 /** 说得出目标走到哪的版本（0.8.31）：哪几行上多写什么；没入网、目标没做完的几个 */
 const tells = new Map();
 let unjoined;
+/** 甲节点上等他点「允许」的几条；没给过的，那台还说不出来（旧版本） */
+let clicks;
 const answers = (name) => ({
   '/__dsh_a2a/user/sessions': () => (down.has(name) ? [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }]
-    : [200, { ok: true, count: 0, truncated: false, sessions: rowsOf(name), machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(name === '甲' && tells.size ? { outside: { total: unjoined.length, goals: unjoined } } : {}) }]),
+    : [200, { ok: true, count: 0, truncated: false, sessions: rowsOf(name), machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(name === '甲' && tells.size ? { outside: { total: unjoined.length, goals: unjoined } } : {}), ...(name === '甲' && clicks ? { clicks } : {}) }]),
   '/__dsh_a2a/user/session': ({ query }) => {
     if (down.has(name) || mute.has(query.id)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
     return [200, { ok: true, id: query.id, ...(name === '乙' ? wordsPage : eventsPage)(short(query.id), { ...query, limit: Number(query.limit), chars: Number(query.chars) }) }];
@@ -200,7 +202,7 @@ const nodes = { 甲: fakeDshNode('jia', [SCOPE, VOICE], answers('甲')), 乙: fa
 nodes.甲.version = '0.8.30'; nodes.乙.version = '0.8.27';
 
 /** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
- *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）, outside: [[会话号, 名字, 目标], …] 它没入网的, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）, away: 列不列别的机器报上来、内容要现取的那个,
+ *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）, outside: [[会话号, 名字, 目标], …] 它没入网的, clicks: 甲节点上等他点「允许」的几条（null 是那台还说不出来）, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）, away: 列不列别的机器报上来、内容要现取的那个,
  *  agent: [第几个智能体, 工具, 参数] }，回节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪）、智能体那一下的结果 */
 let agents = [];
 const ctl = createServer(async (req, res) => {
@@ -225,6 +227,7 @@ const ctl = createServer(async (req, res) => {
   if (ask.asleep) { asleep.clear(); for (const [n, why] of ask.asleep) asleep.set(dsh(n), why); }
   if (ask.tells) { tells.clear(); for (const [n, more] of Object.entries(ask.tells)) tells.set(dsh(n), more); nodes.甲.version = tells.size ? '0.8.31' : '0.8.30'; unjoined = (ask.outside ?? []).map(([n, name, goal]) => ({ id: dsh(n), name, state: 'idle', goal })); }
   if (ask.mac !== undefined) mac = ask.mac;
+  if (ask.clicks !== undefined) clicks = ask.clicks ?? undefined;
   if (ask.goal !== undefined) {
     LISTS.甲 = LISTS.甲.filter((s) => s.id !== dsh(43));
     if (ask.goal) { LISTS.甲.push({ id: dsh(43), name: '轴承寿命试算', joined: true, live: true, archived: false, status: 'idle', mtimeMs: ago(20 * MIN) }); goals.add(dsh(43)); }

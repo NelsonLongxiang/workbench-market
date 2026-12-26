@@ -14,6 +14,14 @@ const BEST = /\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$
 /** 一样选项写给人看的名字，是不是它推荐的 */
 export const nameOf = ({ label }: Option): { name: string; best: boolean } => ({ name: label.replace(BEST, '') || label, best: BEST.test(label) });
 
+/** 别家的会话把一道题写成了一句话：「题目 选项：1. 甲：说明；2. 乙。去哪里点。」拆成题目、几样选项、最后那句。编号要从 1 连着数；不是这个样子的不拆，照原样写 */
+export function offeredIn(what: string): { question: string; options: Option[]; rest: string } | undefined {
+  const [, question, body] = /^(.*?) 选项：(1\. .*)$/s.exec(what) ?? [], [, list, rest] = /^(.*?)。(去[^。；]*)。?$/s.exec(body ?? '') ?? [undefined, body, ''];
+  const options = (list ?? '').split(/；(?=\d+\. )/).map((one) => /^(\d+)\. ([^：]*)(?:：(.*))?$/s.exec(one));
+  if (!question || !options.every((m, i) => m && Number(m[1]) === i + 1)) return undefined;
+  return { question, rest: rest ?? '', options: options.map((m) => ({ label: m![2], ...(m![3] ? { description: m![3] } : {}) })) };
+}
+
 /** 清单上写的那一句 */
 export const choiceText = ({ questions, what }: Choice): string => questions[0]?.question ?? (what || '它在问你一件事，题目在这里读不出来');
 

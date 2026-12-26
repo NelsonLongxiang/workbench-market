@@ -1,0 +1,81 @@
+/**
+ * 全景上的一张单子「要你动手」，只给市场属主：凡是等他本人的都在这一张上——会话在等的、智能体请他办的、等他点「允许」的配对、等他拍板的。
+ * 有期限的按期限，没有的按等了多久、久的在前；办完自己消失。这里只管判断：哪些上单子、怎么排、写什么话，画在 components/TodoList.tsx。
+ * 件数只有一个：全景的那一句、单子的标题、侧栏的角标，都数这里给出来的。不碰 React，scripts/todo-view-unit.mjs 直接测。
+ */
+import { splitElsewhereStale, groupCards, isMine, waitingSince, type AttentionItem } from './attention-view.ts';
+import { leftText } from './choice-view.ts';
+import type { Draft } from './cordis-shell/seat-conversation/drafts.ts';
+import type { Talks } from './home-view.ts';
+import { choosing, clockOf, parts, placesOf, sinceOf, stillAsked, untilOf, type Click, type Marks, type NodeList, type Row } from './sessions-view.ts';
+
+/** 智能体请他办的一件事（server/src/services/session-drafts.ts 核过长短、看不见的字、去处）。by：几点前；answers：能点的回答，按钮写 label，点了发 text */
+export interface TodoAsk { title: string; advice?: string; why?: string; by?: number; link?: string; steps?: string[]; answers?: { label: string; text: string }[] }
+/** 智能体放着等他的一份：拟好的一句话（text）、请他办的一件事（todo），或者两样都有 */
+export interface Placed extends Draft { readonly node: string; readonly todo?: TodoAsk }
+
+/** at：从几时等起；until：到几时为止 */
+export type Todo = { key: string; at: number; until?: number } & (
+  | { kind: 'talk'; row: Row }
+  /** name、where：说给哪个会话听、在哪台机器；voice：那台认不认是他本人说的 */
+  | { kind: 'entry'; entry: Placed; name: string; where: string; voice?: boolean }
+  | { kind: 'click'; click: Click; where: string; place: string; href: string }
+  | { kind: 'decide'; item: AttentionItem });
+
+/** 有期限的在前、近的更前；都没有的，等得久的在前 */
+export const inOrder = (all: readonly Todo[]): Todo[] => [...all].sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity) || a.at - b.at || (a.key < b.key ? -1 : 1));
+
+/** 一份请他办的事，说给哪个会话听、在哪台机器、那台认不认是他本人说的。会话不在清单上（归档了、那台没应答）的，不写名字 */
+export function entryOf(entry: Placed, lists: readonly NodeList[], rows: readonly Row[]): Extract<Todo, { kind: 'entry' }> {
+  const row = rows.find((r) => r.id === entry.session && r.node === entry.node) ?? rows.find((r) => r.id === entry.session);
+  return { kind: 'entry', key: `entry ${entry.id}`, at: entry.at, until: entry.todo?.by, entry, name: row?.name ?? '', where: row?.where ?? placesOf(lists).get(entry.node)?.where ?? '', voice: lists.find((l) => l.node.id === entry.node)?.node.voice };
+}
+/** 不归「关注」管的几样：会话在等的、智能体请他办的、等他点「允许」的。同一个会话既有请他办的事、又只是看着像在等他的，写那件事就够了 */
+export function sideTodos(lists: readonly NodeList[], rows: readonly Row[], placed: readonly Placed[], marks: Marks, now = Date.now()): Todo[] {
+  const look = { marks: { ...marks, pins: [] }, now }, places = placesOf(lists);
+  const waiting = parts(rows.map((r) => stillAsked(r, look)), look).find((g) => g.part === 'waiting')?.rows ?? [];
+  return [
+    ...waiting.filter((r) => !r.todo || r.waiting?.length || choosing(r) || r.draft).map((row): Todo => ({ kind: 'talk', key: `talk ${row.key}`, at: sinceOf(row), until: untilOf(row), row })),
+    ...placed.filter((d) => d.todo).map((d) => entryOf(d, lists, rows)),
+    ...lists.flatMap(({ node, clicks }) => (clicks ?? []).flatMap((click): Todo[] => {
+      // 去处只认那台自己的路径，拼在它登记的地址后面
+      if (!/^\/(?![/\\])/.test(click.link) || (click.until ?? Infinity) <= now) return [];
+      return [{ kind: 'click', key: `click ${node.id} ${click.id}`, at: click.since ?? now, until: click.until, click, ...places.get(node.id)!, href: new URL(click.link, node.url).href }];
+    })),
+  ];
+}
+/** 「关注」里等他本人的：等他拍板的，和要到别处办的（折起来的陈旧运行、别人的事不算） */
+export function decideTodos(items: AttentionItem[], choicesOf: (x: AttentionItem) => string[], now = Date.now()): Todo[] {
+  const { now: here, elsewhere } = groupCards(items, choicesOf);
+  return [...here, ...splitElsewhereStale(elsewhere.filter(isMine), now).active].map((item): Todo => ({ kind: 'decide', key: `decide ${item.source}:${item.source_id}`, at: waitingSince(item.since) ?? now, item }));
+}
+
+/** 全景的那一句：几件要他动手，后面另说别的有几件。有机器没读到、会话读不成，就不说「没有」 */
+export function todoLine(n: number, { news = 0, missed = 0, busy = false, down = false }: Partial<Talks>, { proxy = 0, others = 0, stuck = 0, stale = 0 } = {}): string {
+  const more = [
+    news > 0 ? `${news} 个会话说完了你还没看` : '', proxy > 0 ? `${proxy} 件别人的事你可以代办` : '', others > 0 ? `${others} 件别人的事要到别处处理` : '',
+    stuck > 0 ? `${stuck} 件停太久` : '', stale > 0 ? `${stale} 件陈旧 SOP 运行（已折叠）` : '',
+  ].filter(Boolean).join('，'), gap = down ? '会话这会儿读不到。' : busy ? '会话还在读。' : missed > 0 ? `${missed} 台机器的会话没读到。` : '';
+  if (n > 0) return `有 ${n} 件要你动手。${more ? `另有 ${more}。` : ''}${gap}`;
+  return `${gap ? '眼下没看到要你动手的' : '眼下没有要你动手的'}${more ? `，另有 ${more}。` : '。'}${gap}`;
+}
+
+/** 到几时为止：一小时以内写还剩几分钟，再远写几点前，不是今天的带上哪天 */
+export function dueText(until: number, now = Date.now()): string {
+  if (until - now < 3_600_000) return leftText(until, now);
+  const day = (ms: number) => new Date(ms).toDateString(), d = new Date(until), clock = clockOf(until).slice(-5);
+  return `${day(until) === day(now) ? '今天' : day(until) === day(now + 86_400_000) ? '明天' : `${d.getMonth() + 1}月${d.getDate()}日`} ${clock} 前`;
+}
+
+/** 那台给出去的权限，写成人看得懂的；没见过的照原样 */
+const SCOPES: Record<string, string> = {
+  '*': '没有限定，大多数事都能替你做', 'session.list': '看会话清单', 'session.read': '看会话内容', 'session.prompt': '替你说话', 'session.stop': '停会话', 'session.owner-voice': '用你本人的名义说话',
+  'session.files': '看会话目录里的文件', 'session.queue': '看排着的话、撤回', 'session.reset': '重置会话', 'session.model': '换模型', 'team.read': '看团队', 'decision.decide': '替你决卡',
+};
+/** 等他点「允许」的一件：谁想做什么。名字是对方自己报的，只当文字，短码摆在它旁边；认不出是哪一种的，照实说在等他点 */
+export const clickTitle = ({ kind, name = '有一个程序', code }: Click): string => `「${name}」${code ? `（短码 ${code}）` : ''}${kind === 'terminal' ? '想替你在这台上办事' : kind === 'host' ? '想和这台配对' : '在等你点「允许」'}`;
+/** 点之前看清的几样 */
+export const clickLines = ({ kind, code, scope, days }: Click): string[] => [
+  code ? '短码和它自己那边显示的一样，才点「允许」' : kind === 'host' ? '到那台的页面上先核对指纹，对得上才点「允许」' : '',
+  [scope?.length ? `它要的权限：${scope.map((s) => SCOPES[s] ?? s).join('、')}` : '', days ? `管 ${days} 天` : ''].filter(Boolean).join('，'),
+].filter(Boolean);

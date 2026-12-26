@@ -8,6 +8,8 @@ import { SettingOutlined } from '@ant-design/icons';
 import { NAV_GROUPS, findNav } from '../nav';
 import { ATTENTION_CHANGED, getAttention, getAuthMe, listCockpitsShared } from '../api';
 import { answerChoices, attentionReadState, decideCount, type AttentionItem } from '../attention-view';
+import { decideTodos } from '../todo-view';
+import { sideCount } from '../use-sessions';
 import type { Cockpit } from '../types';
 import { menuCockpits } from '../market-view';
 import { IDENTITY_DOWN_TEXT, identityDown, retryIdentityNow, subscribeIdentity } from '../identity-status';
@@ -44,6 +46,8 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
   const { pathname } = useLocation();
   const current = findNav(pathname);
   const [pending, setPending] = useState<Pending>(null);
+  /** 市场属主接通了节点的，角标是「要你动手」一共几件：会话那边的几件，加上「关注」里等他本人的（hands），和全景那张单子同一个数 */
+  const side = useSyncExternalStore(sideCount.subscribe, sideCount.get), [hands, setHands] = useState(0);
   const down = useSyncExternalStore(subscribeIdentity, identityDown);
   const [cockpits, setCockpits] = useState<Cockpit[] | null>(null);
   /** 用户卡上的名字：有显示名用显示名，没有再退登录名（people.ts 同一个取名函数） */
@@ -57,7 +61,7 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
   // 监听写在同一个 effect 里、依赖带上 admin：分开写、依赖留空时，监听拿到的是第一次渲染的 admin，办完一件角标会被算成 0
   useEffect(() => {
     let live = true;
-    const read = () => { void getAttention().then((a) => { if (live) { const s = attentionReadState(a); setPending(s === 'down' || s === 'failed' ? s : s === 'ok' ? decideCount(a.items as unknown as AttentionItem[], (x) => answerChoices(admin, x)) : null); } }); };
+    const read = () => { void getAttention().then((a) => { if (live) { const s = attentionReadState(a), items = s === 'ok' ? a.items as unknown as AttentionItem[] : [], choices = (x: AttentionItem) => answerChoices(admin, x); setPending(s === 'down' || s === 'failed' ? s : s === 'ok' ? decideCount(items, choices) : null); setHands(decideTodos(items, choices).length); } }); };
     read();
     window.addEventListener(ATTENTION_CHANGED, read);
     return () => { live = false; window.removeEventListener(ATTENTION_CHANGED, read); };
@@ -90,7 +94,7 @@ export default function Shell({ admin, footer, children }: { admin: boolean; foo
           {gi > 0 && <div className="wm-nav-sec">{g.name}</div>}
           {g.pages.filter((p) => !p.owner || owner).map((p) => <Fragment key={p.path}>
             {p.section && <div className="wm-nav-sec">{p.section}</div>}
-            <NavItem to={p.path} icon={p.icon} name={p.name} on={current?.page.path === p.path} count={p.path === '/' ? pending : null} />
+            <NavItem to={p.path} icon={p.icon} name={p.name} on={current?.page.path === p.path} count={p.path !== '/' ? null : side === undefined || typeof pending !== 'number' ? pending : side + hands} />
           </Fragment>)}
         </nav>)}
         {/* 只放点进去有东西的；一个也没有就不占地方。新建、空的、演示的都在上面的「驾驶舱」页 */}

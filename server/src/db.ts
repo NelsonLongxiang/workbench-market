@@ -2613,7 +2613,8 @@ migrateOnce(
 );
 
 // 智能体替属主拟好、等他在会话页上发的话（services/session-drafts.ts）。mcp_session：带着哪个会话的令牌来放的，author 是当时的名字；
-// 过期不改 state，读的时候比 expires_at。text 在结掉、过期三天以后清空，别的列一直留着。changed：他改没改过原话；own：发的时候算不算他本人说的
+// 过期不改 state，读的时候比 expires_at。text、todo 在结掉、过期三天以后清空，别的列一直留着。changed：他改没改过原话；own：发的时候算不算他本人说的
+// todo：请他办的一件事（JSON，代码生成：做什么、建议、为什么、几点前、去哪点、几个回答），没有就是只拟了一句话；picked：他点的是哪个回答；delivered：送没送进那个会话
 db.exec(`
 CREATE TABLE IF NOT EXISTS session_drafts (
   id TEXT PRIMARY KEY,
@@ -2637,6 +2638,9 @@ CREATE TABLE IF NOT EXISTS session_drafts (
 CREATE INDEX IF NOT EXISTS idx_session_drafts_state ON session_drafts (state, expires_at);
 CREATE INDEX IF NOT EXISTS idx_session_drafts_mine ON session_drafts (mcp_session, created_at);
 `);
+addColumnIfMissing('session_drafts', 'todo TEXT');
+addColumnIfMissing('session_drafts', 'picked TEXT');
+addColumnIfMissing('session_drafts', 'delivered INTEGER CHECK (delivered IN (0, 1))');
 
 // 只读存档（清退旧对象时用）：一次清退一行，subject 写清退的是什么，payload 是清退前那几张表的全部行（JSON，代码生成），
 //   payload_sha256 是 payload 的摘要，row_counts 是各表行数。只增不改（下面三条触发器；启动自检核对它们在，见 APPEND_ONLY_TRIGGERS），

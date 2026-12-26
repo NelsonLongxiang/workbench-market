@@ -63,7 +63,8 @@ function answerError(status: number, body: unknown): Error & { reload: boolean }
   return Object.assign(new Error(f.text), { reload: f.reload });
 }
 
-export default function DecisionCard({ item, admin, onDone, more = true }: { item: AttentionItem; admin: boolean; onDone: () => void; more?: boolean }) {
+/** lead：一张单子上排好几张的，只有最前面那张的按钮用主色 */
+export default function DecisionCard({ item, admin, onDone, more = true, lead = true }: { item: AttentionItem; admin: boolean; onDone: () => void; more?: boolean; lead?: boolean }) {
   const { message } = App.useApp();
   const choices = answerChoices(admin, item);
   // 席位提问没给选项的，不用先点「答复」：现成的答复直接排出来，点一个再交
@@ -234,7 +235,7 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
     {hd?.confirm && <HostDecisionConfirm decision={hd} confirm={hd.confirm} onDone={() => { attentionChanged(); onDone(); }} />}
     {hc && <Space wrap size={8} className="wm-decision-actions">
       {hd?.decideAt
-        ? <Button type={hd.confirm ? 'default' : 'primary'} href={hd.decideAt} target="_blank" rel="noopener noreferrer" data-testid="decision-host-go">去宿主拍板 →</Button>
+        ? <Button type={hd.confirm || !lead ? 'default' : 'primary'} href={hd.decideAt} target="_blank" rel="noopener noreferrer" data-testid="decision-host-go">去宿主拍板 →</Button>
         : <Typography.Text type="secondary" className="wm-caption" data-testid="decision-where">{hc.where}</Typography.Text>}
     </Space>}
     {rc && <div className="wm-decision-lines" data-testid="decision-run">
@@ -255,7 +256,7 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
       <Radio.Group value={choice} onChange={(e) => setChoice(String(e.target.value))} optionType="button" data-testid="decision-options"
         options={options.map((o) => ({ label: o === detail?.suggested ? `${o}（席位建议）` : o, value: o }))} />
       <Space wrap size={8} className="wm-decision-actions">
-        <Button type="primary" loading={busy} disabled={!choice || !!remBlock} onClick={() => void send('answer', { text: choice })}>{label('answer')}</Button>
+        <Button type={lead || choice ? 'primary' : 'default'} loading={busy} disabled={!choice || !!remBlock} onClick={() => void send('answer', { text: choice })}>{label('answer')}</Button>
         {page && <Link to={page} className="wm-decision-more">自己写一句 →</Link>}
       </Space>
     </>}
@@ -309,7 +310,7 @@ export default function DecisionCard({ item, admin, onDone, more = true }: { ite
         const actionText = label(a);
         return <Button
           key={a}
-          type={i === 0 ? 'primary' : 'default'}
+          type={i === 0 && lead ? 'primary' : 'default'}
           danger={!!confirm && !!change}
           loading={busy && !open}
           disabled={(!!run && !run.ready) || !!remBlock || busy}

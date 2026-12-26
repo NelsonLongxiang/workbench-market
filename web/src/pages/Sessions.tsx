@@ -3,7 +3,7 @@
  * 左边清单、右边这一个会话，各滚各的。选中的写在地址里（?node=&s=），刷新、收藏回到同一个；没选过就先打开最急的那个等你的，没有就最近说完、你还没看的。
  * 清单怎么读、看到哪儿了记在哪，在 web/src/use-sessions.ts，和全景用同一份。
  * 只用鼠标就能办完：常用的话点一下填好、再点发出；排队还是插话、停下，都是看得见的按钮（#1720）。
- * 智能体替他拟好的话放在那个会话的输入框里（cordis-shell/seat-conversation/drafts.ts），等他点「发出」；清单上归在「等你」。
+ * 智能体替他拟好的话放在那个会话的输入框里（cordis-shell/seat-conversation/drafts.ts），等他点「发出」；请他办的事摆在窗口最上面，点一个回答就办了。清单上都归在「等你」。
  * 停下来的会话，去里面看一眼它收尾在说什么：在等他回话的归在「等你」，定时的例行回报、写明没有变化的收成一行，别的是「说完了你还没看」。
  * 会话停下来让他选一个的：排在「等你」最前，写着还剩几分钟；题目和选项摆在输入框上面，点一个写进输入框。过了时间没人选的，留到他看过。
  * 怎么分、怎么排、一句话是谁说的，判断在 web/src/sessions-view.ts；是不是属主、能不能读能不能说，每次由服务端判。
@@ -14,6 +14,7 @@ import { Alert, App, Button, Input, Popconfirm, Segmented, Select, Skeleton } fr
 import WmPage from '../components/WmPage';
 import RelTime from '../components/RelTime';
 import TaskLines from '../components/TaskLines';
+import { Entry, Options } from '../components/TodoList';
 import { useDialog } from '../cordis-shell/ShellContext';
 import { conversationDataSource } from '../cordis-shell/conversation-datasource';
 import type { ConversationStopParams } from '../cordis-shell/dialogs/dsh-conversation-stop.dialog';
@@ -22,8 +23,9 @@ import { createDesk, keptIn } from '../cordis-shell/seat-conversation/drafts';
 import { choiceText, nameOf, type Choice } from '../choice-view';
 import { decideDraft, sessionChannel } from '../node-session';
 import type { SessionEvent, SessionResult } from '../seat-session';
-import { addPhrase, askedAt, askLine, AT_DIALOG, askText, choosing, ENDLESS, far, firstUp, goalLine, harnessText, letGo, MORE_ROUNDS, movedAt, nextRead, noteAsleep, offerText, outsideRows, parts, PHRASES, placesOf, plain, resting, rowState, seenTo, siteOf, standingOf, stateText, stillAsked, stillAsleep, summary, swapPhrase,
+import { aboutOf, addPhrase, askedAt, askLine, AT_DIALOG, askedIn, choosing, ENDLESS, far, firstUp, goalLine, harnessText, letGo, MORE_ROUNDS, movedAt, nextRead, noteAsleep, offerText, outsideRows, parts, PHRASES, placesOf, plain, resting, rowState, seenTo, siteOf, standingOf, stateText, stillAsked, stillAsleep, summary, swapPhrase,
   tailOf, taskText, taskWords, unread, withPin, withSeen, wordsFor, type Look, type Marks, type NodeList, type Row, type TaskSaid } from '../sessions-view';
+import type { Todo } from '../todo-view';
 import { doneWithUndo } from '../undo-message';
 import { useRepeat } from '../use-repeat';
 import { useSessions, type Drafts } from '../use-sessions';
@@ -42,7 +44,7 @@ export default function Sessions() {
   const [params, setParams] = useSearchParams();
   const node = params.get('node') ?? '', id = params.get('s') ?? '';
   const pickOf = (all: Row[]) => all.find((r) => r.id === id && r.node === node) ?? all.find((r) => r.id === id);
-  const { lists, problem, rows: listed, drafts, marks, change, reading, looking, asking, clear, note, noteChoice, again, draftsAgain } = useSessions(true, pickOf);
+  const { lists, problem, rows: listed, drafts, todos, marks, change, reading, looking, asking, clear, note, noteChoice, again, draftsAgain } = useSessions(true, pickOf);
   const found = pickOf(listed);
   /** 清单这一次没读到它（节点一时没应答）不关窗口 */
   const last = useRef<Row | undefined>(undefined);
@@ -88,7 +90,7 @@ export default function Sessions() {
     {!problem?.unavailable && <div className="wm-ss-two">
       <section className="wm-box" aria-label="会话清单"><List lists={lists} rows={rows} look={look} reading={reading} clear={clear} picked={row?.key} onPick={pick} onAllSeen={allSeen} undone={undo?.text} onUndo={unsee} /></section>
       <section className="wm-box" aria-label="这个会话" data-testid="session-window">
-        {row ? <Window key={row.key} row={row} pinned={marks.pins.includes(row.key)} onPin={(on) => change((m) => withPin(m, row.key, on))} onRead={onRead} onLetGo={() => dismiss(row)}
+        {row ? <Window key={row.key} row={row} asks={(todos ?? []).filter((t) => t.kind === 'entry' && t.entry.session === row.id) as AskHim[]} pinned={marks.pins.includes(row.key)} onPin={(on) => change((m) => withPin(m, row.key, on))} onRead={onRead} onLetGo={() => dismiss(row)}
           drafts={drafts} onDrafted={draftsAgain} words={ready?.key === row.key ? ready.words : undefined} onPlaced={() => setReady(null)} fold={marks.fold} onFold={(fold) => change((m) => ({ ...m, fold }))}
           onStopped={() => change((m) => withSeen(m, letGo(row.key, Math.max(Date.now(), row.at ?? 0))))} onChoice={noteChoice} onTold={(at) => change((m) => withSeen(m, letGo(row.key, at)))}
           asleep={stillAsleep(row, marks)} onAsleep={() => change((m) => withSeen(m, noteAsleep(row.key, Date.now())))} onActed={() => again(row.node)} />
@@ -115,12 +117,12 @@ function List({ lists, rows, look, reading, clear, picked, onPick, onAllSeen, un
   const group = ({ part, title, rows: mine }: typeof groups[number]) => {
     const name = <h2>{title}<span className="wm-sec-n">{mine.length}</span></h2>;
     const list = <ul>{mine.map((r) => {
-      const ask = askLine(r), task = !choosing(r) && !r.waiting?.length && !r.draft && r.can.includes('say') ? r.asks?.task : undefined;
+      const ask = askLine(r), task = !choosing(r) && !r.waiting?.length && !r.draft && !r.todo && r.can.includes('say') ? r.asks?.task : undefined;
       return <li key={r.key}>
         <button type="button" className={r.key === picked ? 'wm-ss-row wm-wi-row on' : 'wm-ss-row wm-wi-row'} aria-current={r.key === picked} data-testid="session-row" onClick={() => onPick(r)}>
           <span className="wm-ss-name"><b>{r.name}</b>{ago(movedAt(r))}</span>
           <span className="wm-ss-quiet" title={r.place}>{about(r, rowState(r, part, look))}</span>
-          {ask ? <span className="wm-ss-ask">{ask}</span> : r.said && <span className="wm-ss-said">{plain(r.said.text)}</span>}
+          {ask ? <span className="wm-ss-ask">{ask}{aboutOf(r) && <i>{aboutOf(r)}</i>}</span> : r.said && <span className="wm-ss-said">{plain(r.said.text)}</span>}
         </button>
         {/* 只放进输入框，由他点「发出」 */}
         {task && <div className="wm-ss-do" data-testid="session-row-do">
@@ -172,7 +174,9 @@ function ToDsh({ row, asleep, first, children, ...button }: { row: Row; asleep?:
     : <Button {...button} {...to} target="_blank" rel="noopener noreferrer" onClick={first && ((e) => { e.preventDefault(); void first().then((done) => done && go()); })}>{children}</Button>;
 }
 
-function Window({ row, pinned, onPin, onLetGo, onRead, ...acts }: Acts & { row: Row; pinned: boolean; onPin: (on: boolean) => void; onLetGo: () => void }) {
+/** 智能体在这个会话上请他办的事 */
+type AskHim = Extract<Todo, { kind: 'entry' }>;
+function Window({ row, asks, pinned, onPin, onLetGo, onRead, ...acts }: Acts & { row: Row; asks: readonly AskHim[]; pinned: boolean; onPin: (on: boolean) => void; onLetGo: () => void }) {
   const [stop, setStop] = useState<(() => void) | null>(null);
   // 在这里打不开的，它最后说的就摆在窗口里：摆出来就算看过
   const opens = row.can.includes('read'), choice = choosing(row);
@@ -188,12 +192,16 @@ function Window({ row, pinned, onPin, onLetGo, onRead, ...acts }: Acts & { row: 
         <Button size="small" onClick={() => onPin(!pinned)} data-testid="session-pin">{pinned ? '不再钉住' : '钉在最上面'}</Button>
         {row.url ? <Button size="small" href={row.url} target="_blank" rel="noopener noreferrer">去它自己的界面</Button>
           : row.site && <ToDsh size="small" row={row} asleep={acts.asleep}>在 DSH 打开</ToDsh>}
-        {/* 有草稿等着发的，点了也还在「等你」里：先发出去，或者点草稿旁边的「不用」 */}
-        {(row.left || row.asks || row.dialog || choice) && !row.draft && <Button size="small" onClick={onLetGo} title="不再放在「等你」里" data-testid="session-let-go">不用管了</Button>}
+        {/* 有草稿等着发、有事请他办的，点了也还在「等你」里：先办了，或者点它旁边的「不用」 */}
+        {(row.left || row.asks || row.dialog || choice) && !row.draft && !row.todo && <Button size="small" onClick={onLetGo} title="不再放在「等你」里" data-testid="session-let-go">不用管了</Button>}
         {stop && row.state === 'working' && row.can.includes('stop') && <Button size="small" danger onClick={stop} data-testid="session-stop">停下这一轮</Button>}
       </div>
     </header>
-    {(!row.choice || row.choice.over) && row.waiting?.map((w, i) => <Alert key={i} banner type="warning" message={<>{askText(w)} {ago(w.since)}</>} description={there} data-testid="session-waiting" />)}
+    {asks.length > 0 && <div className="wm-ss-todo" data-testid="session-todo">{asks.map((t, i) => <Entry key={t.key} todo={t} lead={i === 0} inside again={acts.onDrafted} />)}</div>}
+    {(!row.choice || row.choice.over) && row.waiting?.map((w, i) => {
+      const { text, options, rest } = askedIn(w);
+      return <Alert key={i} banner type="warning" message={<>{text} {ago(w.since)}</>} description={options.length ? <><Options options={options} />{there ?? rest}</> : there} data-testid="session-waiting" />;
+    })}
     {row.dialog && <Alert banner type="warning" message={AT_DIALOG} description={there} data-testid="session-waiting" />}
     {/* 在这里说得了话的，题目摆在输入框上面 */}
     {choice && !row.can.includes('say') && <Alert banner type="warning" message={choiceText(choice)} description={choice.questions.map((q) => q.options.map((o) => nameOf(o).name).join(' / ')).join('；')} data-testid="session-choice" />}
@@ -231,7 +239,7 @@ function Conversation({ row, onRead, onActed, onStopped, onChoice, onTold, aslee
   const [desk] = useState(() => createDesk({
     ...keptIn(row.id), decide: decideDraft, acted: () => drafted.current(), dropped: ({ by }, undo) => doneWithUndo(message, `${by}拟的那句不用了`, undo),
   }));
-  useEffect(() => { if (drafts?.asked) desk.set(drafts.list.filter((d) => d.session === row.id), drafts.asked); }, [desk, drafts, row.id]);
+  useEffect(() => { if (drafts?.asked) desk.set(drafts.list.filter((d) => d.session === row.id && d.text), drafts.asked); }, [desk, drafts, row.id]);
   const [task, setTask] = useState<TaskSaid>(), low = useLow();
   const { conversation, problem } = useConversation(box, row.key, async (dsh, container) => {
     const source = conversationDataSource(sessionChannel(row.node, row.id));

@@ -35,23 +35,43 @@ const asks = (sentence: string): boolean => (/[？?][)）」”』\s]*$/.test(se
 /** 写成小标题、单独一行的：「需要你定的两件事」「请属主定：」，后面的话隔得再远也算 */
 const TITLE = new RegExp(`^(?:\\d+[.、]\\s*)?(?:还|仍|现在)?(?:需要|等|待|请)(?:${HIM}|本人)${SOFT}(?:一句|${DO})`);
 
-/** 它在问的那句（小标题连着下面一行）；没在问的没有。
+/** 问句只有这么几个字的，单看不知道在问什么：「你定 A 还是 B？」「请回复「同意」。」 */
+const SHORT = 12;
+/** 一串选项、步骤里的一条 */
+const ITEM = /^(?:\d{1,2}|[A-Za-z])[.、)）]/;
+/** 它前面说的那几句：最近的一行，太短就再往前；一串选项连着上面那句说明一起给 */
+function before(lines: readonly string[]): string {
+  const got: string[] = [];
+  for (const line of [...lines].reverse()) {
+    got.unshift(line);
+    if (!ITEM.test(line) && got.join('').length >= 2 * SHORT) break;
+  }
+  const all = got.join(' ');
+  return all.length > 160 ? `${all.slice(0, 160)}…` : all;
+}
+
+/** 它在问的那句（小标题连着下面一行），没在问的没有；about：那句太短、单看不懂的，它前面说的是什么。
  *  byAgent：这一轮是别的智能体叫它做的，话里的「你」是那个智能体，写明属主的才算 */
-export function askOf(text: string, byAgent = false): string | undefined {
+export function askIn(text: string, byAgent = false): { ask: string; about?: string } | undefined {
   const lines = linesOf(text), him = (s: string) => !byAgent || s.includes('属主');
   const from = (n: number, said: string) => (/[：:]$|^.{0,24}[^。！!？?；;，,]$/.test(said) && lines[n + 1] ? `${said.replace(/[：:]$/, '')}：${lines[n + 1]}` : said);
   for (let n = lines.length - 1; n >= Math.max(0, lines.length - LAST); n--) {
     const parts = sentences(lines[n]), first = parts.findIndex((s) => asks(bare(s)) && him(s));
-    if (first >= 0) return from(n, parts.slice(first).join('').trim());
+    if (first < 0) continue;
+    const ask = from(n, parts.slice(first).join('').trim()), about = (ask.match(/[\p{L}\p{N}]/gu) ?? []).length > SHORT ? '' : before([...lines.slice(0, n), parts.slice(0, first).join('').trim()].filter(Boolean));
+    return { ask, ...(about ? { about } : {}) };
   }
-  for (let n = lines.length - 1 - LAST; n >= 0; n--) if (TITLE.test(bare(lines[n])) && him(lines[n])) return from(n, lines[n]);
+  for (let n = lines.length - 1 - LAST; n >= 0; n--) if (TITLE.test(bare(lines[n])) && him(lines[n])) return { ask: from(n, lines[n]) };
   return undefined;
 }
+export const askOf = (text: string, byAgent = false): string | undefined => askIn(text, byAgent)?.ask;
 
 const SAME = /无(?:任何|新)?(?:变化|变更|变动|改动|进展|更新|新增|差异)|没有(?:任何|新的?)?(?:变化|变更|变动|改动|更新|新增|进展)|(?:^|[^\d.])0 ?(?:行|组|条|处|项|张|件|个)(?:改动|变化|变更|更新|新增)|(?:改动|变化|变更|更新|新增) ?0 ?(?:行|组|条|处|项|张|件|个)|未到齐|(?:仍|都|均|全部)未到|全同/;
 const WRONG = /失败|报错|出错|异常|超时|告警|卡在|卡住|没拿到|没取到|未取[得到]|连不上|冲突|中断|被拒|过期|对不上|不一致|落后/;
-/** 定时的例行回报，写明这次没有变化。开头几句里有出错、没取到的不算；byPlan：这一轮是定时叫起来的 */
+/** 定时的例行回报，写明这次没有变化。开头几句里有出错、没取到的不算；byPlan：这一轮是定时叫起来的。
+ *  只回了一个「·」这样的记号、一个字没写的，不管谁叫的，都是没有新的要说 */
 export function calmOf(text: string, byPlan: boolean): boolean {
+  if (text.trim() && !/[\p{L}\p{N}]/u.test(text)) return true;
   const head = linesOf(text).join('\n').slice(0, 400).replace(/(?:无|没有|未见|未发现)(?:任何)?(?:异常|冲突|失败|报错)/g, '');
   return byPlan && SAME.test(head) && !WRONG.test(head) && !askOf(text);
 }

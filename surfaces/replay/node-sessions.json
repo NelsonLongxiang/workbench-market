@@ -52,8 +52,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "145", "etag": "W/\"91-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "ok": true, "nodes": [{ "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "url": "https://seat-session.synthetic.invalid", "paired": false }] }
+            "headers": { "cache-control": "private, no-store", "content-length": "159", "etag": "W/\"9f-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "nodes": [{ "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "url": "https://seat-session.synthetic.invalid", "voice": false, "paired": false }] }
           }
         },
         {
@@ -78,8 +78,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "144", "etag": "W/\"90-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "ok": true, "nodes": [{ "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "url": "https://seat-session.synthetic.invalid", "paired": true }] }
+            "headers": { "cache-control": "private, no-store", "content-length": "158", "etag": "W/\"9e-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "nodes": [{ "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "url": "https://seat-session.synthetic.invalid", "voice": false, "paired": true }] }
           }
         },
         {
@@ -664,8 +664,8 @@
           "response": {
             "status": 409,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "187", "etag": "W/\"bb-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "ok": false, "status": 409, "code": "session_draft_gone", "error": "这份草稿刚被收回，或者已经发了、过期了，这一下没有发出去。字还在，要发就再点一次。" }
+            "headers": { "cache-control": "private, no-store", "content-length": "184", "etag": "W/\"b8-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 409, "code": "session_draft_gone", "error": "这一份刚被收回，或者已经办了、过期了，这一下没有发出去。字还在，要发就再点一次。" }
           }
         },
         {
@@ -710,6 +710,165 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "23", "etag": "W/\"17-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": { "ok": true, "drafts": [] }
+          }
+        },
+        {
+          "id": "todo-put",
+          "what": "智能体请他办一件事",
+          "compare": "status",
+          "request": {
+            "method": "POST",
+            "path": "/api/mcp-rest/tools/session_draft_put",
+            "headers": { "x-forwarded-for": "192.0.2.99", "authorization": "Bearer {{agent}}", "content-type": "application/json" },
+            "json": {
+              "node": "peer_f6d0",
+              "session": "session-11223344-0000-0000-0000-aabbccddeeff",
+              "title": "给二号泵停机选个时段",
+              "advice": "今晚",
+              "why": "备件到了",
+              "by": "2030-01-02T18:00:00+08:00",
+              "link": "/attention",
+              "answers": [{ "label": "今晚停", "text": "同意今晚停机" }, { "label": "改周末" }]
+            }
+          },
+          "save": { "todo": "id" },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "todos",
+          "route": "GET /api/node-sessions/drafts",
+          "class": "normal",
+          "what": "请他办的事：做什么、建议、为什么、几点前、去哪点、能点的回答",
+          "vary": { "drafts.0.id": "random", "drafts.0.at": 60000 },
+          "request": { "method": "GET", "path": "/api/node-sessions/drafts", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "420", "etag": "W/\"1a4-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "drafts": [
+                {
+                  "id": "<每个实例随机·string·30>",
+                  "node": "peer_f6d0",
+                  "session": "session-11223344-0000-0000-0000-aabbccddeeff",
+                  "by": "replay-drafter",
+                  "text": "",
+                  "at": 1893456000000,
+                  "todo": { "title": "给二号泵停机选个时段", "advice": "今晚", "why": "备件到了", "by": 1893578400000, "link": "/attention", "answers": [{ "label": "今晚停", "text": "同意今晚停机" }, { "label": "改周末", "text": "改周末" }] }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "pick-anonymous",
+          "route": "POST /api/node-sessions/drafts",
+          "class": "unauthorized",
+          "what": "没登录：写请求总门拒",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/drafts",
+            "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "application/json" },
+            "json": { "id": "{{todo}}", "action": "pick", "answer": 0, "request_id": "replay-pick-0" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "pick-no-page",
+          "route": "POST /api/node-sessions/drafts",
+          "class": "unauthorized",
+          "what": "标成本人、却不是从市场页面来的：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/drafts",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "id": "{{todo}}", "action": "pick", "answer": 0, "request_id": "replay-pick-1", "own": true, "time_zone": "Asia/Shanghai" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "86", "etag": "W/\"56-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "本人的话只能从市场页面上发", "code": "owner_voice_page_required" }
+          }
+        },
+        {
+          "id": "pick-none",
+          "route": "POST /api/node-sessions/drafts",
+          "class": "invalid",
+          "what": "没有这个回答：400，还在等他",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/drafts",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "id": "{{todo}}", "action": "pick", "answer": 2, "request_id": "replay-pick-2" }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "92", "etag": "W/\"5c-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 400, "code": "session_draft_answer_invalid", "error": "没有这个回答" }
+          }
+        },
+        {
+          "id": "pick",
+          "route": "POST /api/node-sessions/drafts",
+          "class": "normal",
+          "what": "点了第一个回答：存着的那一句当他本人的话送进会话",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/drafts",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "id": "{{todo}}", "action": "pick", "answer": 0, "request_id": "replay-pick-3", "own": true, "time_zone": "Asia/Shanghai" }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "64", "etag": "W/\"40-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "ok": true, "delivered": "steered", "woken": false, "replayed": false }
+          }
+        },
+        {
+          "id": "pick-again",
+          "route": "POST /api/node-sessions/drafts",
+          "class": "invalid",
+          "what": "办过的再点一次：不再送",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/drafts",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "id": "{{todo}}", "action": "pick", "answer": 1, "request_id": "replay-pick-4", "own": true, "time_zone": "Asia/Shanghai" }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "148", "etag": "W/\"94-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 409, "code": "session_draft_gone", "error": "这一份刚被收回，或者已经办了、过期了，这一下没有发出去。" }
+          }
+        },
+        {
+          "id": "say-goal-by-proxy",
+          "route": "POST /api/node-sessions/messages",
+          "class": "invalid",
+          "what": "不是他亲手点的「恢复目标」：不送，照实说",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/messages",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "action": "steer", "text": "/goal resume", "request_id": "replay-goal" }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "152", "etag": "W/\"98-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 409, "code": "owner_voice_by_hand", "error": "它的目标只认市场属主本人亲手点：这句没有发出去，目标没动。" }
           }
         }
       ]

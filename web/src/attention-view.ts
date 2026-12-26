@@ -19,6 +19,9 @@ export function sinceMs(since: string): number {
   return Date.parse(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(since) ? since.replace(' ', 'T') + 'Z' : since);
 }
 
+/** 从几时等起；空的、认不出的没有 */
+export const waitingSince = (since: string): number | undefined => sinceMs(since) || undefined;
+
 /** 「等了多久」：空的显示「—」，认不出的原样 */
 export function waited(since: string, now = Date.now()): string {
   if (!since) return '—';
