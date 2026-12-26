@@ -101,7 +101,7 @@ const same = { id: 'claude-code:c1', name: '合同模板校对', harness: 'claud
 const idleNames = ['备件库存核对', '巡检路线更新', '能耗日报', '工单归档', '供应商名录整理', '说明书翻译'];
 /** 闲着的 24 个最后动过的时刻（小时前）：头两个刚说完；第三个的话是两天前说的，刚才只有宿主插了一条提示 */
 const idleHours = [0.8, 3, 0.3, ...Array.from({ length: 15 }, (_, i) => 25 + i * 2), ...Array.from({ length: 6 }, (_, i) => 61 + i * 60)];
-TALKS[dsh(100)] = log([they('备件对得怎么样了？', ago(HOUR)), it('## 备件对完了\n\n账上 214 件，实数 212 件，**差的两件**在 [二号柜](https://docs.synthetic.invalid/box/2)，要不要补记？', ago(0.8 * HOUR))]);
+TALKS[dsh(100)] = log([they('备件对得怎么样了？', ago(HOUR)), it('## 备件对完了\n\n账上 214 件，实数 212 件，**差的两件**在 [二号柜](https://docs.synthetic.invalid/box/2)，已经补记。', ago(0.8 * HOUR))]);
 TALKS[dsh(102)] = log([they('发一下昨天的能耗日报。', ago(51 * HOUR)), it('昨天的能耗日报发了。', ago(50 * HOUR)), they('[SCHEDULE CHANGE] A scheduled task involving this session was changed outside this session.', ago(0.3 * HOUR))]);
 const LISTS = {
   甲: [
@@ -142,8 +142,8 @@ function wordsPage(all, { limit, lines, before }) {
   const said = all.filter(words), to = Math.min(Number(before ?? said.length), said.length), from = Math.max(0, to - limit);
   return { total: said.length, from, to, stale: false, entries: said.slice(from, to).map((e, i) => ({ i: from + i, role: e.type === 'user/message' ? 'user' : 'assistant', text: lines === 'keep' ? words(e) : words(e).replace(/\s+/g, ' ').trim(), time: e.time })) };
 }
-/** 没应答的节点；读不到的会话；节点的钟比真的快多少（页面的钟往前拨时一起拨） */
-const down = new Set(), mute = new Set();
+/** 没应答的节点；读不到的会话；停在提问里、先排着的话；节点的钟比真的快多少（页面的钟往前拨时一起拨） */
+const down = new Set(), mute = new Set(), held = new Map();
 let ahead = 0;
 /** 甲节点还认不认他本人的话；哪几个会话有停着的目标 */
 let heeds = true, pairVoice;
@@ -167,7 +167,10 @@ const answers = (name) => ({
       return [200, { ok: true, delivered: 'command', speaker: body.speaker, result: goal ? { kind: 'success', text: 'Goal resumed\nStatus: active' } : { kind: 'error', text: 'The goal command is not valid for the current state. Run /goal to view available commands.' } }];
     }
     if (body.mode === 'trigger' && row.status === 'running') return [409, { ok: false, code: 'busy', error: 'trigger requires an idle session' }];
-    add(all, own ? they(body.text, now, { kind: 'user', speaker: body.speaker }) : they(mark('WorkBench Market seat sessions', '合成属主', body.mode) + body.text, now)); row.mtimeMs = now;
+    const said = own ? they(body.text, now, { kind: 'user', speaker: body.speaker }) : they(mark('WorkBench Market seat sessions', '合成属主', body.mode) + body.text, now);
+    // 停在提问里的：说的话先排着，那次调用有了结果才进会话
+    if (all.at(-1).data.message?.content.some((b) => `${b.name} ${b.arguments}`.includes('ask_user_question'))) held.set(body.id, [...held.get(body.id) ?? [], said]);
+    else { add(all, said); row.mtimeMs = now; }
     return [200, { ok: true, ...(own ? { speaker: body.speaker } : {}), ...(body.mode === 'trigger' ? { delivered: 'steered', woken: true } : { delivered: body.mode === 'steer' ? 'steered' : 'queued' }) }];
   },
   '/__dsh_a2a/user/session/stop': ({ body }) => {
@@ -178,9 +181,9 @@ const answers = (name) => ({
 });
 const nodes = { 甲: fakeDshNode('jia', [SCOPE, VOICE], answers('甲')), 乙: fakeDshNode('yi', SCOPE, answers('乙')), 丙: fakeDshNode('bing', SCOPE, {}) };
 
-/** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
+/** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
  *  goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, voice: 甲节点认不认他本人的话（重新认要再配一次对）,
- *  agent: [第几个智能体, 工具, 参数] }，回节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话、智能体那一下的结果 */
+ *  agent: [第几个智能体, 工具, 参数] }，回节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪）、智能体那一下的结果 */
 let agents = [];
 const ctl = createServer(async (req, res) => {
   let text = '';
@@ -191,8 +194,9 @@ const ctl = createServer(async (req, res) => {
   if (ask.up) down.delete(ask.up);
   if (ask.mute) mute.add(dsh(ask.mute));
   if (ask.say) {
-    const [n, who, text, more] = ask.say, time = Date.now() + ahead;
-    add(short(dsh(n)), who === 'back' ? back(text, more, time) : who === 'it' ? it(text, time, more) : they(text, time, more));
+    const [n, who, text, more, failed] = ask.say, time = Date.now() + ahead;
+    add(short(dsh(n)), who === 'back' ? back(text, more, time, failed) : who === 'it' ? it(text, time, more) : they(text, time, more));
+    if (who === 'back') { for (const e of held.get(dsh(n)) ?? []) add(short(dsh(n)), { ...e, time }); held.delete(dsh(n)); }
     Object.values(LISTS).flat().find((s) => s.id === dsh(n)).mtimeMs = time;
   }
   if (ask.work) {
@@ -212,7 +216,7 @@ const ctl = createServer(async (req, res) => {
   if (ask.row) Object.assign(LISTS[ask.row[0]].find((s) => [ask.row[1], dsh(ask.row[1])].includes(s.id)), ask.row[2]);
   const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body, by: r.by })));
   res.setHeader('content-type', 'application/json');
-  const reads = nodes.乙.requests.filter((r) => r.path.endsWith('/user/session')).map((r) => [Number(r.query.id.slice(-12)), Number(r.query.chars)]);
+  const reads = nodes.乙.requests.filter((r) => r.path.endsWith('/user/session')).map((r) => [Number(r.query.id.slice(-12)), r.query.steps === 'none']);
   res.end(JSON.stringify({ got, reads, did: ask.agent && await agents[ask.agent[0]](...ask.agent.slice(1)) }));
 });
 

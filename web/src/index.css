@@ -1409,6 +1409,21 @@ body .wm-chat-answer a:not([href]) { color: inherit; text-decoration: none; curs
 .wm-chat-more:disabled { opacity: 0.4; cursor: default; }
 .wm-chat-line .wm-chat-proxy { margin-bottom: var(--wm-space-1); padding: 0; background: none; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
 .wm-chat-left { margin: 0; }
+/* 它停下来让他选：题目一行起，选项一样一行，再长自己滚 */
+.wm-chat-choice { max-height: 340px; margin: 0 0 var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-3) var(--wm-space-2); overflow-y: auto; border: 1px solid var(--wm-color-border-strong); border-radius: var(--wm-radius-md); background: var(--wm-color-surface); font-size: var(--wm-font-size-body-sm); }
+.wm-chat-choice > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--wm-space-3); min-height: 32px; }
+.wm-chat-choice > header > strong { color: var(--wm-color-warning-text); font-weight: var(--wm-font-weight-body-strong); }
+.wm-chat-choice > header .wm-chat-more { display: inline-block; margin: 0; }
+.wm-chat-choice > header .wm-chat-more[aria-current=true] { font-weight: var(--wm-font-weight-body-strong); text-decoration: underline; text-underline-offset: 4px; }
+.wm-chat-choice > p { margin: 0 0 var(--wm-space-2); overflow-wrap: anywhere; }
+.wm-chat-choice > .wm-chat-detail { color: var(--wm-color-text-secondary); white-space: pre-line; }
+.wm-chat-option { display: block; width: 100%; min-height: 32px; margin-top: var(--wm-space-1); padding: 5px var(--wm-space-3); border: 1px solid var(--wm-color-border-strong); border-radius: var(--wm-radius-md); background: var(--wm-color-surface); color: var(--wm-color-text); font: inherit; text-align: left; overflow-wrap: anywhere; }
+button.wm-chat-option { cursor: pointer; }
+button.wm-chat-option:hover { background: var(--wm-color-row-hover); }
+.wm-chat-option[aria-pressed=true] { border-color: var(--wm-color-primary); background: var(--wm-color-primary-subtle); }
+.wm-chat-option > b { font-weight: var(--wm-font-weight-body-strong); }
+.wm-chat-option > i { margin-left: var(--wm-space-2); color: var(--wm-color-primary); font-size: var(--wm-font-size-caption); font-style: normal; }
+.wm-chat-option > span { margin-left: var(--wm-space-2); color: var(--wm-color-text-secondary); }
 .wm-chat-left span { display: block; overflow: hidden; color: var(--wm-color-text); text-overflow: ellipsis; white-space: nowrap; }
 /* 输入框的内边距上游自己有；它下面放用量的那一条在这里是空的 */
 .wm-dsh-conversation [data-composer-card] { border: 1px solid var(--wm-color-border-strong); border-radius: var(--wm-radius-lg); padding: var(--wm-space-1) 0 0; background: var(--wm-color-surface); }
@@ -1439,6 +1454,7 @@ body .wm-chat-answer a:not([href]) { color: inherit; text-decoration: none; curs
 summary.wm-ss-part { display: list-item; padding-block: var(--wm-space-2); list-style-position: inside; }
 .wm-ss-row { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: var(--wm-space-2) var(--wm-space-3); border: 0; background: none; color: inherit; font: inherit; text-align: left; }
 .wm-ss-row:focus-visible { outline-offset: -3px; }
+.wm-ss-do { display: flex; gap: var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-3) var(--wm-space-2); }
 .wm-ss-name { display: flex; align-items: baseline; gap: var(--wm-space-2); }
 .wm-ss-name b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--wm-font-weight-body-strong); }
 .wm-ss-name .ant-typography { flex: none; }
@@ -1450,9 +1466,9 @@ summary.wm-ss-part { display: list-item; padding-block: var(--wm-space-2); list-
 /* 空着的、好几天没动的，那一句只留一行 */
 [data-testid=sessions-idle] .wm-ss-said, [data-testid=sessions-old] .wm-ss-said { -webkit-line-clamp: 1; }
 .wm-ss-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-1) var(--wm-space-3); min-height: 36px; padding: var(--wm-space-2) var(--wm-space-4); border-bottom: 1px solid var(--wm-color-border); }
-/* 名字只占一行，放不下就截断，不把按钮挤到下一行；多出来的宽度先给名字 */
-.wm-ss-head h2 { flex: 3 1 6em; max-width: max-content; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--wm-font-size-subtitle); }
-.wm-ss-head > .wm-ss-quiet { flex: 1 1 100px; }
+/* 名字、状态摆得下就一行，摆不下状态折到名字下面，按钮留在右边。名字只占一行，放不下就截断 */
+.wm-ss-who { flex: 1 1 160px; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--wm-space-3); }
+.wm-ss-who h2 { max-width: 100%; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--wm-font-size-subtitle); }
 .wm-ss-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--wm-space-2); margin-left: auto; }
 /* 窗口最上面的「当前任务」：一件一行，放不下的截断，点了「看全」才折行。窗口里不够放时是它自己缩、自己滚，对话、输入框和「发出」一直留着 */
 .wm-ss-task { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 41px; padding: var(--wm-space-1) var(--wm-space-4); border-bottom: 1px solid var(--wm-color-border); font-size: var(--wm-font-size-body-sm); }
@@ -1479,6 +1495,10 @@ summary.wm-ss-part { display: list-item; padding-block: var(--wm-space-2); list-
 .wm-ss-chat [data-composer-card] > :last-child { flex: none; container-type: normal; padding: var(--wm-space-1); }
 /* 高到窗口的三分之一为止：再长在框里滚。撑满了，上面写着「谁替你拟的」「当成代办」的那一行就被顶出去了 */
 .wm-ss-chat [data-input-scroll] { flex: 1; align-self: center; max-height: min(336px, 32vh); }
+/* 摆着它让他选的题目：窗口再矮，对话至少露三行，输入框和「发出」都在，让出地方的是题目 */
+.wm-ss-chat [data-composer-seat]:has(.wm-chat-choice) { max-height: calc(100% - 64px); }
+.wm-ss-chat [data-composer-seat] div:has(.wm-chat-choice) { min-height: 0; }
+.wm-ss-chat [data-composer-seat]:has(.wm-chat-choice) [data-input-scroll] { max-height: 96px; }
 .wm-ss-chat button[aria-label="停止生成"] { display: none; }
 /* 上游把这一栏限在 680～920 宽、居中，两边留着空。这里跟着窗口走：字一行到 960 为止，表格用满，输入框和下面常用的话左右对齐 */
 .wm-ss-chat [data-conversation-scroll] { --dsh-chat-content-width: 100%; --dsh-composer-card-max-width: 100%; --dsh-composer-side-clearance: 0px; }

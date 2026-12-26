@@ -645,6 +645,10 @@ jobs:
         run: node scripts/seat-conversation-text-unit.mjs
       - name: 「会话」页的判断单测（纯函数，清单怎么分怎么排·一句话是谁说的·常用的话怎么填；单列一步）
         run: node scripts/sessions-view-unit.mjs
+      - name: 会话收尾那几句是哪一种的单测（纯函数，在等人回话和问的是哪一句·定时的例行回报、没有变化；单列一步）
+        run: node scripts/closing-view-unit.mjs
+      - name: 会话停下来让人选什么的单测（纯函数，从那次调用的参数里认题目、选项、等到几时·一个词一个词地读，不执行·有人选了、没人答、回过了怎么分；单列一步）
+        run: node scripts/asked-view-unit.mjs
       - name: 「改授权」的分组和挡位单测（纯函数，和服务端的工具表逐个对·动一行只动这一行·「只看」「能改」里没有管理类·名单里别的一个不丢；单列一步）
         run: node scripts/grant-rows-unit.mjs
       - name: 驾驶舱骨架单测（纯函数——三栏尺寸、放大还原、数据视图引用、页签；单列一步）

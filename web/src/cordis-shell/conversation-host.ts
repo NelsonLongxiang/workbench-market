@@ -25,9 +25,11 @@ import { createSeatConversationDataSource, type ConversationDataSource } from '.
 import { captureDshFactory, DSH_CORDIS, DSH_UI_SLOTS, loadDshUiRenderer } from './dsh-ui-renderer-loader.ts';
 import './dsh-theme.css';
 import { AnswerText, copyPath, DraftLine, Left, LongText, SayLine, TaskAnswer, Untimed, Who } from './seat-conversation/ChatParts.tsx';
+import { ChoiceLine, type Choose } from './seat-conversation/ChoiceCard.tsx';
 import type { Desk } from './seat-conversation/drafts.ts';
 import { LEFT_ROW, QUIET_ROW } from './seat-conversation/events.ts';
 import { createSeatSessions, type Standing } from './seat-conversation/sessions.ts';
+import type { Choice } from '../choice-view.ts';
 import type { SeatTarget } from '../seat-session.ts';
 import type { TaskSaid } from '../sessions-view.ts';
 
@@ -48,6 +50,9 @@ export interface ConversationOptions {
   readonly desk?: Desk;
   /** 它自己写的「当前任务」由页面另外摆出来：读到了更新的一份、没有了都说一声，话里的那几行收成一行。不给就照原样写在话里 */
   readonly onTask?: (task: TaskSaid | undefined) => void;
+  /** 它停下来让人选：认出来、有变化都说一声，页面定了再用 setChoice 摆出来；点了哪一样，写进输入框也由页面办（onChoose）。只有「会话」页有 */
+  readonly onChoice?: (choice: Choice | null) => void;
+  readonly onChoose?: Choose;
 }
 
 export interface MountedConversation {
@@ -61,6 +66,8 @@ export interface MountedConversation {
   readonly edit: (change: (draft: string) => string) => void;
   /** 它在不在干活变了：输入框据此给「发送」还是「停止」，最后一轮据此写「已完成」 */
   readonly setStanding: (now: Standing) => void;
+  /** 输入框上面摆哪一次的选择题；null 是不摆 */
+  readonly setChoice: (choice: Choice | null) => void;
   readonly dispose: () => Promise<void>;
 }
 
@@ -137,7 +144,7 @@ function Frame(props: { renderSlot: (name: string, p: object, o: { entryKey: str
 export const mountSeatConversation = (container: HTMLElement, target: SeatTarget): Promise<MountedConversation> =>
   mountConversation(container, { id: target.seat_id, name: '席位', datasource: createSeatConversationDataSource(target) });
 
-export async function mountConversation(container: HTMLElement, { id, name, datasource, standing, confirmStop, desk, onTask }: ConversationOptions): Promise<MountedConversation> {
+export async function mountConversation(container: HTMLElement, { id, name, datasource, standing, confirmStop, desk, onTask, onChoice, onChoose }: ConversationOptions): Promise<MountedConversation> {
   const renderer = await loadDshUiRenderer();
   const locale = await plugin('@deepseek-ai/dsh-client-locale', () => import('@deepseek-ai/dsh-client-locale/client' as string));
   const uiSession = await plugin('@deepseek-ai/dsh-client-ui-session', () => import('@deepseek-ai/dsh-client-ui-session/client' as string));
@@ -188,7 +195,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
       name: 'wm.seat.services',
       apply(ctx: any) {
         for (const [name, value] of Object.entries(standIns(enter, openFile))) ctx.provide(name, value);
-        seat = createSeatSessions<unknown>({ sessionId: id, datasource, scope: ctx, sendMode, confirmStop, onTask });
+        seat = createSeatSessions<unknown>({ sessionId: id, datasource, scope: ctx, sendMode, confirmStop, onTask, onChoice });
         if (standing) seat.setStanding(standing);
         ctx.provide('sessions', seat.sessions);
       },
@@ -233,6 +240,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
         const say = (text: string) => seat!.binding.session.prompt([{ type: 'text', text }], 'queue');
         put('conversation.input.dock', { id: 'wm.say', order: 10, inject: () => ({ say }) }, SayLine);
         if (desk) put('conversation.input.dock', { id: 'wm.draft', order: 11, inject: () => ({ desk }) }, DraftLine);
+        if (onChoose) put('conversation.input.dock', { id: 'wm.choice', order: 9, inject: () => ({ choose: onChoose }) }, ChoiceLine);
         put('conversation.chat.node', { key: QUIET_ROW.kind }, () => null);
         put('conversation.chat.node', { key: LEFT_ROW.kind }, Left);
       },
@@ -260,5 +268,6 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     setSendMode: (mode) => enter.set({ value: { busyEnter: mode } }),
     edit: (change) => { write(change(read())); focus(); },
     setStanding: (now) => seat!.setStanding(now),
+    setChoice: (choice) => seat!.setChoice(choice),
   };
 }

@@ -68,7 +68,7 @@ export const TaskAnswer = memo(function TaskAnswer({ text, ...rest }: ComponentP
 /** 放在回复下面「复制、几点」那一行里的记号：这条没有时间，样式凭它不写几点 */
 export const Untimed = ({ messageId }: { messageId: string }) => (messageId.endsWith(UNTIMED) ? <i hidden className="wm-chat-untimed" /> : null);
 
-type UseSession = <T>(select: (s: SeatSnapshot) => T) => T;
+export type UseSession = <T>(select: (s: SeatSnapshot) => T) => T;
 /** 人问的还没答完，它就停了：写在它停下的地方。问的那句不挨着，就写出是哪一句。后面又说了话的，不再写 */
 export function Left({ node: { data }, useSession }: { node: { readonly data: LeftRow }; useSession: UseSession }) {
   if (useSession((s) => s.left) !== data.seq) return null;
