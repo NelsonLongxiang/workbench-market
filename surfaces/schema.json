@@ -957,7 +957,10 @@
       "changed INTEGER",
       "own INTEGER",
       "closed_at INTEGER",
-      "closed_by TEXT"
+      "closed_by TEXT",
+      "todo TEXT",
+      "picked TEXT",
+      "delivered INTEGER"
     ],
     "settings": [
       "key TEXT PK",

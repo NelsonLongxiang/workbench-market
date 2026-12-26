@@ -22,6 +22,7 @@ export interface PageAsk { before?: number; limit?: number; chars?: number; said
 export type SessionProblem = { ok: false; text: string; unavailable: boolean; unheard?: true; gone?: true; asleep?: true };
 export type SessionResult<T> = { ok: true; data: T; decision?: boolean } | SessionProblem;
 /** 发之前就写在输入框旁边的：节点太旧，或者还没给市场配「属主本人的话」那份委托 */
+export const AS_PROXY_SHORT = '这台会当成代办的话';
 export const AS_PROXY = '这台现在会把你的话当成代办。要算你本人说的，到它自己的 DSH 里说。';
 const ROUTE = '/api/teams/seat-session';
 /** 说一句可能要先把睡着的会话叫醒，服务端最多等节点 45 秒 */
@@ -45,11 +46,12 @@ export function canOpenSeatSession(mine: unknown, team: Team, member: Member): b
 }
 
 /** status 为 0：没收到答复（断网、超时） */
-export async function call(url: string, signal: AbortSignal, body?: object) {
+/** last：这一页要关了，关掉以后也要送到 */
+export async function call(url: string, signal: AbortSignal, body?: object, last = false) {
   try {
     const response = await fetch(url, {
       credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(body ? WRITE_MS : READ_MS)]),
-      ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+      ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}), keepalive: last,
       headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     });
     return { status: response.status, body: record(await response.json().catch(() => null)) };
@@ -69,12 +71,12 @@ export const ownProblem = ({ code, error }: Record<string, unknown> = {}): Sessi
 
 /** 睡着的会话没叫醒，话没送到：照那台说的为什么写，没说的（A2A-NET 0.8.29 和更早）多半也是内存不够。
  *  在那台的 DSH 里打开它是不看内存的，装不下整台会停：内存那一关没过的（asleep），都不引他去那里 */
-export function notWoken(action: SeatAction, body: Record<string, unknown> | null): SessionProblem | null {
+export function notWoken(action: Pick<SeatAction, 'action'>, body: Record<string, unknown> | null, onList = false): SessionProblem | null {
   if (body?.code !== 'not-live') return null;
   const said = (text: string, asleep = false): SessionProblem => ({ ok: false, text, unavailable: false, ...(asleep ? { asleep } : {}) });
-  const kept = '你这句还留在输入框，', later = kept + '过一会儿再发。', stay = '先别去 DSH 打开它，会把整台拖停。';
+  const kept = onList ? '这件事还在单子上，' : '你这句还留在输入框，', again = onList ? '再点。' : '再发。', later = `${kept}过一会儿${again}`, stay = '先别去 DSH 打开它，会把整台拖停。';
   if (action.action === 'stop') return said('它没在跑，没有要停的。');
-  if (body.why === 'loading') return said(`它正在醒过来，一时还没好。${kept}过半分钟再发。`);
+  if (body.why === 'loading') return said(`它正在醒过来，一时还没好。${kept}过半分钟${again}`);
   if (body.why === 'reset') return said(`上一次重置还没收尾，现在说什么它都收不到。${kept}先到那台 DSH 的重置插件里收尾。`);
   if (body.why === 'failed') return said(`那台没能把它加载起来，原因记在那台的 a2a/plugin.log 里。${later}`);
   if (body.why === 'excluded') return said(`那台设定了不叫醒它，只能在那台的 DSH 里打开。那样打开不看内存，装不下会把整台拖停，先看看那台还剩多少内存。${kept.slice(0, -1)}。`, true);

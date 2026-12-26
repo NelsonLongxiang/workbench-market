@@ -3,23 +3,29 @@
  * 「会话」页和全景读的是同一份，两处说的个数、谁在等他就不会两样。怎么分、怎么排在 web/src/sessions-view.ts。
  * 从一页到另一页，先摆上一页读到的，再在后面接着读：只留在内存里，换了人就丢（web/src/api.ts 的 carry）。
  * 看到哪儿了、钉了哪几个，记在这个人的浏览器里：只有会话编号和时刻，没有内容，也不告诉服务端。
+ * 这几样里要他动手的有几件也在这里数，侧栏的角标加上它（sideCount）：全景的那一句、单子的标题、角标是同一个数。
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MutableRefObject } from 'react';
 import { carry, loginNow } from './api';
 import type { Choice } from './choice-view';
-import type { Draft } from './cordis-shell/seat-conversation/drafts';
 import { getChoice, getDrafts, getNodes, getSessions, getTail } from './node-session';
 import type { SessionProblem } from './seat-session';
 import { allRows, MARKS_KEY, marksText, near, newMarks, parseMarks, seenTo, withChoice, withDrafts, withTail, worthAsk, worthLook, worthScan, type Looked, type Marks, type NodeList, type NodeRow, type Row, type Tail } from './sessions-view';
+import { takenOut } from './todo-send';
+import { sideTodos, type Placed } from './todo-view';
 import { useRepeat } from './use-repeat';
 
 /** 去会话里看到的：停在哪、有没有停下来让他选；again 是没读到、几时再试 */
 type Found = Record<string, Tail & Looked & { again?: number }>;
-/** list：哪几个会话有草稿等他发；asked：几时去问的 */
-export interface Drafts { list: readonly Draft[]; asked: number }
+/** list：等他发的草稿、请他办的事；asked：几时去问的 */
+export interface Drafts { list: readonly Placed[]; asked: number }
 /** 离开一页时留给下一页的。read：往前翻过的，各翻到清单的哪一刻 */
 interface Kept { who: string; lists: NodeList[]; drafts: Drafts | null; found: Found; read: ReadonlyMap<string, number> }
-const KEPT = 'sessions';
+const KEPT = 'sessions', SIDE = 'todo-side';
+/** 会话、草稿、配对这几样里要他动手的有几件，最近一次数的；一台都没接通、不是市场属主的，没有。换了人一起丢（web/src/api.ts 的 carry） */
+const watching = new Set<() => void>();
+export const sideCount = { get: () => carry.get<number>(SIDE), subscribe: (on: () => void) => { watching.add(on); return () => { watching.delete(on); }; } };
+const tellSide = (n?: number) => { if (n !== sideCount.get()) { carry.set(SIDE, n); for (const on of [...watching]) on(); } };
 /** 留着的清单多久以内还拿来先摆：再旧的，谁在等他多半变了 */
 const FRESH = 60_000;
 /** 摆上一页读到的。先问到了有哪几台、还没读到会话的，补上那时候的 */
@@ -60,7 +66,7 @@ const putChoice = (all: Found, { key, at }: Row, choice?: Choice | null): Found 
 /** 隔了这么久没读到清单：标签页被盖住了，或者那台没应答，中间问过什么没看见 */
 const GAP = 90_000;
 
-/** 去会话里看一眼，补到清单上：停下来的看停在哪，记录停住了的看是不是在等他选。六个六个来；记录没再变就不重看，没读到的过一分钟再试。正开着的（picked）让他选没有，由窗口说 */
+/** 去会话里看一眼，补到清单上：停下来的看停在哪，记录停住了的看是不是在等他选。几个一起来（node-session.ts 的 BEHIND）；记录没再变就不重看，没读到的过一分钟再试。正开着的（picked）让他选没有，由窗口说 */
 function useLooks(rows: Row[], marks: Marks, reading: boolean, picked: string, read: MutableRefObject<Map<string, number>>) {
   const [found, setFound] = useState<Found>({});
   const note = useCallback((r: Row, tail: Tail) => setFound((all) => put(all, r, tail)), []);
@@ -179,10 +185,15 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
   const reading = !problem && (!known || lists === null || (lists.length > 0 && !drafts) || lists.some((l) => l.sessions === null && !l.problem));
   const all = useMemo(() => (known ? allRows(lists ?? []) : []), [known, lists]);
   const { rows: looked, looking, asking, note, noteChoice, found, setFound } = useLooks(all, marks, reading, pickOf(all)?.key ?? '', read);
-  const rows = useMemo(() => withDrafts(looked, drafts?.list ?? []), [looked, drafts]);
+  /** 点了回答的、不用了的，先从单子上拿走 */
+  const out = useSyncExternalStore(takenOut.subscribe, takenOut.get), placed = useMemo(() => drafts && { ...drafts, list: drafts.list.filter((d) => !out.has(d.id)) }, [drafts, out]);
+  const rows = useMemo(() => withDrafts(looked, placed?.list ?? []), [looked, placed]);
   /** 都看清了再一起摆，免得刚摆上就换位置，手上正要点的跳走；摆出来过就一直摆着 */
   const clear = useRef(false);
   if (late || (!reading && !looking && !asking)) clear.current = true;
+  /** 要他动手的几件；一台都没接通的，没有这张单子 */
+  const todos = useMemo(() => (lists?.some((l) => l.node.paired) ? sideTodos(lists, rows, placed?.list ?? [], marks) : undefined), [lists, rows, placed, marks]);
+  useEffect(() => { if (on && known && clear.current) tellSide(todos?.length); }, [on, known, todos, reading, looking, asking, late]);
   useEffect(() => { if (known && lists) carry.set(KEPT, { who: who.current, lists, drafts, found, read: read.current } satisfies Kept); }, [known, lists, drafts, found, who]);
-  return { lists, problem, rows, drafts, marks, change, reading, looking, asking, clear: clear.current, note, noteChoice, again, draftsAgain: useCallback(() => void readDrafts(page.current.signal), [readDrafts]) };
+  return { lists, problem, rows, drafts: placed, todos, marks, change, reading, looking, asking, clear: clear.current, note, noteChoice, again, draftsAgain: useCallback(() => void readDrafts(page.current.signal), [readDrafts]) };
 }

@@ -4,8 +4,8 @@
  *   GET  /api/node-sessions?node=<节点>           这个节点上的会话。一个节点一个请求，哪台没应答不拖住别的
  *   GET  /api/node-sessions/messages?node&session&before&limit&chars&steps   一个会话的最近过程，往前翻页；steps=none 只要两边说的话
  *   POST /api/node-sessions/messages              说一句（steer 插进当前轮 / queue 排到下一轮；own 是本人在页面上亲手发的；draft 是照哪份草稿发的）或停当前轮（stop）
- *   GET  /api/node-sessions/drafts                智能体替他拟好、等他发的几句（services/session-drafts.ts）
- *   POST /api/node-sessions/drafts                一份草稿不用了（drop），或者点错了要回来（back）
+ *   GET  /api/node-sessions/drafts                智能体放给他的：拟好、等他发的话，请他办的事（services/session-drafts.ts）
+ *   POST /api/node-sessions/drafts                点了请他办的事里的一个回答（pick，answer 是第几个，从 0 数），不用了（drop），或者点错了要回来（back）
  *   POST /api/node-sessions/pair                  给一个节点配一份单独的委托（use：voice 是属主本人的话），start 出配对码，节点上批准以后 poll 领
  * 只认请求里的登录凭据认出的本人：管理口令、本机命令行、个人令牌都不是人。是不是属主在服务里判，等过节点之后再判一次。
  * 写请求照旧先过写请求总门（属主本来就是管理员），不进它的放行单。
@@ -46,6 +46,7 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
   };
   const nodeOf = (v: unknown) => str(v, 'node', /^peer_[0-9a-f]+$/, 64);
   const sessionOf = (v: unknown): string => { if (!isSessionId(v)) throw new HttpError(400, 'session 写法不对', { code: 'session_invalid' }); return v; };
+  const requestOf = (v: unknown) => str(v, 'request_id', /^[A-Za-z0-9._:-]{1,64}$/, 64);
   const draftOf = (v: unknown, name: string) => str(v, name, /^draft_[0-9a-f]{24}$/, 30);
   const saidOnly = (v: unknown) => v !== undefined && str(v, 'steps', /^none$/, 4) === 'none';
   const bodyOf = (req: express.Request): Record<string, unknown> => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
@@ -62,7 +63,7 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
 
   app.post('/api/node-sessions/messages', { action: 'node-session.write', kind: 'write', statusNotVerdict: JUDGED_HERE }, route((req, person) => {
     const body = bodyOf(req), node = nodeOf(body.node), session = sessionOf(body.session);
-    const requestId = str(body.request_id, 'request_id', /^[A-Za-z0-9._:-]{1,64}$/, 64);
+    const requestId = requestOf(body.request_id);
     if (body.action === 'stop') return sessions().act(person, node, session, { kind: 'stop', requestId });
     if (body.action !== 'steer' && body.action !== 'queue') throw new HttpError(400, '未知会话操作', { code: 'node_session_action_invalid' });
     if (typeof body.text !== 'string' || !body.text.trim() || [...body.text].length > 8000) {
@@ -79,6 +80,11 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
   }));
   app.post('/api/node-sessions/drafts', { action: 'node-session.draft-decide', kind: 'write', statusNotVerdict: JUDGED_HERE }, route(async (req, person) => {
     const body = bodyOf(req), id = draftOf(body.id, 'id'), no = sessions().permit(person);
+    if (body.action === 'pick') {
+      const { answer } = body, requestId = requestOf(body.request_id), own = ownWords(body, req.headers.origin);
+      if (typeof answer !== 'number') throw new HttpError(400, 'answer 是第几个回答，从 0 数', { code: 'session_draft_answer_invalid' });
+      return 'ok' in no ? no : drafts().pick({ id, answer, own: !!own }, person, ({ node, session, text }) => sessions().act(person, node, session, { kind: 'steer', text, requestId, own }));
+    }
     if (body.action !== 'drop' && body.action !== 'back') throw new HttpError(400, '未知草稿操作', { code: 'node_session_draft_action_invalid' });
     return 'ok' in no ? no : drafts().decide(id, body.action, person);
   }));

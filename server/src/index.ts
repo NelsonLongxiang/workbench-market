@@ -3895,9 +3895,10 @@ function mcpResultAccess(sess: McpSess | null, id: unknown): { kind: 'ok'; row: 
   if (scope === null || (scope !== 'all' && (row.target === null || !scope.has(row.target)))) return { kind: 'denied', tool: row.tool };
   return { kind: 'ok', row };
 }
-/** 工具调用成功之后：结果大就换成引用。网关关着（没有会话）、result_read 自己、上游报错的结果，照原样回 */
+/** 工具调用成功之后：结果大就换成引用。网关关着（没有会话）、result_read 自己、上游报错的结果，照原样回；
+ *  老客户端点名要的整份目录（access_info 带 full）也是：它们不认引用，工具一多就取不到参数表了 */
 function mcpByRef(sess: McpSess | null, toolName: string, args: any, out: unknown, origin: string, capabilityScope?: { area: string; principal: string }): unknown {
-  if (!sess || toolName === 'result_read' || toolName === 'invoke') return out;
+  if (!sess || toolName === 'result_read' || toolName === 'invoke' || (toolName === 'access_info' && args?.full === true)) return out;
   if (out && typeof out === 'object' && (out as any).isError === true) return out;
   const body = JSON.stringify(out ?? null);
   const bytes = Buffer.byteLength(body, 'utf8');

@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, answered, askedAt, askLine, askText, AT_DIALOG, choosing, clockOf, draftText, ENDLESS, firstUp, goalLine, goalOpen, harnessText, homeGo, homeLine, inlineOnly, lastSaid, letGo, longText, marksText, MORE_ROUNDS, movedAt, newMarks, nextRead, noteAsleep, offerText, outsideRows, parseMarks, partOf, parts, PHRASES, placesOf, plain, rowState, siteOf, SOON, spoken, standingOf, stateText, stillAsked, stillAsleep, summary, swapPhrase, tailOf, taskOf, taskText, taskWords, unanswered, unread, withChoice, withDrafts, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
+import { aboutOf, addPhrase, allRows, answered, askedAt, askLine, askText, AT_DIALOG, choosing, clockOf, draftText, ENDLESS, firstUp, goalLine, goalOpen, harnessText, homeGo, homeLine, inlineOnly, lastSaid, letGo, longText, marksText, MORE_ROUNDS, movedAt, newMarks, nextRead, noteAsleep, offerText, outsideRows, parseMarks, partOf, parts, PHRASES, placesOf, plain, rowState, siteOf, SOON, spoken, standingOf, stateText, stillAsked, stillAsleep, summary, swapPhrase, tailOf, taskOf, taskText, taskWords, unanswered, unread, withChoice, withDrafts, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
 import { notWoken } from '../web/src/seat-session.ts';
@@ -53,6 +53,9 @@ test('同一台机器上两个节点报了同一个别家会话，只列一次�
 test('节点开始报机器名以后，钉住的、看过的还认得；一台机器有两个名字，写成一个', () => {
   const before = allRows([{ node: node('peer_a'), sessions: [session('s1')] }]), after = allRows([{ node: node('peer_a'), machine: { id: 'm1', name: '机器一' }, sessions: [session('s1')] }]);
   assert.equal(after[0].key, before[0].key);
+  const owned = (...names) => allRows([{ node: node('peer_a'), sessions: names.map((name, i) => session(`x${i}`, { machine: { id: `m${i}`, name } })) }]).map((r) => [r.where, r.place]);
+  assert.deepEqual([owned("synthetic's Mac mini", '合成办公室电脑'), owned('synthetic’s Mac mini', 'other’s Mac mini'), owned("synthetic's Mac mini", 'Mac mini'), owned("it's")],
+    [[['Mac mini', "synthetic's Mac mini"], ['合成办公室电脑', '合成办公室电脑']], [['synthetic’s Mac mini', 'synthetic’s Mac mini'], ['other’s Mac mini', 'other’s Mac mini']], [["synthetic's Mac mini", "synthetic's Mac mini"], ['Mac mini', 'Mac mini']], [["it's", "it's"]]], '「谁的 Mac mini」只写机器，悬停看全名；写短了分不开的写全');
   const told = (id, name) => session(id, { harness: 'antigravity', can: [], machine: { id: 'm1', name } });
   assert.deepEqual(allRows([{ node: node('peer_a'), sessions: [told('antigravity:1', '机器一'), told('antigravity:2', '机器一的 Linux')] }]).map((r) => r.where), ['机器一', '机器一']);
 });
@@ -196,6 +199,9 @@ test('按名字、机器（短的、全名、地址都行）、在等什么、�
 test('等你的：有期限的在前，期限近的更前；没有期限的，新的在前', () => {
   const ask = (hours, by) => ({ waiting: [{ what: '定一下', since: ago(hours), ...(by ? { by } : {}) }] });
   assert.deepEqual(ids(listOf(session('late', ask(1)), session('early', ask(9)), session('due-2', ask(1, '2026-12-27')), session('due-1', ask(1, '2026-12-26')))), [['waiting', 'due-1', 'due-2', 'late', 'early']]);
+  // 智能体请他办的事写了几点前的，也按期限
+  const [due, late, todo] = listOf(session('due-1', ask(1, '2026-12-26')), session('late', ask(1)), session('todo', ask(9)));
+  assert.deepEqual(ids([due, late, { ...todo, todo: { title: '报修', by: NOW + 3_600_000 } }]), [['waiting', 'todo', 'due-1', 'late']]);
 });
 
 console.log('二、看过没看过、三天没动、钉住');
@@ -225,6 +231,13 @@ test('别的机器报上来的：不为了分组去它那里取；停着的，�
   assert.deepEqual(at(one(asking)), ['waiting', '先停三号，还是四号？']);
   assert.deepEqual([at(one({ said: { text: '五台排好了。', at: ago(1) } })), at(one({ ...asking, state: 'working' })), at(one({ said: { text: '停三号还是四号？' } })), at(one(asking, { id: 'm1' }))], [['unread', ''], ['working', ''], ['idle', ''], ['unread', '']], '没在问、在干活、没写几时说的不算；去看得了的等看过再说');
   assert.deepEqual([at(one(asking), { at: ago(1) }), at(one(asking), { at: ago(2) })], [['unread', ''], ['waiting', '先停三号，还是四号？']], '窗口看到他回过了就不算；那以后它又说了，再照清单');
+  assert.deepEqual([at(one({ said: { text: '·', at: ago(1) } })), at(one({ said: { text: '五台排好了。\n·', at: ago(1) } }))], [['routine', ''], ['unread', '']], '只回了一个记号、一个字没写的，不算说完了你还没看');
+});
+test('那句问得太短、单看不懂的，后面带上它前面说的；这一行写的是别的事，就不带', () => {
+  const marks = newMarks(NOW), row = (more = {}, asks = { ask: '你定 A 还是 B？', about: '建议 A：备件齐。', at: ago(1) }) => withTail(listOf(session('s', { ...said(1), at: ago(1), ...more }))[0], { asks, at: ago(1) }, marks, NOW);
+  assert.deepEqual([aboutOf(row()), askLine(row())], ['前面说的是：建议 A：备件齐。', '你定 A 还是 B？']);
+  const draft = (todo) => withDrafts([row()], [{ session: 's', by: '仓库助理', at: ago(1), ...(todo ? { todo: { title: '去量一下' } } : {}) }])[0];
+  assert.deepEqual([row({}, { ask: '停三号泵还是四号泵，哪一个先停？', at: ago(1) }), row({ waiting: [{ what: '选哪家？' }] }), { ...row(), left: { ask: '停不停', at: ago(1) } }, draft(false), draft(true)].map(aboutOf), Array(5).fill(''));
 });
 /** 一份「当前任务」 */
 const FOUR = ['做成什么样：八台泵的润滑周期排成一张表', '做到哪：五台排好，三台缺温度', '下一步：温度一到就补这三台', '能动什么：能改这张表，停机要你点头'], OFFER = '建议改成：先发五台，三台下周一补发';
@@ -265,7 +278,7 @@ const relayed = (text, time) => ({ ...they(`[A2A direct] (task t) 已验证来�
 const round = (time) => ({ ...they('<goal_round>\nObjective: "八台泵的润滑周期排成一张表"\nRound: 3/9', time), from: 'goal' }), tail = (...events) => tailOf(events).tail;
 const ASK = '三号泵要不要先停？', five = `五台排好了。\n\n${ASK}`;
 test('它说完了、话里在问他：记下问的是哪一句、几时说的；他回过、智能体替他回过就不算了；别的智能体、定时的、宿主自己叫它接着做的插进来都不算回', () => {
-  const asks = { ask: ASK, at: 2 }, start = [they('把周期排成一张表', 1), it(five, 2)];
+  const asks = { ask: ASK, about: '五台排好了。', at: 2 }, start = [they('把周期排成一张表', 1), it(five, 2)];
   assert.deepEqual(tail(...start), { said: { text: five, at: 2 }, asks, spoke: 1 });
   assert.deepEqual(tail(...start, relayed('温度表给你了', 3), it('收到，已经补进表里。', 4), timer(5), it('又到了两台的温度，补好了。', 6), round(7), it('第六台也排好了。', 8)).asks, asks);
   for (const reply of [they('先停', 3), they('总调度安排（非属主本人）：先停', 3)]) assert.equal(tail(...start, reply, it('停好了。', 4)).asks, undefined);
@@ -283,7 +296,7 @@ test('它写了「建议改成」：等的就是那一句，那份四行都带�
   assert.deepEqual(tail(they('排', 1), it(both, 2)), { said: { text: '五台排好了。', at: 2 }, asks: { ask: offer, at: 2, task: { parts: PARTS, offer } }, spoke: 1 });
   assert.deepEqual(tail(they('排', 1), relayed('催一下', 2), it(both, 3)).asks.ask, offer, '别的智能体叫的那一轮写的也算');
   assert.equal(tail(they('排', 1), it(both, 2), relayed('温度到了一台', 3), it(`${BLOCK}\n\n六台排好了。`, 4)).asks, undefined);
-  assert.deepEqual(tail(they('排', 1), it(`${BLOCK}\n\n${five}`, 2), relayed('温度到了一台', 3), it(`${BLOCK}\n\n六台排好了。`, 4)).asks, { ask: ASK, at: 2 });
+  assert.deepEqual(tail(they('排', 1), it(`${BLOCK}\n\n${five}`, 2), relayed('温度到了一台', 3), it(`${BLOCK}\n\n六台排好了。`, 4)).asks, { ask: ASK, about: '五台排好了。', at: 2 });
   assert.deepEqual(tail(they('排', 1), it(next, 2)).asks, { ask: '等你定三号泵停不停', at: 2 });
   assert.equal(tail(they('排', 1), it(next, 2), relayed('温度到了一台', 3), it(`${BLOCK}\n\n六台排好了。`, 4)).asks, undefined);
   assert.equal(tail(they('排', 1), it(`${BLOCK}\n\n五台排好了。`, 2)).asks, undefined, '「能动什么」里提到他点头，不是在问');
@@ -703,6 +716,10 @@ test('没叫醒、话没送到：照那台说的为什么写，没说的多半�
   for (const why of ['memory', undefined, 'excluded', 'loading', 'reset', 'failed']) assert.match(say(why).text, /你这句还留在输入框/);
   assert.deepEqual(say('memory', 'stop'), { ok: false, unavailable: false, text: '它没在跑，没有要停的。' });
   for (const body of [null, {}, { code: 'busy', why: 'memory' }]) assert.equal(notWoken({ action: 'queue', text: '看一下' }, body), null);
+  // 在单子上点了回答、没送进去的：字不在输入框里，写明事情还在单子上
+  const onList = (why) => notWoken({ action: 'steer' }, { ok: false, code: 'not-live', error: 'synthetic', why }, true).text;
+  assert.equal(onList('memory'), '这台内存不够，暂时叫不醒它。这件事还在单子上，过一会儿再点。先别去 DSH 打开它，会把整台拖停。');
+  for (const why of ['memory', undefined, 'excluded', 'loading', 'reset', 'failed']) assert.deepEqual([onList(why).includes('这件事还在单子上'), onList(why).includes('输入框'), onList(why).includes('再发')], [true, false, false], String(why));
 });
 
 test('没叫醒的记到它再动为止：和看到哪儿记在一处，存一遍读回来还在；它在干活、记录又动过，就不再先问', () => {

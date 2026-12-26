@@ -7,13 +7,14 @@
  * 一个节点一个请求：哪台没应答只影响它自己。会话内容只经过这里，不入库、不进日志。
  *
  * 清单一行的样子由 A2A-NET 定（GET /__dsh_a2a/user/sessions，0.8.28 起齐全），别家 harness 的会话也报到同一处。
+ * 0.8.32 起清单外面还有 clicks：这台上要属主本人点「允许」的配对。没有这一项是那台还说不出，不是没有。
  * 还没报 harness、state、can 的节点，按它现有的 live、status 推；没见过的 harness、state、why 原样交出去。
  */
 import type { UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { vaultHasCredential } from '../vault-api.ts';
 import { fail, NodeDelegateService, nodeFailure, object, type JsonObject } from './node-delegate.ts';
 import { actOnSession, clientOptions, SEAT_SESSION_DELEGATE, SESSION_ID, sessionClient, type SessionOperation } from './seat-sessions.ts';
-import type { OwnerVoiceService } from './owner-voice.ts';
+import { goalByHand, type OwnerVoiceService } from './owner-voice.ts';
 import type { GrantService } from './grant.ts';
 import type { PrincipalService } from './principal.ts';
 import { besidesTask } from '../task-lines.ts';
@@ -53,6 +54,16 @@ const outsideOf = (v: unknown): JsonObject[] => (object(v) && Array.isArray(v.go
   const goal = object(x) ? goalOf(x.goal) : undefined;
   return goal && typeof x.id === 'string' && SESSION_ID.test(x.id) ? [{ id: x.id, name: clip(x.name, 200) ?? x.id, goal }] : [];
 }) : []);
+
+/** 等属主到那台的页面上点「允许」的。名字是来要的那边自己报的，只当文字；link 只收那台上的路径。认不出是哪一种的也列出来 */
+const clicksOf = (v: unknown[]): JsonObject[] => v.slice(0, 50).flatMap((x) => {
+  if (!object(x) || typeof x.id !== 'string' || !/^[\x21-\x7e]{1,200}$/.test(x.id) || typeof x.link !== 'string' || !/^\/(?![/\\])[\x21-\x7e]{1,500}$/.test(x.link)) return [];
+  const scope = Array.isArray(x.scope) ? x.scope.slice(0, 20).flatMap((s) => clip(s, 40) ?? []) : [];
+  return [{
+    id: x.id, kind: clip(x.kind, 40), name: clip(x.name, 80), code: clip(x.code, 20), link: x.link, since: instant(x.since), until: instant(x.until),
+    ...(Number.isSafeInteger(x.days) && (x.days as number) > 0 ? { days: x.days } : {}), ...(scope.length ? { scope } : {}),
+  }];
+});
 
 /** 页面上能对一个会话办的几样：翻看、说一句、停下这一轮 */
 const ABILITIES = ['read', 'say', 'stop'];
@@ -123,7 +134,7 @@ export class NodeSessionService extends NodeDelegateService {
     return result;
   }
 
-  /** 登记着、能用的节点。各节点名片上的名字都一样，页面认地址；接没接通只看有没有那条凭据，不取出来 */
+  /** 登记着、能用的节点。各节点名片上的名字都一样，页面认地址；接没接通只看有没有那条凭据，不取出来。voice：他亲手发的话在那台算不算他本人说的 */
   async nodes(principal: string): Promise<UserResult<JsonObject>> {
     const may = this.permit(principal);
     if ('ok' in may) return may;
@@ -133,8 +144,9 @@ export class NodeSessionService extends NodeDelegateService {
       const node = this.pin({ peer_root: p.root_url, key_fingerprint: p.key_fingerprint });
       return node ? [node] : [];
     });
+    const voice = this.ctx.get('ownerVoice') as OwnerVoiceService;
     const nodes = await Promise.all(found.map(async (node) => ({
-      id: node.id, address: new URL(node.root_url).host, url: node.root_url,
+      id: node.id, address: new URL(node.root_url).host, url: node.root_url, voice: await voice.heard(node, principal),
       paired: await vaultHasCredential(this.credentialTitle(node), node.key_fingerprint, { scope: JSON.stringify(this.spec.scope) }),
     })));
     return { ok: true, nodes };
@@ -163,8 +175,8 @@ export class NodeSessionService extends NodeDelegateService {
   }
 
   /** 智能体要往一个会话里放草稿，先问：那台上有没有这个会话、在市场里能不能对它说话。只答这一句，清单不交出去；没接通、没应答是 unknown */
-  async says(peerId: string, session: string, agent: string): Promise<'yes' | 'none' | 'mute' | 'unknown'> {
-    const node = await this.open(() => ({ principal: `mcp:${agent}`, display_name: agent }), peerId);
+  async says(who: () => Actor | UserFailure, peerId: string, session: string): Promise<'yes' | 'none' | 'mute' | 'unknown'> {
+    const node = await this.open(who, peerId);
     if ('ok' in node) return 'unknown';
     const listed = await node.client().sessions();
     if (!listed.ok || !Array.isArray(listed.sessions)) return 'unknown';
@@ -183,10 +195,10 @@ export class NodeSessionService extends NodeDelegateService {
       if (gone) return gone;
       const rows: unknown = listed.sessions;
       if (!Array.isArray(rows)) return fail(502, 'node_session_node_response', '节点返回了无效的会话清单');
-      const { machine, outside } = listed as unknown as JsonObject, { version } = node.card, unjoined = outsideOf(outside), tells = reached(version, GOALS);
+      const { machine, outside, clicks } = listed as unknown as JsonObject, { version } = node.card, unjoined = outsideOf(outside), tells = reached(version, GOALS);
       return {
         ok: true, sessions: rows.slice(0, MAX_ROWS).flatMap((raw) => rowOf(raw, tells) ?? []), truncated: listed.truncated === true || rows.length > MAX_ROWS,
-        machine: machineOf(machine), ...(unjoined.length ? { outside: unjoined } : {}), ...(reached(version, DIRECT) ? { direct: true } : {}),
+        machine: machineOf(machine), ...(Array.isArray(clicks) ? { clicks: clicksOf(clicks) } : {}), ...(unjoined.length ? { outside: unjoined } : {}), ...(reached(version, DIRECT) ? { direct: true } : {}),
       };
     };
     return this.audit(principal, peerId, 'list', null, await list());
@@ -198,6 +210,8 @@ export class NodeSessionService extends NodeDelegateService {
     const run = async (): Promise<UserResult<JsonObject>> => {
       const node = await this.open(() => this.permit(principal), peerId);
       if ('ok' in node) return node;
+      const held = (op.kind === 'steer' || op.kind === 'queue') && goalByHand(op.text, own);
+      if (held) return held;
       const voice = this.ctx.get('ownerVoice') as OwnerVoiceService;
       const client = await voice.through(sessionClient(node.client(clientOptions(op))), own, node.peer, node.actor);
       if ('ok' in client) return client;

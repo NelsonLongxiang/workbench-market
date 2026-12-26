@@ -1,6 +1,6 @@
 import type { createUserClient, OwnerAction, UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { fail, NodeDelegateService, nodeFailure, object, PAGE_TIMEOUT_MS, PROMPT_TIMEOUT_MS, type DelegateSpec, type JsonObject } from './node-delegate.ts';
-import { isGoalCommand, type OwnerVoiceService, type OwnWords, type Prompt } from './owner-voice.ts';
+import { goalByHand, isGoalCommand, type OwnerVoiceService, type OwnWords, type Prompt } from './owner-voice.ts';
 import { sessionPage, type PageAsked } from './session-page.ts';
 import type { SeatKey, TeamService } from './team.ts';
 import { executeConversationDecision, parseConversationDecision } from './conversation-work-decisions.ts';
@@ -119,6 +119,8 @@ export class SeatSessionService extends NodeDelegateService {
     const decision = op.kind !== 'read' && op.kind !== 'stop' && parseConversationDecision(op.text);
     const assignment = decision ? this.teams.assistantAssignment(principal, target.seat) : null;
     if (decision && assignment === null) return audit(fail(403, 'conversation_decision_own_assistant_required', '只接受本人助理会话的指令'));
+    const says = op.kind === 'steer' || op.kind === 'queue', own = says ? op.own : undefined, held = says && goalByHand(op.text, own);
+    if (held) return audit(held);
     const off = this.off();
     if (off) return audit(off);
     const node = this.pin(target.node);
@@ -152,7 +154,6 @@ export class SeatSessionService extends NodeDelegateService {
       return audit(result.body.ok === true ? { ...result.body, ok: true, conversation_decision: true } :
         fail(result.status, String(result.body.error), '指令未执行，请确认事项状态、权限和输入。'));
     }
-    const says = op.kind === 'steer' || op.kind === 'queue', own = says ? op.own : undefined;
     const todo = says && !(own && isGoalCommand(op.text)) && this.teams.assistantAssignment(principal, target.seat) !== null ? { ...op, text: ASK_FIRST_LINE + '\n' + op.text } : op;
     const client = await this.voice.through(sessionClient(this.clientFor(node, stored.delegate, beforeAction.actor, clientOptions(op))), own, node, beforeAction.actor);
     if ('ok' in client) return audit(client);

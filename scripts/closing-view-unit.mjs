@@ -4,7 +4,7 @@
  *   node scripts/closing-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { askOf, calmOf } from '../web/src/closing-view.ts';
+import { askIn, askOf, calmOf } from '../web/src/closing-view.ts';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -60,6 +60,15 @@ test('别的智能体叫它做的那一轮：话里的「你」是那个智能�
   assert.deepEqual([askOf('三号泵停不停，请属主定。', true), askOf('## 需要属主定的两件事\n一\n二\n三\n四\n五', true)], ['三号泵停不停，请属主定。', '需要属主定的两件事：一']);
   assert.equal(askOf('三号泵停不停，请属主定。你收到了吗？', true), '三号泵停不停，请属主定。你收到了吗？');
 });
+test('问句太短、单看不懂的，带上它前面说的：最近的一行，太短就再往前；一串选项连着上面那句说明一起给；太长的截断', () => {
+  const about = (text) => askIn(text)?.about, pump = '三号泵的轴承连着三天升温，备件今天到，建议先停三号。';
+  assert.deepEqual([askIn(`${pump}\n\n你定 A 还是 B？`), askIn(`${pump}你定哪个？`)], [{ ask: '你定 A 还是 B？', about: pump }, { ask: '你定哪个？', about: pump }], '同一行里的也算前面');
+  assert.equal(about(`巡检做完了。\n${pump}\n备件齐。\n选哪个？`), `${pump} 备件齐。`, '一行太短的，再往前一行');
+  assert.equal(about(`巡检做完了，一共八台，都记在表里了，照片也传了。\n\n有两种停法：\n\n1. 今晚停三号，明早换轴承\n2. **明早**停四号，下午换\n\n选哪个？`), '有两种停法： 1. 今晚停三号，明早换轴承 2. 明早停四号，下午换');
+  assert.equal(about(`1. ${'甲'.repeat(200)}\n选哪个？`), `1. ${'甲'.repeat(157)}…`);
+  assert.deepEqual([about('选哪个？'), about(`${pump}\n明早八点停三号泵，还是今晚十点停四号泵？`), about(`${pump}\n## 需要你定\n一\n二\n三\n四\n五`), askIn('五台都排好了。')], [undefined, undefined, undefined, undefined], '前面没话的、问得够长的、写成小标题的不带');
+  assert.equal(askIn(`${pump}\n停不停，请属主定。`, true).about, pump);
+});
 test('什么都没写的、只有记号的，不算', () => silent('', '\n\n---\n', '？', '五台都排好了。'));
 
 console.log('二、是不是例行回报');
@@ -79,6 +88,11 @@ test('出了错、没取到的不收起来；写明没有异常的不算出错�
 test('看的是开头几句：后面贴着的长清单里提到失败的不算，变化写在很后面的也不算例行', () => {
   const long = '三号泵温度七十一度，'.repeat(45);
   assert.deepEqual([calmOf(`没有变化。\n${long}\n往年失败过两次`, true), calmOf(`${long}\n没有变化。`, true)], [true, false]);
+});
+
+test('只回了一个记号、一个字没写的：不管谁叫的，都是没有新的要说', () => {
+  assert.deepEqual(['·', '。', ' — \n\n…', '✓'].flatMap((t) => [calmOf(t, true), calmOf(t, false)]), Array(8).fill(true));
+  assert.deepEqual(['好', '1', 'ok', '', ' \n'].map((t) => calmOf(t, false)), Array(5).fill(false), '空的不算：那一次只写了四行「当前任务」，四行另外摆着');
 });
 
 console.log(`\nclosing-view-unit: ${passed} 过 / ${failed} 败`);

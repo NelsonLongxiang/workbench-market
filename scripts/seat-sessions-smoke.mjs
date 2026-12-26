@@ -651,11 +651,12 @@ try {
         before = requests.length;
         assert.deepEqual((await speak(SESSIONS.alpha)).json, { ok: true, delivered: 'queued', woken: true, replayed: false });
         assert.deepEqual((await speak(SESSIONS.alpha, '/goal resume')).json, { ok: true, delivered: 'command', done: true, result: 'Goal resumed', replayed: false });
-        assert.equal((await speak(SESSIONS.alpha, '/goal resume', {})).json.delivered, 'queued');
+        // 不是亲手点的、不是属主的，说「/goal …」都不送：到了会话里只是一句话，目标不会动
+        for (const viewer of [SESSIONS.alpha, SESSIONS.beta]) { const held = await speak(viewer, '/goal resume', {}); assert.deepEqual([held.status, held.json.code], [409, 'owner_voice_by_hand']); }
         assert.equal((await speak(SESSIONS.beta)).status, 403);
         // 席位是他自己的助理时，前面照旧带「先问再做」；本人说的 /goal 是给宿主的命令，原样送
         const first = assistantMark === 'on' ? askFirstLine + '\n' : '';
-        assert.deepEqual(prompts(before), [[true, 'user:alpha', 'Asia/Shanghai', first + input], [true, 'user:alpha', 'Asia/Shanghai', '/goal resume'], [false, null, null, first + '/goal resume']]);
+        assert.deepEqual(prompts(before), [[true, 'user:alpha', 'Asia/Shanghai', first + input], [true, 'user:alpha', 'Asia/Shanghai', '/goal resume']]);
       } finally { assert.equal((await call('POST', `/api/grants/${grant}/revoke`, { reason: '合成：撤' })).status, 200); }
       assert.deepEqual([(await speak(SESSIONS.alpha)).status, 'voice' in (await read(SESSIONS.alpha)).json], [403, false]);
     });

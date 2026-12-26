@@ -287,7 +287,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "25658", "etag": "W/\"643a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "25936", "etag": "W/\"6550-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": [
               { "name": "access_info", "description": "查本会话的权限：会话名、已授权工具、工具目录（本地 + 上游聚合；默认只给索引——每项是名字、一行说明、category=read/write/admin、granted，不带参数表）、本会话提过的权限申请及状态（通用申请编号 mcp-N，台的申请 bench-N）。要某个工具的参数表和完整说明，带 tool（没批的工具也取得到）；带 ref 只回这一条申请；带 full: true 回整份目录连参数表（大，只在确实要全量时用）。三者一次只能给一个。任何已认证会话都能调，不受授权限制——调用工具被拒或 tools/list 里找不到想要的工具时先调它。", "category": "read", "always_allowed": true },
               { "name": "invoke", "description": "调用已声明的领域能力。先用 access_info 找目标与参数，决定类只会提交待人确认的提案。", "category": "write", "always_allowed": true },
@@ -355,9 +355,9 @@
               { "name": "work_list", "description": "列出本人安排的事和各自走到哪一步，标出哪件在等本人。只有本人签给你的代办委托带「看我安排的事」时可用。", "category": "read", "delegated_only": true },
               { "name": "work_get", "description": "看本人安排的一件事（item_id 来自 work_list）：进展、团队的提问和答复、最近的经过。只读。", "category": "read", "delegated_only": true },
               { "name": "work_create", "description": "凭本人签发的「替我安排事项」委托代建一件待过目的事项。重试使用原 idempotency_key。同一席位收到多人的委托时需指定 delegation_id。", "category": "write", "delegated_only": true },
-              { "name": "session_draft_put", "description": "替市场属主拟一句话，放进某个会话的输入框，等他看过、改过、自己点发出。这里发不出去：他点了，那个会话才收到，按他本人说的算。同一句重复放只算一份，要改就先收回再放。三天没发自动过期。应答里有编号和能给他点的链接。", "category": "write" },
-              { "name": "session_draft_list", "description": "看你替属主拟的几句现在怎样：waiting 等他发，sent 他发了，dropped 他不用，withdrawn 你收回了，expired 过期。发了的写明他改没改过原话（changed）、那台节点当他本人说的还是当代办（own）。只列你自己放的，新的在前，最多 50 条。", "category": "read" },
-              { "name": "session_draft_withdraw", "description": "收回你替属主拟的一句。只能收回自己放的、他还没发的。", "category": "write" }
+              { "name": "session_draft_put", "description": "放一条给市场属主，等他自己点：请他办的一件事，或者替他拟好的一句话。请他办事写 title，进他首页的「要你动手」；他点了哪个回答，那一句就当他本人的话发进 session 那个会话，说不了话的会话用 session_draft_list 看他点了哪个。替他拟话写 text，进那个会话的输入框，他看过再点发出。替他发、替他点都不行。重复放只算一份，要改先收回；没写 by 的三天过期。", "category": "write" },
+              { "name": "session_draft_list", "description": "看你放给属主的几条现在怎样：waiting 等他点，sent 他点了，dropped 他不用，withdrawn 你收回了，expired 过期。点了回答的写明是哪一个（picked）、送没送进那个会话（delivered，没送进去的照 picked 办），发了拟好的话的写明他改没改过（changed）；own 是算不算他本人说的。只列你自己放的，新的在前，最多 50 条。", "category": "read" },
+              { "name": "session_draft_withdraw", "description": "收回你放给属主的一条。只能收回自己放的、他还没点的。", "category": "write" }
             ]
           }
         },
