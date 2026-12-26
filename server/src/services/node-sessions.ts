@@ -17,6 +17,11 @@ import type { OwnerVoiceService } from './owner-voice.ts';
 import type { GrantService } from './grant.ts';
 import type { PrincipalService } from './principal.ts';
 
+/** 别家 harness 报来的会话：前面是哪一家 */
+const REPORTED_ID = /^[a-z0-9][a-z0-9-]{0,31}:[A-Za-z0-9._:-]{1,128}$/;
+/** 会话编号写得对不对；有没有、能不能翻看和说话，由节点说了算 */
+export const isSessionId = (v: unknown): v is string => typeof v === 'string' && v.length <= 161 && (SESSION_ID.test(v) || REPORTED_ID.test(v));
+
 /** 节点一次最多给两百行，这里放宽到五百，再多的不收 */
 const MAX_ROWS = 500;
 const clip = (v: unknown, max: number): string | undefined => {
@@ -67,6 +72,8 @@ function rowOf(raw: unknown): JsonObject | null {
   };
 }
 
+type Actor = { principal: string; display_name: string };
+
 export class NodeSessionService extends NodeDelegateService {
   constructor(ctx: any) {
     super(ctx, 'nodeSessions', {
@@ -79,7 +86,7 @@ export class NodeSessionService extends NodeDelegateService {
   }
 
   /** 此刻是不是启用的属主。是就给出代办人，不是就给回给他的话 */
-  private permit(principal: string): { principal: string; display_name: string } | UserFailure {
+  permit(principal: string): Actor | UserFailure {
     const p = (this.ctx.get('principals') as PrincipalService).get(principal) as { kind?: string; status?: string; display_name?: string } | null;
     if (!p || p.kind !== 'person' || p.status !== 'active' || !(this.ctx.get('grants') as GrantService).isOwner(principal)) {
       return fail(403, 'node_session_owner_required', '只有市场属主能看各节点的会话');
@@ -109,9 +116,9 @@ export class NodeSessionService extends NodeDelegateService {
     return { ok: true, nodes };
   }
 
-  /** 人、节点、名片、委托都过了，给出一个能发请求的口子 */
-  private async open(principal: string, peerId: string) {
-    const may = this.permit(principal);
+  /** 人、节点、名片、委托都过了，给出一个能发请求的口子。who 每次现问：这个人此刻还许不许 */
+  private async open(who: () => Actor | UserFailure, peerId: string) {
+    const may = who();
     if ('ok' in may) return may;
     const off = this.off();
     if (off) return off;
@@ -122,7 +129,7 @@ export class NodeSessionService extends NodeDelegateService {
     const stored = await this.storedDelegate(node);
     if (!stored) return this.vaultLocked();
     const still = () => {
-      const now = this.permit(principal);
+      const now = who();
       return 'ok' in now ? now : this.current(node) ? undefined : this.nodeChanged();
     };
     const gone = still();
@@ -130,10 +137,20 @@ export class NodeSessionService extends NodeDelegateService {
     return { peer: node, actor: may, secret: stored.secret, still, client: (options?: ReturnType<typeof clientOptions>) => this.clientFor(node, stored.delegate, may, options) };
   }
 
+  /** 智能体要往一个会话里放草稿，先问：那台上有没有这个会话、在市场里能不能对它说话。只答这一句，清单不交出去；没接通、没应答是 unknown */
+  async says(peerId: string, session: string, agent: string): Promise<'yes' | 'none' | 'mute' | 'unknown'> {
+    const node = await this.open(() => ({ principal: `mcp:${agent}`, display_name: agent }), peerId);
+    if ('ok' in node) return 'unknown';
+    const listed = await node.client().sessions();
+    if (!listed.ok || !Array.isArray(listed.sessions)) return 'unknown';
+    const row = (listed.sessions as unknown[]).map(rowOf).find((r) => r?.id === session);
+    return row ? ((row.can as string[]).includes('say') ? 'yes' : 'mute') : listed.truncated === true ? 'unknown' : 'none';
+  }
+
   /** 一个节点上的会话 */
   async sessions(principal: string, peerId: string): Promise<UserResult<JsonObject>> {
     const list = async (): Promise<UserResult<JsonObject>> => {
-      const node = await this.open(principal, peerId);
+      const node = await this.open(() => this.permit(principal), peerId);
       if ('ok' in node) return node;
       const listed = await node.client().sessions();
       if (!listed.ok) return nodeFailure(listed, node.secret);
@@ -151,7 +168,7 @@ export class NodeSessionService extends NodeDelegateService {
   async act(principal: string, peerId: string, session: string, op: SessionOperation): Promise<UserResult<JsonObject>> {
     const own = op.kind === 'steer' || op.kind === 'queue' ? op.own : undefined;
     const run = async (): Promise<UserResult<JsonObject>> => {
-      const node = await this.open(principal, peerId);
+      const node = await this.open(() => this.permit(principal), peerId);
       if ('ok' in node) return node;
       const voice = this.ctx.get('ownerVoice') as OwnerVoiceService;
       const client = await voice.through(sessionClient(node.client(clientOptions(op))), own, node.peer, node.actor);

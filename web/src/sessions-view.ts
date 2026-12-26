@@ -24,8 +24,8 @@ export interface NodeList { node: NodeRow; machine?: Machine; sessions: SessionR
 export interface Place { where: string; place: string }
 /** 人问了一句，它没答完就停了：问的是什么、几时问的 */
 export interface Left { ask: string; at: number }
-/** 清单里的一行：哪个节点报的、在哪台机器、这份清单几时去读的；site：它那台 DSH 的网页，别家的会话没有 */
-export interface Row extends SessionRow, Place { node: string; key: string; asked: number; site?: string; left?: Left }
+/** 清单里的一行：哪个节点报的、在哪台机器、这份清单几时去读的；site：它那台 DSH 的网页，别家的会话没有；draft：智能体替他拟好一句、等他发，谁拟的、几时放的 */
+export interface Row extends SessionRow, Place { node: string; key: string; asked: number; site?: string; left?: Left; draft?: { by: string; at: number } }
 
 /** 地址拆成主机和端口；主机写短，只留末段（「.65」），不是这种地址的照原样 */
 const hostOf = (address: string): [host: string, short: string, port: string] => {
@@ -55,6 +55,12 @@ export function allRows(lists: readonly NodeList[]): Row[] {
   }
   return [...seen.values()];
 }
+
+/** 清单上添上等他发的草稿，几份的写先放的那份。只能看的会话发不出去，不提 */
+export const withDrafts = (rows: readonly Row[], drafts: readonly { session: string; by: string; at: number }[]): Row[] => rows.map((r) => {
+  const first = r.can.includes('say') ? drafts.find((d) => d.session === r.id) : undefined;
+  return first ? { ...r, draft: { by: first.by, at: first.at } } : r;
+});
 
 const HARNESS: Record<string, string> = { dsh: 'DSH', 'claude-code': 'Claude Code', antigravity: 'Antigravity', codex: 'Codex' };
 export const harnessText = (h: string): string => HARNESS[h] ?? h;
@@ -94,8 +100,8 @@ export const withPin = (m: Marks, key: string, on: boolean): Marks => ({ ...m, p
 /** 没答完的不用管了：和看到哪儿记在同一处，这个会话里那以前问的都不再提 */
 export const letGo = (key: string, at: number): Record<string, number> => ({ [`${key} left`]: at });
 
-/** 最后有动静是什么时候。空着的看最后一句是几时说的：宿主插的提示、重启也会改记录的时刻，不算它动过 */
-export const movedAt = (r: Pick<Row, 'state' | 'said' | 'at' | 'left'>): number | undefined => (r.state === 'idle' ? r.left?.at ?? r.said?.at ?? r.at : r.at ?? r.said?.at);
+/** 最后有动静是什么时候：有草稿等他发，就是放草稿的时候。空着的看最后一句是几时说的：宿主插的提示、重启也会改记录的时刻，不算它动过 */
+export const movedAt = (r: Pick<Row, 'state' | 'said' | 'at' | 'left' | 'draft'>): number | undefined => r.draft?.at ?? (r.state === 'idle' ? r.left?.at ?? r.said?.at ?? r.at : r.at ?? r.said?.at);
 /** 窗口要知道的：它在不在干活、停没停、清单是几时的。还在等人的不算停；断了联系的不知道停没停，也不替它说「已停止」 */
 export const standingOf = (r: Row): { running: boolean; stopped: boolean; at?: number; asked: number } =>
   ({ running: r.state === 'working', stopped: !r.waiting?.length && (r.state === 'idle' || r.state === 'stopped'), at: r.at, asked: r.asked });
@@ -152,7 +158,7 @@ const isNew = (r: Row, { marks, open }: Look): boolean => (r.key === open?.key ?
 const OLD = 60 * HOUR;
 /** 该在哪一段；钉没钉另算 */
 export function partOf(r: Row, look: Look): Part {
-  if (r.waiting?.length) return 'waiting';
+  if (r.waiting?.length || r.draft) return 'waiting';
   const state = STATES.find((s) => s === r.state) ?? 'other', recent = (look.now ?? Date.now()) - (movedAt(r) ?? 0) < OLD;
   if (state !== 'idle') return state;
   return r.left && recent ? 'waiting' : isNew(r, look) ? 'unread' : recent ? 'idle' : 'old';
@@ -183,6 +189,8 @@ export const plain = (text: string): string => text
   .replace(/```\w*|\*\*|`/g, '')
   .replace(/[\s|]+/g, ' ').trim();
 
+/** 清单里等他发的草稿怎么写 */
+export const draftText = ({ by }: { by: string }): string => `${by}替你拟了一句，等你发`;
 /** 等你定的一件事：有期限的先写期限 */
 export function askText({ what, by }: { what: string; by?: string }): string {
   const day = by && /^\d{4}-(\d\d)-(\d\d)/.exec(by);
@@ -190,13 +198,13 @@ export function askText({ what, by }: { what: string; by?: string }): string {
 }
 
 /** 等你的：有期限的在前、期限近的更前，然后是等得久的 */
-const urgent = (r: Row): string => `${r.waiting?.find((w) => w.by)?.by ?? '~'} ${String(r.waiting?.[0]?.since ?? r.left?.at ?? r.at ?? 0).padStart(15, '0')}`;
+const urgent = (r: Row): string => `${r.waiting?.find((w) => w.by)?.by ?? '~'} ${String(r.waiting?.[0]?.since ?? r.draft?.at ?? r.left?.at ?? r.at ?? 0).padStart(15, '0')}`;
 
 /** 按段分好：钉住的按钉的先后，等你的按紧急，别的最近有动静的在前。在干活的一直在动，刚动过的几个按名字排，不在手底下换来换去。没有的段不出现 */
 export function parts(rows: readonly Row[], look: Look): { part: Part; title: string; rows: Row[] }[] {
   const words = findWords(look.find ?? ''), pins = look.marks.pins, just = (look.now ?? Date.now()) - STILL;
   const moved = (part: Part, r: Row): number => Math.min(movedAt(r) ?? 0, part === 'working' ? just : Infinity);
-  const hit = words.length ? rows.filter((r) => hasWords(findText([r.name, r.where, r.place, harnessText(r.harness), ...(r.waiting ?? []).map((w) => w.what), r.left?.ask ?? '', r.said?.text ?? '']), words)) : rows;
+  const hit = words.length ? rows.filter((r) => hasWords(findText([r.name, r.where, r.place, harnessText(r.harness), ...(r.waiting ?? []).map((w) => w.what), r.draft?.by ?? '', r.left?.ask ?? '', r.said?.text ?? '']), words)) : rows;
   const order = (part: Part) => (a: Row, b: Row): number => (part === 'pinned' ? pins.indexOf(a.key) - pins.indexOf(b.key)
     : part === 'waiting' ? (urgent(a) < urgent(b) ? -1 : 1) : moved(part, b) - moved(part, a) || (part === 'working' ? a.name.localeCompare(b.name, 'zh') : 0));
   return PARTS.flatMap(([part, title]) => {

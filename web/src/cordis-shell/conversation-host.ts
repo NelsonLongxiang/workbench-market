@@ -24,7 +24,8 @@ import { array, boolean, enum as zodEnum, number, object, string } from 'zod';
 import { createSeatConversationDataSource, type ConversationDataSource } from './conversation-datasource.ts';
 import { captureDshFactory, DSH_CORDIS, DSH_UI_SLOTS, loadDshUiRenderer } from './dsh-ui-renderer-loader.ts';
 import './dsh-theme.css';
-import { AnswerText, copyPath, Left, LongText, SayLine, Untimed, Who } from './seat-conversation/ChatParts.tsx';
+import { AnswerText, copyPath, DraftLine, Left, LongText, SayLine, Untimed, Who } from './seat-conversation/ChatParts.tsx';
+import type { Desk } from './seat-conversation/drafts.ts';
 import { LEFT_ROW, QUIET_ROW } from './seat-conversation/events.ts';
 import { createSeatSessions, type Standing } from './seat-conversation/sessions.ts';
 import type { SeatTarget } from '../seat-session.ts';
@@ -42,6 +43,8 @@ export interface ConversationOptions {
   readonly standing?: Standing;
   /** 停当前轮之前先问一句 */
   readonly confirmStop?: () => Promise<boolean>;
+  /** 智能体替他拟好、等他发的话往哪放。只有「会话」页有 */
+  readonly desk?: Desk;
 }
 
 export interface MountedConversation {
@@ -131,7 +134,7 @@ function Frame(props: { renderSlot: (name: string, p: object, o: { entryKey: str
 export const mountSeatConversation = (container: HTMLElement, target: SeatTarget): Promise<MountedConversation> =>
   mountConversation(container, { id: target.seat_id, name: '席位', datasource: createSeatConversationDataSource(target) });
 
-export async function mountConversation(container: HTMLElement, { id, name, datasource, standing, confirmStop }: ConversationOptions): Promise<MountedConversation> {
+export async function mountConversation(container: HTMLElement, { id, name, datasource, standing, confirmStop, desk }: ConversationOptions): Promise<MountedConversation> {
   const renderer = await loadDshUiRenderer();
   const locale = await plugin('@deepseek-ai/dsh-client-locale', () => import('@deepseek-ai/dsh-client-locale/client' as string));
   const uiSession = await plugin('@deepseek-ai/dsh-client-ui-session', () => import('@deepseek-ai/dsh-client-ui-session/client' as string));
@@ -160,9 +163,17 @@ export async function mountConversation(container: HTMLElement, { id, name, data
   };
   let unmount: (() => void) | null = null;
   let disposed = false;
+  // 他点进了输入框、在里面按过键，还没离开。打开时光标是对话组件自己放进去的，不算
+  let typing = false;
+  const listening = new AbortController();
+  if (desk) for (const type of ['pointerdown', 'keydown', 'focusout']) container.addEventListener(type, (e) => {
+    if ((e.target as Element).closest('[data-composer-input]')) typing = type !== 'focusout';
+  }, { capture: true, signal: listening.signal });
   const dispose = async () => {
     if (disposed) return;
     disposed = true;
+    listening.abort();
+    desk?.close();
     unmount?.();
     seat?.dispose();
     for (const fiber of fibers.reverse()) await fiber.dispose();
@@ -218,6 +229,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
         put('conversation.chat.assistant-actions', { id: 'wm.untimed', order: 0 }, Untimed);
         const say = (text: string) => seat!.binding.session.prompt([{ type: 'text', text }], 'queue');
         put('conversation.input.dock', { id: 'wm.say', order: 10, inject: () => ({ say }) }, SayLine);
+        if (desk) put('conversation.input.dock', { id: 'wm.draft', order: 11, inject: () => ({ desk }) }, DraftLine);
         put('conversation.chat.node', { key: QUIET_ROW.kind }, () => null);
         put('conversation.chat.node', { key: LEFT_ROW.kind }, Left);
       },
@@ -234,10 +246,16 @@ export async function mountConversation(container: HTMLElement, { id, name, data
   };
   await refresh();
   const input = root.get('conversation').input.for(seat!.binding.ctx);
+  const read = (): string => input.state.getSnapshot().draft, write = (text: string) => input.setDraft(text), focus = () => input.focus();
+  if (!disposed) desk?.open({
+    read, focus, typing: () => typing, subscribe: (on) => input.state.subscribe(on),
+    // 放进去的话他还没看过：长的从头一行开始露。对话组件写完会把末尾的光标滚进来，等它滚完这一帧再滚回去
+    write: (text) => { write(text); requestAnimationFrame(() => container.querySelector('[data-input-scroll]')?.scrollTo(0, 0)); },
+  });
   return {
     refresh, stop, dispose,
     setSendMode: (mode) => enter.set({ value: { busyEnter: mode } }),
-    edit: (change) => { input.setDraft(change(input.state.getSnapshot().draft)); input.focus(); },
+    edit: (change) => { write(change(read())); focus(); },
     setStanding: (now) => seat!.setStanding(now),
   };
 }

@@ -285,6 +285,8 @@ export const NARROWED: readonly NarrowedAction[] = [
   { action: 'node-session.list', only: ['owner'], why: '各节点上有哪些会话只给属主看：会话里是各处的业务内容，管理层、系统管理员也看不到；管理口令、本机命令行都不是属主本人' },
   { action: 'node-session.read', only: ['owner'], why: '一个会话的最近过程只给属主看，理由同上' },
   { action: 'node-session.write', only: ['owner'], why: '对会话说一句、停它的当前轮只有属主能做：话是以属主本人或者他代办人的名义送到节点上的' },
+  { action: 'node-session.draft-list', only: ['owner'], why: '智能体替属主拟好、等他发的话只给属主本人看' },
+  { action: 'node-session.draft-decide', only: ['owner'], why: '草稿用不用只有属主本人能定；发出去走的是「对会话说一句」那一条' },
   { action: 'node-session.pair', only: ['owner'], why: '给节点配「属主本人的话」只有属主本人能做：配的是谁，节点以后就把谁的话当成本人说的；管理口令、本机命令行都不是属主本人' },
   // #1107 B-3 第三片：按人代办委托——签、列、撤都只认签的人本人（登录会话认出的启用的人）。
   // 委托是把本人的权限托给别人，口令、命令行、席位令牌谁来的都不算「本人」；列、撤也只看自己的（撤销只认签的人）。

@@ -2,13 +2,14 @@
 /**
  * #1107 D2 适配层：市场读到的会话事件 → `sessions` 服务 → 官方的拼装器（`ui-conversation`）和消息列表（`ui-chat`）。
  * 两个都是安装下来的上游产物（`lib/client.js`），不是仿的：哪条算一句话、一步、一轮，先后怎么排，由它们自己定；这里不画，组件库打了桩。
- * 最后一段核 dsh-theme.css：上游读的颜色、字号、间距都有着落。全部合成数据。
+ * 第五段核 dsh-theme.css：上游读的颜色、字号、间距都有着落。最后一段是智能体拟好的草稿怎么进输入框。全部合成数据。
  */
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { createDesk, keptIn } from '../web/src/cordis-shell/seat-conversation/drafts.ts';
 import { LEFT_ROW, QUIET_ROW, SEQ_SPAN, UNTIMED, wholeJson } from '../web/src/cordis-shell/seat-conversation/events.ts';
 import { createSeatSessions } from '../web/src/cordis-shell/seat-conversation/sessions.ts';
 
@@ -889,6 +890,172 @@ await test('上游读的每个样式变量都有着落：它自己定义的，�
   assert.deepEqual([...read].filter(([variable]) => !given.has(variable)), []);
   const tokens = names(css('tokens.css'));
   assert.deepEqual([...theme.matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1]).filter((v) => !tokens.has(v) && !given.has(v)), []);
+});
+
+console.log('六、智能体拟好的草稿进输入框');
+/** 一个输入框（text 是里面的字）、一份记着放了哪份的地方、一个应答草稿去向的市场。clock 往后拨 */
+function desk({ text = '', kept = null } = {}) {
+  const at = { text, typing: false, focused: 0, kept, asked: [], reply: { ok: true, data: null }, undo: null, told: 0, clock: T0, changed: () => {} };
+  const real = Date.now;
+  /** 每一步都在自己的钟上走 */
+  const on = (fn) => (...args) => { Date.now = () => at.clock; try { return fn(...args); } finally { Date.now = real; } };
+  const made = on(createDesk)({ kept, keep: (held) => { at.kept = held; }, decide: async (...ask) => { at.asked.push(ask); return at.reply; }, dropped: (d, undo) => { at.undo = undo; }, acted: () => { at.told++; } });
+  const box = { read: () => at.text, write: (now) => { at.text = now; at.changed(); }, focus: () => { at.focused++; }, typing: () => at.typing, subscribe: (fn) => { at.changed = fn; return () => { at.changed = () => {}; }; } };
+  return Object.assign(at, {
+    open: on(() => made.open(box)), close: on(made.close), set: on((list, asked = at.clock) => made.set(list, asked)), type: (now) => box.write(now), take: on(made.take),
+    drop: async () => { Date.now = () => at.clock; try { await made.drop(); } finally { Date.now = real; } },
+    back: async () => { Date.now = () => at.clock; try { await at.undo(); } finally { Date.now = real; } },
+    /** 点「发出」：成了的话输入框自己清空。回的是带没带草稿编号 */
+    send: async (said = at.text, r = { ok: true, data: '已加入队列。' }) => {
+      let mine;
+      Date.now = () => at.clock;
+      try { await made.send(said, async (id) => { mine = id; return r; }); } finally { Date.now = real; }
+      if (r.ok && said.trim() === at.text.trim()) box.write('');
+      return mine;
+    },
+    /** 输入框上面那一行：放着谁的、摆着谁的、还有几份、说了什么 */
+    line: () => { const { held, offer, more, note } = made.view.getSnapshot(); return [held?.by ?? null, offer?.id ?? null, more, note]; }, view: made.view,
+  });
+}
+const draftOf = (id, text = `合成草稿 ${id}`, by = '甲') => ({ id, session: 's', by, text, at: T0 });
+const d1 = draftOf('d1'), d2 = draftOf('d2', '合成草稿 d2', '乙');
+
+await test('打开时框里空着：直接放进去，写明是谁拟的，不抢光标；发出去带着是哪一份，发完下一份只摆出来', async () => {
+  const at = desk();
+  at.set([d1, d2]);
+  assert.deepEqual([at.text, at.line()], ['', [null, null, 0, '']], '输入框还没装好，什么都不说');
+  at.open();
+  assert.deepEqual([at.text, at.line(), at.focused, at.kept.id], [d1.text, ['甲', null, 1, ''], 0, 'd1']);
+  assert.equal(await at.send(), 'd1');
+  assert.deepEqual([at.text, at.line(), at.kept, at.told], ['', [null, 'd2', 0, ''], null, 1]);
+  at.set([d2]);
+  assert.equal(at.text, '', '不自己接着放：双击「发出」的第二下会把它也发了');
+  at.take();
+  assert.deepEqual([at.text, at.line(), at.focused], [d2.text, ['乙', null, 0, ''], 1]);
+});
+await test('框里有他自己的字：只摆出来，点了才接在后面；刚发过一句、清空过的也不自己放', async () => {
+  const at = desk({ text: '我打的  ' });
+  at.open(); at.set([d1]);
+  assert.deepEqual([at.text, at.line()], ['我打的  ', [null, 'd1', 0, '']]);
+  assert.equal(await at.send(), undefined, '他自己的话不算照草稿发的');
+  assert.deepEqual([at.text, at.line()], ['', [null, 'd1', 0, '']]);
+  at.clock += 1_000; at.set([d1, d2]);
+  assert.equal(at.text, '', '刚发完一句，新来的也不自己放');
+  at.type('又打的'); at.take();
+  assert.deepEqual([at.text, at.line()], ['又打的\n合成草稿 d1', ['甲', null, 1, '']]);
+  at.type('');
+  assert.deepEqual([at.text, at.line(), at.kept], ['', [null, 'd1', 1, ''], null], '他清空了，就摆回去等他点');
+  at.clock += 60_000; at.set([d1, d2]);
+  assert.equal(at.text, '');
+});
+await test('他点进了框里、还没打出字：框里空着也只摆出来；离开以后也不再自己放进去', () => {
+  const at = desk();
+  at.open(); at.typing = true; at.set([d1]);
+  assert.deepEqual([at.text, at.line()], ['', [null, 'd1', 0, '']]);
+  at.typing = false; at.clock += 60_000; at.set([d1]);
+  assert.equal(at.text, '');
+  at.set([d1, d2]);
+  assert.deepEqual([at.text, at.line()], [d2.text, ['乙', null, 1, '']], '新来的照放');
+});
+await test('他改过再发，还是照那份发的；「恢复目标」这种不在框里的话不带', async () => {
+  const at = desk();
+  at.open(); at.set([d1]);
+  at.type(d1.text + '，加一句');
+  assert.deepEqual(at.line(), ['甲', null, 0, '']);
+  assert.equal(await at.send('/goal resume'), undefined);
+  assert.deepEqual([at.text, at.line()[0]], [d1.text + '，加一句', '甲']);
+  assert.equal(await at.send(), 'd1');
+});
+await test('没发成：草稿和字都留着再点；那边说已经没有了：字留着，再发就是他自己的话', async () => {
+  const at = desk();
+  at.open(); at.set([d1]);
+  await at.send(at.text, { ok: false, text: '没送到', unavailable: false });
+  assert.deepEqual([at.text, at.line()[0], at.told], [d1.text, '甲', 0]);
+  await at.send(at.text, { ok: false, text: '没有了', unavailable: false, gone: true });
+  assert.deepEqual([at.text, at.line(), at.told, at.kept], [d1.text, [null, null, 0, ''], 1, null]);
+  assert.equal(await at.send(), undefined);
+});
+await test('智能体收回了、过期了：没动过的一起拿走，他改过的留着，都说一声；新换的一份接着放进去', () => {
+  const at = desk();
+  at.open(); at.set([d1]); at.set([]);
+  assert.deepEqual([at.text, at.line(), at.kept], ['', [null, null, 0, '甲拟的那句收回了，或者已经发过了'], null]);
+  at.set([d2]);
+  assert.deepEqual([at.text, at.line()], [d2.text, ['乙', null, 0, '']]);
+  at.type('改成这样'); at.set([]);
+  assert.deepEqual([at.text, at.line()], ['改成这样', [null, null, 0, '乙拟的那句收回了，或者已经发过了；你改过的字还留着']]);
+  const mixed = desk({ text: '我打的' });
+  mixed.open(); mixed.set([d1]); mixed.take(); mixed.set([]);
+  assert.equal(mixed.text, '我打的', '只拿走接在后面的那句');
+});
+await test('发着、收着的时候问来的，和更早问来的，都不拿来改', async () => {
+  const at = desk();
+  at.open(); at.set([d1]);
+  const asked = at.clock;
+  at.clock += 50;
+  let settle; at.reply = new Promise((r) => { settle = r; });
+  const dropping = at.drop();
+  at.set([], at.clock);
+  assert.deepEqual([at.text, at.line()[0]], [d1.text, '甲'], '还在办，先不动');
+  at.clock += 100; settle({ ok: true, data: null }); await dropping;
+  at.set([d1], asked);
+  assert.deepEqual([at.text, at.line()], ['', [null, null, 0, '']], '点之前问来的，还列着它，不算数');
+  at.type('又打的'); await at.back();
+  assert.deepEqual([at.text, at.line()], ['又打的', [null, 'd1', 0, '']], '办的时候问来的里没有它，要回来照样摆得出');
+});
+await test('「不用」：整句拿走，他改过的也一样；点错了照原样回来，这期间他又打了字就只摆出来；没办成就说，字不动', async () => {
+  const at = desk();
+  at.open(); at.set([d1, d2]);
+  await at.drop();
+  assert.deepEqual([at.asked, at.text, at.line(), at.told], [[['d1', 'drop']], '', [null, 'd2', 0, ''], 1]);
+  await at.back();
+  assert.deepEqual([at.asked[1], at.text, at.line(), at.told], [['d1', 'back'], d1.text, ['甲', null, 1, ''], 2]);
+  at.type('改了'); await at.drop();
+  assert.deepEqual([at.text, at.line(), at.kept], ['', [null, 'd2', 0, ''], null]);
+  await at.back();
+  assert.deepEqual([at.text, at.line(), at.kept?.id], ['改了', ['甲', null, 1, ''], 'd1'], '改过的样子回来了，还算那一份');
+  await at.drop(); at.type('又打的'); await at.back();
+  assert.deepEqual([at.text, at.line()], ['又打的', [null, 'd1', 1, '']]);
+  at.take(); at.type('又打的，接着改'); await at.drop();
+  assert.equal(at.text, '又打的', '放之前他自己的字还在');
+  await at.back();
+  assert.deepEqual([at.text, at.line()[0]], ['又打的，接着改', '甲']);
+  at.reply = { ok: false, text: '没办成', unavailable: false };
+  await at.drop();
+  assert.deepEqual([at.text, at.line()], ['又打的，接着改', ['甲', null, 1, '没办成']]);
+  at.reply = { ok: false, text: '没有了', unavailable: false, gone: true };
+  await at.drop();
+  assert.deepEqual([at.text, at.line()], ['又打的，接着改', [null, 'd2', 0, '']], '那边已经没有了，要不回来：字留着');
+});
+await test('关掉再打开（换个会话看、刷新）：没动过的先拿出来，还在等就重新放；收回了的不留一句冒充他打的；改过的还算那一份', async () => {
+  const at = desk();
+  at.open(); at.set([d1]); at.close();
+  const again = (list, text = at.text) => { const next = desk({ text, kept: at.kept }); next.open(); const early = [next.text, next.line()]; next.set(list); return [early, next.text, next.line(), next.kept?.id]; };
+  assert.deepEqual(again([d1]), [['', [null, null, 0, '']], d1.text, ['甲', null, 0, ''], 'd1']);
+  assert.deepEqual(again([]), [['', [null, null, 0, '']], '', [null, null, 0, ''], undefined]);
+  assert.deepEqual(again([d1], '改过的'), [['改过的', ['甲', null, 0, '']], '改过的', ['甲', null, 0, ''], 'd1']);
+  assert.deepEqual(again([], '改过的')[2], [null, null, 0, '甲拟的那句收回了，或者已经发过了；你改过的字还留着']);
+  assert.deepEqual(again([d1], ''), [['', [null, null, 0, '']], d1.text, ['甲', null, 0, ''], 'd1']);
+});
+await test('放着哪一份按会话记在浏览器里：读不懂的、不全的当没有，存不了也照样用；长的写明多少字', () => {
+  const mem = new Map(), was = globalThis.localStorage;
+  const put = (value) => Object.defineProperty(globalThis, 'localStorage', { value, configurable: true });
+  try {
+    put({ getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => { mem.set(k, v); }, removeItem: (k) => { mem.delete(k); } });
+    const held = { id: 'd1', by: '甲', before: '', text: '合成' };
+    keptIn('s1').keep(held);
+    assert.deepEqual([keptIn('s1').kept, keptIn('s2').kept, [...mem.keys()]], [held, null, ['wm.draft.s1']]);
+    for (const odd of ['{', '7', '[]', '{"id":"d1"}']) { mem.set('wm.draft.s1', odd); assert.equal(keptIn('s1').kept, null, odd); }
+    keptIn('s1').keep(null);
+    assert.equal(mem.size, 0);
+    put(undefined);
+    assert.equal(keptIn('s1').kept, null);
+    keptIn('s1').keep(held);
+  } finally { put(was); }
+  const at = desk();
+  at.open(); at.set([draftOf('d3', '长'.repeat(401))]);
+  assert.deepEqual(at.view.getSnapshot().held, { by: '甲', size: 401 });
+  at.type('长'.repeat(500));
+  assert.deepEqual(at.view.getSnapshot().held, { by: '甲' }, '动过了，不再报原来的字数');
 });
 
 console.log(`\nseat-conversation-adapter-test: ${passed} 过 / ${failed} 败`);

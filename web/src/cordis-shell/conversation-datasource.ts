@@ -2,7 +2,7 @@
  * 对话界面的数据源：一个会话的「读一页、说一句、停当前轮」。席位会话（/api/teams/seat-session）和各节点的会话（/api/node-sessions）都是这三样。
  * 读到的事件怎么画，在 seat-conversation/ 里；这里不引 DSH 的包，也不留任何内容。
  */
-import { readSeatSession, sendSeatAction, type ByHand, type PageAsk, type SeatAction, type SeatTarget, type SessionPage, type SessionResult } from '../seat-session.ts';
+import { readSeatSession, sendSeatAction, type PageAsk, type SaidWith, type SeatAction, type SeatTarget, type SessionPage, type SessionResult } from '../seat-session.ts';
 
 /** 读到的一页；problem 是没读成的原因，这时候一件事都没有。`unavailable`＝没权限或会话没了，已经显示的内容该清掉 */
 export type ConversationPage = SessionPage & { problem?: { text: string; unavailable: boolean } };
@@ -11,7 +11,7 @@ export interface ConversationDataSource {
   /** 不给 before 就是最新的一页 */
   readonly readPage: (ask: PageAsk, signal: AbortSignal) => Promise<ConversationPage>;
   /** 插话或排队。hand：他本人亲手发的才带 */
-  readonly send: (text: string, mode: 'steer' | 'queue', signal: AbortSignal, hand?: Partial<ByHand>) => Promise<SessionResult<string>>;
+  readonly send: (text: string, mode: 'steer' | 'queue', signal: AbortSignal, hand?: SaidWith) => Promise<SessionResult<string>>;
   /** 停当前轮 */
   readonly stop: (signal: AbortSignal) => Promise<SessionResult<string>>;
 }

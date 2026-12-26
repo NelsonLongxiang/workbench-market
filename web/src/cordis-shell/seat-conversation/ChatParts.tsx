@@ -2,12 +2,13 @@
  * 官方消息列表（DSH 的 ui-chat）里由市场自己画的几小块：这句是谁说的、长的先收起来、它写的正文、输入框上面那一行。
  * 画在上游自己的 React 根里，拿不到 antd 的主题，只用站里的样式（web/src/index.css 的 .wm-chat-*）。
  */
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
 import { MarkdownDelegateProvider, MarkdownText, UserTextRun, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives';
 import { safeLink } from '../../bench-blocks/blocks-view.ts';
 import { AS_PROXY } from '../../seat-session.ts';
-import { longText } from '../../sessions-view.ts';
+import { longText, plain } from '../../sessions-view.ts';
 import { answerText } from './answer-text.ts';
+import type { Desk } from './drafts.ts';
 import { UNTIMED, type LeftRow } from './events.ts';
 import type { SeatSnapshot } from './sessions.ts';
 
@@ -80,5 +81,20 @@ export function SayLine({ useSession, say }: { useSession: UseSession; say: (tex
     {goal && <p role="status" className="wm-chat-goal" data-testid="seat-conversation-goal">它的目标还没做完，现在停着
       <button type="button" className="wm-chat-more" disabled={saying} onClick={() => { void resume(); }}>恢复目标</button></p>}
     {voice === false && <p className="wm-chat-proxy" data-testid="seat-conversation-proxy">{AS_PROXY}</p>}
+  </div>;
+}
+
+/** 智能体替他拟好的话，紧挨着输入框：已经放进框里的写明是谁拟的，没放的先摆在这里，点了才放 */
+export function DraftLine({ desk }: { desk: Desk }) {
+  const { held, offer, more, note } = useSyncExternalStore(desk.view.subscribe, desk.view.getSnapshot);
+  return <div className="wm-chat-line">
+    {note && <p role="status" data-testid="seat-conversation-draft-note">{note}</p>}
+    {(held || offer) && <p role="status" className="wm-chat-goal" data-testid="seat-conversation-draft">
+      {held ? <span>{held.by}替你拟的，可以改{held.size ? `。共 ${held.size} 字，看完再发` : ''}</span>
+        : <span className="wm-chat-offer" title={offer!.text}>{offer!.by}替你拟了一句：{plain(offer!.text)}</span>}
+      {offer && <button type="button" className="wm-chat-more" onClick={desk.take}>放进输入框</button>}
+      <button type="button" className="wm-chat-more" onClick={() => { void desk.drop(); }}>不用</button>
+      {more > 0 && <span className="wm-ss-quiet">还有 {more} 份</span>}
+    </p>}
   </div>;
 }

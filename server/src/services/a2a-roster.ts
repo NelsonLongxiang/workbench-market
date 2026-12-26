@@ -133,6 +133,14 @@ export function rosterSeatById(host: string, team: string, seatId: string): { se
   return row ?? null;
 }
 
+/** 名册上这个席位（<宿主>:<seat_id>，席位令牌的写法）叫什么；不在名册上、没有名字是 '' */
+export function rosterSeatName(seat: string): string {
+  const [host = '', seatId = ''] = seat.split(':');
+  const row = db.prepare(`SELECT s.name FROM a2a_roster_node_seats s JOIN a2a_rosters_live r ON r.peer_root = s.peer_root AND r.key_fingerprint = s.key_fingerprint
+    WHERE r.host = ? AND s.seat_id = ? LIMIT 1`).get(host, seatId) as { name: string } | undefined;
+  return row?.name ?? '';
+}
+
 /** 名册里（host, team）下句柄是这个值的席位的 seat_id（成员换会话以后句柄会变，按收到回执那一刻的名册换）；没有或没带 seat_id 是 '' */
 export function rosterSeatIdOf(host: string, team: string, seat: string): string {
   const row = db.prepare(`SELECT s.seat_id FROM a2a_roster_node_seats s JOIN a2a_rosters_live r ON r.peer_root = s.peer_root AND r.key_fingerprint = s.key_fingerprint

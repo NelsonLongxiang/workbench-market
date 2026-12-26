@@ -66,6 +66,8 @@ import { registerWorkItemAttachmentRoutes } from './routes/work-item-attachments
 import { registerRosterRoutes } from './routes/a2a-roster.ts';
 import { registerNodeDecisionRoutes } from './routes/node-decisions.ts';
 import { registerNodeSessionRoutes } from './routes/node-sessions.ts';
+import { SESSION_DRAFT_TOOLS } from './session-draft-mcp-tools.ts';
+import type { SessionDraftService } from './services/session-drafts.ts';
 import { registerSettingsRoutes } from './routes/settings.ts';
 import { settingsViewsLeak } from './settings-view.ts';
 import { registerAdminTokenRoutes } from './routes/admin-token.ts';
@@ -4372,6 +4374,8 @@ async function mcpInvokeTool(sess: McpSess | null, toolName: string, args: any, 
   try {
     const out = MCP_ACCESS_TOOLS.has(toolName)
       ? await mcpAccessTool(toolName, args ?? {}, sess, origin)
+      : SESSION_DRAFT_TOOLS.has(toolName)
+      ? await svc<SessionDraftService>('sessionDrafts').call(toolName, args ?? {}, sess, origin)
       : up
       ? await upstreamRpc(up.upstream, 'tools/call', { name: up.remoteTool, arguments: args ?? {} }, 2, sess ? `mcp/${sess.name}` : undefined)
       : await callTool(toolName, args ?? {}, sess ? `mcp:${sess.name}` : 'anonymous', origin);

@@ -63,7 +63,7 @@ export interface SeatSnapshot {
   readonly readError: SeatFailure | null;
 }
 
-function store<T>(initial: T) {
+export function store<T>(initial: T) {
   let value = initial;
   const listeners = new Set<() => void>();
   return {
