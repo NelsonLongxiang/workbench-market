@@ -7,6 +7,8 @@
  * 接不上的能力（过渡期）：没有推送（要新内容就 `refresh`）、不知道在不在跑（知道的人用 `setStanding` 告诉它）、只能发纯文本、
  * 看不到队列、不能改名和执行命令。
  */
+import { choiceIn } from '../../asked-view.ts';
+import type { Choice } from '../../choice-view.ts';
 import { byHand, type PageAsk, type SessionEvent, type SessionPage } from '../../seat-session.ts';
 import { answered, goalOpen, SOON, taskOf, unanswered, wordsIn, type TaskSaid } from '../../sessions-view.ts';
 import type { ConversationDataSource, ConversationPage } from '../conversation-datasource.ts';
@@ -55,6 +57,8 @@ export interface SeatSnapshot {
   readonly long: boolean;
   /** 停着，它的目标还没做完 */
   readonly goal: boolean;
+  /** 它停下来让他选的一次。摆不摆由页面定（setChoice） */
+  readonly choice: Choice | null;
   /** 看的人从这里说的话，那台当他本人说的（true）还是当代办（false）；看的人不是属主就是 null */
   readonly voice: boolean | null;
   /** 写在输入框上面的：接口对刚才那句的答复原话（叫醒了它、发给了当前轮、照这句办了），或者点了一个文件以后写的路径 */
@@ -100,6 +104,8 @@ export function createSeatSessions<Scope>(options: {
   confirmStop?: () => Promise<boolean>;
   /** 它自己写的「当前任务」，读到了更新的一份、或者没有了就说一声 */
   onTask?: (task: TaskSaid | undefined) => void;
+  /** 它停下来让人选了、有人理了、过了时间，都说一声；手上这一段看不出来就不说 */
+  onChoice?: (choice: Choice | null) => void;
 }) {
   const { sessionId, datasource, scope } = options;
   const abort = new AbortController();
@@ -132,12 +138,13 @@ export function createSeatSessions<Scope>(options: {
   /** 是在这里按停的，还没再说话 */
   let halted = false;
   let wrote: TaskSaid | undefined;
+  let chose: Choice | null | undefined;
 
   const snapshot = store<SeatSnapshot>({
     sessionId, pendingSubmissions: [], running: false, subagent: null, removed: false,
     openState: 'loading', openError: null, hasMore: false, historyWasPartial: false, loadingOlder: false,
     historyLoadStatus: 'idle', promptError: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false,
-    left: null, long: false, goal: false, voice: null, receipt: null, readError: null,
+    left: null, long: false, goal: false, choice: null, voice: null, receipt: null, readError: null,
   });
   const patch = (change: Partial<SeatSnapshot>) => snapshot.set({ ...snapshot.getSnapshot(), ...change });
 
@@ -166,6 +173,8 @@ export function createSeatSessions<Scope>(options: {
     if (was.left !== left || was.long !== long || was.goal !== goal) patch({ left, long, goal });
     const task = options.onTask && taskOf(held);
     if (task?.seq !== wrote?.seq || task?.offer !== wrote?.offer) options.onTask?.(wrote = task);
+    const choice = options.onChoice && choiceIn(held);
+    if (choice !== undefined && (chose === undefined || choice?.seq !== chose?.seq || choice?.over !== chose?.over)) options.onChoice?.(chose = choice);
     eventSource.show(entries, next !== undefined);
   };
   /** 手上的都不要了，换成这一页：之后读到的都算新的 */
@@ -393,6 +402,7 @@ export function createSeatSessions<Scope>(options: {
     refresh,
     /** 在输入框上面写一句，留到下一次发 */
     note(words: string): void { if (!disposed) { receiptFor = null; patch({ receipt: words }); } },
+    setChoice(choice: Choice | null): void { if (!disposed) patch({ choice }); },
     /** 它在不在干活：决定输入框是发送还是停止、回车是直接说还是排队、最后这一轮算不算完 */
     setStanding(now: Standing): void {
       if (disposed) return;

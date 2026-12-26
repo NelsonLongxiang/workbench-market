@@ -1,8 +1,10 @@
 /** 「会话」页读写各节点会话的接口（server/src/routes/node-sessions.ts），和智能体替他拟好的草稿。是不是属主、能不能读能不能说，每次都由服务端判 */
-import { actionResult, call, ownProblem, pageOf, pageQuery, requestId, type PageAsk, type SessionPage, type SessionProblem, type SessionResult } from './seat-session.ts';
+import { choiceIn } from './asked-view.ts';
+import type { Choice } from './choice-view.ts';
+import { actionResult, call, ownProblem, pageOf, pageQuery, requestId, type PageAsk, type SessionEvent, type SessionPage, type SessionProblem, type SessionResult } from './seat-session.ts';
 import type { SessionChannel } from './cordis-shell/conversation-datasource.ts';
 import type { Draft } from './cordis-shell/seat-conversation/drafts.ts';
-import { lastSaid, tailOf, type NodeList, type NodeRow, type SessionRow, type Tail } from './sessions-view.ts';
+import { tailOf, type NodeList, type NodeRow, type SessionRow, type Tail } from './sessions-view.ts';
 
 const LIST = '/api/node-sessions', MESSAGES = '/api/node-sessions/messages', DRAFTS = '/api/node-sessions/drafts';
 
@@ -51,10 +53,28 @@ async function read(node: string, session: string, ask: PageAsk, signal: AbortSi
   const r = await call(`${MESSAGES}?${pageQuery({ node, session }, ask)}`, signal);
   return r.status !== 200 || r.body?.ok !== true ? problem(r.status, r.body) : pageOf(r.body);
 }
-/** 它停在哪：只取两边最后说的几句，每句只要开头（是谁说的写在最前面，要够认出来） */
+/** 它停在哪：只取两边最后说的几句，每句要全文：在问人的那一句多半在结尾 */
 export async function getTail(node: string, session: string, signal: AbortSignal): Promise<SessionResult<Tail>> {
-  const page = await read(node, session, { chars: 400, said: true }, signal);
-  return page.ok ? { ok: true, data: tailOf(page.data.events) ?? { said: lastSaid(page.data.events) } } : page;
+  const page = await read(node, session, { chars: 4000, said: true }, signal);
+  return page.ok ? { ok: true, data: tailOf(page.data.events).tail } : page;
+}
+/** 它有没有停下来让人选，连着每一步翻。只看最后几件：正等着人选的，记录就停在那里。
+ *  给了 back 就往前翻，翻到有人说过话、或者那一刻以前为止，最多三页：过了时间没人选的，后面它又做了很多步 */
+export async function getChoice(node: string, session: string, signal: AbortSignal, back?: number): Promise<SessionResult<Choice | null | undefined>> {
+  let events: SessionEvent[] = [], before: number | undefined;
+  for (let left = back === undefined ? 1 : 3; left; left--) {
+    const page = await read(node, session, { before, ...(back === undefined ? {} : { limit: 100, chars: 1000 }) }, signal);
+    if (!page.ok) return page;
+    events = [...page.data.events, ...events]; before = page.data.next;
+    const choice = choiceIn(events);
+    if (choice?.cut && back !== undefined) {
+      // 题目长，那一页只给了开头：单独把那一件读全
+      const whole = await read(node, session, { before: choice.seq + 1, limit: 1 }, signal), full = whole.ok ? choiceIn(whole.data.events) : null;
+      return { ok: true, data: full ? { ...full, ...(choice.over ? { over: choice.over } : {}) } : choice };
+    }
+    if (choice !== undefined || before === undefined || (events[0]?.time ?? 0) <= back!) return { ok: true, data: choice };
+  }
+  return { ok: true, data: undefined };
 }
 
 /** 读一页、说一句、停当前轮 */

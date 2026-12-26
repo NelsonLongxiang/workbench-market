@@ -875,6 +875,37 @@ await test('它写的「当前任务」：读到更新的一份说一声，往�
   assert.deepEqual(now(), [[1, { 下一步: '合成第 3 步' }, undefined], undefined]);
   await s.close();
 });
+await test('它停下来让人选：读到了说一声，有人选了、过了时间再说一声，没变的不重复说；摆不摆由页面定；没人要听的不去认', async () => {
+  const heard = [], s = await open({ onChoice: (choice) => heard.push(choice && [choice.seq, choice.questions[0].question, choice.until - choice.at, choice.over]) }), now = () => heard.splice(0);
+  const ask = (seq, id, question) => answer(seq, '要你定。', { time: T0 + seq * 1_000, calls: [[id, 'run_code', { code: `await tools.ask_user_question({questions: [{id: 'a', question: '${question}', options: [{label: '停'}]}]})`, timeoutMs: 60_000 }]] });
+  s.datasource.size = 4;
+  s.datasource.log = [said(0, '停不停？', { time: T0 }), answer(1, '我看看。', { time: T0 + 1_000 })];
+  await s.seat.refresh();
+  assert.deepEqual([now(), s.snap().choice], [[null], null], '人说过话，那以后没问过');
+  s.datasource.log.push(ask(2, 'q1', '三号泵停不停？'));
+  await s.seat.refresh();
+  await s.seat.refresh();
+  assert.deepEqual([now(), s.snap().choice], [[[2, '三号泵停不停？', 60_000, undefined]], null], '认出来了，页面没说摆就不摆');
+  const choice = { seq: 2, at: T0, questions: [], what: '' };
+  s.seat.setChoice(choice);
+  assert.equal(s.snap().choice, choice);
+  s.seat.setChoice(null);
+  assert.equal(s.snap().choice, null);
+  s.datasource.log.push(result(3, 'q1', 'Error: code run failed (timeout): execution timed out', { time: T0 + 62_000, failed: true }));
+  await s.seat.refresh();
+  assert.deepEqual(now(), [[2, '三号泵停不停？', 60_000, T0 + 62_000]]);
+  s.datasource.log.push(ask(4, 'q2', '四号泵停不停？'), result(5, 'q2', '[{"id":"a","selected":["停"]}]', { time: T0 + 70_000 }));
+  await s.seat.refresh();
+  s.datasource.log.push(said(6, '好', { time: T0 + 80_000 }));
+  await s.seat.refresh();
+  assert.deepEqual(now(), [null], '有人选了；他又说了一句，不再说第二遍');
+  await s.close();
+  const quiet = await open();
+  quiet.datasource.log = [ask(0, 'q1', '三号泵停不停？')];
+  await quiet.seat.refresh();
+  assert.equal(quiet.snap().choice, null);
+  await quiet.close();
+});
 await test('一份服务只认自己那个席位', async () => {
   const s = await open();
   assert.equal(s.seat.sessions.list.getSnapshot().byId['seat-1'].id, 'seat-1');
