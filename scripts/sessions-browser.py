@@ -77,12 +77,13 @@ def walk(p):
     title_row = lambda pg: pg.evaluate("() => { const q = (s) => document.querySelector(s), r = (e) => e.getBoundingClientRect(), h = q('.wm-ss-who h2'), acts = q('.wm-ss-head .wm-ss-acts'); return { name: h.clientWidth, cut: h.scrollWidth > h.clientWidth, full: h.title, state: Math.round(r(q('[data-testid=session-state]')).height), acts: new Set([...acts.children].map((e) => Math.round(r(e).top))).size === 1 && r(acts).left >= r(q('.wm-ss-who')).right && r(acts).top < r(q('.wm-ss-who')).bottom, high: Math.round(r(q('.wm-ss-head')).height) } }")
     near = lambda name: '.1:' + cfg['sites'][name].rsplit(':', 1)[1]   # 三个假节点都在 127.0.0.1 上，靠端口分
     left = lambda pg: pg.get_by_test_id('seat-conversation-left').all_inner_texts()
+    def land(pg): until(pg, lambda: pg.get_by_test_id('home-summary').count() == 1 and pg.get_by_test_id('home-summary').get_attribute('aria-busy') == 'false', 9000); pg.wait_for_timeout(200)
     saying_of, there_is = lambda pg: pg.get_by_test_id('session-phrases'), lambda pg: pg.get_by_test_id('session-endless-there')
 
     # —— 从首页到说完一句：三下，不碰键盘 ——
     pg = page(cfg['owner']); taps = []
     def tap(loc, what): taps.append(what); loc.click()
-    pg.goto(M + '/'); pg.wait_for_selector('[data-testid=wm-side]')
+    pg.goto(M + '/'); land(pg)
     names = pg.locator('nav[aria-label="工作"] .wm-nav-item').all_inner_texts()
     check('菜单：「会话」跟在「事项」后面', [n.strip() for n in names][1:3] == ['事项', '会话'], names)
     tap(pg.locator('nav[aria-label="工作"] .wm-nav-item', has_text='会话'), '会话')
@@ -119,7 +120,7 @@ def walk(p):
     check('清单分段：等你的、说完了你还没看的在前，空着的、三天没动的在后', parts(pg) == [['等你', 2], ['说完了你还没看', 3], ['停了', 1], ['断了', 1], ['在干活', 1], ['空着', 17], ['三天没动的', 6]], parts(pg))
     check('只被宿主插了一条提示的不算它说完，时间写它最后说话的那一刻', '能耗日报' in in_part(pg, 'idle') and '2 天前' in row(pg, '能耗日报').inner_text(), row(pg, '能耗日报').inner_text())
     check('写着它最后说的那句，只写字，不带标题号、加粗、链接的写法', '备件对完了 账上 214 件，实数 212 件，差的两件在 二号柜，已经补记。' in row(pg, '备件库存核对').inner_text(), row(pg, '备件库存核对').inner_text())
-    check('清单没说清停在哪的，三天内动过的都去看一眼，每个看一次', sorted(i for i, look in ctl()['reads'] if look) == [*range(100, 118)], ctl()['reads'])
+    check('清单没说清停在哪的，三天内动过的都去看一眼，每个看一次：全景上看过的，到了这里不再问', sorted(i for i, look in ctl()['reads'] if look) == [*range(100, 118)], ctl()['reads'])
     old = pg.get_by_test_id('sessions-old'); folded = not old.get_by_test_id('session-row').first.is_visible()
     old.locator('summary').click()
     check('三天没动的收成一行，点一下摊开', folded and old.get_by_test_id('session-row').first.is_visible(), old.inner_text()[:200])
@@ -355,7 +356,7 @@ def walk(p):
     endless, there, saying = pg.get_by_test_id('session-endless'), pg.get_by_test_id('session-endless-there'), pg.get_by_test_id('session-phrases'); at = lambda name: (row(pg, name).click(), until(pg, lambda: opened(pg, name) and saying.count() == 1), pg.wait_for_timeout(200), [endless.count(), there.count()])[-1]
     check('空着、没有目标的，常用的话后面多一个「让它自己一直做」；目标停着的给「恢复目标」，在干活的没有', [at('备件领用登记'), at('轴承寿命试算'), pg.get_by_test_id('seat-conversation-goal').count(), at('巡检记录整理'), at('备件领用登记')] == [[1, 0], [0, 0], 1, [0, 0], [1, 0]], [endless.count(), there.count()])
     endless.click(); whole = box.inner_text().strip()
-    check('点一下，整段话放进输入框：立个长期目标、每轮看结果改规则、要紧的仍等他点头；只是放好，没有发出去', whole.startswith('给自己建一个长期目标') and all(t in whole for t in ['改一条自己的规则', '仍等我点头', '现在就开始。']) and len(ctl()['got']) == n, whole)
+    check('点一下，整段话放进输入框：立个长期目标、每轮看结果改规则、要紧的仍等他点头；只是放好，没有发出去', whole.startswith('照你的系统提示词，给自己建一个长期目标') and all(t in whole for t in ['只管你该管的那一段', '改一条自己的规则', '仍等我点头', '现在就开始。']) and len(ctl()['got']) == n, whole)
     saying.get_by_role('button', name='接着做', exact=True).click(); check('没改过的，点别的常用话就整段换掉', box.inner_text().strip() == '接着做', box.inner_text())
     shows, text = [at('备件库存核对'), there.inner_text()], lambda: pg.evaluate("() => navigator.clipboard.readText()"); pg.evaluate("() => navigator.clipboard.writeText('别的')"); outside.clear()
     with pg.context.expect_page() as tab: there.click()
@@ -385,7 +386,7 @@ def walk(p):
     row(pg, '备件库存核对').click(); until(pg, lambda: opened(pg, '备件库存核对') and there_is(pg).count() == 1); pg.evaluate("() => navigator.clipboard.writeText('别的')"); saying_of(pg).get_by_role('button', name='接着做').click(); full = '暂时叫不醒它，多半是这台内存不够。你这句还留在输入框，过一会儿再发。先别去 DSH 打开它，会把整台拖停。'; shows = refused(full)
     there_is(pg).click(); asks_first.wait_for(); pg.wait_for_timeout(300); still = [outside[:], pg.evaluate("() => navigator.clipboard.readText()")]
     with pg.context.expect_page() as tab: asks_first.get_by_role('button', name='还是打开').click()
-    check('旧版的那台不说为什么：照实写多半是内存不够；复制好去 DSH 说的那个按钮也先问，点了「还是打开」才复制、才开', shows == [[full], '接着做'] and still == [[], '别的'] and until(pg, lambda: outside == [cfg['sites']['乙'] + '/']) and pg.evaluate("() => navigator.clipboard.readText()").startswith('给自己建一个长期目标') and not pg.errors, [shows, still, outside, pg.errors])
+    check('旧版的那台不说为什么：照实写多半是内存不够；复制好去 DSH 说的那个按钮也先问，点了「还是打开」才复制、才开', shows == [[full], '接着做'] and still == [[], '别的'] and until(pg, lambda: outside == [cfg['sites']['乙'] + '/']) and pg.evaluate("() => navigator.clipboard.readText()").startswith('照你的系统提示词，给自己建一个长期目标') and not pg.errors, [shows, still, outside, pg.errors])
     tab.value.close(); outside.clear(); pg.context.close(); ctl(asleep=[])
 
     # —— 他本人的话：停着的目标一下恢复；页面脚本点的不算；那台不认了，先不发 ——
@@ -639,6 +640,40 @@ def walk(p):
     check('再长的，往前补五段还没见到问它的那句：写明在哪里看；翻到了那一行就收起', was == '已完成' and until(pg, lambda: long.count() == 0 and re.match(r'已完成，用时 \d+分', (turns(pg) or [''])[-1])), [was, turns(pg)[-2:], long.all_inner_texts()])
     pg.context.close()
 
+    # —— 全景先列会话：在等他的最前，说完了他还没看的在后，点一下就到；读不到的写明，不说「没有」 ——
+    home = lambda pg, part: [t.split('\n') for t in pg.get_by_test_id('home-talks-' + part).get_by_test_id('home-talk').all_inner_texts()]; heads = lambda pg: pg.locator('.wm-home .wm-sec-h h3').all_inner_texts(); line = lambda pg: pg.get_by_test_id('home-summary').inner_text()
+    ctl(ahead=-20_000); choose('h1', WHEN); ctl(ahead=0, row=['甲', 'claude-code:c2', {'waiting': [{'what': '两家报价差 8%，选哪家？', 'since': (time.time() - 1480) * 1000}]}]); pg = page(cfg['owner']); held = hold(pg, reads); pg.goto(M + '/'); pg.get_by_test_id('home-decide-loading').wait_for(); pg.wait_for_timeout(900); early = [pg.get_by_test_id('home-summary').get_attribute('aria-busy'), line(pg), pg.get_by_test_id('home-talk').count()]; held(); land(pg); up, news = home(pg, 'waiting'), home(pg, 'unread'); marked = marks()['seen']
+    check('还没看清谁在等他：只有骨架，不先说有几个、也不说「没有」', early == ['true', '', 0], early)
+    check('在等他的排最前，一行写清哪个会话、在哪台、问的哪句、还剩几分钟、点了办什么；最先要办的那个是主按钮', up[0] == [NIGHT, near('甲'), '三号泵的振动连涨三天，哪个时段停下来检查？', '还剩 9 分钟', '去选'] and ['采购比价', '合成办公室电脑', '两家报价差 8%，选哪家？', '去看'] in [r[:3] + r[4:] for r in up if r[3].endswith(' 分钟前')] and pg.locator('.wm-home .wm-go-btn').all_inner_texts() == ['去选'] and heads(pg)[:2] == ['在等你的会话', '说完了你还没看的会话'], [up, heads(pg)])
+    check('没有要拍板的，就不摆那一块；总结句把会话算进去', '等你拍板' not in heads(pg) and re.fullmatch(rf'有 {len(up)} 个会话在等你。另有 \d+ 个会话说完了你还没看。', line(pg)) is not None, [heads(pg), line(pg)])
+    counts = [int(n) for n in re.findall(r'(\d+) 个会话', line(pg))]; held = hold(pg, '**/api/node-sessions?node=*'); name = news[0][0]; pg.get_by_test_id('home-talk').filter(has=pg.locator('b', has_text=re.compile(f'^{name}$'))).click()
+    check('点一下就到那个会话：清单先摆上全景读到的，不用再等一遍；只在全景上列出来的不算看过', until(pg, lambda: pg.locator('.wm-ss-head h2').count() == 1 and opened(pg, name) and row(pg, name).count() == 1 and said(pg).count() > 0, 3000) and marked == {}, [name, marked, pg.locator('.wm-ss-head h2').all_inner_texts()])
+    check('两处的个数是一样的，先后也一样', [n for t, n in parts(pg) if t in ('等你', '说完了你还没看')] == counts and in_part(pg, 'waiting')[:5] == [r[0] for r in up] and fresh()[:len(news)] == [r[0] for r in news], [parts(pg), counts, up, news]); held()
+    until(pg, lambda: any(name in k or v for k, v in marks()['seen'].items())); pg.wait_for_timeout(300); held = hold(pg, '**/api/node-sessions?node=*'); pg.go_back(); land(pg)
+    check('看过的回到全景就不再列，也不用等', name not in [r[0] for r in home(pg, 'unread')] and len(home(pg, 'waiting')) == len(up) and int(re.search(r'(\d+) 个会话说完了', line(pg) + '0 个会话说完了')[1]) == counts[1] - 1, [name, home(pg, 'unread'), line(pg)])
+    pg.wait_for_timeout(2100); whose = hold(pg, '**/api/auth/me'); pg.locator('nav[aria-label="工作"] .wm-nav-item', has_text='会话').click(); pg.wait_for_timeout(700); early = pg.get_by_test_id('session-row').count(); whose()
+    check('到会话页先问到了有哪几台、后问清是谁：各台的清单还没回，照样先摆上一页读到的', early == 0 and until(pg, lambda: pg.get_by_test_id('session-row').count() > len(up), 3000), [early, pg.get_by_test_id('session-row').count()]); held(); pg.go_back(); land(pg)
+    pg.evaluate("() => { const m = JSON.parse(localStorage.getItem('wm.sessions')), top = new URLSearchParams(document.querySelector('[data-testid=home-talk]').getAttribute('href').split('?')[1]); localStorage.setItem('wm.sessions', JSON.stringify({ ...m, since: Date.now() - 59 * 3600000, pins: [`${top.get('node')} ${top.get('s')}`] })) }"); pg.reload(); land(pg); more = pg.get_by_test_id('home-more-unread'); n = int(re.search(r'(\d+) 个会话说完了', line(pg))[1]); shown = len(home(pg, 'unread'))
+    check('钉在「会话」页最上面的，在等他就照样列在这里；多的只列最近几个，两段加起来不超过八行；还有几个写明，点了到「会话」', [r[0] for r in home(pg, 'waiting')] == [r[0] for r in up] and shown == min(5, 8 - len(up)) and more.inner_text() == f'还有 {n - shown} 个，到「会话」看全部 →' and more.get_attribute('href') == '/sessions', [shown, n, more.all_inner_texts()])
+    ctl(row=['甲', 'claude-code:c1', {'waiting': [{'what': '第七条按哪一版改？', 'since': (time.time() - 600) * 1000}]}]); pg.reload(); land(pg); both = [len(home(pg, 'waiting')), len(home(pg, 'unread'))]; ctl(row=['甲', 'claude-code:c1', {'waiting': []}])
+    check('在等他的多一个，说完了的就少列一个：两段加起来还是八行', both == [len(up) + 1, 7 - len(up)], both)
+    todo = [{'source': 'mcp-access', 'source_id': str(i), 'category': 'grant', 'title': f'MCP 会话 合成会话{i} 申请工具：list_rows', 'waiting_for': f'mcp:合成会话{i}', 'since': '2026-11-12T00:00:00Z', 'answers': ['approve', 'reject'], 'object': '', 'phase': '', 'link': f'/mcp-gateways?access_request={i}', 'mine': True} for i in (9001, 9002)]
+    pg.route(re.compile(r'/api/attention$'), lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'items': todo, 'counts': {'total': 2}, 'sources': {}}))); pg.reload(); land(pg); order = heads(pg)
+    check('等他拍板的夹在中间：先是在等他的会话，再是等他拍板的，说完了没看的在后', order[:3] == ['在等你的会话', '等你拍板', '说完了你还没看的会话'] and f'有 {len(up)} 个会话在等你，' in line(pg), [order, line(pg)])
+    pg.unroute(re.compile(r'/api/attention$')); pg.route(re.compile(r'/api/attention$'), lambda r: r.fulfill(status=500, content_type='application/json', body='{}')); pg.reload(); land(pg)
+    check('等他拍板的读不到：先说有几个会话在等，再说读不到，会话照列', line(pg).startswith(f'有 {len(up)} 个会话在等你。等你拍板的事') and len(home(pg, 'waiting')) == len(up) and pg.get_by_test_id('home-decide-failed').count() == 1, [line(pg), heads(pg)]); pg.unroute(re.compile(r'/api/attention$')); pg.context.close()
+    pg = page(cfg['owner']); pg.add_init_script("let shut = true; Object.defineProperty(document, 'visibilityState', { get: () => shut ? 'hidden' : 'visible' }); window.look = () => { shut = false; document.dispatchEvent(new Event('visibilitychange')) }")
+    said_so, asked = [], []; pg.on('request', lambda r: '/api/node-sessions' in r.url and asked.append(r.url)); pg.goto(M + '/'); pg.get_by_test_id('home-decide-loading').wait_for(); pg.wait_for_timeout(3200); early = [pg.get_by_test_id('home-summary').get_attribute('aria-busy'), line(pg), asked[:]]
+    pg.evaluate("() => { window.told = []; const e = document.querySelector('[data-testid=home-summary]'); new MutationObserver(() => told.push(e.innerText)).observe(e, { childList: true, characterData: true, subtree: true }) }"); held = hold(pg, re.compile(r'/api/node-sessions$')); pg.evaluate('look()'); pg.wait_for_timeout(1200); calm = [pg.get_by_test_id('home-summary').get_attribute('aria-busy'), line(pg)]; held(); land(pg)
+    check('开在后台的标签页不读会话，也不先说「没有」；翻到这一页才读，读全了一起摆', early == ['true', '', []] and calm == ['true', ''] and len(asked) > 0 and len(home(pg, 'waiting')) == len(up) and all('还在读' not in t and '没有' not in t for t in pg.evaluate('told')), [early, calm, line(pg), pg.evaluate('told')])
+    held = hold(pg, re.compile(r'/api/node-sessions$')); pg.reload(); pg.evaluate('look()'); slow = until(pg, lambda: '会话还在读' in line(pg), 6000); early = line(pg); held(); land(pg)
+    check('连有几台机器都迟迟问不到：先摆别的，写明会话还在读，问到了补上', slow and '没有' not in early and until(pg, lambda: len(home(pg, 'waiting')) == len(up) and line(pg).startswith(f'有 {len(up)} 个会话在等你。')), [early, line(pg)]); pg.context.close()
+    ctl(down='甲'); pg = page(cfg['owner']); pg.goto(M + '/'); land(pg); gap = pg.get_by_test_id('home-talks-missed')
+    check('有一台没读到：写明是哪台，不说「没有」；没接通的那台不提', until(pg, lambda: gap.count() == 1) and gap.inner_text() == near('甲') + ' 的会话这会儿没读到。' and '1 台机器的会话没读到' in line(pg) and '没有' not in line(pg), [gap.all_inner_texts(), line(pg)])
+    ctl(up='甲'); pg.context.clear_cookies(); pg.context.add_cookies([{'name': 'session_id', 'value': cfg['person'], 'url': M}]); asked = []; pg.on('request', lambda r: '/api/node-sessions' in r.url and asked.append(r.url)); pg.evaluate("() => window.dispatchEvent(new Event('focus'))"); gone = until(pg, lambda: pg.get_by_test_id('home-talk').count() == 0 and gap.count() == 0, 9000); n = len(asked); pg.wait_for_timeout(1500)
+    check('同一个浏览器换了人登录：列着的会话马上收走，也不再去问', gone and len(asked) == n and '会话' not in line(pg) and not pg.errors, [gone, asked[n:], line(pg), pg.errors])
+    pg.context.close(); ctl(say=[41, 'back', 'h1', '[]']); ctl(say=[41, 'it', '停机单写好了。'], row=['甲', 41, {'status': 'idle'}]); ctl(row=['甲', 'claude-code:c2', {'waiting': []}])
+
     # —— 两档桌面视口，再加一档宽屏 ——
     for t, s in [(-300_000, ['they', '库里还剩几套？', 'user']), (-299_000, ['it', '我看一下。', {'calls': [['n2', 'read', {'file_path': '/备件/库存.csv'}]]}]), (-290_000, ['back', 'n2', '214 件'])]: ctl(ahead=t, say=[42, *s])
     LONG = '轴承寿命试算：十二套轴承按三种转速、两种载荷各算一遍，再和上一年换下来的记录对一遍，差得多的单列出来'
@@ -698,6 +733,10 @@ def walk(p):
             if k == 'proxy':
                 two = pg.get_by_test_id('session-row-do').get_by_role('button'); small, pale = pg.evaluate(SMALL, '.wm-ss-scroll'), pale_in_both(pg, '.wm-ss-scroll')
                 check(f'{w}×{h}：清单上的「就按这个」「改」一直看得见，点得中，浅色深色都看得清，清单不横着滚', two.all_inner_texts() == ['就按这个', '改'] and two.last.is_visible() and small == [] and pale == [] and pg.evaluate("() => { const s = document.querySelector('.wm-ss-scroll'); return s.scrollWidth <= s.clientWidth }"), [two.all_inner_texts(), small[:6], pale[:6]])
+        # 全景：会话一行一个，和等他拍板的一起摆
+        pg.evaluate("() => { const m = JSON.parse(localStorage.getItem('wm.sessions')); localStorage.setItem('wm.sessions', JSON.stringify({ ...m, since: Date.now() - 59 * 3600000 })) }"); pg.route(re.compile(r'/api/attention$'), lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'items': todo, 'counts': {'total': 2}, 'sources': {}}))); pg.goto(M + '/'); land(pg)
+        seen_at = pg.evaluate("() => { const r = (e) => e.getBoundingClientRect(), all = [...document.querySelectorAll('[data-testid=home-talk]')], m = document.querySelector('.wm-main'), up = document.querySelectorAll('[data-testid=home-talks-waiting] [data-testid=home-talk]'); return { rows: all.length, high: [...new Set(all.map((e) => Math.round(r(e).height)))], said: Math.min(...all.map((e) => Math.round(r(e.querySelector('.wm-talk-said')).width))), go: [...new Set(all.map((e) => Math.round(r(e.lastElementChild).left)))].length, over: m.scrollWidth - m.clientWidth, up: up.length > 0 && [...up].every((e) => r(e).bottom <= innerHeight) } }"); small, pale = pg.evaluate(SMALL, '.wm-main'), pale_in_both(pg, '.wm-main')
+        check(f'{w}×{h}：全景上一个会话占一行，那一句至少露出十几个字，按钮对齐；在等他的不用滚就看得全，最多八行，不横着滚；点得中，浅色深色都看得清', 3 <= seen_at['rows'] <= 8 and seen_at['high'] == [48] and seen_at['said'] >= 200 and seen_at['go'] == 1 and seen_at['over'] <= 0 and seen_at['up'] and small == [] and pale == [], [seen_at, small[:6], pale[:6]])
         pg.context.close()
 
     # —— 普通员工 ——
@@ -705,8 +744,9 @@ def walk(p):
     while n != (n := ctl()['reads']): time.sleep(.4)   # 前几页关掉时还在路上的那一次先落地
     pg = page(cfg['person']); asked = []
     pg.on('request', lambda r: asked.append(r.url) if 'node=' in r.url or '/drafts' in r.url else None)
+    any_of = []; pg.on('request', lambda r: '/api/node-sessions' in r.url and any_of.append(r.url))
     pg.goto(M + '/'); pg.wait_for_selector('[data-testid=wm-side]'); pg.wait_for_timeout(500)
-    check('普通员工：菜单里没有「会话」', pg.locator('nav[aria-label="工作"] .wm-nav-item', has_text='会话').count() == 0)
+    check('普通员工：菜单里没有「会话」，全景上也没有，一条请求都不发', pg.locator('nav[aria-label="工作"] .wm-nav-item', has_text='会话').count() == 0 and pg.get_by_test_id('home-talk').count() == 0 and any_of == [], any_of)
     pg.goto(M + '/sessions'); pg.get_by_test_id('sessions-problem').wait_for()
     check('直接打开地址：只有一句话，没有清单，也不去问节点，浏览器里也不记', '只有市场属主' in pg.get_by_test_id('sessions-problem').inner_text() and pg.get_by_test_id('session-row').count() == 0 and asked == [] and ctl()['reads'] == n and pg.evaluate("localStorage.getItem('wm.sessions')") is None, asked)
     pg.context.close(); b.close()

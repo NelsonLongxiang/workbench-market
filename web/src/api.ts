@@ -191,8 +191,11 @@ export async function postHostDecision(path: string, payload: Record<string, unk
  *  键带上管理员口令（口令不同结果不同）；读失败不留缓存。办完一件事用 attentionChanged() 清掉「关注」再广播 */
 const SHARED_TTL = 2000;
 const sharedMemo = new Map<string, { at: number; p: Promise<unknown> }>();
-/** 身份变了：共用的取数缓存全部丢掉（上一个人读到的不能给下一个人用） */
-export function clearShared(): void { sharedMemo.clear(); attentionOkAt = null; }
+/** 从一页带到下一页的：到了先摆上，再在后面接着读。只在内存里，刷新就没有 */
+const carried = new Map<string, unknown>();
+export const carry = { get: <T>(key: string) => carried.get(key) as T | undefined, set: (key: string, value: unknown): void => { carried.set(key, value); } };
+/** 身份变了：共用的取数缓存、带着的全部丢掉（上一个人读到的不能给下一个人用） */
+export function clearShared(): void { sharedMemo.clear(); carried.clear(); attentionOkAt = null; }
 export function shared<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const k = `${key}|${getAdminToken()}`;
   const hit = sharedMemo.get(k);
