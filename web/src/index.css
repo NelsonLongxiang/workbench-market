@@ -969,10 +969,9 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-go:focus-visible, .wm-go-btn:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
 .wm-go-none { display: flex; align-items: center; justify-content: space-between; gap: var(--wm-space-4); }
 /* 全景的会话：一行一个，整行都能点；名字、那一句各占一行，长了截断，点进去看全 */
-.wm-talks { margin: 0; padding: 0; list-style: none; border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); background: var(--wm-color-surface); overflow: hidden; }
-.wm-talks > li + li { border-top: 1px solid var(--wm-color-border); }
+.wm-talks { display: grid; gap: var(--wm-space-2); margin: 0; padding: 0; list-style: none; }
 .wm-talk { display: grid; grid-template-columns: min(24em, 34%) minmax(0, 1fr) auto 5.5em; align-items: center; column-gap: var(--wm-space-4); min-height: 48px; padding: 0 var(--wm-space-4); color: var(--wm-color-text); }
-.wm-talk:hover { background: var(--wm-color-row-hover); color: var(--wm-color-text); }
+.wm-talk:hover { color: var(--wm-color-text); }
 .wm-talk:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: -3px; }
 .wm-talk-who { display: flex; align-items: baseline; gap: var(--wm-space-2); min-width: 0; }
 .wm-talk-who b, .wm-talk-said { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1003,6 +1002,8 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-todos .wm-talk-who b { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
 .wm-todo-card { overflow-wrap: anywhere; }
 .wm-todo-card > .wm-decision-head { justify-content: space-between; }
+/* 这一类是什么：蓝的读起来像「说完没看」，在橙卡上跟着卡走 */
+:is(.wm-todos, .wm-ss-todo) .wm-decision-head > .ant-tag:first-child { border-color: var(--wm-state); background: var(--wm-color-surface); color: var(--wm-state-ink); }
 .wm-todo-card > .wm-decision-lines { gap: 0; color: var(--wm-color-text-secondary); }
 .wm-todo-card > .wm-decision-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); }
 .wm-todo-options { margin: 0; padding-left: 1.6em; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); overflow-wrap: anywhere; }
@@ -1011,7 +1012,7 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-todo-options span { margin-left: var(--wm-space-2); }
 .wm-todo-trouble { margin-top: var(--wm-space-3); }
 /* 会话窗口最上面，智能体请他办的事 */
-.wm-ss-todo { flex: none; max-height: 40vh; overflow: auto; border-bottom: 1px solid var(--wm-color-border); }
+.wm-ss-todo { flex: none; max-height: 40vh; overflow: auto; border-bottom: 1px solid var(--wm-state); background: var(--wm-state-bg); }
 .wm-home-sum { margin: var(--wm-space-1) 0 var(--wm-space-6) !important; }
 .wm-home-box { border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); padding: var(--wm-space-6); background: var(--wm-color-surface); }
 .wm-sec-h { display: flex; align-items: center; gap: var(--wm-space-2); margin: var(--wm-space-8) 0 var(--wm-space-3); }
@@ -1483,40 +1484,72 @@ button.wm-chat-option:hover { background: var(--wm-color-row-hover); }
 .wm-dsh-conversation button[aria-label="停止生成"]::after { content: "停下"; }
 .wm-dsh-conversation button:is([aria-label="发送消息"], [aria-label="正在发送消息"], [aria-label="停止生成"]):disabled { opacity: 0.4; cursor: default; }
 /* 「会话」页（只做桌面）：左清单、右窗口，占满一屏，各滚各的，说话框和常用的话一直在底边 */
+/* 带状态颜色的：卡片、签、页头的小卡、标题栏。哪种状态用哪一档，只在 web/src/sessions-view.ts 的 TONES 里定；这里写每一档用模板的哪几个颜色 */
+.wm-state { --wm-state: var(--wm-color-border); --wm-state-bg: var(--wm-color-surface); --wm-state-ink: var(--wm-color-text-secondary); }
+.wm-state[data-tone=waiting] { --wm-state: var(--wm-color-warning); --wm-state-bg: var(--wm-color-warning-bg); --wm-state-ink: var(--wm-color-warning-text); }
+.wm-state[data-tone=working] { --wm-state: var(--wm-color-success); --wm-state-bg: var(--wm-color-success-bg); --wm-state-ink: var(--wm-color-success-text); }
+.wm-state[data-tone=broken] { --wm-state: var(--wm-color-danger); --wm-state-bg: var(--wm-color-danger-bg); --wm-state-ink: var(--wm-color-danger-text); }
+.wm-state[data-tone=unread] { --wm-state: var(--wm-color-info); --wm-state-bg: var(--wm-color-info-bg); --wm-state-ink: var(--wm-color-info); }
+/* 一个会话、一件事一张卡片，整张带底色。选中的只把边加粗，不换底色：换了就和别的状态混了。写着在干活、可是很久没动静的，边换成橙色 */
+.wm-state-card { border: 1px solid var(--wm-state); border-radius: var(--wm-radius-md); background: var(--wm-state-bg); overflow: hidden; }
+.wm-state-card[data-tone=working][data-quiet] { --wm-state: var(--wm-color-warning); --wm-state-ink: var(--wm-color-warning-text); }
+/* 说完没看的常常是一大片：只留底色和字，线条让给要他动手的那几张 */
+.wm-state-card[data-tone=unread] { border-color: var(--wm-color-border); }
+.wm-state-card[data-tone=unread] .wm-ss-sign { background: var(--wm-color-surface); color: var(--wm-state-ink); }
+.wm-state-card:hover { box-shadow: inset 0 0 0 1px var(--wm-state); }
+.wm-state-card:has(> [aria-current=true]) { box-shadow: inset 0 0 0 2px var(--wm-state); }
+.wm-state-card[data-tone=plain]:has(> [aria-current=true]) { --wm-state: var(--wm-color-text-secondary); }
 .wm-page.wm-ss { height: 100%; }
-.wm-ss > .wm-page-body { flex: 1; display: flex; flex-direction: column; gap: var(--wm-space-3); min-height: 0; padding-bottom: var(--wm-space-4); }
+.wm-ss > .wm-top { padding: var(--wm-space-3) 0 var(--wm-space-2); }
+.wm-ss > .wm-top > .wm-top-sub { order: 2; flex: 1 1 auto; }
+/* 页头的几张小卡：每种状态几个，点了到那一段 */
+.wm-ss-many { display: flex; flex-wrap: wrap; gap: var(--wm-space-2); }
+.wm-ss-many > button { min-height: 32px; padding: 0 var(--wm-space-3); border: 1px solid var(--wm-state); border-radius: var(--wm-radius-md); background: var(--wm-state-bg); color: var(--wm-state-ink); font: inherit; cursor: pointer; }
+.wm-ss-many > button:hover { box-shadow: inset 0 0 0 1px var(--wm-state); }
+/* 状态签：实色底、反白的字；真在干活的，前面一个一亮一暗的点 */
+.wm-ss-sign { flex: none; display: inline-flex; align-items: center; gap: var(--wm-space-1); padding: 1px 7px; border-radius: var(--wm-radius-sm); background: var(--wm-state); color: var(--wm-color-on-primary); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-body-strong); white-space: nowrap; }
+.wm-ss-sign[data-tone=plain] { background: var(--wm-color-neutral-bg); color: var(--wm-color-neutral); }
+.wm-ss-sign > i { width: 6px; height: 6px; border-radius: var(--wm-radius-full); background: currentColor; animation: wm-ss-breathe 1.8s ease-in-out infinite; }
+@keyframes wm-ss-breathe { 50% { transform: scale(0.6); opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .wm-ss-sign > i { animation: none; } }
+.wm-ss > .wm-page-body { flex: 1; display: flex; flex-direction: column; gap: var(--wm-space-2); min-height: 0; padding-bottom: var(--wm-space-3); }
 .wm-ss-two { flex: 1; display: grid; grid-template-columns: minmax(280px, 2fr) minmax(0, 5fr); gap: var(--wm-space-4); min-height: 0; }
 .wm-ss-two > .wm-box { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.wm-ss-find { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: var(--wm-space-2); padding: var(--wm-space-3); border-bottom: 1px solid var(--wm-color-border); }
+.wm-ss-find { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: var(--wm-space-2); padding: var(--wm-space-2) var(--wm-space-3); border-bottom: 1px solid var(--wm-color-border); }
 .wm-ss-find:has(> a) > :last-child { grid-column: 1 / -1; }
 .wm-ss-scroll { flex: 1; min-height: 0; overflow: auto; padding-bottom: var(--wm-space-3); }
-.wm-ss-scroll ul { margin: 0; padding: 0; list-style: none; }
+.wm-ss-scroll ul { display: grid; gap: var(--wm-space-2); margin: 0; padding: 0 var(--wm-space-3); list-style: none; }
 .wm-ss-scroll > p { margin: 0; padding: var(--wm-space-2) var(--wm-space-3); }
 .wm-ss-part { display: flex; align-items: center; justify-content: space-between; gap: var(--wm-space-2); min-height: 36px; padding: var(--wm-space-2) var(--wm-space-3) 0; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body-sm); }
 .wm-ss-part > h2 { display: inline-flex; align-items: center; gap: var(--wm-space-2); margin: 0; font-size: inherit; font-weight: var(--wm-font-weight-body-strong); }
 /* 收成一行的那一段留着折叠的三角 */
 summary.wm-ss-part { display: list-item; min-height: 0; padding-block: var(--wm-space-2); list-style-position: inside; }
 details > div.wm-ss-part { min-height: 0; padding-top: 0; }
-.wm-ss-row { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: var(--wm-space-2) var(--wm-space-3); border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.wm-ss-row { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 5px 10px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+button.wm-ss-row { cursor: pointer; }
 .wm-ss-row:focus-visible { outline-offset: -3px; }
-.wm-ss-do { display: flex; gap: var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-3) var(--wm-space-2); }
+.wm-ss-do { display: flex; gap: var(--wm-space-2); padding: 0 10px 6px; }
 .wm-ss-out { display: flex; align-items: center; padding-right: var(--wm-space-3); }
 .wm-ss-out > div { flex: 1; min-width: 0; }
-.wm-ss-name { display: flex; align-items: baseline; gap: var(--wm-space-2); }
+.wm-ss-name { display: flex; align-items: center; gap: var(--wm-space-2); }
 .wm-ss-name b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--wm-font-weight-body-strong); }
-.wm-ss-name .ant-typography { flex: none; }
+.wm-ss-name .ant-typography { flex: none; font-size: var(--wm-font-size-caption); }
+[data-tone=plain] .wm-ss-name b { color: var(--wm-color-text-secondary); font-weight: var(--wm-font-weight-body); }
 .wm-ss-quiet { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); overflow-wrap: anywhere; }
+.wm-ss-quiet > b { color: var(--wm-state-ink); font-weight: var(--wm-font-weight-body-strong); }
+.wm-state-card .wm-ss-quiet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wm-ss-ask, .wm-ss-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--wm-font-size-body-sm); }
-.wm-ss-ask { color: var(--wm-color-warning-text); }
+.wm-ss-ask { color: var(--wm-color-warning-text); font-size: var(--wm-font-size-body); font-weight: var(--wm-font-weight-body-strong); }
 .wm-ss-ask i { margin-left: var(--wm-space-2); color: var(--wm-color-text-secondary); font-style: normal; }
 .wm-ss-said { color: var(--wm-color-text-secondary); }
 .wm-ss-words { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* 空着的、好几天没动的，那一句只留一行 */
 [data-testid=sessions-idle] .wm-ss-said, [data-testid=sessions-old] .wm-ss-said { -webkit-line-clamp: 1; }
-.wm-ss-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-1) var(--wm-space-3); min-height: 36px; padding: var(--wm-space-2) var(--wm-space-4); border-bottom: 1px solid var(--wm-color-border); }
+.wm-ss-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-1) var(--wm-space-3); min-height: 36px; padding: var(--wm-space-2) var(--wm-space-4); border-bottom: 1px solid var(--wm-state); background: var(--wm-state-bg); }
 /* 名字、状态摆得下就一行，摆不下状态折到名字下面，按钮留在右边。名字只占一行，放不下就截断 */
-.wm-ss-who { flex: 1 1 160px; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--wm-space-3); }
-.wm-ss-who h2 { max-width: 100%; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--wm-font-size-subtitle); }
+.wm-ss-who { flex: 1 1 160px; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--wm-space-2); }
+.wm-ss-title { display: flex; align-items: center; gap: var(--wm-space-2); max-width: 100%; }
+.wm-ss-title h2 { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--wm-font-size-subtitle); }
 .wm-ss-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--wm-space-2); margin-left: auto; }
 /* 窗口最上面的「当前任务」：一件一行，放不下的截断，点了「看全」才折行。窗口里不够放时是它自己缩、自己滚，对话、输入框和「发出」一直留着 */
 .wm-ss-task { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 41px; padding: var(--wm-space-1) var(--wm-space-4); border-bottom: 1px solid var(--wm-color-border); font-size: var(--wm-font-size-body-sm); }

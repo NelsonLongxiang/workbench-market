@@ -266,6 +266,11 @@ export function partOf(r: Row, look: Look): Part {
   return (r.left || r.asks) && recent ? 'waiting' : isNew(r, look) ? (r.calm ? 'routine' : 'unread') : !recent ? 'old' : stuck(r) ? 'stopped' : 'idle';
 }
 
+/** 一种状态一种颜色，全站只认这一张表：橙是等你，绿是在干活，红是停了、断了，蓝是说完了你还没看；不在表里的不上色。每一档用模板的哪几个颜色，在 index.css 的 .wm-state */
+export type Tone = 'waiting' | 'working' | 'broken' | 'unread' | 'plain';
+const TONES: Partial<Record<Part, Tone>> = { waiting: 'waiting', working: 'working', stopped: 'broken', lost: 'broken', unread: 'unread' };
+export const toneOf = (part: Part): Tone => TONES[part] ?? 'plain';
+
 const WHY: Record<string, string> = { limit: '额度用完', error: '出错', dialog: '在等你答', exited: '进程没了' };
 /** 这两种先要修好，在那以前说什么它都做不了 */
 const NO_KEY = '模型的凭据不能用', NO_MODEL = '它用的模型没有了';
@@ -292,29 +297,33 @@ export const goalLine = (goal?: Goal | null): string => (!goal || goal.why === '
 /** 目标没做完、停在那里，要他说一声才接着转。他自己按停的不算 */
 const stuck = ({ goal }: Row): boolean => goal?.state === 'stopped' && goal.why !== 'complete' && goal.why !== 'paused';
 
-type Stated = Pick<Row, 'state' | 'why' | 'at' | 'waiting' | 'left' | 'asks' | 'choice' | 'failed' | 'goal' | 'dialog' | 'machine'> & Partial<Pick<Row, 'asked'>>;
 /** 在干活的，记录这么久没动过就要写出来：可能在跑一件长的，也可能卡住了，和正常干活的要看得出区别 */
 const STILL = 5 * 60_000;
 /** 别的机器报来的：读这份清单时，那台已经这么久没报过，它这会儿在做什么说不准。给最后一次报是几时。节点要过十五分钟才写断了 */
-const unheard = ({ machine, asked }: Pick<Stated, 'machine' | 'asked'>): number | undefined => (machine?.seen_at && asked && asked - machine.seen_at >= STILL ? machine.seen_at : undefined);
+const unheard = ({ machine, asked }: Pick<Row, 'machine' | 'asked'>): number | undefined => (machine?.seen_at && asked && asked - machine.seen_at >= STILL ? machine.seen_at : undefined);
 /** 多久没有新记录；在等人的不算。写一段长回答、跑一条很久的命令时都不添记录，所以只说没有新记录，不说卡住了 */
-const still = ({ state, at, waiting, choice }: Stated, now: number): string =>
+const still = ({ state, at, waiting, choice }: Row, now: number): string =>
   (state === 'working' && !waiting?.length && !choice && at && now - at >= STILL ? `${waited(new Date(at).toISOString(), now)}没有新记录` : '');
-const besides = (r: Stated, now: number): string => {
+const besides = (r: Row, now: number): string => {
   const heard = unheard(r);
   return [heard ? `这台 ${waited(new Date(heard).toISOString(), r.asked)}没报了` : still(r, now), goalLine(r.goal)].filter(Boolean).join(' · ');
 };
-export function stateText(r: Stated, now = Date.now()): string {
-  const choice = choosing(r);
-  if (choice) return choice.over ? '没人答，它已经自己往下做了' : `在等你选${choice.questions.length > 1 ? ` ${choice.questions.length} 题` : ''}${choice.until ? ` · ${leftText(choice.until, now)}` : ''}`;
-  const known = STATES.find((s) => s === r.state), state = r.left ? '停了，还没回答' : r.asks ? '等你回话' : known ? titleOf(known) : r.state;
-  const why = r.why === 'error' && r.failed ? brokeText(r.failed) : r.why && (WHY[r.why] ?? r.why);
-  return [unheard(r) && !r.waiting?.length && !r.dialog ? '' : why ? `${state}：${why}` : state, besides(r, now)].filter(Boolean).join(' · ');
+/** 状态签：几个字、一种颜色。quiet：写着在干活，可是很久没有新记录了 */
+export interface Badge { text: string; tone: Tone; quiet?: true }
+const SIGNS: Partial<Record<Part, string>> = { unread: '还没看', routine: '没有变化', old: '空着' };
+export function badgeOf(r: Row, look: Look): Badge {
+  const part = partOf(r, look);
+  return { text: part === 'other' ? r.state : SIGNS[part] ?? titleOf(part), tone: toneOf(part), ...(part === 'working' && still(r, look.now ?? Date.now()) ? { quiet: true } : {}) };
 }
-/** 一行里要不要再写状态：段名已经说了就不写，除非还有原因、很久没动静、目标走到哪要说。钉住的几个什么状态都有，都写 */
-export function rowState(r: Row, part: Part, look: Look): string {
-  if (part === 'pinned' && partOf(r, look) === 'unread') return titleOf('unread');
-  return part === 'pinned' || part === 'waiting' || part === 'other' || r.why || r.left ? stateText(r, look.now) : besides(r, look.now ?? Date.now());
+/** 签后面接着写的：为什么停、目标走到哪、还剩几分钟，签上已经说了的不写 */
+export function beside(r: Row, now = Date.now()): string {
+  const choice = choosing(r);
+  if (choice) return choice.over ? '没人答，它已经自己往下做了' : [choice.questions.length > 1 ? `${choice.questions.length} 题` : '', choice.until ? leftText(choice.until, now) : ''].filter(Boolean).join(' · ');
+  // 很久没报的，停下来的原因是那时候的；停在弹窗上、签上写着「等你」的，也不用再说一遍
+  const far = !!unheard(r), why = far || (r.why === 'dialog' && (r.dialog || r.waiting?.length)) ? '' : r.why === 'error' && r.failed ? brokeText(r.failed) : r.why ? WHY[r.why] ?? r.why : '';
+  // 有事等他发、等他点的，签上是「等你」：它自己在不在干活另写
+  const own = !far && !why && (r.draft || r.todo) && r.state !== 'idle' && STATES.find((x) => x === r.state);
+  return [r.left ? '停了，还没回答' : '', why, own ? titleOf(own) : '', besides(r, now)].filter(Boolean).join(' · ');
 }
 
 /** 清单里那一句只写字：标题号、加粗、代码、链接、表格这些写法去掉 */
@@ -400,14 +409,11 @@ export function firstUp(rows: readonly Row[], marks: Marks, now?: number): Row |
   return up?.rows.find((r) => r.can.includes(up.part === 'waiting' ? 'say' : 'read')) ?? up?.rows[0];
 }
 
-/** 页头一句：现在最该看的有几个，钉住的也算。例行回报、空着的不报 */
-export function summary(rows: readonly Row[], look: Look): string {
-  const busy = PARTS.slice(1, -2).flatMap(([part, title]) => {
-    const n = part === 'routine' ? 0 : rows.filter((r) => partOf(r, look) === part).length;
-    return n ? [`${n} 个${part === 'waiting' ? '在等你' : title}`] : [];
-  });
-  return busy.length ? busy.join('，') : `${rows.length} 个会话都空着`;
-}
+/** 页头的几张小卡：每种状态几个，钉住的也算；例行回报、空着的不报。一张都没有的是都空着 */
+export const tally = (rows: readonly Row[], look: Look): { part: Part; tone: Tone; n: number; text: string }[] => PARTS.slice(1, -2).flatMap(([part, title]) => {
+  const n = part === 'routine' ? 0 : rows.filter((r) => partOf(r, look) === part).length;
+  return n ? [{ part, tone: toneOf(part), n, text: `个${part === 'waiting' ? '在等你' : title}` }] : [];
+});
 
 /** 常用的话：点一下填进输入框，看过再发 */
 export const PHRASES = ['按你推荐的做', '接着做', '说说做到哪了、卡在哪', '先别动，等我看完'] as const;
@@ -415,6 +421,20 @@ export const PHRASES = ['按你推荐的做', '接着做', '说说做到哪了�
 export const ENDLESS = '照你的系统提示词，给自己建一个长期目标，只管你该管的那一段，内容你自己写：什么算成果、下一件从哪里取。每轮先看上一轮的真实结果，改一条自己的规则，再接下一件。连着三轮没有新成果就换方法，再不行就收住，告诉我缺什么。写业务系统、对外发送仍等我点头。现在就开始。';
 /** 目标的轮数用完了，要他说加几轮，会话自己先加上再接着转 */
 export const MORE_ROUNDS = '目标再加 20 轮，接着做。';
+/** 他说的这一句怎么办。command：先叫那台办的一条目标命令；text：接着说的那句，没有就不说了；done、refused：命令办成了、那台答办不了的时候，写在输入框上面的 */
+export interface Plan { readonly command?: string; readonly text?: string; readonly done?: string; readonly refused?: string }
+/** 「先别动，等我看完」「接着做」连它的目标一起办。目标在转的时候，只说一句停不住它：答完这句，那台马上开下一轮；目标停着的时候，只说一句也只多做一轮。
+ *  整句就是这几个字才算，他自己打的也算，别的话原样说。seen：那台说不出目标走到哪的，照记录看有没有停着、没做完的 */
+export function withGoal(words: string, goal: Goal | null | undefined, seen: boolean): Plan {
+  const said = words.trim().replace(/[。！!]$/, ''), why = goal?.state === 'stopped' ? goal.why : undefined;
+  if (said === PHRASES[3] && (goal?.state === 'active' || why === 'disarmed')) {
+    return { command: '/goal pause', text: words, done: '目标先按停了，它不会自己开下一轮。', refused: '目标没停住：那台说现在停不了，可能它已经停着，或者做完了。' };
+  }
+  if (said !== PHRASES[1] && said !== '继续') return { text: words };
+  if (why === 'round-limit') return { text: MORE_ROUNDS };
+  return why === 'disarmed' || why === 'paused' || why === 'blocked' || (goal === undefined && seen)
+    ? { command: '/goal resume', refused: '目标没接上：那台说现在接不了，可能它已经在做、做完了，或者轮数用完了。' } : { text: words };
+}
 /** 停着的会话，常用的话后面再给哪一段：没有目标的叫它自己一直做，轮数用完的再加几轮。一条命令就接着转的有「恢复目标」，它说做不下去的先答它，都不另给；说了也送不到、做不了的也不给。
  *  seen：那台说不出目标走到哪的，照记录看有没有没做完的 */
 export function wordsFor(r: Row, seen: boolean, asleep: boolean): string | undefined {
@@ -505,12 +525,26 @@ function scheduled(text: string): string {
 /** 团队的路由器往会话里送的单据；没列出来的都写「团队通知」 */
 const TEAM: Record<string, string> = { assignment: '团队派单', input: '单上补充', reply: '单上回复', report: '成员回报', question: '成员提问' };
 
+/** 同一台电脑上别的会话发来的：外面有一层信封，写着是谁。一次可能来几封；长的只读到一半，收尾的标签就没有了。信封后面那段给模型看的说明不算话 */
+const LETTER = /<cross-session-message\b([^>]*)>(.*?)(?:<\/cross-session-message>|$)/gs;
+const ENVELOPE = /^(?:<artifact-content-authored-by-others[^>]*>\s*)?(?:Another Claude session sent a message:\s*)?$/;
+function letterIn(text: string, from?: string): Said | null {
+  const at = text.indexOf('<cross-session-message');
+  if (from !== 'peer' && (at < 0 || !ENVELOPE.test(text.slice(0, at)))) return null;
+  const all = [...text.matchAll(LETTER)].map(([, tag, body]) => ({ who: /\sfrom-name="([^"]*)"/.exec(tag)?.[1] || '别的会话发来', body: body.trim() }));
+  const names = [...new Set(all.map((l) => l.who))];
+  return {
+    who: names.length > 1 ? `${names[0]}等 ${names.length} 个会话` : names[0] ?? '别的会话发来', by: 'agent',
+    text: all.length ? all.map((l) => (names.length > 1 ? `${l.who}：${l.body}` : l.body)).join('\n\n') : text,
+  };
+}
+
 /** 会话里「用户」那一侧的一句话到底是谁说的。节点写明了是人说的（0.8.29 起）照它写；没写明的，来历在正文前面，这里认出来、从正文里拿掉 */
 function saidBy(text: string, from?: string, speaker?: SessionEvent['speaker']): Said {
   if (speaker && speaker.kind !== 'agent') return { who: speaker.kind === 'owner' ? `${speaker.name}（本人）` : speaker.name, by: 'person', text, origin: '节点核过，是本人亲手发的，不是代办' };
   if (from === 'schedule' || text.startsWith('[SCHEDULE REMINDER')) return { who: '定时提醒', by: 'plan', text: scheduled(text) };
-  const session = /<cross-session-message [^>]*?from-name="([^"]*)"[^>]*>\s*(.*?)\s*<\/cross-session-message>/s.exec(text);
-  if (session || from === 'peer' || text.startsWith('<cross-session-message ')) return { who: session?.[1] || '别的会话发来', by: 'agent', text: session?.[2] ?? text };
+  const letter = letterIn(text, from);
+  if (letter) return letter;
   const peer = /^\[A2A direct\] .*?from ("(?:[^"\\]|\\.)*") \(routed to .*?\) sent:\s*/s.exec(text);
   if (peer) {
     let name = peer[1];

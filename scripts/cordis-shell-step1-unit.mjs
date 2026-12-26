@@ -1763,8 +1763,8 @@ try {
   delete navigator.userActivation;
   const said = (body) => actionResult({ action: 'queue', text: '/goal resume' }, body, '叫醒了');
   ok('「/goal」当场办了：办成的留在输入框上面，不等会话里出现；没办成的写原因，不收内容', JSON.stringify(said({ delivered: 'command', done: true, result: 'Goal resumed\nStatus: active' })) === JSON.stringify({ ok: true, data: '目标恢复了，它会接着做。', decision: true })
-    && JSON.stringify(said({ delivered: 'command', done: false, result: 'No goal is currently set; /goal resume requires one. Usage' })) === JSON.stringify({ ok: false, text: '它现在没有目标。', unavailable: false }) && said({ delivered: 'steered' }) === null, JSON.stringify(said({ delivered: 'command', done: true, result: 'Goal resumed' })));
-  ok('目标现在恢复不了：写出可能是哪几种、轮数用完了怎么说；没见过的照原文；什么都没说的也有一句', /加几轮，继续做/.test(goalText(false, 'The goal command is not valid for the current state. Run /goal to view available commands.')) && goalText(true, 'Goal cleared.') === 'Goal cleared.' && goalText(true, ' ') === '办好了。' && goalText(false, '') === '没办成，那台没说原因。');
+    && JSON.stringify(said({ delivered: 'command', done: false, result: 'No goal is currently set; /goal resume requires one. Usage' })) === JSON.stringify({ ok: false, text: '它现在没有目标。', unavailable: false, answered: true }) && said({ delivered: 'steered' }) === null, JSON.stringify(said({ delivered: 'command', done: true, result: 'Goal resumed' })));
+  ok('目标现在恢复不了：写出可能是哪几种、轮数用完了怎么说；没见过的照原文；什么都没说的也有一句', /加几轮，继续做/.test(goalText(false, 'The goal command is not valid for the current state. Run /goal to view available commands.')) && goalText(true, 'Goal paused\nStatus: paused') === '目标按停了。' && goalText(true, 'Goal cleared.') === 'Goal cleared.' && goalText(true, ' ') === '办好了。' && goalText(false, '') === '没办成，那台没说原因。');
   ok('S2-ready 边界：本段不 import 未 vendor 的 rc.5 包（conversation-datasource 只依赖 seat-session 与类型）',
     (await import('../web/src/cordis-shell/conversation-datasource.ts')) !== void 0);
 }

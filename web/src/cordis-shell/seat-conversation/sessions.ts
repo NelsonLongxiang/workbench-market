@@ -9,8 +9,8 @@
  */
 import { choiceIn } from '../../asked-view.ts';
 import type { Choice } from '../../choice-view.ts';
-import { byHand, type PageAsk, type SessionEvent, type SessionPage } from '../../seat-session.ts';
-import { answered, goalOpen, SOON, taskOf, unanswered, wordsIn, type TaskSaid } from '../../sessions-view.ts';
+import { byHand, type PageAsk, type SessionEvent, type SessionPage, type SessionResult } from '../../seat-session.ts';
+import { answered, goalOpen, SOON, taskOf, unanswered, wordsIn, type Plan, type TaskSaid } from '../../sessions-view.ts';
 import type { ConversationDataSource, ConversationPage } from '../conversation-datasource.ts';
 import { endOf, eventDrawer, LEFT, opened, SeatEventSource, SEQ_SPAN, type End } from './events.ts';
 
@@ -95,6 +95,8 @@ function freshIn(held: readonly SessionEvent[], events: readonly SessionEvent[])
   return both.length && both.every((e, i) => same(e, page[i])) ? page.slice(both.length) : null;
 }
 
+/** 送到了，那台答的是这条命令现在办不了 */
+const REFUSED = 'seat/command-refused';
 const unsupported = (what: string): SeatResult<never> => ({ ok: false, error: { code: 'seat/unsupported', message: `席位会话接口不支持${what}` } });
 
 /** `scope` 是这个会话的 Cordis 上下文：对话组件把按会话的状态挂在它上面，它拆掉时一起清 */
@@ -104,6 +106,8 @@ export function createSeatSessions<Scope>(options: {
   sendMode?: () => 'queue' | 'steer' | undefined;
   /** 停之前先问一句；回 false 就不停 */
   confirmStop?: () => Promise<boolean>;
+  /** 他亲手发的这句，要不要先动它的目标；goal：照记录看，它有没有停着、没做完的 */
+  plan?: (text: string, goal: boolean) => Plan;
   /** 它自己写的「当前任务」，读到了更新的一份、或者没有了就说一声 */
   onTask?: (task: TaskSaid | undefined) => void;
   /** 它停下来让人选了、有人理了、过了时间，都说一声；手上这一段看不出来就不说 */
@@ -287,12 +291,12 @@ export function createSeatSessions<Scope>(options: {
   }
 
   /** `text` 是接口给的结果原话（发给了当前轮、排上了队、停了、本来就没在跑） */
-  async function act(run: () => Promise<{ ok: true; data: string; decision?: boolean } | { ok: false; text: string; unavailable: boolean }>): Promise<SeatResult<{ accepted: true; text: string; decision?: boolean }>> {
+  async function act(run: () => Promise<SessionResult<string>>): Promise<SeatResult<{ accepted: true; text: string; decision?: boolean }>> {
     if (disposed) return { ok: false, error: { code: 'seat/closed', message: '会话已关闭' } };
     const result = await run();
     if (!result.ok) {
       if (result.unavailable && !disposed) withdraw();
-      return { ok: false, error: { code: 'seat/action-failed', message: result.text } };
+      return { ok: false, error: { code: result.answered ? REFUSED : 'seat/action-failed', message: result.text } };
     }
     return { ok: true, value: { accepted: true, text: result.data, ...(result.decision ? { decision: true } : {}) } };
   }
@@ -330,12 +334,20 @@ export function createSeatSessions<Scope>(options: {
       const how = chosen ?? mode;
       // 页面不知道它在不在忙的（席位会话的抽屉），按人选的算
       const placement = !chosen && !snapshot.getSnapshot().running ? 'transcript' : how === 'steer' ? 'steering' : 'queued';
-      const text = content.map((part) => part.text).join('');
+      const typed = content.map((part) => part.text).join('');
       const after = held.at(-1)?.seq ?? -1;
       const hand = byHand(snapshot.getSnapshot().voice);
-      const result = await act(() => datasource.send(text, how, abort.signal, hand));
+      // 目标只认他本人的话：代办的照原样说
+      const plan: Plan = (hand.own && options.plan?.(typed, snapshot.getSnapshot().goal)) || { text: typed }, text = plan.text ?? typed;
+      const say = (words: string) => act(() => datasource.send(words, how, abort.signal, hand));
+      let result = await say(plan.command ?? text), told: string | undefined;
+      // 目标那一下有了答复，再说这一句：办成了、没有要说的就到这里；说办不了的，这句照样说。没送到的到此为止，字还留着
+      if (plan.command && !disposed && (result.ok ? plan.text !== undefined : result.error.code === REFUSED)) {
+        told = result.ok ? plan.done : plan.refused;
+        result = await say(text);
+      }
       if (disposed) return result;
-      patch({ unsent: result.ok ? null : result.error.message, promptAttempted: true, receipt: null });
+      patch({ unsent: result.ok ? null : result.error.message, promptAttempted: true, receipt: told ?? null });
       if (!result.ok) {
         // 本人的话没送成：那台可能不认了。再读一遍，输入框上面照现状写
         if (hand.own) void refresh(true);
@@ -344,15 +356,15 @@ export function createSeatSessions<Scope>(options: {
       halted = false;
       accepted?.();
       const decided = !!result.value.decision;
-      receiptFor = decided ? null : requestId;
+      receiptFor = decided || told ? null : requestId;
       if (!decided) waiting.set(requestId, { after, text });
       // 发的工夫里定时重读可能已经读到它了：那就不用再写一条
       settle();
       const waits = waiting.has(requestId);
       patch({
         ...(waits ? { pendingSubmissions: [...snapshot.getSnapshot().pendingSubmissions, { requestId, placement, time: Date.now(), text, attachments: [] }] } : {}),
-        // 排队的那一条自己写着「已加入队列」
-        receipt: decided || (waits && placement !== 'queued') ? result.value.text : null,
+        // 目标怎么样了先写。排队的那一条自己写着「已加入队列」
+        receipt: told ?? (decided || (waits && placement !== 'queued') ? result.value.text : null),
       });
       await refresh();
       return result;
