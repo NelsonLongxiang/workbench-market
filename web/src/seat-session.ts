@@ -3,7 +3,9 @@ import type { Member, Team } from './team-view';
 export type SeatTarget = { host: string; team: string; seat: string; seat_id: string };
 /** 他本人在页面上亲手发的才带（server/src/services/owner-voice.ts）：own 说明是亲手发的，time_zone 让话里说的几点按他这里算 */
 export interface ByHand { own: true; time_zone: string }
-export type SeatAction = ({ action: 'steer' | 'queue'; text: string } & Partial<ByHand>) | { action: 'stop' };
+/** 一句话带着的：是不是本人亲手发的；draft：照哪份智能体替他拟的草稿发的（只有「会话」页有） */
+export type SaidWith = Partial<ByHand> & { draft?: string };
+export type SeatAction = ({ action: 'steer' | 'queue'; text: string } & SaidWith) | { action: 'stop' };
 /** 一件事里的一块：说的话、它想的（text）、一次调用（id、name、arguments）；别的（图、文件）只写是哪一种。cut：太长，只给了开头 */
 export interface SessionBlock { type: string; text?: string; id?: string; name?: string; arguments?: string; cut?: boolean }
 /** 会话里的一件事（server/src/services/session-page.ts）。seq 是它在记录里的位置：越往后越大，不会变，不连着。from：这句话节点记的是哪种来历；speaker：节点写明了的是谁说的；call：是哪次调用的结果；
@@ -16,8 +18,8 @@ export interface SessionEvent {
 export interface SessionPage { events: SessionEvent[]; next?: number; voice?: boolean }
 /** 读哪一段、多少件、每段话要多长；said：只要两边说的话 */
 export interface PageAsk { before?: number; limit?: number; chars?: number; said?: boolean }
-/** unheard：那台不认他本人的话了，这句没发出去，再发就是代办 */
-export type SessionProblem = { ok: false; text: string; unavailable: boolean; unheard?: true };
+/** unheard：那台不认他本人的话了，这句没发出去，再发就是代办；gone：照着发的那份草稿刚被收回、发过了，这句也没发出去 */
+export type SessionProblem = { ok: false; text: string; unavailable: boolean; unheard?: true; gone?: true };
 export type SessionResult<T> = { ok: true; data: T; decision?: boolean } | SessionProblem;
 /** 发之前就写在输入框旁边的：节点太旧，或者还没给市场配「属主本人的话」那份委托 */
 export const AS_PROXY = '这台现在会把你的话当成代办。要算你本人说的，到它自己的 DSH 里说。';

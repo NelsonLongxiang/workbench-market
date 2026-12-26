@@ -1,9 +1,10 @@
-/** 「会话」页读写各节点会话的接口（server/src/routes/node-sessions.ts）。是不是属主、能不能读能不能说，每次都由服务端判 */
+/** 「会话」页读写各节点会话的接口（server/src/routes/node-sessions.ts），和智能体替他拟好的草稿。是不是属主、能不能读能不能说，每次都由服务端判 */
 import { actionResult, call, ownProblem, pageOf, pageQuery, requestId, type PageAsk, type SessionPage, type SessionProblem, type SessionResult } from './seat-session.ts';
 import type { SessionChannel } from './cordis-shell/conversation-datasource.ts';
+import type { Draft } from './cordis-shell/seat-conversation/drafts.ts';
 import { lastSaid, tailOf, type NodeList, type NodeRow, type SessionRow, type Tail } from './sessions-view.ts';
 
-const LIST = '/api/node-sessions', MESSAGES = '/api/node-sessions/messages';
+const LIST = '/api/node-sessions', MESSAGES = '/api/node-sessions/messages', DRAFTS = '/api/node-sessions/drafts';
 
 /** 节点不接、读不出来的几种，按它给的代号说清楚 */
 const REFUSED: Record<string, string> = {
@@ -21,6 +22,7 @@ function problem(status: number, body: Record<string, unknown> | null, writing =
   const said = (text: string, unavailable = false): SessionProblem => ({ ok: false, text, unavailable });
   const own = ownProblem(body ?? undefined);
   if (own) return own;
+  if (code === 'session_draft_gone') return { ...said(String(body?.error)), gone: true };
   if (status === 0) return said(writing ? '没收到结果，不知道发出去没有。先看看会话里有没有这句话。' : '连不上市场，稍后会再试。');
   if (code === 'node_session_login_required') return said('登录过期了，重新登录后再看。', true);
   if (code === 'node_session_owner_required') return said('只有市场属主能看各节点的会话。', true);
@@ -64,3 +66,16 @@ export const sessionChannel = (node: string, session: string): SessionChannel =>
     return actionResult(action, r.body, '已叫醒它，正在处理这句话。') ?? { ok: false, text: '节点没说清结果。先看看会话里有没有这句话。', unavailable: false };
   },
 });
+
+/** 智能体替他拟好、等他发的几句，先放的在前。谁拟的后面都接着汉字写：名字以字母、数字结尾的隔开一格 */
+export async function getDrafts(signal: AbortSignal): Promise<SessionResult<Draft[]>> {
+  const r = await call(DRAFTS, signal);
+  if (r.status !== 200 || !Array.isArray(r.body?.drafts)) return problem(r.status, r.body);
+  return { ok: true, data: (r.body.drafts as Draft[]).map((d) => ({ ...d, by: d.by.replace(/\w$/, '$& ') })) };
+}
+/** 一份不用了；back 是点错了要回来 */
+export async function decideDraft(id: string, action: 'drop' | 'back'): Promise<SessionResult<null>> {
+  const r = await call(DRAFTS, new AbortController().signal, { id, action });
+  if (r.status === 200 && r.body?.ok === true) return { ok: true, data: null };
+  return r.status === 0 ? { ok: false, text: '连不上市场，这一下没办成，再点一次。', unavailable: false } : problem(r.status, r.body, true);
+}

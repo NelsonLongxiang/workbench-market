@@ -112,10 +112,10 @@ try {
   const boss = { businessRead: v('user:boss', 'work-item.read'), decide: v('user:boss', 'change-request.approve'), admin: v('user:boss', 'principal.disable'), adminBusiness: v('user:boss', 'app-data.delete') };
   check(boss.businessRead === 'allow' && boss.decide === 'allow' && boss.admin === 'deny' && boss.adminBusiness === 'deny',
     '管理层：全公司的读、拍板可以；管理类一律没有（管主体、删数据都不行）', show(boss));
-  const talks = ['node-session.list', 'node-session.read', 'node-session.write', 'node-session.pair'];
+  const talks = ['node-session.list', 'node-session.read', 'node-session.write', 'node-session.pair', 'node-session.draft-list', 'node-session.draft-decide'];
   const talk = Object.fromEntries(['user:boss', 'user:sys', 'user:emp', 'user:both'].map((id) => [id, talks.map((a) => v(id, a))]));
   for (const name of ['admin-token', 'local-cli', 'anonymous']) talk[name] = talks.map((a) => v({ type: 'builtin', name }, a));
-  check(Object.values(talk).every((vs) => vs.every((x) => x === 'deny')), '各节点的会话：管理层、系统管理员、普通员工、两样都有的，还有管理口令、本机命令行、匿名，四个动作一律拒', show(talk));
+  check(Object.values(talk).every((vs) => vs.every((x) => x === 'deny')), '各节点的会话：管理层、系统管理员、普通员工、两样都有的，还有管理口令、本机命令行、匿名，六个动作一律拒', show(talk));
   const bothV = { businessRead: v('user:both', 'work-item.read'), admin: v('user:both', 'principal.disable'), decide: v('user:both', 'change-request.approve') };
   check(Object.values(bothV).every((x) => x === 'allow'), '同时有系统管理员和管理层两条（迁移给现有管理员的）：等于今天的「什么都能看、能管」', show(bothV));
   const emp = { read: v('user:emp', 'work-item.read'), submit: v('user:emp', 'sop-run.start'), adminWrite: v('user:emp', 'type.create'), decideAny: v('user:emp', 'change-request.approve') };

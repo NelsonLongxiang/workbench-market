@@ -3,7 +3,8 @@
  *  全新的合成实例 + 回环上的三个假节点（两个配好对、一个没配对）：清单、读、说、停都真的经过服务端走到节点。
  *  甲是新版：会话读得到每一步，也给了「属主本人的话」那份委托。乙是旧版：只有两边说的话，按第几条编号，清单上也不写能办哪几样，从市场说的都算代办。
  *  闲着的会话有新有旧：最近一天说完话的三个，只被宿主提示碰过的一个，三天以内的十五个，更早的六个。
- *  浏览器脚本经一个小口子（POST <ctl>）让节点断开、让一个会话读不到、往会话里添话，并取节点收到的请求来核。需先 pnpm --filter web build。
+ *  另有两个登记过的智能体，拿自己的 MCP 令牌往市场里放等他发的草稿。
+ *  浏览器脚本经一个小口子（POST <ctl>）让节点断开、让一个会话读不到、往会话里添话、让智能体调工具，并取节点收到的请求来核。需先 pnpm --filter web build。
  *  node scripts/sessions-browser.mjs [别的脚本.py]：同一套实例跑另一个脚本（出图用）。 */
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -85,6 +86,8 @@ const TALKS = {
   // 有个没做完的目标，停在第 2 轮。要看它时才列出来（ctl 的 goal）
   [dsh(43)]: log([they('把 12 套轴承的剩余寿命都算一遍。', ago(40 * MIN), 'user'), it('先立个目标。', ago(39 * MIN), { calls: [['g1', 'create_goal', { objective: '算完 12 套' }]] }), back('g1', '立好了', ago(39 * MIN)),
     they('<goal_round>\nObjective: "算完 12 套"\nRound: 2/9', ago(30 * MIN), 'goal'), it('前 5 套算完了，都在寿命以内。', ago(20 * MIN))]),
+  // 要看草稿时才列出来（ctl 的 bench）
+  [dsh(44)]: log([they('把几台泵的润滑周期排成一张表。', ago(30 * HOUR), 'user'), it('排好了，三号泵的周期缩短了一半，其余照旧。', ago(29 * HOUR))]),
   'claude-code:c1': log([they('把 12 份合同的付款日期对一遍。', ago(90 * MIN), 'user'), it('', ago(88 * MIN), { calls: [['k1', 'Read', { file_path: '/合同/07.md' }]] }), back('k1', '付款日期：每月 5 日', ago(87 * MIN)),
     it('', ago(86 * MIN), { calls: [['k2', 'Bash', { command: 'grep -n 付款 *.md', description: '找付款日期' }]] }), back('k2', '第 7 条 每月 5 日\n第 12 条 每月 10 日', ago(85 * MIN)), it('第 7 条和第 12 条的付款日期对不上，已经标出来。剩下 5 份等额度恢复再看。', ago(50 * MIN))]),
 };
@@ -176,7 +179,9 @@ const answers = (name) => ({
 const nodes = { 甲: fakeDshNode('jia', [SCOPE, VOICE], answers('甲')), 乙: fakeDshNode('yi', SCOPE, answers('乙')), 丙: fakeDshNode('bing', SCOPE, {}) };
 
 /** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
- *  goal: 列不列那个有目标的会话, voice: 甲节点认不认他本人的话（重新认要再配一次对） }，回节点收到过的说和停（by：用第几份委托来的），和乙节点被读过的会话 */
+ *  goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, voice: 甲节点认不认他本人的话（重新认要再配一次对）,
+ *  agent: [第几个智能体, 工具, 参数] }，回节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话、智能体那一下的结果 */
+let agents = [];
 const ctl = createServer(async (req, res) => {
   let text = '';
   for await (const c of req) text += c;
@@ -199,19 +204,23 @@ const ctl = createServer(async (req, res) => {
     LISTS.甲 = LISTS.甲.filter((s) => s.id !== dsh(43));
     if (ask.goal) { LISTS.甲.push({ id: dsh(43), name: '轴承寿命试算', joined: true, live: true, archived: false, status: 'idle', mtimeMs: ago(20 * MIN) }); goals.add(dsh(43)); }
   }
+  if (ask.bench !== undefined) {
+    LISTS.甲 = LISTS.甲.filter((s) => s.id !== dsh(44));
+    if (ask.bench) LISTS.甲.push({ id: dsh(44), name: '润滑周期表', joined: true, live: true, archived: false, status: 'idle', mtimeMs: short(dsh(44)).at(-1).time });
+  }
   if (ask.voice !== undefined) { heeds = ask.voice; if (heeds) await pairVoice(); }
   if (ask.row) Object.assign(LISTS[ask.row[0]].find((s) => [ask.row[1], dsh(ask.row[1])].includes(s.id)), ask.row[2]);
   const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body, by: r.by })));
   res.setHeader('content-type', 'application/json');
   const reads = nodes.乙.requests.filter((r) => r.path.endsWith('/user/session')).map((r) => [Number(r.query.id.slice(-12)), Number(r.query.chars)]);
-  res.end(JSON.stringify({ got, reads }));
+  res.end(JSON.stringify({ got, reads, did: ask.agent && await agents[ask.agent[0]](...ask.agent.slice(1)) }));
 });
 
 let code = 1, server, serverErr = '';
 async function start(i) {
   const TMP = join(WORK, 'on-' + i), PORT = await freePort(), base = `http://127.0.0.1:${PORT}`;
   for (const d of ['data', 'home', 'ext']) mkdirSync(join(TMP, d), { recursive: true });
-  const env = { ...process.env, NODE_ENV: 'test', PORT: String(PORT), DATA_DIR: join(TMP, 'data'), HOME: join(TMP, 'home'), ADMIN_TOKEN, REDIS_URL: '', MCP_GATEWAY: 'off', WM_CONTROL_PORT: '0',
+  const env = { ...process.env, NODE_ENV: 'test', PORT: String(PORT), DATA_DIR: join(TMP, 'data'), HOME: join(TMP, 'home'), ADMIN_TOKEN, REDIS_URL: '', MCP_GATEWAY: 'on', WM_CONTROL_PORT: '0',
     IDENTITY_SEAM_ROOT: ROOT, WM_EXTENSIONS_DIR: join(TMP, 'ext'), WM_OUTBOUND: 'on', DSH_VAULT_PASSWORD: 'IsolatedVault!Sessions-Browser-2026' };
   for (const k of ['WM_ODOO_URL', 'WM_ODOO_ORIGINS']) delete env[k];
   server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', pathToFileURL(join(ROOT, 'scripts/identity-fake-preload.mjs')).href, 'server/src/index.ts'], { stdio: ['ignore', 'ignore', 'pipe'], env });
@@ -226,8 +235,8 @@ async function start(i) {
 try {
   for (const s of [...Object.values(nodes).map((n) => n.server), ctl]) { s.listen(0, '127.0.0.1'); await once(s, 'listening'); }
   const base = await startWithEnvironmentRetry(start);
-  const send = async (headers, path, body) => {
-    const r = await fetch(base + path, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...headers }, body: body && JSON.stringify(body) }), text = await r.text();
+  const send = async (headers, path, body, method = body ? 'POST' : 'GET') => {
+    const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...headers }, body: body && JSON.stringify(body) }), text = await r.text();
     if (!r.ok) throw new Error(`造数据没成：${path} → ${r.status} ${text.slice(0, 300)}`);
     return JSON.parse(text);
   };
@@ -245,8 +254,13 @@ try {
     };
     await pairVoice();
   }
+  for (const name of ['synthetic-planner', 'synthetic-keeper']) {
+    const admin = { 'x-admin-token': ADMIN_TOKEN }, { id, token } = await send(admin, '/api/mcp/sessions', { name, responsibility: 'system' });
+    await send(admin, `/api/mcp/sessions/${id}/grants`, { grants: ['session_draft_put', 'session_draft_list', 'session_draft_withdraw'] }, 'PUT');
+    agents.push(async (tool, args = {}) => (await fetch(base + '/api/mcp-rest/tools/' + tool, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token }, body: JSON.stringify(args) })).json());
+  }
   const cfg = join(WORK, 'browser.json');
-  writeFileSync(cfg, JSON.stringify({ base, ctl: `http://127.0.0.1:${ctl.address().port}/`, owner: SESSIONS.admin, person: SESSIONS.alpha, talk: dsh(1), ask: dsh(40), sites: Object.fromEntries(Object.entries(nodes).map(([name, n]) => [name, `http://127.0.0.1:${n.server.address().port}`])) }));
+  writeFileSync(cfg, JSON.stringify({ base, ctl: `http://127.0.0.1:${ctl.address().port}/`, owner: SESSIONS.admin, person: SESSIONS.alpha, talk: dsh(1), ask: dsh(40), bench: dsh(44), sites: Object.fromEntries(Object.entries(nodes).map(([name, n]) => [name, `http://127.0.0.1:${n.server.address().port}`])) }));
   const py = spawn(pythonBin(), [process.argv[2] ?? 'scripts/sessions-browser.py', cfg], { stdio: 'inherit' });
   code = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
 } catch (e) {

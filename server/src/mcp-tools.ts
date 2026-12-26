@@ -6,6 +6,7 @@
 import { BENCH_TOOL_DEFS } from './bench-mcp-tools.ts';
 import { ASK_TOOL_DEFS, WORK_CREATE_DEF } from './ask-mcp-tools.ts';
 import { WORK_TOOL_DEFS } from './work-mcp-tools.ts';
+import { SESSION_DRAFT_TOOL_DEFS } from './session-draft-mcp-tools.ts';
 
 export type McpToolCategory = 'read' | 'write' | 'admin';
 
@@ -451,4 +452,6 @@ export const MCP_TOOLS: McpToolDef[] = [
   ...ASK_TOOL_DEFS,
   ...WORK_TOOL_DEFS,
   WORK_CREATE_DEF,
+  // ── 替属主拟一句，放进会话的输入框，由他自己发 ──
+  ...SESSION_DRAFT_TOOL_DEFS,
 ];

@@ -1399,9 +1399,10 @@ body .wm-chat-answer a:not([href]) { color: inherit; text-decoration: none; curs
 .wm-chat-file span { color: var(--wm-color-text); overflow-wrap: anywhere; }
 .wm-chat-line p, .wm-chat-left { margin: 0 0 var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-3); border-radius: var(--wm-radius-md); background: var(--wm-color-page); font-size: var(--wm-font-size-body-sm); }
 .wm-chat-line p[role=alert], .wm-chat-left { background: var(--wm-color-warning-bg); color: var(--wm-color-warning-text); }
-/* 目标停着的一行，按钮挨着字；这台把话当代办的那句是小灰字，不抢眼 */
+/* 目标停着的、智能体拟好的一行，按钮挨着字；没放进输入框的草稿只露开头；这台把话当代办的那句是小灰字，不抢眼 */
 .wm-chat-line .wm-chat-goal { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--wm-space-2); padding-block: 0; }
 .wm-chat-goal > .wm-chat-more { margin: 0; }
+.wm-chat-goal > .wm-chat-offer { flex: 1 1 200px; max-width: max-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wm-chat-more:disabled { opacity: 0.4; cursor: default; }
 .wm-chat-line .wm-chat-proxy { margin-bottom: var(--wm-space-1); padding: 0; background: none; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
 .wm-chat-left { margin: 0; }
@@ -1461,7 +1462,8 @@ summary.wm-ss-part { display: list-item; padding-block: var(--wm-space-2); list-
 /* 字和「发出」一行；停下另有一个一直看得见的按钮（在窗口标题那一行） */
 .wm-ss-chat [data-composer-card] { flex-direction: row; align-items: flex-end; gap: 0; min-height: 42px; padding: 0; }
 .wm-ss-chat [data-composer-card] > :last-child { flex: none; container-type: normal; padding: var(--wm-space-1); }
-.wm-ss-chat [data-input-scroll] { flex: 1; align-self: center; }
+/* 高到窗口的三分之一为止：再长在框里滚。撑满了，上面写着「谁替你拟的」「当成代办」的那一行就被顶出去了 */
+.wm-ss-chat [data-input-scroll] { flex: 1; align-self: center; max-height: min(336px, 32vh); }
 .wm-ss-chat button[aria-label="停止生成"] { display: none; }
 /* 上游把这一栏限在 680～920 宽、居中，两边留着空。这里跟着窗口走：字一行到 960 为止，表格用满，输入框和下面常用的话左右对齐 */
 .wm-ss-chat [data-conversation-scroll] { --dsh-chat-content-width: 100%; --dsh-composer-card-max-width: 100%; --dsh-composer-side-clearance: 0px; }

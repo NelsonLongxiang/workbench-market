@@ -2612,6 +2612,32 @@ migrateOnce(
   },
 );
 
+// 智能体替属主拟好、等他在会话页上发的话（services/session-drafts.ts）。mcp_session：带着哪个会话的令牌来放的，author 是当时的名字；
+// 过期不改 state，读的时候比 expires_at。text 在结掉、过期三天以后清空，别的列一直留着。changed：他改没改过原话；own：发的时候算不算他本人说的
+db.exec(`
+CREATE TABLE IF NOT EXISTS session_drafts (
+  id TEXT PRIMARY KEY,
+  node TEXT NOT NULL,
+  session TEXT NOT NULL,
+  text TEXT NOT NULL,
+  mcp_session INTEGER NOT NULL,
+  author TEXT NOT NULL CHECK (author <> ''),
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'sent', 'dropped', 'withdrawn')),
+  changed INTEGER CHECK (changed IN (0, 1)),
+  own INTEGER CHECK (own IN (0, 1)),
+  closed_at INTEGER,
+  closed_by TEXT,
+  CHECK (expires_at > created_at),
+  CHECK ((state = 'waiting') = (closed_at IS NULL)),
+  CHECK ((closed_at IS NULL) = (closed_by IS NULL)),
+  CHECK ((state = 'sent') = (changed IS NOT NULL AND own IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_session_drafts_state ON session_drafts (state, expires_at);
+CREATE INDEX IF NOT EXISTS idx_session_drafts_mine ON session_drafts (mcp_session, created_at);
+`);
+
 // 只读存档（清退旧对象时用）：一次清退一行，subject 写清退的是什么，payload 是清退前那几张表的全部行（JSON，代码生成），
 //   payload_sha256 是 payload 的摘要，row_counts 是各表行数。只增不改（下面三条触发器；启动自检核对它们在，见 APPEND_ONLY_TRIGGERS），
 //   删不掉，编号也就不会被重用（所以不用 AUTOINCREMENT）。

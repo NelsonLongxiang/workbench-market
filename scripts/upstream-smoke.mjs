@@ -70,7 +70,7 @@ try {
   // 结论：控制面需要 ADMIN_TOKEN，故本冒烟以 gateway-smoke 的 ADMIN_TOKEN 实例为宿主不可行。
   // 改为：本实例先验「无上游配置 → 工具面 17」与「控制面 403」；聚合验证放在带 ADMIN_TOKEN 的独立实例段。
   let r = await rpc('tools/list');
-  ok('无上游配置时有 36 个本地工具', r.body?.result?.tools?.length === 36, JSON.stringify(r.body).slice(0, 120));
+  ok('无上游配置时有 39 个本地工具', r.body?.result?.tools?.length === 39, JSON.stringify(r.body).slice(0, 120));
   r = await call('GET', '/api/mcp/upstreams');
   ok('控制面无口令 403', r.status === 403);
   // 上游不可达时列表不崩（用不存在的端口配置——需口令，跳过）
@@ -113,7 +113,7 @@ try {
   // ③ 聚合工具面（网关 off，无令牌也全量）——本地 17 + 上游 2 = 19
   r = await rpc2('tools/list');
   const names = (r.body?.result?.tools ?? []).map((t) => t.name);
-  ok('聚合 38 工具（36 本地 + 2 上游）', names.length === 38, String(names.length));
+  ok('聚合 41 工具（39 本地 + 2 上游）', names.length === 41, String(names.length));
   ok('taste__rules 在场', names.includes('taste__rules'));
   ok('taste__record 在场', names.includes('taste__record'));
   // ④ 上游工具调用转发
@@ -136,7 +136,7 @@ try {
   r = await call2('PUT', '/api/mcp/upstreams', { upstreams: [{ prefix: 'dead', url: 'http://127.0.0.1:1/', toolCallTimeoutMs: 800 }] }, AT);
   ok('配死上游 200', r.status === 200);
   r = await rpc2('tools/list');
-  ok('上游不可达时回落到 36 个本地工具', (r.body?.result?.tools ?? []).length === 36, String(r.body?.result?.tools?.length));
+  ok('上游不可达时回落到 39 个本地工具', (r.body?.result?.tools ?? []).length === 39, String(r.body?.result?.tools?.length));
 } finally {
   child2.kill();
   await new Promise((r) => setTimeout(r, 400));

@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, answered, askText, firstUp, goalOpen, harnessText, inlineOnly, lastSaid, letGo, longText, marksText, movedAt, newMarks, nextRead, parseMarks, partOf, parts, PHRASES, placesOf, plain, rowState, SOON, spoken, standingOf, stateText, summary, tailOf, unanswered, unread, unsure, withPin, withSeen, withTail } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, answered, askText, draftText, firstUp, goalOpen, harnessText, inlineOnly, lastSaid, letGo, longText, marksText, movedAt, newMarks, nextRead, parseMarks, partOf, parts, PHRASES, placesOf, plain, rowState, SOON, spoken, standingOf, stateText, summary, tailOf, unanswered, unread, unsure, withDrafts, withPin, withSeen, withTail } from '../web/src/sessions-view.ts';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -155,6 +155,20 @@ test('没答完就停了的进「等你」，写着问的是哪句话的时刻�
   const asked = (id, hours) => listOf(session(id)).map((r) => ({ ...r, left: { ask: '停不停', at: ago(hours) } }));
   assert.deepEqual(ids([...asked('new', 1), ...listOf(session('asks', { waiting: [{ what: '选', since: ago(3) }] })), ...asked('old', 5)]), [['waiting', 'old', 'asks', 'new']], '等得久的在前');
   assert.equal(movedAt({ ...asked('s', 3)[0], ...said(9), at: ago(2) }), ago(3), '写的是几时问的，不是它上次几时说的');
+});
+test('智能体替他拟好一句、等他发的：进「等你」，写着谁拟的、几时放的，按放的先后排；几份的认先放的；三天没动的、看过的、在干活的都一样；只能看的不提', () => {
+  const draft = (id, by, hours) => ({ session: id, by, at: ago(hours) });
+  const rows = (drafts, ...sessions) => withDrafts(listOf(...sessions), drafts);
+  const [s] = rows([draft('s', '甲', 2), draft('s', '乙', 1), draft('t', '丙', 1)], session('s', said(9)));
+  assert.deepEqual([s.draft, movedAt(s), draftText(s.draft)], [{ by: '甲', at: ago(2) }, ago(2), '甲替你拟了一句，等你发']);
+  const at = (more, l = look) => { const row = rows([draft('s', '甲', 1)], session('s', more))[0], part = partOf(row, l); return [part, rowState(row, part, l)]; };
+  assert.deepEqual([at({}), at({ at: ago(99) }), at({ state: 'working', at: NOW })], [['waiting', '空着'], ['waiting', '空着'], ['waiting', '在干活']]);
+  assert.deepEqual(at({ can: ['read'] })[0], 'idle', '只能看的发不出去');
+  const all = rows([draft('new', '甲', 1), draft('old', '甲', 4)], session('new'), session('asks', { waiting: [{ what: '选', since: ago(3) }] }), session('old'), session('plain'));
+  assert.deepEqual(ids(all), [['waiting', 'old', 'asks', 'new'], ['idle', 'plain']]);
+  assert.equal(firstUp(all, SEEN).id, 'old');
+  assert.deepEqual(ids(all, { ...look, find: '甲' }), [['waiting', 'old', 'new']], '按谁拟的也找得到');
+  assert.equal(summary(all, look), '3 个在等你');
 });
 test('窗口要知道它停没停：在等人的不算停；断了联系的、没见过的状态不知道停没停，不替它说', () => {
   const now = (more) => { const { running, stopped } = standingOf(listOf(session('s', more))[0]); return running ? '在干活' : stopped ? '停了' : '不知道'; };

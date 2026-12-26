@@ -1,13 +1,13 @@
 {
   "domain": "node-sessions",
   "what": "会话页（只给市场属主）。response 由 scripts/route-replay-test.mjs --record 写入，不手改。登录人、节点、会话都是合成的；越权、节点变更、对外断开这些在 scripts/node-sessions-test.mjs。",
-  "routes": ["GET /api/node-sessions", "GET /api/node-sessions/messages", "POST /api/node-sessions/messages", "POST /api/node-sessions/pair"],
-  "exempt": [],
+  "routes": ["GET /api/node-sessions", "GET /api/node-sessions/messages", "POST /api/node-sessions/messages", "GET /api/node-sessions/drafts", "POST /api/node-sessions/drafts", "POST /api/node-sessions/pair"],
+  "exempt": [{ "route": "GET /api/node-sessions/drafts", "class": "invalid", "why": "在等他发的草稿一次全给，不读请求里的任何东西", "shown_by": "owner/drafts" }],
   "scenarios": [
     {
       "name": "owner",
       "what": "root-admin 持属主授予，alpha 是普通员工；登记了一个合成节点，配对走真实路由。",
-      "env": { "MARKET_ALIAS_URLS": "https://market.example" },
+      "env": { "MARKET_ALIAS_URLS": "https://market.example", "ADMIN_TOKEN": "replay-synthetic-admin", "MCP_GATEWAY": "on" },
       "clock": "2030-01-01T00:00:00Z",
       "fixtures": ["identity-fake", "seat-sessions-fake"],
       "seed": [
@@ -474,6 +474,242 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "63", "etag": "W/\"3f-<指纹>\"", "x-powered-by": "Express" },
             "body": { "ok": true, "delivered": "queued", "woken": false, "replayed": false }
+          }
+        },
+        {
+          "id": "agent",
+          "what": "登记一个智能体",
+          "compare": "status",
+          "request": { "method": "POST", "path": "/api/mcp/sessions", "headers": { "x-admin-token": "replay-synthetic-admin", "content-type": "application/json" }, "json": { "name": "replay-drafter", "responsibility": "system" } },
+          "save": { "agent": "token", "agent_id": "id" },
+          "response": { "status": 201 }
+        },
+        {
+          "id": "agent-grant",
+          "what": "给它放草稿的工具",
+          "compare": "status",
+          "request": { "method": "PUT", "path": "/api/mcp/sessions/{{agent_id}}/grants", "headers": { "x-admin-token": "replay-synthetic-admin", "content-type": "application/json" }, "json": { "grants": ["session_draft_put"] } },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "draft-put",
+          "what": "智能体放一份",
+          "compare": "status",
+          "request": {
+            "method": "POST",
+            "path": "/api/mcp-rest/tools/session_draft_put",
+            "headers": { "x-forwarded-for": "192.0.2.99", "authorization": "Bearer {{agent}}", "content-type": "application/json" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "text": "合成草稿" }
+          },
+          "save": { "draft": "id" },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "drafts-anonymous",
+          "route": "GET /api/node-sessions/drafts",
+          "class": "unauthorized",
+          "what": "没登录：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/drafts", "headers": { "x-forwarded-for": "192.0.2.99" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "drafts-staff",
+          "route": "GET /api/node-sessions/drafts",
+          "class": "unauthorized",
+          "what": "普通员工：403",
+          "request": { "method": "GET", "path": "/api/node-sessions/drafts", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "115", "etag": "W/\"73-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 403, "code": "node_session_owner_required", "error": "只有市场属主能看各节点的会话" }
+          }
+        },
+        {
+          "id": "drafts-admin-token",
+          "route": "GET /api/node-sessions/drafts",
+          "class": "unauthorized",
+          "what": "管理口令不是属主本人：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/drafts", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "drafts-agent",
+          "route": "GET /api/node-sessions/drafts",
+          "class": "unauthorized",
+          "what": "智能体的令牌不是登录：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/drafts", "headers": { "x-forwarded-for": "192.0.2.99", "authorization": "Bearer {{agent}}" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "drafts",
+          "route": "GET /api/node-sessions/drafts",
+          "class": "normal",
+          "what": "在等他发的：谁拟的、原文",
+          "vary": { "drafts.0.id": "random", "drafts.0.at": 60000 },
+          "request": { "method": "GET", "path": "/api/node-sessions/drafts", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "201", "etag": "W/\"c9-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "drafts": [{ "id": "<每个实例随机·string·30>", "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "by": "replay-drafter", "text": "合成草稿", "at": 1893456000000 }] }
+          }
+        },
+        {
+          "id": "draft-drop-anonymous",
+          "route": "POST /api/node-sessions/drafts",
+          "class": "unauthorized",
+          "what": "没登录：写请求总门拒",
+          "request": { "method": "POST", "path": "/api/node-sessions/drafts", "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "application/json" }, "json": { "id": "{{draft}}", "action": "drop" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "draft-drop-staff",
+          "route": "POST /api/node-sessions/drafts",
+          "class": "unauthorized",
+          "what": "普通员工：写请求总门拒",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/drafts",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001", "content-type": "application/json" },
+            "json": { "id": "{{draft}}", "action": "drop" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "draft-bad-action",
+          "route": "POST /api/node-sessions/drafts",
+          "class": "invalid",
+          "what": "只认不用了、要回来两种：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/drafts",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "id": "{{draft}}", "action": "send" }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "73", "etag": "W/\"49-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "未知草稿操作", "code": "node_session_draft_action_invalid" }
+          }
+        },
+        {
+          "id": "draft-bad-id",
+          "route": "POST /api/node-sessions/drafts",
+          "class": "invalid",
+          "what": "编号写法不对：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/drafts",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "id": "../x", "action": "drop" }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "47", "etag": "W/\"2f-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "id 写法不对", "code": "id_invalid" }
+          }
+        },
+        {
+          "id": "draft-drop",
+          "route": "POST /api/node-sessions/drafts",
+          "class": "normal",
+          "what": "不用了",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/drafts",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "id": "{{draft}}", "action": "drop" }
+          },
+          "response": { "status": 200, "type": "application/json; charset=utf-8", "headers": { "cache-control": "private, no-store", "content-length": "11", "etag": "W/\"b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "ok": true } }
+        },
+        {
+          "id": "say-dropped",
+          "route": "POST /api/node-sessions/messages",
+          "class": "invalid",
+          "what": "照一份已经不在等的草稿发：这一下不送",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/messages",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "action": "queue", "text": "合成草稿", "request_id": "replay-draft", "draft": "{{draft}}" }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "187", "etag": "W/\"bb-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 409, "code": "session_draft_gone", "error": "这份草稿刚被收回，或者已经发了、过期了，这一下没有发出去。字还在，要发就再点一次。" }
+          }
+        },
+        {
+          "id": "draft-back",
+          "route": "POST /api/node-sessions/drafts",
+          "class": "normal",
+          "what": "点错了，要回来",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/drafts",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "id": "{{draft}}", "action": "back" }
+          },
+          "response": { "status": 200, "type": "application/json; charset=utf-8", "headers": { "cache-control": "private, no-store", "content-length": "11", "etag": "W/\"b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "ok": true } }
+        },
+        {
+          "id": "say-draft",
+          "route": "POST /api/node-sessions/messages",
+          "class": "normal",
+          "what": "点了发出：照这份草稿送到节点",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/messages",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "action": "queue", "text": "合成草稿", "request_id": "replay-draft-2", "draft": "{{draft}}" }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "63", "etag": "W/\"3f-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "delivered": "queued", "woken": false, "replayed": false }
+          }
+        },
+        {
+          "id": "drafts-after",
+          "route": "GET /api/node-sessions/drafts",
+          "class": "normal",
+          "what": "发了就不在等了",
+          "request": { "method": "GET", "path": "/api/node-sessions/drafts", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "23", "etag": "W/\"17-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "drafts": [] }
           }
         }
       ]

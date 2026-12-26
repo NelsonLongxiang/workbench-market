@@ -43,6 +43,11 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
     change_requests: '看有哪些变更申请',
     change_request_create: '提一个变更申请',
   } },
+  { key: 'draft', title: '替属主拟话', note: '把拟好的一句放进会话的输入框，发不发由他点', says: {
+    session_draft_list: '看拟的几句他发了没有',
+    session_draft_put: '替属主拟一句，等他发',
+    session_draft_withdraw: '收回自己拟的一句',
+  } },
   { key: 'design', title: '设计规范', note: '页面该怎么做的那一份', says: {
     design_standard: '读设计规范',
   } },
