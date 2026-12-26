@@ -45,13 +45,15 @@ export interface SeatSnapshot {
   readonly loadingOlder: boolean;
   /** pendingConsumption：更早的一页读回来了，等消息列表自己挑时候接（接的同时把看到的那一段稳住） */
   readonly historyLoadStatus: 'idle' | 'loading' | 'pendingConsumption' | 'error';
-  /** 外面那层 `error` 是上游要的形状：对话组件按 `const { error } = promptError` 读，少一层它会抛异常 */
-  readonly promptError: { readonly error: SeatFailure } | null;
+  /** 一直空着：上游见它有值就弹一条，几秒就没了，后面还跟着英文代号。没发成的原因写在输入框上面（unsent） */
+  readonly promptError: null;
   readonly blank: boolean;
   readonly lastAgentError: null;
   readonly promptAttempted: boolean;
   readonly awaitingFirstTurn: boolean;
-  /** 下面几样上游没有，给 ChatParts.tsx 用。停在末尾、人问的还没答的那一行；后面又说了话、又在干活，就没有 */
+  /** 下面几样上游没有，给 ChatParts.tsx 用。刚才那句没发成的原因 */
+  readonly unsent: string | null;
+  /** 停在末尾、人问的还没答的那一行；后面又说了话、又在干活，就没有 */
   readonly left: number | null;
   /** 往前补读了几段，还没见到最近一次有人对它说的那句 */
   readonly long: boolean;
@@ -143,7 +145,7 @@ export function createSeatSessions<Scope>(options: {
   const snapshot = store<SeatSnapshot>({
     sessionId, pendingSubmissions: [], running: false, subagent: null, removed: false,
     openState: 'loading', openError: null, hasMore: false, historyWasPartial: false, loadingOlder: false,
-    historyLoadStatus: 'idle', promptError: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false,
+    historyLoadStatus: 'idle', promptError: null, unsent: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false,
     left: null, long: false, goal: false, choice: null, voice: null, receipt: null, readError: null,
   });
   const patch = (change: Partial<SeatSnapshot>) => snapshot.set({ ...snapshot.getSnapshot(), ...change });
@@ -249,7 +251,7 @@ export function createSeatSessions<Scope>(options: {
     draw();
     retire();
     // 重读成功＝人已经能核对上一次到底发没发出去，那句提示收掉
-    patch({ openState: 'open', openError: null, readError: null, voice, ...(quiet ? {} : { promptError: null }), hasMore: next !== undefined, blank: !held.length && next === undefined });
+    patch({ openState: 'open', openError: null, readError: null, voice, ...(quiet ? {} : { unsent: null }), hasMore: next !== undefined, blank: !held.length && next === undefined });
   }
 
   /** defer：消息列表要自己挑时候接，读回来先放着，等它调 consumeOlder */
@@ -319,7 +321,7 @@ export function createSeatSessions<Scope>(options: {
       begun.delete(requestId);
       if (!content.every((part) => part.type === 'text' && typeof part.text === 'string')) {
         const refused = unsupported('图片和附件，只能发纯文字');
-        patch({ promptError: refused.ok ? null : { error: refused.error }, promptAttempted: true });
+        patch({ unsent: refused.ok ? null : refused.error.message, promptAttempted: true });
         return refused;
       }
       const chosen = options.sendMode?.();
@@ -331,7 +333,7 @@ export function createSeatSessions<Scope>(options: {
       const hand = byHand(snapshot.getSnapshot().voice);
       const result = await act(() => datasource.send(text, how, abort.signal, hand));
       if (disposed) return result;
-      patch({ promptError: result.ok ? null : { error: result.error }, promptAttempted: true, receipt: null });
+      patch({ unsent: result.ok ? null : result.error.message, promptAttempted: true, receipt: null });
       if (!result.ok) {
         // 本人的话没送成：那台可能不认了。再读一遍，输入框上面照现状写
         if (hand.own) void refresh(true);

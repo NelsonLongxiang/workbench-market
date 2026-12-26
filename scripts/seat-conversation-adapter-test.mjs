@@ -607,18 +607,17 @@ await test('停止的结果原话带回来（停了、还是本来就没在跑�
   assert.deepEqual(out, { ok: true, value: { accepted: true, text: '当前没有可停止的轮次。' } });
 });
 
-await test('发送失败时给对话组件的是它要的形状 { error }，刷新成功后收掉', async () => {
+await test('没发成的原因只写在输入框上面，刷新成功后收掉；上游那一格一直空着，不然它另弹一条带英文代号的', async () => {
   const s = await open();
   await s.seat.refresh();
-  const state = () => s.seat.binding.session.getSnapshot().promptError;
+  const state = () => { const { unsent, promptError } = s.seat.binding.session.getSnapshot(); assert.equal(promptError, null); return unsent; };
   s.datasource.send = async () => ({ ok: false, text: '未收到操作结果，请先刷新会话确认。', unavailable: true });
   await s.seat.binding.session.prompt([{ type: 'text', text: '甲' }], 'queue');
-  // 上游：const { error } = promptError; error.code …
-  assert.deepEqual(state(), { error: { code: 'seat/action-failed', message: '未收到操作结果，请先刷新会话确认。' } });
+  assert.equal(state(), '未收到操作结果，请先刷新会话确认。');
   await s.seat.refresh();
   assert.equal(state(), null);
   await s.seat.binding.session.prompt([{ type: 'image' }], 'queue');
-  assert.equal(typeof state()?.error?.code, 'string');
+  assert.match(state(), /只能发纯文字/);
 });
 
 await test('页面自己定时重读：没发成的那句提示留着，人还没看到', async () => {
@@ -627,10 +626,10 @@ await test('页面自己定时重读：没发成的那句提示留着，人还�
   s.datasource.send = async () => ({ ok: false, text: '没收到答复', unavailable: false });
   await s.seat.binding.session.prompt([{ type: 'text', text: '甲' }], 'queue');
   await s.seat.refresh(true);
-  assert.equal(s.seat.binding.session.getSnapshot().promptError.error.message, '没收到答复');
+  assert.equal(s.seat.binding.session.getSnapshot().unsent, '没收到答复');
   s.datasource.send = async () => ({ ok: true, data: 'ok' });
   await s.seat.binding.session.prompt([{ type: 'text', text: '乙' }], 'queue');
-  assert.equal(s.seat.binding.session.getSnapshot().promptError, null);
+  assert.equal(s.seat.binding.session.getSnapshot().unsent, null);
   await s.close();
 });
 await test('在不在跑由页面告诉它', async () => {
@@ -818,7 +817,7 @@ await test('那台不认他本人的话了：这句没送成，原因留着；�
   const reads = s.datasource.calls.filter(([what]) => what === 'read').length;
   assert.equal((await session.prompt([{ type: 'text', text: '先停一下' }], 'queue')).ok, false);
   await frame();
-  assert.deepEqual([s.snap().promptError?.error.message, s.snap().voice, s.snap().pendingSubmissions.length, s.datasource.calls.filter(([what]) => what === 'read').length], ['这句没有发出去', false, 0, reads + 1]);
+  assert.deepEqual([s.snap().unsent, s.snap().voice, s.snap().pendingSubmissions.length, s.datasource.calls.filter(([what]) => what === 'read').length], ['这句没有发出去', false, 0, reads + 1]);
   assert.equal((await session.prompt([{ type: 'text', text: '先停一下' }], 'queue')).ok, true);
   assert.deepEqual(s.datasource.calls.filter(([what]) => what === 'send'), [['send', 'queue', '先停一下', '本人'], ['send', 'queue', '先停一下']]);
   await s.close();

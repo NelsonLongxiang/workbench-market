@@ -3,9 +3,10 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, answered, askedAt, askText, choosing, clockOf, draftText, ENDLESS, firstUp, goalOpen, harnessText, inlineOnly, lastSaid, letGo, longText, marksText, movedAt, newMarks, nextRead, offerText, parseMarks, partOf, parts, PHRASES, placesOf, plain, rowState, siteOf, SOON, spoken, standingOf, stateText, stillAsked, summary, swapPhrase, tailOf, taskOf, taskText, taskWords, unanswered, unread, withChoice, withDrafts, withPin, withSeen, withTail, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, answered, askedAt, askText, choosing, clockOf, draftText, ENDLESS, firstUp, goalOpen, harnessText, inlineOnly, lastSaid, letGo, longText, marksText, movedAt, newMarks, nextRead, noteAsleep, offerText, parseMarks, partOf, parts, PHRASES, placesOf, plain, rowState, siteOf, SOON, spoken, standingOf, stateText, stillAsked, stillAsleep, summary, swapPhrase, tailOf, taskOf, taskText, taskWords, unanswered, unread, withChoice, withDrafts, withPin, withSeen, withTail, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
+import { notWoken } from '../web/src/seat-session.ts';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -61,6 +62,7 @@ test('「在 DSH 打开」：那台认得的，地址直接到这个会话，写
   const at = (direct) => siteOf(allRows([{ node: node('peer_a'), direct, sessions: [session('session-0a', { name: '点检排班' })] }])[0]);
   assert.deepEqual(at(true), { href: 'http://peer_a.example:1/#a2a-session=session-0a', title: '直接打开这个会话。那台还没登录的话，先登录，再点一次' });
   assert.deepEqual([at(false), at(undefined)], Array(2).fill({ href: 'http://peer_a.example:1', title: '打开后按名字找：点检排班' }));
+  assert.equal(siteOf({ site: 'http://peer_a.example:1', direct: true, id: 'a&b=c#d', name: '甲' }).href, 'http://peer_a.example:1/#a2a-session=a%26b%3Dc%23d', '编号里有什么都只是编号');
 });
 test('在等人的不管什么状态都进「等你」；没见过的状态进「其他」，原样写出来', () => {
   const at = (more) => partOf(listOf(session('s', more))[0], look);
@@ -582,6 +584,25 @@ test('点选项放进输入框：换着点，那一句跟着换；前后写了�
   const a = '你问的「停机窗口」，我选：今晚 20:00', b = '你问的「停机窗口」，我选：明早 6:00';
   assert.deepEqual([swapPhrase('', '', a), swapPhrase(a, a, b), swapPhrase(a, a, ''), swapPhrase(`先说一句\n${a}\n备件带齐`, a, b), swapPhrase(`${a}，不要拖`, a, b), swapPhrase('先别动，等我看完', '', a, ['先别动，等我看完']), swapPhrase('先说一句', '', a), swapPhrase('他自己改过的话', a, b)],
     [a, b, '', `先说一句\n${b}\n备件带齐`, `${b}，不要拖`, a, `先说一句\n${a}`, `他自己改过的话\n${b}`]);
+});
+
+test('没叫醒、话没送到：照那台说的为什么写，没说的多半也是内存不够；内存那一关没过的，都写明先别从 DSH 打开；要停的，它本来就没在跑', () => {
+  const say = (why, action = 'queue') => notWoken(action === 'stop' ? { action } : { action, text: '看一下' }, { ok: false, code: 'not-live', error: 'synthetic', ...(why === undefined ? {} : { why }) });
+  assert.deepEqual(say('memory'), { ok: false, unavailable: false, asleep: true, text: '这台内存不够，暂时叫不醒它。你这句还留在输入框，过一会儿再发。先别去 DSH 打开它，会把整台拖停。' });
+  for (const why of [undefined, 'else']) assert.deepEqual(say(why), { ok: false, unavailable: false, asleep: true, text: '暂时叫不醒它，多半是这台内存不够。你这句还留在输入框，过一会儿再发。先别去 DSH 打开它，会把整台拖停。' });
+  assert.deepEqual([say('excluded').asleep, say('excluded').text], [true, '那台设定了不叫醒它，只能在那台的 DSH 里打开。那样打开不看内存，装不下会把整台拖停，先看看那台还剩多少内存。你这句还留在输入框。']);
+  for (const [why, word] of [['loading', '过半分钟再发'], ['reset', '重置还没收尾'], ['failed', 'a2a/plugin.log']]) assert.deepEqual([say(why).asleep, say(why).text.includes(word), say(why).text.includes('拖停')], [undefined, true, false], why);
+  for (const why of ['memory', undefined, 'excluded', 'loading', 'reset', 'failed']) assert.match(say(why).text, /你这句还留在输入框/);
+  assert.deepEqual(say('memory', 'stop'), { ok: false, unavailable: false, text: '它没在跑，没有要停的。' });
+  for (const body of [null, {}, { code: 'busy', why: 'memory' }]) assert.equal(notWoken({ action: 'queue', text: '看一下' }, body), null);
+});
+
+test('没叫醒的记到它再动为止：和看到哪儿记在一处，存一遍读回来还在；它在干活、记录又动过，就不再先问', () => {
+  const [r, other] = listOf(session('a', { at: NOW - 60_000 }), session('b', { at: NOW - 60_000 })), fresh = newMarks(NOW);
+  const marks = parseMarks(marksText('我', withSeen(fresh, noteAsleep(r.key, NOW + 1))), '我');
+  assert.deepEqual([stillAsleep(r, fresh), stillAsleep(r, marks), stillAsleep(other, marks)], [false, true, false]);
+  assert.deepEqual([stillAsleep({ ...r, state: 'working' }, marks), stillAsleep({ ...r, at: NOW + 5_000 }, marks), stillAsleep({ ...r, at: undefined }, marks)], [false, false, true]);
+  assert.equal(unread({ ...r, said: { text: '好了。', at: NOW + 1 } }, marks), true, '只记没叫醒，不当成看过了');
 });
 
 console.log(`\nsessions-view-unit: ${passed} 过 / ${failed} 败`);

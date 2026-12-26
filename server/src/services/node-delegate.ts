@@ -84,10 +84,15 @@ const asEvents = (send: typeof fetch, said: boolean): typeof fetch => (input, in
   return send(url, init);
 };
 
-export function nodeFailure(result: UserFailure, token?: string): UserFailure {
+/** 睡着的会话没叫醒，那台说的是为什么（A2A-NET 0.8.30 起；更早的不说）：只递认得的几种，页面照着写成人话（web/src/seat-session.ts 的 notWoken） */
+const NOT_WOKEN = ['memory', 'excluded', 'loading', 'reset', 'failed'];
+type Refusal = UserFailure & { why?: unknown };
+
+export function nodeFailure(result: Refusal, token?: string): UserFailure {
   const validStatus = Number.isInteger(result.status) && result.status >= 400 && result.status < 600;
   const sanitize = (text: string) => (token ? text.replaceAll(token, '[redacted]') : text).slice(0, 512);
-  return fail(validStatus ? result.status : 502, sanitize(result.code), sanitize(result.error));
+  const why = result.code === 'not-live' && NOT_WOKEN.find((x) => x === result.why);
+  return { ...fail(validStatus ? result.status : 502, sanitize(result.code), sanitize(result.error)), ...(why ? { why } : {}) };
 }
 
 export abstract class NodeDelegateService extends Service {
@@ -144,24 +149,31 @@ export abstract class NodeDelegateService extends Service {
 
   /** 对节点上的会话办一件 SDK 还没有的事：写法照它，同样的头、不跟着跳转、答复有上限；没收到答复、节点不接，也回同样的失败 */
   protected async ask(node: PinnedPeer, secret: string, path: string, body: JsonObject, timeoutMs = READ_TIMEOUT_MS): Promise<UserResult<JsonObject>> {
-    const refused = (status: number, code: unknown, error: unknown) => nodeFailure(
-      fail(status, typeof code === 'string' ? code : 'node-refused', typeof error === 'string' ? error : '节点没有接这个请求'), secret);
+    const refused = (status: number, { code, error, why }: JsonObject) => nodeFailure(
+      { ...fail(status, typeof code === 'string' ? code : 'node-refused', typeof error === 'string' ? error : '节点没有接这个请求'), why }, secret);
     try {
       const reply = await boundedFetch(timeoutMs)(node.root_url + '/__dsh_a2a/user/session/' + path, {
         method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json', 'x-dsh-owner-delegate': secret }, body: JSON.stringify(body),
       });
       const fields: unknown = await reply.json().catch(() => null);
-      return reply.ok && object(fields) && fields.ok === true ? { ...fields, ok: true } : refused(reply.status, object(fields) && fields.code, object(fields) && fields.error);
-    } catch { return refused(502, 'node-unavailable', '没收到节点的答复'); }
+      return reply.ok && object(fields) && fields.ok === true ? { ...fields, ok: true } : refused(reply.status, object(fields) ? fields : {});
+    } catch { return refused(502, { code: 'node-unavailable', error: '没收到节点的答复' }); }
   }
 
-  /** 节点客户端。代办人只用于节点留痕，不参与授权 */
+  /** 节点客户端。代办人只用于节点留痕，不参与授权。SDK 回失败时只留代号和说法，没叫醒的原因（why）从节点的答复里另外取 */
   protected clientFor(node: PinnedPeer, delegate: NonNullable<Awaited<ReturnType<NodeDelegateService['storedDelegate']>>>['delegate'],
     actor: { principal: string; display_name: string }, { timeoutMs = READ_TIMEOUT_MS, said = false }: { timeoutMs?: number; said?: boolean } = {}) {
-    return createUserClient({
+    const send = asEvents(boundedFetch(timeoutMs), said);
+    let why: unknown;
+    const client = createUserClient({
       baseUrl: node.root_url, delegate, onBehalfOf: nameTag(actor),
-      fetch: asEvents(boundedFetch(timeoutMs), said),
+      fetch: async (input, init) => {
+        const reply = await send(input, init), fields: unknown = reply.ok ? null : await reply.clone().json().catch(() => null);
+        why = object(fields) ? fields.why : undefined;
+        return reply;
+      },
     });
+    return { ...client, prompt: async (...ask: Parameters<typeof client.prompt>) => { const result = await client.prompt(...ask); return result.ok ? result : { ...result, why }; } };
   }
 
   private async pairingRequest(peer: PinnedPeer, fields: JsonObject): Promise<UserResult<{ body: JsonObject }>> {

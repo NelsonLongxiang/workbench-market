@@ -84,6 +84,7 @@ const fakeNode = (name, old = false) => Object.assign(fakeDshNode(name, old ? sc
   '/__dsh_a2a/user/session/prompt': async ({ node, body, by }) => {
     await node.during?.();
     if (node.wakeMs) await sleep(node.wakeMs);
+    if (node.asleep) return [409, { ok: false, ...node.asleep }];
     if (body.speaker) {
       if (node.revoked) return [403, { ok: false, code: 'owner-delegate', error: 'revoked ' + node.tokens[1] }];
       if (by !== 1) return [403, { ok: false, code: 'owner-voice-required', error: 'synthetic refusal' }];
@@ -99,7 +100,7 @@ const fakeNode = (name, old = false) => Object.assign(fakeDshNode(name, old ? sc
     return [200, { delivered: body.mode === 'steer' ? 'steered' : 'queued' }];
   },
   '/__dsh_a2a/user/session/stop': () => [200, { stopped: true }],
-}), { busy: false, wakeMs: 0, during: undefined, bad: false, many: false, page: PAGE, refusal: undefined, entries: undefined, revoked: false, breaks: false, mumbles: undefined, goal: { kind: 'success', text: 'Goal resumed\nStatus: active' } });
+}), { busy: false, wakeMs: 0, during: undefined, bad: false, many: false, page: PAGE, refusal: undefined, entries: undefined, asleep: undefined, revoked: false, breaks: false, mumbles: undefined, goal: { kind: 'success', text: 'Goal resumed\nStatus: active' } });
 const one = fakeNode('one'), two = fakeNode('two', true);
 const heard = () => one.requests.length + two.requests.length + one.cards + two.cards;
 
@@ -499,6 +500,16 @@ try {
     const got = await srv.call('POST', MSG, { ...owner, body: mine() });
     assert.deepEqual([got.status, got.json.code, got.json.error], [500, 'deliver-failed', '合成没送到 [redacted]']);
     one.breaks = false;
+  });
+  await check('没叫醒的会话：本人说的、代办的，都把那台说的为什么递给页面；没说的、不认得的、写得不成样子的不递，别的失败也不带', async () => {
+    for (const words of [mine(), say()]) {
+      const told = async (answer) => { one.asleep = answer; const { status, json } = await srv.call('POST', MSG, { ...owner, body: words }); return [status, json.code, json.why, json.error, Object.keys(json).length]; };
+      for (const why of ['memory', 'excluded', 'loading', 'reset', 'failed']) assert.deepEqual(await told({ code: 'not-live', why, error: 'synthetic' }), [409, 'not-live', why, 'synthetic', 5]);
+      for (const why of [undefined, '', 'else', 7, ['memory'], { memory: true }]) assert.deepEqual(await told({ code: 'not-live', why, error: 'synthetic' }), [409, 'not-live', undefined, 'synthetic', 4], JSON.stringify(why));
+      assert.deepEqual(await told({ code: 'archived', why: 'memory', error: 'synthetic' }), [409, 'archived', undefined, 'synthetic', 4]);
+    }
+    one.asleep = undefined;
+    assert.equal((await post(mine()))[0], 200);
   });
   await check('节点写明了是谁说的：照给是哪一种和名字，编号不给；没见过的种类、没名字的当没写', async () => {
     const speakers = [{ kind: 'owner', id: 'user:x', name: '合成属主' }, { kind: 'colleague', name: '合成同事' }, { kind: 'agent', name: '名'.repeat(80) }, { kind: 'host', name: '合成' }, { kind: 'owner' }, '合成属主'];
