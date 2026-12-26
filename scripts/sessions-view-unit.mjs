@@ -3,7 +3,8 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, answered, askText, draftText, firstUp, goalOpen, harnessText, inlineOnly, lastSaid, letGo, longText, marksText, movedAt, newMarks, nextRead, parseMarks, partOf, parts, PHRASES, placesOf, plain, rowState, SOON, spoken, standingOf, stateText, summary, tailOf, unanswered, unread, unsure, withDrafts, withPin, withSeen, withTail } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, answered, askText, clockOf, draftText, firstUp, goalOpen, harnessText, inlineOnly, lastSaid, letGo, longText, marksText, movedAt, newMarks, nextRead, offerText, parseMarks, partOf, parts, PHRASES, placesOf, plain, rowState, SOON, spoken, standingOf, stateText, summary, tailOf, taskOf, taskText, unanswered, unread, unsure, withDrafts, withPin, withSeen, withTail } from '../web/src/sessions-view.ts';
+import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -363,6 +364,67 @@ test('点常用的话：空着就填上，换一句就换掉，自己写了字�
   const [a, b] = PHRASES;
   assert.deepEqual([addPhrase('', a), addPhrase('  \n', a), addPhrase(a, b), addPhrase(a, a)], [a, a, b, a]);
   assert.equal(addPhrase('先写完三号\n', a), `先写完三号\n${a}`);
+});
+
+console.log('五、它自己写的「当前任务」');
+const FOUR = ['做成什么样：八台泵的润滑周期排成一张表', '做到哪：五台排好，三台缺温度', '下一步：温度一到就补这三台', '能动什么：能改这张表，停机要你点头'], OFFER = '建议改成：先发五台，三台下周一补发';
+const BLOCK = ['【当前任务】', ...FOUR].join('\n'), PARTS = FOUR.map((l) => l.split('：'));
+test('写在回复最前面、最后面的都认，正文一个字不少；跟着的那条分隔线一起拿走，正文自己的不动', () => {
+  const task = { parts: PARTS };
+  assert.deepEqual(taskIn(`${BLOCK}\n\n五台排好了。\n\n---\n\n三台等温度。`), { task, rest: '五台排好了。\n\n---\n\n三台等温度。' });
+  assert.deepEqual(taskIn(`${BLOCK}\n\n---\n\n## 五台排好了\n\n三台等温度。\n`), { task, rest: '## 五台排好了\n\n三台等温度。\n' });
+  assert.deepEqual(taskIn(`五台排好了。\n\n* * *\n\n${BLOCK}\n${OFFER}\n`), { task: { ...task, offer: '先发五台，三台下周一补发' }, rest: '五台排好了。' });
+  assert.deepEqual(taskIn(`五台排好了\n---\n\n${BLOCK}`), { task, rest: '五台排好了\n---' }, '紧跟在字下面的是标题的写法，不是分隔线');
+  assert.deepEqual(taskIn(`先说一句。\n\n${BLOCK}\n\n五台排好了。`), { task, rest: '先说一句。\n\n五台排好了。' });
+  assert.deepEqual(taskIn(`先说一句。\n\n${BLOCK}\n\n---\n\n五台排好了。`), { task, rest: '先说一句。\n\n---\n\n五台排好了。' }, '四行前面还有话：分隔线留着，隔的是前后两段');
+  assert.deepEqual(taskIn(BLOCK), { task, rest: '' });
+});
+test('照真会话的写法：行尾带空格、名目加粗、写成清单或标题、名目之间空一行、半角冒号，都认；先后照四行的来，少写几行也认', () => {
+  for (const text of [BLOCK.replaceAll('\n', '  \n'), BLOCK.replaceAll('\n', '\\\n'), BLOCK.replaceAll('\n', '\r\n'), BLOCK.replaceAll('\n', '\n\n'), BLOCK.replaceAll('：', ': '), `**【当前任务】**\n${FOUR.map((l) => `- **${l.replace('：', '**：')}`).join('\n')}`,
+    `## 【当前任务】\n${FOUR.map((l) => `**${l.replace('：', '：**')}`).join('\n')}`])
+    assert.deepEqual(taskIn(text), { task: { parts: PARTS }, rest: '' }, JSON.stringify(text));
+  assert.deepEqual(taskIn(['【当前任务】', FOUR[2], FOUR[0]].join('\n')).task.parts, [PARTS[0], PARTS[2]]);
+});
+test('认不准的照原样留在话里：代码框里、引用里、缩进成代码的，句子里提到的，名目后面没写话的，一行名目都没有的，只写了建议的', () => {
+  for (const text of [`\`\`\`\n${BLOCK}\n\`\`\``, `~~~text\n${BLOCK}`, `\`\`\`\`\n\`\`\`\n${BLOCK}\n\`\`\`\n\`\`\`\``, BLOCK.replace(/^/gm, '> '), `> ${BLOCK}`, BLOCK.replace(/^/gm, '    '), `    ${BLOCK}`, `以后先写【当前任务】四行\n${FOUR.join('\n')}`,
+    '【当前任务】\n做成什么样：\n八台泵排成一张表\n做到哪：五台', '【当前任务】\n做成什么样：八台泵排成一张表\n做到哪：\n五台排好\n下一步：补三台', '【当前任务】\n八台泵排成一张表', `【当前任务】\n${OFFER}`, FOUR.join('\n')])
+    assert.deepEqual([taskIn(text), besidesTask(text)], [null, text], JSON.stringify(text));
+  assert.deepEqual(taskIn(`\`\`\`\n改好了\n\`\`\`\n${BLOCK}`)?.rest, '```\n改好了\n```', '代码框完了以后写的照样认');
+});
+test('一段里写了两份，认后一份，前一份留在话里；同一个名目写第二遍的，从那一行起是正文', () => {
+  const old = BLOCK.replace('五台', '四台');
+  assert.deepEqual(taskIn(`${old}\n\n又排好一台。\n\n${BLOCK}`), { task: { parts: PARTS }, rest: `${old}\n\n又排好一台。` });
+  assert.deepEqual(taskIn(`${BLOCK}\n下一步：别的事`), { task: { parts: PARTS }, rest: '下一步：别的事' });
+});
+test('只露一行时露「下一步」，没写就头一件；清单那一句不重复这四行，除了它没有别的话就写下一步', () => {
+  assert.deepEqual([nextOf({ parts: PARTS }), nextOf({ parts: [PARTS[1], PARTS[3]] })], [PARTS[2], PARTS[1]]);
+  assert.deepEqual([besidesTask(`${BLOCK}\n\n---\n\n五台排好了。`), besidesTask(BLOCK), besidesTask('五台排好了。')], ['五台排好了。', '下一步：温度一到就补这三台', '五台排好了。']);
+  const at = NOW - HOUR, say = (...content) => ({ type: 'assistant/message', seq: 1, time: at, content });
+  assert.deepEqual(lastSaid([say({ type: 'text', text: `${BLOCK}\n\n五台排好了。` })]), { text: '五台排好了。', at });
+});
+test('摆在上面的是它最新写的那份：别人写的、它想的、它查到的都不算；带着几时写的', () => {
+  const it = (seq, text, type = 'text') => ({ type: 'assistant/message', seq, time: NOW + seq, content: [{ type, text }] }), they = (seq, text, from = 'user') => ({ type: 'user/message', seq, time: NOW + seq, from, content: [{ type: 'text', text }] });
+  const task = (seq, more) => ({ parts: PARTS, seq, at: NOW + seq, ...more }), old = BLOCK.replace('五台', '四台');
+  assert.equal(taskOf([it(1, '五台排好了。'), they(2, BLOCK), it(3, BLOCK, 'reasoning'), { type: 'tool/result', seq: 4, content: [{ type: 'text', text: BLOCK }] }]), undefined);
+  assert.deepEqual(taskOf([it(1, old), it(2, BLOCK), they(3, '接着做'), it(4, '好的。')]), task(2));
+  assert.deepEqual(taskOf([{ ...it(1, old), content: [{ type: 'text', text: old }, { type: 'tool-call', id: 'c', name: 'read', arguments: '{}' }, { type: 'text', text: BLOCK }] }]), task(1), '一条回复里两段都写了，认后一段');
+  // 「建议改成」是在等人回话：人说过话就不再提，别的智能体、定时来的不算
+  const asks = it(2, `${BLOCK}\n${OFFER}`), offer = '先发五台，三台下周一补发';
+  assert.deepEqual([taskOf([asks]), taskOf([asks, they(3, '[SCHEDULE REMINDER] …', 'schedule'), it(4, '还在等。')])], [task(2, { offer }), task(2, { offer })]);
+  assert.deepEqual([taskOf([asks, they(3, '就这么办')]), taskOf([they(1, '接着做'), asks])], [task(2), task(2, { offer })]);
+});
+test('几点写的和它那条回复下面一样：当天只写几点，早些的带上哪天', () => {
+  const at = (...d) => new Date(...d).getTime(), now = at(2026, 11, 24, 12, 0);
+  assert.deepEqual([clockOf(at(2026, 11, 24, 9, 5), now), clockOf(at(2026, 11, 23, 23, 59), now), clockOf(at(2025, 11, 24, 12, 0), now)], ['09:05', '12月23日 23:59', '2025年12月24日 12:00']);
+});
+test('「改」「就按这个」放进输入框的话：四行照写、去掉加粗；没动过的那句再点别的就换掉，写了字的接在后面', () => {
+  const task = { parts: [['做成什么样', '**八台**泵排成一张表'], ['下一步', '补三台']], offer: '先发 `五台`' }, edit = '把当前任务改成：\n做成什么样：八台泵排成一张表\n下一步：补三台', offer = '把当前任务改成：先发 五台', ready = [...PHRASES, edit, offer];
+  assert.deepEqual([taskText(task), offerText(task.offer)], [edit, offer]);
+  assert.deepEqual([addPhrase(edit, offer, ready), addPhrase(offer, PHRASES[0], ready), addPhrase(`${edit}，再加一台`, offer, ready), addPhrase(edit, PHRASES[0])], [offer, PHRASES[0], `${edit}，再加一台\n${offer}`, `${edit}\n${PHRASES[0]}`]);
+});
+test('四行收没收起记得住；没点过的不记，别人的、读不懂的当没点过', () => {
+  const marks = newMarks(NOW), kept = (m, who = 'user:a') => parseMarks(marksText(who, m), 'user:a')?.fold;
+  assert.deepEqual([kept(marks), kept({ ...marks, fold: true }), kept({ ...marks, fold: false }), kept({ ...marks, fold: true }, 'user:b'), kept({ ...marks, fold: 'yes' })], [undefined, true, false, undefined, undefined]);
 });
 
 console.log(`\nsessions-view-unit: ${passed} 过 / ${failed} 败`);

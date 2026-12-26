@@ -408,6 +408,48 @@ def walk(p):
     agent(0, 'withdraw', draft=seventh)
     check('这一段也没有脚本错误', not pg.errors, pg.errors); pg.context.close(); ctl(bench=False); ctl(row=['甲', 40, {'waiting': ask}])
 
+    # —— 它自己写的「当前任务」：摆在窗口最上面，话里收成一行；要改，就对它说一句 ——
+    ctl(bench=True, row=['甲', 40, {'waiting': []}]); BODY = '\n\n---\n\n五台排好了，三台等温度。'
+    # 头一行要长到 CI 上窄一半的字也放不下
+    WHAT = '八台泵的润滑周期排成一张表，每台写明周期、用油和谁去做，班组照着就能干，月底以前贴到值班室墙上，下个月起照这张走；换过油的当天在表上记一笔，写清楚换了多少、是谁换的，记漏了的第二天早上补上，月底再和仓库领油的单子对一遍，对不上的当天就问清楚。'
+    TASK = '【当前任务】  \n做成什么样：' + WHAT.replace('每台', '**每台**') + '  \n做到哪：五台排好，三台缺轴承温度。  \n下一步：温度一到就补这三台，<b>再</b>核一遍。  \n能动什么：能改这张表；停机时间要你点头。'
+    pg = page(cfg['owner'], clock=True); box, out = pg.locator('[data-composer-input]'), pg.locator('[data-composer-card] button:visible'); block, did = pg.get_by_test_id('session-task'), len(reached())
+    tap = lambda name: pg.get_by_test_id('session-task-' + name).click()
+    has = lambda name: pg.get_by_test_id('session-task-' + name).count() == 1
+    top_lines = lambda: [[re.sub(r'\s+', '', x) for x in d.locator('b, span:not(button span)').all_inner_texts()] for d in block.locator(':scope > div > div').all()] if block.count() else []
+    answers = lambda: [x for x in said(pg).last.inner_text().split('\n') if x]
+    one_line = lambda: pg.evaluate("() => [...document.querySelectorAll('.wm-ss-task > div > div > span')].map((e) => [e.clientHeight < 30, e.scrollWidth > e.clientWidth])")
+    pg.goto(M + '/sessions'); row(pg, '润滑周期表').click(); until(pg, lambda: opened(pg, '润滑周期表') and said(pg).count() > 0); pg.wait_for_timeout(400)
+    check('没写过「当前任务」的会话：什么都不多，标题下面就是对话', block.count() == 0 and pg.evaluate("document.querySelector('.wm-ss-head').nextElementSibling.dataset.testid") == 'session-conversation')
+    ctl(say=[44, 'it', TASK + BODY]); pg.clock.fast_forward(16_000); block.wait_for(); pg.wait_for_timeout(300)
+    check('它写了：四行摆在标题下面，一件一行，加粗的记号去掉、尖括号照字面写；对话还停在最后', top_lines() == [['做成什么样', WHAT], ['做到哪', '五台排好，三台缺轴承温度。'], ['下一步', '温度一到就补这三台，<b>再</b>核一遍。'], ['能动什么', '能改这张表；停机时间要你点头。']]
+        and block.locator('b b, span b').count() == 0 and pg.evaluate("document.querySelector('.wm-ss-head').nextElementSibling.dataset.testid") == 'session-task' and at_end(pg), [top_lines(), at_end(pg)])
+    wrote, under = block.get_by_test_id('session-task-at').inner_text(), pg.locator('.wm-ss-chat [data-clock]').last.inner_text().strip()
+    check('写着几点写的，和它那条回复下面的一样', wrote == under + ' 写的' and re.search(r'\d\d:\d\d$', under) is not None, [wrote, under])
+    check('话里的那几行收成一行，跟着的分隔线也不留；清单上那一句是它说的正文', answers()[:2] == ['写了当前任务', '五台排好了，三台等温度。'] and said(pg).last.locator('hr').count() == 0 and until(pg, lambda: row(pg, '润滑周期表').inner_text().endswith('五台排好了，三台等温度。')), [answers(), row(pg, '润滑周期表').inner_text()])
+    said(pg).last.get_by_text('写了当前任务').click()
+    check('点开还是它当时写的那几行，加粗的记号去掉', '做成什么样：' + WHAT in answers() and '下一步：温度一到就补这三台，<b>再</b>核一遍。' in answers() and '做到哪：五台排好，三台缺轴承温度。' in answers(), answers())
+    said(pg).last.get_by_text('写了当前任务').click(); was = one_line(); tap('full'); pg.wait_for_timeout(100); full = one_line(); tap('full'); pg.wait_for_timeout(100)
+    check('放不下的截断；点「看全」折行写全，点「收短」又是一件一行', was == [[True, True], [True, False], [True, False], [True, False]] and full[0] == [False, False] and one_line() == was, [was, full, one_line()])
+    EDIT = '把当前任务改成：\n做成什么样：' + WHAT + '\n做到哪：五台排好，三台缺轴承温度。\n下一步：温度一到就补这三台，<b>再</b>核一遍。\n能动什么：能改这张表；停机时间要你点头。'
+    tap('edit'); first = inbox(); pg.get_by_role('button', name='接着做', exact=True).click(); swapped = inbox(); tap('edit'); pg.wait_for_timeout(300)
+    check('点「改」：四行放进输入框，还没发；没动过就点别的，换成别的，不接在后面', first == EDIT and swapped == '接着做' and inbox() == EDIT and len(reached()) == did, [first, swapped, len(reached())])
+    box.press('ControlOrMeta+End'); box.press_sequentially('三号泵先停。'); out.click()
+    check('他改完点「发出」：按他本人的话送到', until(pg, lambda: len(reached()) == did + 1) and reached()[-1] == [EDIT + '三号泵先停。', 1] and who_last(pg).inner_text() == me + '（本人）', reached()[did:])
+    ctl(say=[44, 'it', TASK.replace('五台排好，三台缺轴承温度', '三号泵停了，其余照旧') + '\n建议改成：先发**五台**，缺温度的三台下周一补发。' + BODY]); pg.clock.fast_forward(16_000)
+    check('它照着改了：上面换成新的四行，写着它建议改成的那一句', until(pg, lambda: top_lines()[1:2] == [['做到哪', '三号泵停了，其余照旧。']]) and top_lines()[4:] == [['建议改成', '先发五台，缺温度的三台下周一补发。']] and block.count() == 1, top_lines())
+    tap('fold'); short = top_lines(); pg.reload(); block.wait_for(); pg.wait_for_timeout(300)
+    check('收起来只露「下一步」和它建议改成的；刷新以后还是收着', short == top_lines() == [['下一步', '温度一到就补这三台，<b>再</b>核一遍。'], ['建议改成', '先发五台，缺温度的三台下周一补发。']] and has('open') and not has('edit') and has('at') and json.loads(pg.evaluate("localStorage.getItem('wm.sessions')"))['fold'] is True, [short, top_lines()])
+    tap('offer'); put_in = inbox(); sent = len(reached()); out.click()
+    check('点「就按这个」：那一句放进输入框，还没发；点「发出」才送到', put_in == '把当前任务改成：先发五台，缺温度的三台下周一补发。' and sent == did + 1 and until(pg, lambda: len(reached()) == did + 2) and reached()[-1] == [put_in, 1], [put_in, reached()[did:]])
+    check('他回过话了，那条建议就不再提，四行还在', until(pg, lambda: top_lines() == [['下一步', '温度一到就补这三台，<b>再</b>核一遍。']]), top_lines())
+    tap('open'); pg.wait_for_timeout(100); check('点「展开」：四行都写全，不用再点一次', len(top_lines()) == 4 and one_line()[0] == [False, False] and has('fold'), [top_lines(), one_line()])
+    MARK = TASK.replace('五台', '九台'); ctl(say=[44, 'it', '以后照这个写：\n\n```\n' + MARK + '\n```']); ctl(say=[44, 'they', MARK, 'a2a-relay']); ctl(say=[44, 'it', '记下了。']); pg.clock.fast_forward(16_000); until(pg, lambda: '记下了。' in answers())
+    check('写在代码框里的、别人发给它的，都不算它的四行：上面不换，话里照原样写着', top_lines()[1] == ['做到哪', '三号泵停了，其余照旧。'] and said(pg).locator('pre', has_text='做到哪：九台排好').count() == 1 and pg.locator('[data-chat-flow-kind=user]', has_text='做到哪：九台排好').count() == 1 and pg.get_by_test_id('seat-conversation-task').count() == 2, [top_lines(), said(pg).last.inner_text()])
+    ctl(say=[44, 'it', '【当前任务】\n做成什么样：八台泵排成一张表\n做到哪：五台\n下一步：补三台\n能动什么：这张表']); ctl(row=['甲', 44, {'can': ['read']}]); pg.goto(M + '/sessions'); row(pg, '润滑周期表').click(); block.wait_for(); pg.wait_for_timeout(300)
+    check('只能看的会话：四行照样看得到，没有「改」；都放得下的，没有「看全」', top_lines()[1] == ['做到哪', '五台'] and len(top_lines()) == 4 and has('fold') and not has('edit') and not has('full') and pg.get_by_test_id('session-mute').count() == 1, top_lines())
+    check('这一段也没有脚本错误', not pg.errors, pg.errors); pg.context.close(); ctl(row=['甲', 44, {'can': None}]); ctl(bench=False); ctl(row=['甲', 40, {'waiting': ask}])
+
     # —— 问了一句，它没答完就停了：和办完的分得开 ——
     # 那一行是提醒的底色和字色
     TINT = "() => { const e = document.querySelector('.wm-chat-left'), i = Object.assign(document.createElement('i'), { style: 'color: var(--wm-color-warning-text); background: var(--wm-color-warning-bg)' }); e.append(i); const [a, b] = [e, i].map((x) => getComputedStyle(x)), same = a.color === b.color && a.backgroundColor === b.backgroundColor; i.remove(); return same }"
@@ -459,7 +501,7 @@ def walk(p):
     # —— 两档桌面视口，再加一档宽屏 ——
     for t, s in [(-300_000, ['they', '库里还剩几套？', 'user']), (-299_000, ['it', '我看一下。', {'calls': [['n2', 'read', {'file_path': '/备件/库存.csv'}]]}]), (-290_000, ['back', 'n2', '214 件'])]: ctl(ahead=t, say=[42, *s])
     LONG = '轴承寿命试算：十二套轴承按三种转速、两种载荷各算一遍，再和上一年换下来的记录对一遍，差得多的单列出来'
-    ctl(ahead=0, goal=True); ctl(row=['甲', 43, {'name': LONG}]); ctl(bench=True); put('\n'.join(f'{i + 1}. 第 {i + 1} 号泵：按上个月的振动值和轴承温度重算周期，差得超过三天的单列出来。' for i in range(20)))
+    ctl(ahead=0, goal=True); ctl(row=['甲', 43, {'name': LONG}]); ctl(bench=True); put('\n'.join(f'{i + 1}. 第 {i + 1} 号泵：按上个月的振动值和轴承温度重算周期，差得超过三天的单列出来。' for i in range(20))); ctl(say=[44, 'it', TASK + '\n建议改成：先发**五台**，缺温度的三台下周一补发，不等齐了再发，月底以前都补上，补完再贴到值班室墙上。' + BODY])
     for w, h in [(1366, 768), (1093, 614), (1920, 940)]:
         pg = page(cfg['owner'], w, h); pg.goto(M + '/sessions'); said(pg).first.wait_for()
         pg.add_style_tag(content='::-webkit-scrollbar { width: 15px; height: 15px }')  # Windows 上滚动条要占地方，苹果电脑上不占
@@ -498,6 +540,13 @@ def walk(p):
                 words, box = pg.get_by_test_id('seat-conversation-draft').inner_text(), pg.locator('[data-composer-input]'); shown = pg.evaluate("() => { const s = document.querySelector('[data-input-scroll]'); return [s.scrollTop, s.scrollHeight > s.clientHeight] }")
                 wipe(pg); pg.get_by_role('button', name='放进输入框').wait_for(); pg.wait_for_timeout(200); at, small, pale = above(k), pg.evaluate(SMALL, '.wm-ss-chat'), pale_in_both(pg, '.wm-ss-chat')
                 check(f'{w}×{h}：长的草稿从头一行露起，写明多少字；摆在旁边的只露开头，也只占一行', re.search(r'共 \d+ 字，看完再发', words) is not None and shown == [0, True] and at[0] <= tall and at[1:] == [True, True] and small == [] and pale == [], [words, shown, at, small[:6], pale[:6]])
+                # 窗口最上面的「当前任务」：没点过的，矮的窗口先收着
+                rows_of = lambda: pg.evaluate("() => [...document.querySelectorAll('.wm-ss-task > div > div')].map((e) => Math.round(e.getBoundingClientRect().height))"); first = rows_of(); small, pale = pg.evaluate(SMALL, '.wm-ss-task'), pale_in_both(pg, '.wm-ss-task')
+                check(f'{w}×{h}：「当前任务」{'先收着，只露两行' if h < 700 else '摊开着，一件一行'}；点得中，浅色深色都看得清', first == ([32, 32] if h < 700 else [24, 24, 24, 24, 32]) and small == [] and pale == [], [first, small[:6], pale[:6]])
+                # 都摊开、长的草稿也放进框里：窗口再矮，它自己滚，「发出」、常用的话、「收起」还在窗口里
+                tap = pg.get_by_test_id('session-task-open' if h < 700 else 'session-task-full'); tap.count() and tap.click(); pg.get_by_role('button', name='放进输入框').click(); pg.wait_for_timeout(400)
+                fits = pg.evaluate("() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), pane = r('[data-testid=session-window]'), send = [...document.querySelectorAll('[data-composer-card] button')].find((b) => b.checkVisibility()).getBoundingClientRect(), chat = r('.wm-ss-chat'), fold = r('[data-testid=session-task-fold]'); return { chat: Math.round(chat.height), talk: Math.round(r('[data-composer-seat]').top - chat.top), block: Math.round(r('.wm-ss-task').height), send: send.bottom <= chat.bottom && send.top >= chat.top, words: r('[data-testid=session-phrases]').bottom <= pane.bottom + 1, fold: fold.top >= pane.top && fold.bottom <= chat.top, wide: [...document.querySelectorAll('.wm-ss-task, .wm-ss-task > div')].every((e) => e.scrollWidth <= e.clientWidth) } }"); small = pg.evaluate(SMALL, '.wm-ss-task')
+                check(f'{w}×{h}：四行都写全、框里又是长草稿：对话至少还露着三行，「发出」、常用的话、「收起」都看得见，不横着滚', fits['talk'] >= 60 and fits['block'] >= 60 and all(fits[k] for k in ('send', 'words', 'fold', 'wide')) and small == [], [fits, small[:6]])
             if k == 'goal':
                 bar = pg.evaluate("() => { const b = document.querySelector('.wm-ss-head'), h = b.querySelector('h2'), top = (e) => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2); return [h.title, h.scrollWidth > h.clientWidth, Math.round(h.clientWidth), [...b.children].map(top).every((y, _, all) => Math.abs(y - all[0]) <= 2), Math.round(b.getBoundingClientRect().height)] }")
                 check(f'{w}×{h}：名字很长也只占一行，放不下的截断，悬停看全名，按钮还在这一行', bar[0] == LONG and (bar[1] or w == 1920) and bar[2] >= 100 and bar[3] and bar[4] <= 60, bar)

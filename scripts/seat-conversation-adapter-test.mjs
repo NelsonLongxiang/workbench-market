@@ -847,6 +847,34 @@ await test('停着、目标没做完才给「恢复目标」：在干活、在�
 });
 
 console.log('四、边界');
+await test('它写的「当前任务」：读到更新的一份说一声，往上翻到更早的不换；没有新的不重复说；人回了话，它建议改成的那句不再提；换了记录、看不到会话了就是没有', async () => {
+  const heard = [], s = await open({ onTask: (task) => heard.push(task && [task.seq, Object.fromEntries(task.parts), task.offer]) }), task = (n, offer) => `【当前任务】\n下一步：合成第 ${n} 步${offer ? `\n建议改成：${offer}` : ''}\n\n办到第 ${n} 步。`, now = () => heard.splice(0);
+  s.datasource.size = 4;
+  s.datasource.log = [said(0, '从头说'), answer(1, task(1)), said(2, '接着做'), answer(3, '好的。'), said(4, '接着做'), answer(5, '在做。'), said(6, '接着做'), answer(7, '还在做。')];
+  await s.seat.refresh();
+  assert.deepEqual(now(), [], '最新一页里没有：不说');
+  await s.seat.binding.session.loadOlder();
+  assert.deepEqual(now(), [[1, { 下一步: '合成第 1 步' }, undefined]], '翻到了更早的一页里才写着');
+  s.datasource.log.push(said(8, '接着做'), answer(9, task(2, '先停三号')));
+  await s.seat.refresh();
+  assert.deepEqual(now(), [[9, { 下一步: '合成第 2 步' }, '先停三号']]);
+  await s.seat.refresh();
+  s.datasource.log.push(answer(10, '等你一句话。'));
+  await s.seat.refresh();
+  assert.deepEqual(now(), [], '四行没变');
+  s.datasource.log.push(said(11, '就按这个'));
+  await s.seat.refresh();
+  assert.deepEqual(now(), [[9, { 下一步: '合成第 2 步' }, undefined]]);
+  s.datasource.log = [said(0, '重新来过', { time: 1 })];
+  await s.seat.refresh();
+  assert.deepEqual(now(), [undefined], '换了记录');
+  s.datasource.log.push(answer(1, task(3), { time: 2 }));
+  await s.seat.refresh();
+  s.datasource.problem = { text: '当前看不到这个席位的会话', unavailable: true };
+  await s.seat.refresh();
+  assert.deepEqual(now(), [[1, { 下一步: '合成第 3 步' }, undefined], undefined]);
+  await s.close();
+});
 await test('一份服务只认自己那个席位', async () => {
   const s = await open();
   assert.equal(s.seat.sessions.list.getSnapshot().byId['seat-1'].id, 'seat-1');

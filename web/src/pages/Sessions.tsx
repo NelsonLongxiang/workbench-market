@@ -6,11 +6,12 @@
  * 智能体替他拟好的话放在那个会话的输入框里（cordis-shell/seat-conversation/drafts.ts），等他点「发出」；清单上归在「等你」。
  * 怎么分、怎么排、一句话是谁说的，判断在 web/src/sessions-view.ts；是不是属主、能不能读能不能说，每次由服务端判。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Alert, App, Button, Input, Segmented, Select, Skeleton } from 'antd';
 import WmPage from '../components/WmPage';
 import RelTime from '../components/RelTime';
+import TaskLines from '../components/TaskLines';
 import { loginNow } from '../api';
 import { useDialog } from '../cordis-shell/ShellContext';
 import { conversationDataSource } from '../cordis-shell/conversation-datasource';
@@ -19,14 +20,16 @@ import { useConversation } from '../cordis-shell/use-conversation';
 import { createDesk, keptIn, type Draft } from '../cordis-shell/seat-conversation/drafts';
 import { decideDraft, getDrafts, getNodes, getSessions, getTail, sessionChannel } from '../node-session';
 import type { SessionEvent, SessionProblem, SessionResult } from '../seat-session';
-import { addPhrase, allRows, askText, draftText, firstUp, harnessText, letGo, MARKS_KEY, marksText, movedAt, newMarks, nextRead, parseMarks, parts, PHRASES, placesOf, plain, rowState, standingOf, stateText, summary, tailOf, unread, unsure, withPin, withSeen,
-  withDrafts, withTail, resting, type Look, type Marks, type NodeList, type NodeRow, type Row, type Tail } from '../sessions-view';
+import { addPhrase, allRows, askText, draftText, firstUp, harnessText, letGo, MARKS_KEY, marksText, movedAt, newMarks, nextRead, offerText, parseMarks, parts, PHRASES, placesOf, plain, rowState, standingOf, stateText, summary, tailOf, taskText, unread, unsure,
+  withDrafts, withPin, withSeen, withTail, resting, type Look, type Marks, type NodeList, type NodeRow, type Row, type Tail, type TaskSaid } from '../sessions-view';
 import { doneWithUndo } from '../undo-message';
 import { useRepeat } from '../use-repeat';
 
 const ago = (ms?: number) => (ms ? <RelTime value={new Date(ms).toISOString()} /> : null);
 /** 在哪台机器、是哪家的（自家的 DSH 不写）、状态、排着几句 */
 const about = (r: Row, state: string) => [r.where, r.harness === 'dsh' ? '' : harnessText(r.harness), state, r.queued ? `排着 ${r.queued} 句` : ''].filter(Boolean).join(' · ');
+/** 窗口矮（笔记本屏幕放大到 125%）的，「当前任务」先收着，把地方留给对话 */
+const useLow = () => useSyncExternalStore((on) => { window.addEventListener('resize', on); return () => window.removeEventListener('resize', on); }, () => window.innerHeight < 700);
 /** 窗口读到了最新一页：哪个会话（读之前清单上的样子）、读到的几件事 */
 type OnRead = (r: Row, events: readonly SessionEvent[]) => void;
 
@@ -161,7 +164,7 @@ export default function Sessions() {
       <section className="wm-box" aria-label="会话清单"><List lists={lists} rows={rows} look={look} reading={reading} picked={row?.key} onPick={pick} onAllSeen={allSeen} undone={undo?.text} onUndo={unsee} /></section>
       <section className="wm-box" aria-label="这个会话" data-testid="session-window">
         {row ? <Window key={row.key} row={row} pinned={marks.pins.includes(row.key)} onPin={(on) => change((m) => withPin(m, row.key, on))} onRead={onRead} onLetGo={() => dismiss(row)}
-          drafts={drafts} onDrafted={() => void readDrafts(page.current.signal)}
+          drafts={drafts} onDrafted={() => void readDrafts(page.current.signal)} fold={marks.fold} onFold={(fold) => change((m) => ({ ...m, fold }))}
           onStopped={() => change((m) => withSeen(m, letGo(row.key, Math.max(Date.now(), row.at ?? 0))))} onActed={() => {
             const at = lists?.find((l) => l.node.id === row.node)?.node;
             if (at) void readNode(at, page.current.signal);
@@ -219,8 +222,8 @@ function List({ lists, rows, look, reading, picked, onPick, onAllSeen, undone, o
 
 /** list：哪几个会话有草稿等他发；asked：几时去问的 */
 interface Drafts { list: readonly Draft[]; asked: number }
-/** onActed：对它说了、停了；onStopped：停成了。自己停的，没答完也不放进「等你」；onDrafted：一份草稿发了、不用了；onLetGo：没答完的不用管了 */
-interface Acts { onRead: OnRead; onActed: () => void; onStopped: () => void; drafts: Drafts | null; onDrafted: () => void }
+/** onActed：对它说了、停了；onStopped：停成了。自己停的，没答完也不放进「等你」；onDrafted：一份草稿发了、不用了；onLetGo：没答完的不用管了；fold：「当前任务」收没收起，没点过的看窗口高矮 */
+interface Acts { onRead: OnRead; onActed: () => void; onStopped: () => void; drafts: Drafts | null; onDrafted: () => void; fold?: boolean; onFold: (fold: boolean) => void }
 function Window({ row, pinned, onPin, onLetGo, onRead, ...acts }: Acts & { row: Row; pinned: boolean; onPin: (on: boolean) => void; onLetGo: () => void }) {
   const [stop, setStop] = useState<(() => void) | null>(null);
   // 在这里打不开的，它最后说的就摆在窗口里：摆出来就算看过
@@ -249,7 +252,7 @@ function Window({ row, pinned, onPin, onLetGo, onRead, ...acts }: Acts & { row: 
   </>;
 }
 
-function Conversation({ row, onRead, onActed, onStopped, onStop, drafts, onDrafted }: Acts & { row: Row; onStop: (stop: (() => () => void) | null) => void }) {
+function Conversation({ row, onRead, onActed, onStopped, onStop, drafts, onDrafted, fold, onFold }: Acts & { row: Row; onStop: (stop: (() => () => void) | null) => void }) {
   const { message } = App.useApp();
   const { show, close } = useDialog<ConversationStopParams>('dsh-conversation-stop');
   useEffect(() => () => close(), [close]);
@@ -267,11 +270,12 @@ function Conversation({ row, onRead, onActed, onStopped, onStop, drafts, onDraft
     ...keptIn(row.id), decide: decideDraft, acted: () => drafted.current(), dropped: ({ by }, undo) => doneWithUndo(message, `${by}拟的那句不用了`, undo),
   }));
   useEffect(() => { if (drafts?.asked) desk.set(drafts.list.filter((d) => d.session === row.id), drafts.asked); }, [desk, drafts, row.id]);
+  const [task, setTask] = useState<TaskSaid>(), low = useLow();
   const { conversation, problem } = useConversation(box, row.key, async (dsh, container) => {
     const source = conversationDataSource(sessionChannel(row.node, row.id));
     const done = (r: SessionResult<string>) => { if (r.ok) { saidAt.current = Date.now(); acted.current(); } return r; };
     const mounted = await dsh.mountConversation(container, {
-      id: row.id, name: row.name, standing: standingOf(latest.current), desk,
+      id: row.id, name: row.name, standing: standingOf(latest.current), desk, onTask: setTask,
       datasource: {
         ...source,
         readPage: async (ask, signal) => {
@@ -303,13 +307,16 @@ function Conversation({ row, onRead, onActed, onStopped, onStop, drafts, onDraft
     await conversation.refresh(true);
     readAt.current = Date.now(); acted.current();
   }, 5_000, conversation !== null);
+  /** 点一下就填进输入框的现成话：还没动过的换成新点的这句 */
+  const put = (words: string) => conversation?.edit((draft) => addPhrase(draft, words, [...PHRASES, ...(task ? [taskText(task), ...(task.offer ? [offerText(task.offer)] : [])] : [])]));
   return <>
+    {task && <TaskLines task={task} folded={fold ?? low} onFold={onFold} onPut={says ? put : undefined} />}
     {problem && <Alert showIcon type="warning" message={problem} data-testid="conversation-problem" />}
     {!conversation && !problem && <div role="status" className="wm-ss-pad" data-testid="conversation-loading"><Skeleton active /></div>}
     <div ref={box} className={says ? 'wm-dsh-conversation wm-ss-chat' : 'wm-dsh-conversation wm-ss-chat mute'} data-testid="session-conversation" />
     {conversation && !says && <p className="wm-ss-pad wm-ss-quiet" data-testid="session-mute">这个会话在这里只能看。要说话，去它自己的窗口里说。</p>}
     {conversation && says && <div className="wm-ss-say" data-testid="session-phrases">
-      {PHRASES.map((p) => <Button key={p} onClick={() => conversation.edit((draft) => addPhrase(draft, p))}>{p}</Button>)}
+      {PHRASES.map((p) => <Button key={p} onClick={() => put(p)}>{p}</Button>)}
       {working && <Segmented value={how} onChange={setHow} options={[{ value: 'queue', label: '排在后面' }, { value: 'steer', label: '现在插话' }]} data-testid="session-how" />}
     </div>}
   </>;

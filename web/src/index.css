@@ -1395,6 +1395,9 @@ body .wm-chat-answer a:not([href]) { color: inherit; text-decoration: none; curs
 /* 正文里的文件链接是个按钮，网址是链接：上下各撑出一点，点得中的高度到 32，行距不变。提示里的字小一号，也要够 32 */
 .wm-dsh-conversation button[class*=fileLink] { min-width: 32px; min-height: 32px; margin-block: -5px; padding-block: 5px; }
 .wm-chat-answer a[href] { margin-block: -6px; padding-block: 6px; }
+.wm-chat-task { margin-bottom: var(--wm-space-1); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body-sm); }
+.wm-chat-task > summary { width: max-content; min-width: 32px; min-height: 32px; line-height: 32px; cursor: pointer; }
+.wm-chat-task > p { margin: 0 0 var(--wm-space-1); overflow-wrap: anywhere; }
 .wm-chat-file { margin: var(--wm-space-1) 0 0; padding: var(--wm-space-1) var(--wm-space-3); border-radius: var(--wm-radius-md); background: var(--wm-color-page); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body-sm); }
 .wm-chat-file span { color: var(--wm-color-text); overflow-wrap: anywhere; }
 .wm-chat-line p, .wm-chat-left { margin: 0 0 var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-3); border-radius: var(--wm-radius-md); background: var(--wm-color-page); font-size: var(--wm-font-size-body-sm); }
@@ -1451,6 +1454,18 @@ summary.wm-ss-part { display: list-item; padding-block: var(--wm-space-2); list-
 .wm-ss-head h2 { flex: 3 1 6em; max-width: max-content; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--wm-font-size-subtitle); }
 .wm-ss-head > .wm-ss-quiet { flex: 1 1 100px; }
 .wm-ss-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--wm-space-2); margin-left: auto; }
+/* 窗口最上面的「当前任务」：一件一行，放不下的截断，点了「看全」才折行。窗口里不够放时是它自己缩、自己滚，对话、输入框和「发出」一直留着 */
+.wm-ss-task { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 41px; padding: var(--wm-space-1) var(--wm-space-4); border-bottom: 1px solid var(--wm-color-border); font-size: var(--wm-font-size-body-sm); }
+.wm-ss-task > header, .wm-ss-task > div > div { flex: none; display: flex; align-items: center; gap: var(--wm-space-2); min-height: 24px; }
+.wm-ss-task > div { min-height: 0; overflow-y: auto; }
+.wm-ss-task > div > div > b { flex: none; width: 5.5em; color: var(--wm-color-text-secondary); font-weight: inherit; }
+.wm-ss-task > div > div > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wm-ss-task > div > .offer > :is(b, span) { color: var(--wm-color-warning-text); }
+.wm-ss-task.full > div { max-height: 40vh; }
+.wm-ss-task.full > div > div { align-items: baseline; }
+.wm-ss-task.full > div > div > span { overflow-wrap: anywhere; white-space: normal; }
+.wm-ss-task ~ .wm-ss-chat { min-height: 260px; }
+.wm-ss-task ~ .wm-ss-chat [data-input-scroll] { max-height: min(336px, 22vh); }
 .wm-ss-pad { margin: 0; padding: var(--wm-space-4); }
 .wm-ss-chat { flex: 1; min-height: 0; padding: 0 var(--wm-space-4); }
 /* 上游的对话面板按「有确定高度的盒子」排：自己滚动消息，输入框贴底 */

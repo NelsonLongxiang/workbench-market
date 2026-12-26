@@ -44,17 +44,19 @@ const SHOWN = { ok: true, voice: false, next: 700, events: [
   { type: 'tool/result', seq: 4_000_000_000, call: 'call-1', failed: true, content: [words('长'.repeat(30), { cut: true })] },
 ] };
 
+/** 写在最前面的「当前任务」：清单上的那一句不重复它 */
+const TASK = '【当前任务】  \n做成什么样：合成的样子  \n下一步：合成的下一步\n\n---\n\n';
 const rows = () => [
   { id: session, name: '合成席位甲', team: 'fixture/11223344', joined: true, live: true, archived: false, status: 'running', queued: 2, mtimeMs: 1_790_000_000_000 },
   { id: asleep, name: '合成席位乙', team: null, joined: true, live: false, archived: false },
   { id: 'session-99887766-5566-7788-9900-aabbccddeeff', name: '归档了的', live: false, archived: true },
   { name: '没有编号的' }, null,
   // 0.8.28 起自己的会话也写在哪台机器、能办哪几样；这一个不许停，多报的不认识
-  { id: named, name: '合成席位丙', harness: 'dsh', machine: { id: 'node-one', name: '合成节点one' }, state: 'idle', can: ['read', 'say', 'reset'], live: false, archived: false, said: { text: said, at: 1_790_000_050_000 }, mtimeMs: 1_790_000_060_000 },
+  { id: named, name: '合成席位丙', harness: 'dsh', machine: { id: 'node-one', name: '合成节点one' }, state: 'idle', can: ['read', 'say', 'reset'], live: false, archived: false, said: { text: TASK + said, at: 1_790_000_050_000 }, mtimeMs: 1_790_000_060_000 },
   // 别家 harness 报来的，字段由 A2A-NET 定；没见过的值原样出来，不是网页地址的链接去掉
   { id: other, name: '合成别家甲', harness: 'claude-code', machine: { id: 'm-1', name: '合成机器', seenAt: '2026-12-24T08:00:00Z' }, state: 'stopped', why: 'limit', can: ['read'],
-    waiting: [{ what: '合成要拍板的事', by: '2026-12-26', since: '2026-12-24T06:34:00Z' }, { nothing: true }], said: { text: said, at: '2026-12-24T08:00:00Z' }, mtimeMs: 1_790_000_100_000, url: 'https://chat.synthetic.invalid/s/abc' },
-  { id: 'future:1', name: '合成别家乙', harness: 'not-seen-before', machine: { name: '合成机器' }, state: 'pondering', url: 'javascript:alert(1)' },
+    waiting: [{ what: '合成要拍板的事', by: '2026-12-26', since: '2026-12-24T06:34:00Z' }, { nothing: true }], said: { text: TASK + said, at: '2026-12-24T08:00:00Z' }, mtimeMs: 1_790_000_100_000, url: 'https://chat.synthetic.invalid/s/abc' },
+  { id: 'future:1', name: '合成别家乙', harness: 'not-seen-before', machine: { name: '合成机器' }, state: 'pondering', said: { text: TASK + said }, url: 'javascript:alert(1)' },
 ];
 
 /** 节点给得最满的一份清单：自己的、别处报来的各两百行，每行最后说的都是两千字 */
@@ -203,7 +205,7 @@ try {
     assert.deepEqual((await srv.call('GET', LIST, owner)).json.nodes.map((n) => [n.id, n.paired]).sort(), [['peer_01', true], ['peer_02', true], ['peer_03', false]]);
   });
 
-  await check('清单：在干活、空着、别家的都照实列，能翻看、能说、能停照节点写的，没写的只有它自己的能；归档的、认不出编号的不列；委托不外带', async () => {
+  await check('清单：在干活、空着、别家的都照实列，能翻看、能说、能停照节点写的，没写的只有它自己的能；归档的、认不出编号的不列；委托不外带；打得开的，它写在最前面的「当前任务」不算最后那一句，打不开的留全', async () => {
     const got = await srv.call('GET', LIST + '?node=peer_01', owner);
     assert.equal(got.status, 200);
     assert(!got.text.includes(one.token));
@@ -214,7 +216,7 @@ try {
       { id: named, name: '合成席位丙', harness: 'dsh', state: 'idle', here: true, can: ['read', 'say'], said: { text: said, at: 1_790_000_050_000 }, at: 1_790_000_060_000 },
       { id: other, name: '合成别家甲', harness: 'claude-code', state: 'stopped', here: false, can: ['read'], why: 'limit', machine: { id: 'm-1', name: '合成机器', seen_at: Date.parse('2026-12-24T08:00:00Z') },
         waiting: [{ what: '合成要拍板的事', by: '2026-12-26', since: Date.parse('2026-12-24T06:34:00Z') }], said: { text: said, at: Date.parse('2026-12-24T08:00:00Z') }, at: 1_790_000_100_000, url: 'https://chat.synthetic.invalid/s/abc' },
-      { id: 'future:1', name: '合成别家乙', harness: 'not-seen-before', state: 'pondering', here: false, can: [], machine: { name: '合成机器' } },
+      { id: 'future:1', name: '合成别家乙', harness: 'not-seen-before', state: 'pondering', here: false, can: [], machine: { name: '合成机器' }, said: { text: TASK + said } },
     ]);
   });
   await check('读一页：说的话、想的、调的工具、结果一件一条，只留认得的；代办人写的是属主', async () => {

@@ -24,11 +24,12 @@ import { array, boolean, enum as zodEnum, number, object, string } from 'zod';
 import { createSeatConversationDataSource, type ConversationDataSource } from './conversation-datasource.ts';
 import { captureDshFactory, DSH_CORDIS, DSH_UI_SLOTS, loadDshUiRenderer } from './dsh-ui-renderer-loader.ts';
 import './dsh-theme.css';
-import { AnswerText, copyPath, DraftLine, Left, LongText, SayLine, Untimed, Who } from './seat-conversation/ChatParts.tsx';
+import { AnswerText, copyPath, DraftLine, Left, LongText, SayLine, TaskAnswer, Untimed, Who } from './seat-conversation/ChatParts.tsx';
 import type { Desk } from './seat-conversation/drafts.ts';
 import { LEFT_ROW, QUIET_ROW } from './seat-conversation/events.ts';
 import { createSeatSessions, type Standing } from './seat-conversation/sessions.ts';
 import type { SeatTarget } from '../seat-session.ts';
+import type { TaskSaid } from '../sessions-view.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- 上游插件之间的服务类型不引进来（api 类包会带进 DSH 运行时） */
 type Plugin = { name: string; inject?: any; apply: (ctx: any) => unknown };
@@ -45,6 +46,8 @@ export interface ConversationOptions {
   readonly confirmStop?: () => Promise<boolean>;
   /** 智能体替他拟好、等他发的话往哪放。只有「会话」页有 */
   readonly desk?: Desk;
+  /** 它自己写的「当前任务」由页面另外摆出来：读到了更新的一份、没有了都说一声，话里的那几行收成一行。不给就照原样写在话里 */
+  readonly onTask?: (task: TaskSaid | undefined) => void;
 }
 
 export interface MountedConversation {
@@ -134,16 +137,16 @@ function Frame(props: { renderSlot: (name: string, p: object, o: { entryKey: str
 export const mountSeatConversation = (container: HTMLElement, target: SeatTarget): Promise<MountedConversation> =>
   mountConversation(container, { id: target.seat_id, name: '席位', datasource: createSeatConversationDataSource(target) });
 
-export async function mountConversation(container: HTMLElement, { id, name, datasource, standing, confirmStop, desk }: ConversationOptions): Promise<MountedConversation> {
+export async function mountConversation(container: HTMLElement, { id, name, datasource, standing, confirmStop, desk, onTask }: ConversationOptions): Promise<MountedConversation> {
   const renderer = await loadDshUiRenderer();
   const locale = await plugin('@deepseek-ai/dsh-client-locale', () => import('@deepseek-ai/dsh-client-locale/client' as string));
   const uiSession = await plugin('@deepseek-ai/dsh-client-ui-session', () => import('@deepseek-ai/dsh-client-ui-session/client' as string));
   const contextMenu = await plugin('@deepseek-ai/dsh-client-ui-context-menu', () => import('@deepseek-ai/dsh-client-ui-context-menu/client' as string));
   const conversation = await plugin('@deepseek-ai/dsh-client-ui-conversation', () => import('@deepseek-ai/dsh-client-ui-conversation/client' as string));
   // 它写的正文、工具查回来的东西，都经 AnswerText 画
-  const own = { '@deepseek-ai/dsh-client-ui-primitives': { ...DshUiPrimitives, MarkdownText: AnswerText } };
-  const chat = await plugin('@deepseek-ai/dsh-client-ui-chat', () => import('@deepseek-ai/dsh-client-ui-chat/client' as string), own);
-  const tool = await plugin('@deepseek-ai/dsh-client-ui-tool', () => import('@deepseek-ai/dsh-client-ui-tool/client' as string), own);
+  const own = (MarkdownText: unknown) => ({ '@deepseek-ai/dsh-client-ui-primitives': { ...DshUiPrimitives, MarkdownText } });
+  const chat = await plugin('@deepseek-ai/dsh-client-ui-chat', () => import('@deepseek-ai/dsh-client-ui-chat/client' as string), own(onTask ? TaskAnswer : AnswerText));
+  const tool = await plugin('@deepseek-ai/dsh-client-ui-tool', () => import('@deepseek-ai/dsh-client-ui-tool/client' as string), own(AnswerText));
 
   const root = new Context() as any;
   const fibers: Array<{ dispose: () => Promise<void> }> = [];
@@ -185,7 +188,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
       name: 'wm.seat.services',
       apply(ctx: any) {
         for (const [name, value] of Object.entries(standIns(enter, openFile))) ctx.provide(name, value);
-        seat = createSeatSessions<unknown>({ sessionId: id, datasource, scope: ctx, sendMode, confirmStop });
+        seat = createSeatSessions<unknown>({ sessionId: id, datasource, scope: ctx, sendMode, confirmStop, onTask });
         if (standing) seat.setStanding(standing);
         ctx.provide('sessions', seat.sessions);
       },
