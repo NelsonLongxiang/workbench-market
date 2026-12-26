@@ -713,7 +713,8 @@
       "created_at TEXT NOT NULL DEFAULT datetime('now')",
       "created_by TEXT NOT NULL DEFAULT ''",
       "responsible_principal TEXT",
-      "is_system INTEGER NOT NULL DEFAULT 0"
+      "is_system INTEGER NOT NULL DEFAULT 0",
+      "display_name TEXT NOT NULL DEFAULT ''"
     ],
     "owner_personal_tokens": [
       "id TEXT PK",
@@ -961,6 +962,18 @@
       "todo TEXT",
       "picked TEXT",
       "delivered INTEGER"
+    ],
+    "session_says": [
+      "id TEXT PK",
+      "mcp_session INTEGER NOT NULL",
+      "author TEXT NOT NULL",
+      "node TEXT NOT NULL",
+      "session TEXT NOT NULL",
+      "how TEXT NOT NULL",
+      "text TEXT NOT NULL",
+      "created_at INTEGER NOT NULL",
+      "state TEXT NOT NULL DEFAULT 'unknown'",
+      "result TEXT NOT NULL DEFAULT ''"
     ],
     "settings": [
       "key TEXT PK",
@@ -1633,6 +1646,8 @@
     "idx_seat_assign_principal ON seat_assignments: CREATE INDEX idx_seat_assign_principal ON seat_assignments (principal_id, ended_at)",
     "idx_session_drafts_mine ON session_drafts: CREATE INDEX idx_session_drafts_mine ON session_drafts (mcp_session, created_at)",
     "idx_session_drafts_state ON session_drafts: CREATE INDEX idx_session_drafts_state ON session_drafts (state, expires_at)",
+    "idx_session_says_at ON session_says: CREATE INDEX idx_session_says_at ON session_says (created_at)",
+    "idx_session_says_by ON session_says: CREATE INDEX idx_session_says_by ON session_says (mcp_session, created_at)",
     "idx_setup_wizard_grants_grant ON setup_wizard_grants: CREATE INDEX idx_setup_wizard_grants_grant ON setup_wizard_grants (grant_id)",
     "idx_skill_versions_domain_digest ON skill_versions: CREATE UNIQUE INDEX idx_skill_versions_domain_digest ON skill_versions(skill_id, tree_digest)",
     "idx_skills_family ON skills: CREATE INDEX idx_skills_family ON skills(family_parent)",

@@ -1,7 +1,7 @@
 {
   "domain": "node-sessions",
   "what": "会话页（只给市场属主）。response 由 scripts/route-replay-test.mjs --record 写入，不手改。登录人、节点、会话都是合成的；越权、节点变更、对外断开这些在 scripts/node-sessions-test.mjs。",
-  "routes": ["GET /api/node-sessions", "GET /api/node-sessions/messages", "POST /api/node-sessions/messages", "GET /api/node-sessions/drafts", "POST /api/node-sessions/drafts", "POST /api/node-sessions/pair"],
+  "routes": ["GET /api/node-sessions", "GET /api/node-sessions/messages", "POST /api/node-sessions/messages", "GET /api/node-sessions/drafts", "POST /api/node-sessions/drafts", "GET /api/node-sessions/says", "POST /api/node-sessions/pair"],
   "exempt": [{ "route": "GET /api/node-sessions/drafts", "class": "invalid", "why": "在等他发的草稿一次全给，不读请求里的任何东西", "shown_by": "owner/drafts" }],
   "scenarios": [
     {
@@ -869,6 +869,151 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "152", "etag": "W/\"98-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": { "ok": false, "status": 409, "code": "owner_voice_by_hand", "error": "它的目标只认市场属主本人亲手点：这句没有发出去，目标没动。" }
+          }
+        },
+        {
+          "id": "enter-password",
+          "what": "进会话的三个工具，管理口令给不出去：403",
+          "compare": "status",
+          "request": {
+            "method": "PUT",
+            "path": "/api/mcp/sessions/{{agent_id}}/grants",
+            "headers": { "x-admin-token": "replay-synthetic-admin", "content-type": "application/json" },
+            "json": { "grants": ["session_draft_put", "session_list", "session_read", "session_say"] }
+          },
+          "response": { "status": 403 }
+        },
+        {
+          "id": "enter-ask",
+          "what": "智能体自己申请其中一个",
+          "compare": "status",
+          "request": {
+            "method": "POST",
+            "path": "/api/mcp-rest/tools/access_request",
+            "headers": { "x-forwarded-for": "192.0.2.99", "authorization": "Bearer {{agent}}", "content-type": "application/json" },
+            "json": { "tools": ["session_list"], "reason": "合成：看清单" }
+          },
+          "response": { "status": 200 },
+          "save": { "asked": "request.id" }
+        },
+        {
+          "id": "enter-approve-password",
+          "what": "这样的申请，管理口令也批不了：403",
+          "compare": "status",
+          "request": {
+            "method": "POST",
+            "path": "/api/mcp/access-requests/{{asked}}/approve",
+            "headers": { "x-admin-token": "replay-synthetic-admin", "content-type": "application/json" },
+            "json": {}
+          },
+          "response": { "status": 403 }
+        },
+        {
+          "id": "enter",
+          "what": "登录着的属主给的：给出去了",
+          "compare": "status",
+          "request": {
+            "method": "PUT",
+            "path": "/api/mcp/sessions/{{agent_id}}/grants",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "grants": ["session_draft_put", "session_list", "session_read", "session_say"] }
+          },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "agent-say",
+          "what": "智能体用自己的名字说一句",
+          "compare": "status",
+          "request": {
+            "method": "POST",
+            "path": "/api/mcp-rest/tools/session_say",
+            "headers": { "x-forwarded-for": "192.0.2.99", "authorization": "Bearer {{agent}}", "content-type": "application/json" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "text": "合成的一句" }
+          },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "says-anonymous",
+          "route": "GET /api/node-sessions/says",
+          "class": "unauthorized",
+          "what": "没登录：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/says", "headers": { "x-forwarded-for": "192.0.2.99" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "says-staff",
+          "route": "GET /api/node-sessions/says",
+          "class": "unauthorized",
+          "what": "普通员工：403",
+          "request": { "method": "GET", "path": "/api/node-sessions/says", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "115", "etag": "W/\"73-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 403, "code": "node_session_owner_required", "error": "只有市场属主能看各节点的会话" }
+          }
+        },
+        {
+          "id": "says-admin-token",
+          "route": "GET /api/node-sessions/says",
+          "class": "unauthorized",
+          "what": "管理口令不是属主本人：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/says", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "says-agent",
+          "route": "GET /api/node-sessions/says",
+          "class": "unauthorized",
+          "what": "说话的智能体自己也看不了：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/says", "headers": { "x-forwarded-for": "192.0.2.99", "authorization": "Bearer {{agent}}" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "says-bad-before",
+          "route": "GET /api/node-sessions/says",
+          "class": "invalid",
+          "what": "往前翻的位置写法不对：400",
+          "request": { "method": "GET", "path": "/api/node-sessions/says?before=x", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "55", "etag": "W/\"37-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "before 写法不对", "code": "before_invalid" }
+          }
+        },
+        {
+          "id": "says",
+          "route": "GET /api/node-sessions/says",
+          "class": "normal",
+          "what": "智能体说过的话：谁、几时、对哪个会话、原话、送到没有",
+          "vary": { "says.0.id": "random", "says.0.at": 60000 },
+          "request": { "method": "GET", "path": "/api/node-sessions/says", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "247", "etag": "W/\"f7-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "says": [
+                { "id": "<每个实例随机·string·28>", "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "how": "queue", "text": "合成的一句", "state": "sent", "result": "queued", "by": "replay-drafter", "at": 1893456000000 }
+              ]
+            }
           }
         }
       ]

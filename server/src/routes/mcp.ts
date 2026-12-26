@@ -23,6 +23,7 @@ import type { McpToolDef } from '../mcp-tools.ts';
 import { buildGrantView, collectScopedWorkbenchIds, type YglUpstreamTool } from '../mcp-scope.ts';
 import { SEAT_SUBJECT_PREFIX } from '../services/seat-tokens.ts';
 import { DELEGATED_ONLY_NAMES } from '../delegated-tools.ts';
+import { SESSION_AGENT_TOOLS } from '../session-agent-mcp-tools.ts';
 import { isSystemAdminOnly } from '../admin-tier.ts';
 import { actorPrincipal, requestPerson } from '../request-person.ts';
 import { isActivePerson } from '../work-item-access.ts';
@@ -130,6 +131,20 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
     res.json({ ok: true, upstreams: clean.map((u) => ({ prefix: u.prefix, kind: u.kind ?? 'http', url: u.url, ygl_home: u.ygl_home, enabled: u.enabled !== false, ...(u.kind === 'ygl-trees' ? { allowed_tools: u.allowed_tools } : {}) })) });
   });
 
+  /** 看得到各节点会话、能对会话说话的几个：要登录着的属主本人才给得出去。系统管理员、管理口令都不行，他们自己也看不了会话，不能先给出去再借它的令牌看 */
+  const ownerMustGive = (added: string[], actor: string): string[] => {
+    const by = actorPrincipal(actor);
+    return by && isActivePerson(by) && svc<GrantService>('grants').isOwner(by) ? [] : added.filter((t) => SESSION_AGENT_TOOLS.has(t));
+  };
+  const OWNER_GIVES = '看得到各节点的会话、能对会话说话的工具，只有市场属主本人登录了才能给出去';
+  /** 同一条规矩登记给统一判定：这一次要新给出去的里有那几个的，按只认属主的动作判。会话原来就有的不算 */
+  const givesSessions = (sessionId: number, wanted: unknown): boolean => {
+    const held = parseToolList((svc<McpService>('mcp').sessionById(sessionId) as { grants: string } | undefined)?.grants ?? '[]');
+    return Array.isArray(wanted) && wanted.some((t) => SESSION_AGENT_TOOLS.has(t) && !held.includes(t));
+  };
+  /** 编号从地址里取：拒绝经错误处理返回时，req.params 已经不是这条路由的了 */
+  const numberIn = (req: express.Request): number => Number(/\/(\d+)\//.exec(req.originalUrl)?.[1]);
+
   // 控制面（全部 X-Admin-Token 常量时间 + Origin 空或同源；MCP 零会话/令牌/授权写工具——人工锁）
   app.post('/api/mcp/sessions', { action: 'mcp.session-create', kind: 'admin' }, (req, res, next) => {
     void createSession().catch(next);
@@ -139,6 +154,9 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
       if (!MCP_SESSION_NAME_RE.test(name)) bad('name 规范：小写字母开头，小写字母/数字/连字符，≤64 字符');
       // seat- 开头的名字留给席位的授权主体（席位换令牌时自动建，services/seat-tokens.ts），管理员不能建：建了会占住某个席位的主体名
       if (name.startsWith(SEAT_SUBJECT_PREFIX)) bad(`会话名不能以 ${SEAT_SUBJECT_PREFIX} 开头（留给席位的授权主体）`);
+      // 给人看的名字：会话里、草稿上写是谁说的。可以不起
+      const shown = req.body?.display_name, title = typeof shown === 'string' ? shown.trim() : '';
+      if (shown !== undefined && (typeof shown !== 'string' || [...title].length > 24 || /[\[\]\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Default_Ignorable_Code_Point}]/u.test(title))) bad('display_name 最多 24 个字，一行写完，不带方括号和看不见的字符');
       const by = adminActor(req);
       const principal = req.body?.responsible_principal;
       const mode = req.body?.responsibility;
@@ -154,8 +172,8 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
       }
       // 保留管理口令的旧自动化调用：无归属参数时是系统会话，无权申请领域接入。
       const token = randomBytes(32).toString('hex');
-      const id = svc<McpService>('mcp').createSession(name, sha256Hex(token), typeof principal === 'string' ? principal : null, by);
-      res.status(201).json({ ok: true, id, name, token, grants: [], note: 'token 仅此一次出现——库存 sha256 无取回接口，请立即分发保管' });
+      const id = svc<McpService>('mcp').createSession(name, sha256Hex(token), typeof principal === 'string' ? principal : null, by, title);
+      res.status(201).json({ ok: true, id, name, ...(title ? { display_name: title } : {}), token, grants: [], note: 'token 仅此一次出现——库存 sha256 无取回接口，请立即分发保管' });
     }
   });
 
@@ -199,7 +217,8 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
     res.json({ ok: true, revoked: id });
   });
 
-  app.put('/api/mcp/sessions/:id/grants', { action: 'mcp.grants-update', kind: 'admin' }, (req, res, next) => {
+  app.put('/api/mcp/sessions/:id/grants', { action: 'mcp.grants-update', kind: 'admin',
+    refine: [{ action: 'mcp.grants-update-sessions', kind: 'admin', why: '新给出去的里有进会话的工具：只有登录着的属主本人给得出去', when: (req) => givesSessions(numberIn(req), req.body?.grants) }] }, (req, res, next) => {
     if (!adminGuard(req, res)) return;
     const id = Number(req.params.id);
     const sess = svc<McpService>('mcp').sessionById(id);
@@ -223,6 +242,11 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
         if (added.length && isSystemAdminOnly(req)) {
           mcp.accessTxRollback();
           return void res.status(403).json({ error: 'system_admin_business_tools', message: 'MCP 工具都碰业务：系统管理员不能给会话加工具（能收回），要属主或完整的管理员', tools: added });
+        }
+        const his = ownerMustGive(added, actor);
+        if (his.length) {
+          mcp.accessTxRollback();
+          return void res.status(403).json({ error: 'owner_gives_session_tools', message: OWNER_GIVES, tools: his });
         }
         mcp.sessionGrants(id, JSON.stringify(saved));
         // #452：直接授出、收回都留审计（谁在什么时候把哪一项加进来或拿掉）；授权集合没变不记
@@ -294,7 +318,8 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
   });
 
   // 批准 = 申请的工具并入会话 grants（并集）+ 改申请状态 + 审计行，同一事务；已吊销会话不能批
-  app.post('/api/mcp/access-requests/:id/approve', { action: 'mcp.access-approve', kind: 'decide' }, (req, res, next) => {
+  app.post('/api/mcp/access-requests/:id/approve', { action: 'mcp.access-approve', kind: 'decide',
+    refine: [{ action: 'mcp.access-approve-sessions', kind: 'decide', why: '申请的里有进会话的工具：只有登录着的属主本人批得了', when: (req) => { const r = svc<McpService>('mcp').accessRequestById(numberIn(req)) as AccessRequestRow | undefined; return !!r && givesSessions(r.session_id, parseToolList(r.tools)); } }] }, (req, res, next) => {
     if (!adminGuard(req, res)) return;
     // MCP 工具都在业务域：批准访问申请只给完整的管理员，系统管理员不行（不能先建会话、再替它申请、自己批）
     if (isSystemAdminOnly(req)) return void res.status(403).json({ error: 'system_admin_business_tools', message: 'MCP 工具都碰业务：系统管理员不能批准访问申请，要属主或完整的管理员' });
@@ -325,6 +350,7 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
         const gone = tools.filter((t) => dropped.includes(t));
         if (gone.length) throw new HttpError(409, `已不可用（工具已下线，或 工具@台 的台已删除）：${gone.join(', ')}（请驳回后让会话重新申请）`);
         const added = tools.filter((t) => !before.includes(t));
+        if (ownerMustGive(added, actor).length) throw new HttpError(403, OWNER_GIVES, { code: 'owner_gives_session_tools' });
         mcp.sessionGrants(sess.id, JSON.stringify(after));
         mcp.accessRequestDecide(id, 'approved', actor, note);
         mcp.grantAuditInsert(sess.id, id, 'access_request_approve', actor, JSON.stringify(before), JSON.stringify(after), note);

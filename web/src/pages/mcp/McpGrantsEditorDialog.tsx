@@ -1,11 +1,12 @@
 /** 改一个会话能用哪些工具（MCP 网关 → 改授权）。同一类工具一行，点一下换一挡（不给、只看、能改、全给），要细挑再展开；
  *  只给到某张台的，一张台一行，挡位一样。怎么分组、挡位怎么算在 grant-rows.ts；给不给得了、给到哪张台由服务端判。 */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Alert, App, Button, Checkbox, Modal, Typography } from 'antd';
 import Parts from '../../components/Parts';
 import PickFew from '../../components/PickFew';
 import { useRecent } from '../../components/Recent';
 import { adminActive, apiFetch } from '../../admin-token';
+import { getAuthMe } from '../../api';
 import type { DialogState, RegisteredDialog } from '../../cordis-shell/dialog-plan';
 import {
   cardRow, cardsHeld, CATEGORY_TEXT, changeText, everyRow, flip, LEVEL_TEXT, levelOf, levelsOf, setLevel, strays, strayText, toolRows,
@@ -60,7 +61,10 @@ function Editor({ session, tools, cards, down, onChanged, onClose }: McpGrantsEd
   const [added, setAdded] = useState<readonly number[]>([]);
   const [saving, setSaving] = useState(false);
   const recent = useRecent();
-  const rows = useMemo(() => toolRows(tools), [tools]);
+  /** 来改的是不是属主本人：有一组只有他给得出去。问清了再摆，免得摆上又多出一行 */
+  const [owner, setOwner] = useState<boolean>();
+  useEffect(() => { let live = true; void getAuthMe().then((m) => { if (live) setOwner(m?.roles?.some((r) => r.id === 'owner') === true); }); return () => { live = false; }; }, []);
+  const rows = useMemo(() => toolRows(tools, owner === true), [tools, owner]);
   const byId = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);
   // 打开时就单独给过的，和这次加上的，都一直摆着：换成「不给」也不从眼前消失，改主意了还能点回来
   const shown = [...new Set([...cardsHeld(session.grants, cards), ...cardsHeld(sel, cards), ...added])].flatMap((id) => byId.get(id) ?? []);
@@ -108,9 +112,9 @@ function Editor({ session, tools, cards, down, onChanged, onClose }: McpGrantsEd
       <Button key="ok" type="primary" loading={saving} disabled={!change} onClick={() => void save()} data-testid="grant-save">保存</Button>,
     ]}>
       <Typography.Paragraph type="secondary" className="wm-caption">点一下换一挡，保存以后马上照新的算。都不给，它就只能看自己的权限、找技能、申请工具。</Typography.Paragraph>
-      {rows.length === 0 && <Alert type="warning" showIcon message="工具清单没读到，这会儿改不了" description="关掉这个窗口，刷新一下页面再打开。它现在能用的一个没动。" data-testid="grant-no-tools" />}
+      {owner !== undefined && rows.length === 0 && <Alert type="warning" showIcon message="工具清单没读到，这会儿改不了" description="关掉这个窗口，刷新一下页面再打开。它现在能用的一个没动。" data-testid="grant-no-tools" />}
       {down.length > 0 && <Typography.Paragraph type="warning" className="wm-caption" data-testid="grant-down">上游 {down.join('、')} 没连上，它的工具这会儿列不出来；这个会话原来有的会留着，连上以后照旧能用。</Typography.Paragraph>}
-      {rows.length > 0 && <>
+      {owner !== undefined && rows.length > 0 && <>
       <div className="wm-gr" data-testid="grant-rows">
         {rows.length > 1 && <Row row={every} held={held} onLevel={(l) => { setSel((s) => setLevel(every, l, s)); setOpen([]); }} />}
         {rows.map(line)}

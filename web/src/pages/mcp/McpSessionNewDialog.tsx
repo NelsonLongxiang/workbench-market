@@ -10,7 +10,7 @@ export interface McpSessionNewParams {
   /** 登录着的管理员叫什么；只有口令、没有登录的，只能建系统会话 */
   self: string | null;
   /** 建成了回 true，这里才关 */
-  create: (name: string, system: boolean) => Promise<boolean>;
+  create: (name: string, system: boolean, shown: string) => Promise<boolean>;
 }
 
 export default function McpSessionNewDialog({ state, dialog }: { state: DialogState<McpSessionNewParams>; dialog: RegisteredDialog<McpSessionNewParams> }) {
@@ -20,13 +20,14 @@ export default function McpSessionNewDialog({ state, dialog }: { state: DialogSt
 
 function NewSession({ taken, self, create, close }: McpSessionNewParams & { close: () => void }) {
   const [name, setName] = useState(() => nextSessionName(SESSION_KINDS[0].key, taken));
+  const [shown, setShown] = useState('');
   const [system, setSystem] = useState(!self);
   const [busy, setBusy] = useState(false);
   const problem = sessionNameProblem(name, taken);
   const submit = async () => {
     if (problem || busy) return;
     setBusy(true);
-    if (await create(name.trim().toLowerCase(), system)) close(); else setBusy(false);
+    if (await create(name.trim().toLowerCase(), system, shown.trim())) close(); else setBusy(false);
   };
   return (
     <Modal open title="新建会话" okText="创建" cancelText="取消" width={480} onCancel={() => { if (!busy) close(); }} onOk={() => void submit()} confirmLoading={busy}
@@ -45,6 +46,11 @@ function NewSession({ taken, self, create, close }: McpSessionNewParams & { clos
           <Typography.Text>名字</Typography.Text>
           <Input value={name} maxLength={64} disabled={busy} status={problem ? 'error' : undefined} onChange={(e) => setName(e.target.value)} className="wm-mono" aria-label="会话名" data-testid="mcp-session-name" />
           <Typography.Text type={problem ? 'danger' : 'secondary'} className="wm-caption" data-testid="mcp-session-name-hint">{problem ?? '调用记录里就写这个名字，建好以后不能改。'}</Typography.Text>
+        </Flex>
+        <Flex vertical gap="small">
+          <Typography.Text>给人看的名字（可以不写）</Typography.Text>
+          <Input value={shown} maxLength={24} disabled={busy} placeholder="比如：巡检助理" onChange={(e) => setShown(e.target.value)} aria-label="给人看的名字" data-testid="mcp-session-shown" />
+          <Typography.Text type="secondary" className="wm-caption">它在会话里说话、替你拟话时，写的是这个名字。不写就用上面那个。</Typography.Text>
         </Flex>
         <Flex vertical gap="small">
           <Typography.Text>谁负责</Typography.Text>

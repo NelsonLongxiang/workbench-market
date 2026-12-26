@@ -1199,6 +1199,8 @@ addColumnIfMissing('mcp_sessions', "created_by TEXT NOT NULL DEFAULT ''");
 // 第 16 篇第 3 步：保留旧会话的空归属。创建者是审计，不能拿来回填责任人。
 addColumnIfMissing('mcp_sessions', 'responsible_principal TEXT REFERENCES principals (id)');
 addColumnIfMissing('mcp_sessions', 'is_system INTEGER NOT NULL DEFAULT 0 CHECK (is_system IN (0, 1))');
+// 给人看的名字：name 只能用小写字母和数字，会话里、草稿上写「谁说的」用这一个。空着就写 name
+addColumnIfMissing('mcp_sessions', "display_name TEXT NOT NULL DEFAULT ''");
 db.exec(`
 CREATE TABLE IF NOT EXISTS mcp_responsibility_proposals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2641,6 +2643,26 @@ CREATE INDEX IF NOT EXISTS idx_session_drafts_mine ON session_drafts (mcp_sessio
 addColumnIfMissing('session_drafts', 'todo TEXT');
 addColumnIfMissing('session_drafts', 'picked TEXT');
 addColumnIfMissing('session_drafts', 'delivered INTEGER CHECK (delivered IN (0, 1))');
+
+// 智能体用自己的名字对会话说过的每一句（services/session-agents.ts）：先记再发。
+//   state：unknown 发了、没等到节点答复；sent 送到了；refused 没送成。result：送到的写怎么送的（steered 插进当前轮、queued 排着、woken 叫醒了），没送成的写代号。
+//   text 留三十天，别的一直留着。时间由代码生成（毫秒）。
+db.exec(`
+CREATE TABLE IF NOT EXISTS session_says (
+  id TEXT PRIMARY KEY,
+  mcp_session INTEGER NOT NULL,
+  author TEXT NOT NULL CHECK (author <> ''),
+  node TEXT NOT NULL,
+  session TEXT NOT NULL,
+  how TEXT NOT NULL CHECK (how IN ('steer', 'queue')),
+  text TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  state TEXT NOT NULL DEFAULT 'unknown' CHECK (state IN ('unknown', 'sent', 'refused')),
+  result TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_session_says_by ON session_says (mcp_session, created_at);
+CREATE INDEX IF NOT EXISTS idx_session_says_at ON session_says (created_at);
+`);
 
 // 只读存档（清退旧对象时用）：一次清退一行，subject 写清退的是什么，payload 是清退前那几张表的全部行（JSON，代码生成），
 //   payload_sha256 是 payload 的摘要，row_counts 是各表行数。只增不改（下面三条触发器；启动自检核对它们在，见 APPEND_ONLY_TRIGGERS），

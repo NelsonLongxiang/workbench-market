@@ -68,7 +68,7 @@ function RestGuideLink() {
 /** #379 / #474：上游带可达状态（reachable=null 表示未探测或已停用） */
 type McpUpstreamRow = McpUpstreamViewRow;
 interface McpSession {
-  id: number; name: string; grants: string[]; grants_view?: GrantViewItem[]; revoked_at: string; last_used_at: string; created_at: string;
+  id: number; name: string; display_name?: string; grants: string[]; grants_view?: GrantViewItem[]; revoked_at: string; last_used_at: string; created_at: string;
   responsible_principal: string | null;
   responsibility_kind: 'named' | 'legacy' | 'seat' | 'system';
 }
@@ -248,13 +248,11 @@ export default function McpGateways() {
     return subscribeAdminToken(sync);
   }, [reload]);
 
-  const createSession = async (name: string, system: boolean): Promise<boolean> => {
+  const createSession = async (name: string, system: boolean, shown: string): Promise<boolean> => {
     try {
       const r = await apiFetch('/api/mcp/sessions', {
         method: 'POST',
-        body: JSON.stringify(system || !adminLogin()
-          ? { name, responsibility: 'system' }
-          : { name, responsible_principal: adminLogin() }),
+        body: JSON.stringify({ name, ...(shown ? { display_name: shown } : {}), ...(system || !adminLogin() ? { responsibility: 'system' } : { responsible_principal: adminLogin() }) }),
       });
       const b = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error((b as { error?: string }).error || `HTTP ${r.status}`);
@@ -396,7 +394,12 @@ export default function McpGateways() {
       title: '状态', dataIndex: 'revoked_at', width: 120, fixed: 'left',
       render: (_, s) => (s.revoked_at ? <Tag>已吊销</Tag> : sessionNeedsOwner(s) ? <Tag color="warning">没有责任人</Tag> : sessionIdleState(s) !== 'none' ? <Tag color="warning">很久没用</Tag> : <Tag color="success">正常</Tag>),
     },
-    { title: '会话', dataIndex: 'name', render: (_, s) => <Typography.Text className="wm-mono" strong>{s.name}</Typography.Text> },
+    {
+      title: '会话', dataIndex: 'name',
+      render: (_, s) => (s.display_name
+        ? <><Typography.Text strong>{s.display_name}</Typography.Text><br /><Typography.Text type="secondary" className="wm-mono wm-caption">{s.name}</Typography.Text></>
+        : <Typography.Text className="wm-mono" strong>{s.name}</Typography.Text>),
+    },
     {
       title: '责任人', dataIndex: 'responsible_principal', width: 140,
       render: (_, s) => (s.responsible_principal ? principalName(s.responsible_principal, byId) : ({ seat: '跟着席位走', system: '系统会话' } as Record<string, string>)[s.responsibility_kind] ?? '—'),

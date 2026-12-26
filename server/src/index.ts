@@ -66,7 +66,9 @@ import { registerWorkItemAttachmentRoutes } from './routes/work-item-attachments
 import { registerRosterRoutes } from './routes/a2a-roster.ts';
 import { registerNodeDecisionRoutes } from './routes/node-decisions.ts';
 import { registerNodeSessionRoutes } from './routes/node-sessions.ts';
+import { SESSION_AGENT_TOOLS } from './session-agent-mcp-tools.ts';
 import { SESSION_DRAFT_TOOLS } from './session-draft-mcp-tools.ts';
+import type { SessionAgentService } from './services/session-agents.ts';
 import type { SessionDraftService } from './services/session-drafts.ts';
 import { registerSettingsRoutes } from './routes/settings.ts';
 import { settingsViewsLeak } from './settings-view.ts';
@@ -4377,6 +4379,8 @@ async function mcpInvokeTool(sess: McpSess | null, toolName: string, args: any, 
       ? await mcpAccessTool(toolName, args ?? {}, sess, origin)
       : SESSION_DRAFT_TOOLS.has(toolName)
       ? await svc<SessionDraftService>('sessionDrafts').call(toolName, args ?? {}, sess, origin)
+      : SESSION_AGENT_TOOLS.has(toolName)
+      ? await svc<SessionAgentService>('sessionAgents').call(toolName, args ?? {}, sess)
       : up
       ? await upstreamRpc(up.upstream, 'tools/call', { name: up.remoteTool, arguments: args ?? {} }, 2, sess ? `mcp/${sess.name}` : undefined)
       : await callTool(toolName, args ?? {}, sess ? `mcp:${sess.name}` : 'anonymous', origin);

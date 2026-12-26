@@ -107,7 +107,7 @@ const DIRECT = [0, 8, 30];
 /** 到了的，行上写着目标走到哪 */
 const GOALS = [0, 8, 31];
 
-type Actor = { principal: string; display_name: string };
+export type Actor = { principal: string; display_name: string };
 
 export class NodeSessionService extends NodeDelegateService {
   constructor(ctx: any) {
@@ -184,10 +184,11 @@ export class NodeSessionService extends NodeDelegateService {
     return row ? ((row.can as string[]).includes('say') ? 'yes' : 'mute') : listed.truncated === true ? 'unknown' : 'none';
   }
 
-  /** 一个节点上的会话。direct：那台的网页认得「直接打开某个会话」的地址；outside：没入网、目标没做完的 */
-  async sessions(principal: string, peerId: string): Promise<UserResult<JsonObject>> {
+  /** 一个节点上的会话。direct：那台的网页认得「直接打开某个会话」的地址；outside：没入网、目标没做完的。
+   *  who：不是属主本人来的（智能体带着自己的令牌，session-agents.ts），由那边说此刻还许不许 */
+  async sessions(principal: string, peerId: string, who: () => Actor | UserFailure = () => this.permit(principal)): Promise<UserResult<JsonObject>> {
     const list = async (): Promise<UserResult<JsonObject>> => {
-      const node = await this.open(() => this.permit(principal), peerId);
+      const node = await this.open(who, peerId);
       if ('ok' in node) return node;
       const listed = await node.client().sessions();
       if (!listed.ok) return nodeFailure(listed, node.secret);
@@ -204,11 +205,11 @@ export class NodeSessionService extends NodeDelegateService {
     return this.audit(principal, peerId, 'list', null, await list());
   }
 
-  /** 读一页、说一句、停当前轮 */
-  async act(principal: string, peerId: string, session: string, op: SessionOperation): Promise<UserResult<JsonObject>> {
+  /** 读一页、说一句、停当前轮。who 同上 */
+  async act(principal: string, peerId: string, session: string, op: SessionOperation, who: () => Actor | UserFailure = () => this.permit(principal)): Promise<UserResult<JsonObject>> {
     const own = op.kind === 'steer' || op.kind === 'queue' ? op.own : undefined;
     const run = async (): Promise<UserResult<JsonObject>> => {
-      const node = await this.open(() => this.permit(principal), peerId);
+      const node = await this.open(who, peerId);
       if ('ok' in node) return node;
       const held = (op.kind === 'steer' || op.kind === 'queue') && goalByHand(op.text, own);
       if (held) return held;

@@ -504,6 +504,8 @@ export interface Said { who: string; by: By; text: string; origin?: string }
 
 /** 市场替人把话送过去用的委托名（server/src/services/seat-sessions.ts 的 SEAT_SESSION_DELEGATE） */
 const MARKET = 'WorkBench Market seat sessions';
+/** 智能体用自己的名字经市场说的：名字后面服务端加了这几个字（server/src/services/session-agents.ts） */
+const ITSELF = /（智能体）$/;
 /** 智能体替属主说话时写在最前面的话；后面可以带是哪一个 */
 const DEPUTY = /^总调度安排（非属主本人）：\s*(?:【来件：([^】\n]{1,60})】\s*)?/;
 /** 没照上面那样写、开头用括号写明不是本人的：「值班调度（甲，非属主本人）：……」「【代发 · 非属主本人】……」「替他转一句（不是他本人发的）：……」。旧版节点上，他说的和别人代转的来历一个样，只能照这个分 */
@@ -541,6 +543,8 @@ function letterIn(text: string, from?: string): Said | null {
 
 /** 会话里「用户」那一侧的一句话到底是谁说的。节点写明了是人说的（0.8.29 起）照它写；没写明的，来历在正文前面，这里认出来、从正文里拿掉 */
 function saidBy(text: string, from?: string, speaker?: SessionEvent['speaker']): Said {
+  // 他批准过的智能体替他说的：会话照着办，页面上不写成他本人说的
+  if (speaker?.via !== undefined) return { who: `${speaker.via || '智能体'}（替属主说）`, by: 'deputy', text, ...(speaker.note ? { origin: speaker.note } : {}) };
   if (speaker && speaker.kind !== 'agent') return { who: speaker.kind === 'owner' ? `${speaker.name}（本人）` : speaker.name, by: 'person', text, origin: '节点核过，是本人亲手发的，不是代办' };
   if (from === 'schedule' || text.startsWith('[SCHEDULE REMINDER')) return { who: '定时提醒', by: 'plan', text: scheduled(text) };
   const letter = letterIn(text, from);
@@ -562,6 +566,7 @@ function saidBy(text: string, from?: string, speaker?: SessionEvent['speaker']):
   const deputy = DEPUTY.exec(body);
   const [way, name, ...rest] = mark?.[1].split(' · ') ?? [];
   const person = rest.slice(0, -1).join(' · ');
+  if (name === MARKET && ITSELF.test(person)) return { who: person, by: 'agent', text: body, origin: mark![0].trim() };
   const who = deputy || speaker ? `${deputy?.[1] ?? speaker?.name ?? '智能体'}（替属主说）`
     : !mark ? '在它自己的窗口里发来'
       : name === MARKET ? `${person || '市场'}（代办）`
