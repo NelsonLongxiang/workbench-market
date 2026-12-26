@@ -1,5 +1,6 @@
 /** 全景（首页）：打开就是手上的事（属主 2026-12-24 的 OA 产品设计规范，docs/04 的 4.6）。
- *  有等着拍板的：一句总结 → 最急的几张卡，当场办 → 后面三个接着用的台。没有：最近用的那个台放大，点一下回到原处。数据：市场自己的「关注」。
+ *  一句总结 → 在等他的会话 → 等他拍板的，最急的几张卡，当场办 → 说完了他还没看的会话 → 后面三个接着用的台。都没有：最近用的那个台放大，点一下回到原处。
+ *  数据：市场自己的「关注」；会话只有市场属主有，和「会话」页读的是同一份（web/src/use-sessions.ts），别的人一条请求都不发。
  *  原来总结句下面的「在走的线」表（对象 × 阶段，数据来自生命周期只读接口）随生命周期全景一起清退（属主 2026-12-21：
  *  生产上没有在走的线、数据源都已过期），点格筛选和「刷新线路」一并撤掉。页头的「安排一件事」也收起了（属主 2026-12-23）。 */
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
@@ -9,20 +10,27 @@ import { DisconnectOutlined, ExclamationCircleOutlined, UserSwitchOutlined, Fiel
 import FilterTiles, { type Tile } from '../components/FilterTiles';
 import WmPage from '../components/WmPage';
 import DecisionCard from '../components/DecisionCard';
+import HomeTalks from '../components/HomeTalks';
 import ContinueWith, { useRecent } from '../components/Recent';
 import { adminActive, subscribeAdminToken } from '../admin-token';
 import { ATTENTION_CHANGED, attentionChanged, getAttention, getAuthMe, lastAttentionOkAt } from '../api';
 import { PARTIAL_ATTENTION_EMPTY, SEAT_ASKS_MORE, STALE_UNASSIGNED_SOP_DAYS, answerChoices, attentionReadState, groupCards, splitElsewhereStale, stuckTotal, type AttentionItem } from '../attention-view';
-import { greeting, decideLine, decideFailed, DECIDE_DOWN, DECIDE_DOWN_SHORT, DECIDE_SIGNED_OUT } from '../home-view';
+import { greeting, decideLine, decideFailed, waitLine, DECIDE_DOWN, DECIDE_DOWN_SHORT, DECIDE_SIGNED_OUT } from '../home-view';
+import { parts, placesOf, stillAsked } from '../sessions-view';
+import { useSessions } from '../use-sessions';
 
 /** 全景每一类只列最急的几条，其余到「等你拍板」看全部 */
 const PREVIEW = 3;
+/** 会话：在等他的、说完了他还没看的各最多几行，加起来最多几行（首屏 6 到 8 条） */
+const TALKS = 5, TALKS_ALL = 8;
 type Group = 'now' | 'proxy' | 'stuck' | 'elsewhere';
 
 export default function Home() {
   const recent = useRecent();
   const admin = useSyncExternalStore(subscribeAdminToken, adminActive);
   const [name, setName] = useState<string | null>(null);
+  /** 是不是市场属主：会话只给他列，null 是还在问 */
+  const [owner, setOwner] = useState<boolean | null>(null);
   const [attention, setAttention] = useState<AttentionItem[]>([]);
   /** 身份服务连不上：等你拍板的事取不到，不能当成「没有」 */
   const [attDown, setAttDown] = useState(false);
@@ -58,7 +66,22 @@ export default function Home() {
     return () => window.removeEventListener(ATTENTION_CHANGED, on);
   }, [loadAttention]);
   useEffect(() => { void loadAttention(); }, [loadAttention, admin]);
-  useEffect(() => { void getAuthMe().then((m) => setName(m?.authenticated ? m.display_name || m.login || null : null)); }, []);
+  useEffect(() => {
+    void getAuthMe().then((m) => {
+      setName(m?.authenticated ? m.display_name || m.login || null : null);
+      setOwner(!!m?.authenticated && !!m.roles?.some((r) => r.id === 'owner'));
+    }, () => setOwner(false));
+  }, []);
+
+  // 会话：钉住的在这里不另算一类，照样按在等他、说完了没看过分
+  const { lists, problem, rows, marks, clear } = useSessions(owner === true);
+  const look = { marks: { ...marks, pins: [] } }, groups = parts(rows.map((r) => stillAsked(r, look)), look);
+  const of = (part: string) => groups.find((g) => g.part === part)?.rows ?? [], waiting = of('waiting'), news = of('unread');
+  /** 接通了、这会儿没读到的机器；上次读到过的，上面摆的是那时候的 */
+  const missed = (lists ?? []).filter((l) => l.node.paired && (l.problem || l.sessions === null));
+  /** 一台都没登记、一台都没接通，或者轮不到他看的：和没有会话这回事一样，不提。连有几台都还没问到的，照实说还在读 */
+  const talks = lists?.some((l) => l.node.paired) ? { wait: waiting.length, news: news.length, missed: missed.length }
+    : owner && !lists && !problem?.unavailable ? { wait: 0, news: 0, missed: 0, ...(problem ? { down: true } : { busy: true }) } : undefined;
 
   // 总结句、汇总格和卡片用同一份分组：能当场办的才算「等你拍板」
   const { now, proxy, stuck, elsewhere } = groupCards(attention, (x) => answerChoices(admin, x));
@@ -82,23 +105,26 @@ export default function Home() {
   const moreLink = (g: Group, n: number, to: string) => n > PREVIEW
     ? <Link to={to} className="wm-more-link" data-testid={`home-more-${g}`}>还有 {n - PREVIEW} 条，到「等你拍板」看全部 →</Link> : null;
 
-  /** 读到了、一件也没有：这时首屏给「接着用」 */
-  const idle = attLoaded && !attDown && !attFailed && !signedOut && attention.length === 0;
-  const summary = !attLoaded ? null : attDown ? DECIDE_DOWN_SHORT : attFailed ? decideFailed(lastAttentionOkAt()) : signedOut ? DECIDE_SIGNED_OUT
-    : sourceWarnings.length > 0 && attention.length === 0 ? PARTIAL_ATTENTION_EMPTY
-    : decideLine(now.length, activeElsewhere.length, proxy.length, stuckN, staleElsewhere.length);
+  /** 该读的都读到了 */
+  const ready = attLoaded && (owner === false || (owner === true && clear));
+  /** 等你拍板的一件也没有，这一块就不摆；会话也没有，首屏给「接着用」 */
+  const decides = attDown || attFailed || signedOut || attention.length > 0, idle = !decides && !waiting.length && !news.length;
+  const summary = !ready ? null : signedOut ? DECIDE_SIGNED_OUT : attDown ? waitLine(talks) + DECIDE_DOWN_SHORT : attFailed ? waitLine(talks) + decideFailed(lastAttentionOkAt())
+    : sourceWarnings.length > 0 && attention.length === 0 ? waitLine(talks) + PARTIAL_ATTENTION_EMPTY
+    : decideLine(now.length, activeElsewhere.length, proxy.length, stuckN, staleElsewhere.length, talks);
 
-  // 页头一句话：问候，加上现在有几件等着拍板。只在这里说一遍
-  return <WmPage subTitle={<><span data-testid="home-greeting">{greeting(new Date().getHours(), name)}</span><span data-testid="home-summary" aria-busy={!attLoaded}>{summary}</span></>}>
+  // 页头一句话：问候，加上现在有几个会话在等、几件等着拍板。只在这里说一遍
+  return <WmPage subTitle={<><span data-testid="home-greeting">{greeting(new Date().getHours(), name)}</span><span data-testid="home-summary" aria-busy={!ready}>{summary}</span></>}>
     <div className="wm-home">
       {sourceWarnings.length > 0 && <Typography.Paragraph role="status" type="warning" data-testid="home-attention-degraded">{sourceWarnings.join('，')}。</Typography.Paragraph>}
       {attLoaded && !attDown && more && <Typography.Paragraph type="secondary" className="wm-caption" data-testid="home-more">{SEAT_ASKS_MORE}</Typography.Paragraph>}
-      {/* 两样都读到了再画：先画一样、另一样再挤进来，手上正要点的会跳走 */}
-      {!attLoaded || recent === null
+      {/* 几样都读到了再画：先画一样、另一样再挤进来，手上正要点的会跳走 */}
+      {!ready || recent === null
         ? <div className="wm-home-box" data-testid="home-decide-loading"><Skeleton active paragraph={{ rows: 3 }} /></div>
         : idle ? <ContinueWith items={recent} />
         : <>
-          <div className="wm-sec-h">
+          <HomeTalks part="waiting" title="在等你的会话" rows={waiting} max={TALKS} lead />
+          {decides && <><div className="wm-sec-h">
             <h3>等你拍板</h3><span className="wm-sec-n" data-testid="home-decide-n">{attDown || attFailed ? '暂时取不到' : signedOut ? '—' : now.length}</span>
             <Link to="/attention" className="wm-sec-more">全部 →</Link>
           </div>
@@ -131,9 +157,12 @@ export default function Home() {
           {show('elsewhere') && staleElsewhere.length > 0 && <details className="wm-ended" data-testid="decisions-elsewhere-stale">
             <summary>陈旧（未指派 SOP 运行，超过 {STALE_UNASSIGNED_SOP_DAYS} 天） {staleElsewhere.length} 件</summary>
             <div className="wm-decisions">{staleElsewhere.map(card)}</div>
-          </details>}
-          <ContinueWith items={recent} beside={attention.length > 0 || signedOut} />
+          </details>}</>}
+          <HomeTalks part="unread" title="说完了你还没看的会话" rows={news} max={Math.min(TALKS, TALKS_ALL - Math.min(waiting.length, TALKS))} />
+          <ContinueWith items={recent} beside={attention.length > 0 || signedOut || waiting.length + news.length > 0} />
         </>}
+      {ready && recent !== null && missed.length > 0 && <Typography.Paragraph type="secondary" className="wm-caption wm-talks-missed" data-testid="home-talks-missed">
+        {missed.map((l) => placesOf(lists!).get(l.node.id)!.where).join('、')} 的会话这会儿没读到{missed.some((l) => l.sessions) ? '，上面列的是上次读到的' : ''}。</Typography.Paragraph>}
     </div>
   </WmPage>;
 }

@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, answered, askedAt, askText, choosing, clockOf, draftText, ENDLESS, firstUp, goalOpen, harnessText, inlineOnly, lastSaid, letGo, longText, marksText, movedAt, newMarks, nextRead, noteAsleep, offerText, parseMarks, partOf, parts, PHRASES, placesOf, plain, rowState, siteOf, SOON, spoken, standingOf, stateText, stillAsked, stillAsleep, summary, swapPhrase, tailOf, taskOf, taskText, taskWords, unanswered, unread, withChoice, withDrafts, withPin, withSeen, withTail, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, answered, askedAt, askText, choosing, clockOf, draftText, ENDLESS, firstUp, goalOpen, harnessText, homeGo, homeLine, inlineOnly, lastSaid, letGo, longText, marksText, movedAt, newMarks, nextRead, noteAsleep, offerText, parseMarks, partOf, parts, PHRASES, placesOf, plain, rowState, siteOf, SOON, spoken, standingOf, stateText, stillAsked, stillAsleep, summary, swapPhrase, tailOf, taskOf, taskText, taskWords, unanswered, unread, withChoice, withDrafts, withPin, withSeen, withTail, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
 import { notWoken } from '../web/src/seat-session.ts';
@@ -453,7 +453,7 @@ test('「让它自己一直做」是一整段：没改过的，点别的整段�
   const ready = [...PHRASES, ENDLESS], [a] = PHRASES;
   assert.deepEqual([addPhrase('', ENDLESS, ready), addPhrase(ENDLESS, a, ready), addPhrase(a, ENDLESS, ready)], [ENDLESS, a, ENDLESS]);
   assert.equal(addPhrase(`${ENDLESS}先做采集。`, a, ready), `${ENDLESS}先做采集。\n${a}`);
-  for (const must of ['长期目标', '看上一轮的真实结果', '改一条自己的规则', '再不行就收住', '写业务系统、对外发送仍等我点头']) assert(ENDLESS.includes(must), must);
+  for (const must of ['照你的系统提示词', '长期目标', '只管你该管的那一段', '看上一轮的真实结果', '改一条自己的规则', '再不行就收住', '写业务系统、对外发送仍等我点头']) assert(ENDLESS.includes(must), must);
 });
 
 console.log('五、它自己写的「当前任务」');
@@ -584,6 +584,20 @@ test('点选项放进输入框：换着点，那一句跟着换；前后写了�
   const a = '你问的「停机窗口」，我选：今晚 20:00', b = '你问的「停机窗口」，我选：明早 6:00';
   assert.deepEqual([swapPhrase('', '', a), swapPhrase(a, a, b), swapPhrase(a, a, ''), swapPhrase(`先说一句\n${a}\n备件带齐`, a, b), swapPhrase(`${a}，不要拖`, a, b), swapPhrase('先别动，等我看完', '', a, ['先别动，等我看完']), swapPhrase('先说一句', '', a), swapPhrase('他自己改过的话', a, b)],
     [a, b, '', `先说一句\n${b}\n备件带齐`, `${b}，不要拖`, a, `先说一句\n${a}`, `他自己改过的话\n${b}`]);
+});
+
+test('全景上一个会话一行：在等什么就写什么，没答完的、没人答的把状态合成一句，说完了的写它最后说的；点过去办什么写在按钮上', () => {
+  const [r] = listOf(session('a', { said: { text: '## 对完了\n\n差 **两件**。', at: ago(1) } })), at = (more) => [homeLine({ ...r, ...more }), homeGo({ ...r, ...more })];
+  const pickOne = { seq: 1, at: NOW, what: '问停机窗口', questions: [{ question: '几点停？', options: [{ label: '20:00' }, { label: '22:00' }] }] };
+  assert.deepEqual(at({}), ['对完了 差 两件。', '去看']);
+  assert.deepEqual(at({ choice: { ...pickOne, until: NOW + 60_000 } }), ['几点停？', '去选']);
+  assert.deepEqual(at({ choice: { ...pickOne, over: NOW } }), ['没人答，它已经自己往下做了：几点停？', '去选']);
+  assert.deepEqual(at({ waiting: [{ what: '班次怎么排？' }] }), ['班次怎么排？', '去回话']);
+  assert.deepEqual(at({ draft: { id: 'd', by: '排班助理', text: '先发五台。', at: NOW } }), ['排班助理替你拟了一句，等你发', '去发']);
+  assert.deepEqual(at({ left: { ask: '领了几套？', at: ago(2) } }), ['停了，还没回答：领了几套？', '去回话']);
+  assert.deepEqual(at({ asks: { ask: '要不要先拿掉？', at: ago(2) } }), ['要不要先拿掉？', '去回话']);
+  assert.deepEqual(at({ said: undefined }), ['', '去看']);
+  for (const more of [{ waiting: [{ what: '选哪家？' }] }, { choice: pickOne }, { asks: { ask: '行吗？', at: ago(2) } }]) assert.equal(homeGo({ ...r, ...more, can: ['read'] }), '去看', '在这里回不了话的，只能去看');
 });
 
 test('没叫醒、话没送到：照那台说的为什么写，没说的多半也是内存不够；内存那一关没过的，都写明先别从 DSH 打开；要停的，它本来就没在跑', () => {

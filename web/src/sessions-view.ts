@@ -268,6 +268,24 @@ export function askText({ what, by }: { what: string; by?: string }): string {
   return by ? `${day ? `${Number(day[1])}月${Number(day[2])}日` : by}前 · ${what}` : what;
 }
 
+/** 一行里它在等什么：让他选的、等他定的、替他拟好的、问了没答完的、它在问的；没在等的是空的 */
+export function askLine(r: Row): string {
+  const choice = choosing(r);
+  if (choice) return plain(choiceText(choice));
+  if (r.waiting?.length) return askText(r.waiting[0]);
+  if (r.draft) return draftText(r.draft);
+  return r.left ? `问的是：${plain(r.left.ask)}` : r.asks ? `${r.asks.task ? '建议改成：' : ''}${plain(r.asks.ask)}` : '';
+}
+/** 全景上一个会话只占一行：没答成的，状态和问的那句合成一句；没在等人的，写它最后说的 */
+export function homeLine(r: Row): string {
+  const choice = choosing(r);
+  if (choice?.over) return `没人答，它已经自己往下做了：${plain(choiceText(choice))}`;
+  if (!choice && !r.waiting?.length && !r.draft && r.left) return `停了，还没回答：${plain(r.left.ask)}`;
+  return askLine(r) || plain(r.said?.text ?? '');
+}
+/** 全景上点过去办什么。这里回不了话的，只能去看 */
+export const homeGo = (r: Row): string => (!r.can.includes('say') ? '去看' : choosing(r) ? '去选' : r.draft ? '去发' : r.waiting?.length || r.left || r.asks ? '去回话' : '去看');
+
 /** 等你的：停下来让你选、过了时间就自己往下做的最前，再是有期限的、期限近的更前；没有期限的，新的在前（放了两天没理的，不总压在最上面） */
 const soonest = ({ choice }: Row): number => (choice && !choice.over && !choice.told && choice.until) || Infinity;
 const due = (r: Row): string => r.waiting?.find((w) => w.by)?.by ?? '~';
@@ -308,7 +326,7 @@ export function summary(rows: readonly Row[], look: Look): string {
 /** 常用的话：点一下填进输入框，看过再发 */
 export const PHRASES = ['按你推荐的做', '接着做', '说说做到哪了、卡在哪', '先别动，等我看完'] as const;
 /** 空着、没有目标的会话，「接着做」只多做一轮。要它一轮接一轮自己做下去，得给它立个目标；立目标只认他本人的话，所以整段写好，他看过再发 */
-export const ENDLESS = '给自己建一个长期目标，内容你自己写：你负责什么、什么算成果、下一件从哪里取。每轮先看上一轮的真实结果，改一条自己的规则，再接下一件。连着三轮没有新成果就换方法，再不行就收住，告诉我缺什么。写业务系统、对外发送仍等我点头。现在就开始。';
+export const ENDLESS = '照你的系统提示词，给自己建一个长期目标，只管你该管的那一段，内容你自己写：什么算成果、下一件从哪里取。每轮先看上一轮的真实结果，改一条自己的规则，再接下一件。连着三轮没有新成果就换方法，再不行就收住，告诉我缺什么。写业务系统、对外发送仍等我点头。现在就开始。';
 /** 输入框空着、或者里面就是一句现成的（ready：点一下填进去的那几句）：换成这句；写了别的就接在后面 */
 export function addPhrase(draft: string, phrase: string, ready: readonly string[] = PHRASES): string {
   const now = draft.trim();

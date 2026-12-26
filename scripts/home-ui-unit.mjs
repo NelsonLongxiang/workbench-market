@@ -8,7 +8,7 @@ import * as homeView from '../web/src/home-view.ts';
 import { REASONS, joinReason, reasonsFor, stanceReasons } from '../web/src/reasons.ts';
 import { RECENT_MAX, parseRecent, recentOfView, recentText, withRecent, withoutRecent } from '../web/src/recent-view.ts';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-const { cardWording, splitAskTitle, greeting, decideLine, decideFailed, DECIDE_SIGNED_OUT } = homeView;
+const { cardWording, splitAskTitle, greeting, decideLine, decideFailed, waitLine, DECIDE_SIGNED_OUT } = homeView;
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -44,6 +44,13 @@ ok('卡片的谁：receiver:<区> 有承接时只写承接席位的名字；只�
 ok('等你拍板：建立人看到的席位提问算能当场办', groupCards([{ source: 'seat-asks', source_id: 'q', category: 'ask', title: '', waiting_for: '', since: '', answers: ['answer'], object: '', phase: '', link: '' }], (x) => answerChoices(false, x)).now.length === 1);
 ok('不认识的类别写中性的「等你处理」，不露代号', cardWording('stuck', false).label === '等你处理' && cardWording('team-unclaimed', true).label === '等你处理' && !cardWording('stuck', true).proxy);
 ok('总结只数能当场办的，要到别处处理的另说一句', decideLine(0, 3) === '眼下没有要你当场拍板的，另有 3 件要到别处处理。' && decideLine(0, 0) === '眼下没有要你拍板的。' && decideLine(4, 0) === '有 4 件等你拍板。');
+{
+  const line = (wait, news, missed, now = 0, elsewhere = 0, more = {}) => decideLine(now, elsewhere, 0, 0, 0, { wait, news, missed, ...more });
+  ok('会话也算进总结句：在等你的排在等你拍板的前面，说完了没看的放在「另有」里', line(2, 11, 0) === '有 2 个会话在等你。另有 11 个会话说完了你还没看。' && line(2, 11, 0, 1) === '有 2 个会话在等你，1 件等你拍板。另有 11 个会话说完了你还没看。' && line(0, 0, 0, 3) === '有 3 件等你拍板。' && line(0, 3, 0, 1, 2) === '有 1 件等你拍板。另有 3 个会话说完了你还没看，2 件要到别处处理。');
+  ok('两样都没有才说「没有」；没有急的、还有别的，说清是当场的没有', line(0, 0, 0) === '眼下没有会话在等你，也没有要你拍板的。' && line(0, 4, 0) === '眼下没有要你当场办的，另有 4 个会话说完了你还没看。');
+  ok('有机器没读到、一台都没读到：不说「没有」，写明缺哪一块', line(0, 0, 1) === '眼下没看到要你办的，1 台机器的会话没读到。' && line(0, 2, 1) === '眼下没看到要你办的，另有 2 个会话说完了你还没看。1 台机器的会话没读到。' && line(0, 0, 0, 0, 0, { down: true }) === '眼下没看到要你办的，会话这会儿读不到。' && line(0, 0, 0, 0, 0, { busy: true }) === '眼下没看到要你办的，会话还在读。' && line(0, 0, 0, 2, 0, { busy: true }) === '有 2 件等你拍板。会话还在读。' && line(1, 0, 2, 1, 3) === '有 1 个会话在等你，1 件等你拍板。另有 3 件要到别处处理。2 台机器的会话没读到。' && ![line(0, 0, 1), line(0, 2, 1), line(0, 0, 0, 0, 0, { down: true }), line(0, 0, 0, 0, 0, { busy: true })].some((t) => t.includes('没有')));
+  ok('等你拍板的读不到时，前面先说有几个会话在等；没有会话在等、轮不到你看会话的，不多一个字', waitLine({ wait: 2, news: 1, missed: 0 }) === '有 2 个会话在等你。' && waitLine({ wait: 0, news: 3, missed: 0 }) === '' && waitLine(undefined) === '');
+}
 ok('卡片说法只看条目的 mine：轮到你不算代办（管理员也是）；不轮到你才是代办；没带 mine 才按管理员推', cardWording('accept', true, true).label === '等你验收' && !cardWording('accept', true, true).proxy && cardWording('accept', false, false).proxy && cardWording('accept', false, false).label === '等建立人验收' && cardWording('ask', true, undefined).proxy && !cardWording('ask', false, undefined).proxy);
 {
   const it = (id, category, mine, answers = ['a']) => ({ source: 'work-items', source_id: id, category, title: '', waiting_for: '', since: '', answers, object: '', phase: '', link: '', ...(mine === undefined ? {} : { mine }) });
