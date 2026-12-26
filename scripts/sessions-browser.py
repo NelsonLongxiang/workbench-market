@@ -537,8 +537,9 @@ def walk(p):
     ctl(say=[44, 'it', TASK + BODY]); pg.clock.fast_forward(16_000); block.wait_for(); pg.wait_for_timeout(300)
     check('它写了：四行摆在标题下面，一件一行，加粗的记号去掉、尖括号照字面写；对话还停在最后', top_lines() == [['做成什么样', WHAT], ['做到哪', '五台排好，三台缺轴承温度。'], ['下一步', '温度一到就补这三台，<b>再</b>核一遍。'], ['能动什么', '能改这张表；停机时间要你点头。']]
         and block.locator('b b, span b').count() == 0 and pg.evaluate("document.querySelector('.wm-ss-head').nextElementSibling.dataset.testid") == 'session-task' and at_end(pg), [top_lines(), at_end(pg)])
-    wrote, under = block.get_by_test_id('session-task-at').inner_text(), pg.locator('.wm-ss-chat [data-clock]').last.inner_text().strip()
-    check('写着几点写的，和它那条回复下面的一样', wrote == under + ' 写的' and re.search(r'\d\d:\d\d$', under) is not None, [wrote, under])
+    # 回复下面的时刻要等那一轮画完才有，在那以前最后一个还是上一句的
+    wrote, under = lambda: block.get_by_test_id('session-task-at').inner_text(), lambda: pg.locator('.wm-ss-chat [data-clock]').last.inner_text().strip()
+    check('写着几点写的，和它那条回复下面的一样', until(pg, lambda: wrote() == under() + ' 写的') and re.search(r'\d\d:\d\d$', under()) is not None, [wrote(), under()])
     check('话里的那几行收成一行，跟着的分隔线也不留；清单上那一句是它说的正文', answers()[:2] == ['写了当前任务', '五台排好了，三台等温度。'] and said(pg).last.locator('hr').count() == 0 and until(pg, lambda: row(pg, '润滑周期表').inner_text().endswith('五台排好了，三台等温度。')), [answers(), row(pg, '润滑周期表').inner_text()])
     said(pg).last.get_by_text('写了当前任务').click()
     check('点开还是它当时写的那几行，加粗的记号去掉', '做成什么样：' + WHAT in answers() and '下一步：温度一到就补这三台，<b>再</b>核一遍。' in answers() and '做到哪：五台排好，三台缺轴承温度。' in answers(), answers())
