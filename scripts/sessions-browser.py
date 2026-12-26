@@ -15,6 +15,7 @@
   · 常用的钉在最上面，刷新还在；记的东西只在这个浏览器里，没有会话的内容；
   · 他亲手打、亲手点「发出」的，到节点算他本人说的，和智能体替他发的、页面脚本点的分得开；那台不认的，发之前就在输入框上面写明；它停着的目标，一下恢复；
   · 空着、没有目标的会话，一下就能叫它自己一直做：整段话放进输入框，他看过再发；那台不认他本人的话，就请他到那边说，话能复制；
+  · 目标走到哪、上一轮怎么断的，清单和窗口都写明；停着的目标，一声就接着转的给「恢复目标」，轮数用完的给「再加 20 轮」，它说做不下去的先答它；没入网、目标没做完的收成一行，点了去那台的 DSH；
   · 叫不醒的会话（多半是那台内存装不下）：输入框上面写明白，写的字还在；要去那台的 DSH 打开它，先问一句，由他定；它又跑起来就不再问；
   · 智能体替他拟好的话：放在那个会话的输入框里、写明是谁拟的，他看过、改不改都行，点一次「发出」才算数；框里有他的字、他点进去正要打的只摆在旁边；智能体收回了就跟着拿走，他改过的留着；
   · 窗口里是 DSH 官方的消息列表：写明每句话谁说的、几点；长的先收起来；写的内容不当网页执行，外面的图不去取，钱不当公式；
@@ -368,13 +369,13 @@ def walk(p):
     pg.context.close(); ctl(goal=False)
 
     # —— 叫不醒的：照那台说的为什么写，写的字还在；从 DSH 打开不看内存，点了先问一句 ——
-    ctl(asleep=[[42, 'loading']]); pg = page(cfg['owner']); pg.context.grant_permissions(['clipboard-read', 'clipboard-write']); pg.goto(M + '/sessions'); row(pg, '备件领用登记').click(); until(pg, lambda: opened(pg, '备件领用登记') and saying_of(pg).count() == 1)
+    ctl(asleep=[[42, 'loading']]); pg = page(cfg['owner']); endless = pg.get_by_test_id('session-endless'); pg.context.grant_permissions(['clipboard-read', 'clipboard-write']); pg.goto(M + '/sessions'); row(pg, '备件领用登记').click(); until(pg, lambda: opened(pg, '备件领用登记') and saying_of(pg).count() == 1)
     box, out, unsent, asks_first = pg.locator('[data-composer-input]'), pg.locator('[data-composer-card] button:visible'), pg.get_by_test_id('seat-conversation-send-error'), pg.locator('.ant-popconfirm:not(.ant-popover-hidden)'); n, to_dsh = said(pg).count(), pg.locator('.wm-ss-acts').get_by_text('在 DSH 打开')
     refused = lambda words: (out.click(), until(pg, lambda: unsent.all_inner_texts() == [words]), [unsent.all_inner_texts(), box.inner_text().strip()])[-1]
     saying_of(pg).get_by_role('button', name='接着做').click(); shows = refused('它正在醒过来，一时还没好。你这句还留在输入框，过半分钟再发。')
-    check('正在醒过来的：写明过半分钟再发，写的字还在；内存那一关已经过了，「在 DSH 打开」照常是链接', shows == [['它正在醒过来，一时还没好。你这句还留在输入框，过半分钟再发。'], '接着做'] and len(go(pg, '在 DSH 打开')) == 1, [shows, go(pg, '在 DSH 打开')])
+    check('正在醒过来的：写明过半分钟再发，写的字还在；内存那一关已经过了，「在 DSH 打开」照常是链接，「让它自己一直做」也还在', shows == [['它正在醒过来，一时还没好。你这句还留在输入框，过半分钟再发。'], '接着做'] and [len(go(pg, '在 DSH 打开')), endless.count()] == [1, 1], [shows, go(pg, '在 DSH 打开'), endless.count()])
     ctl(asleep=[[42, 'memory'], [100, '']]); full = '这台内存不够，暂时叫不醒它。你这句还留在输入框，过一会儿再发。先别去 DSH 打开它，会把整台拖停。'; shows = refused(full)
-    check('那台内存不够、叫不醒它：写明白，只写一处，字还在，不列成说过了；「在 DSH 打开」不再是一点就开的链接', shows == [[full], '接着做'] and pg.get_by_role('alert').all_inner_texts() == [full] and said(pg).count() == n and go(pg, '在 DSH 打开') == [], [shows, pg.get_by_role('alert').all_inner_texts(), said(pg).count(), n, go(pg, '在 DSH 打开')])
+    check('那台内存不够、叫不醒它：写明白，只写一处，字还在，不列成说过了；「在 DSH 打开」不再是一点就开的链接，「让它自己一直做」收起', shows == [[full], '接着做'] and pg.get_by_role('alert').all_inner_texts() == [full] and said(pg).count() == n and go(pg, '在 DSH 打开') == [] and until(pg, lambda: endless.count() == 0), [shows, pg.get_by_role('alert').all_inner_texts(), said(pg).count(), n, go(pg, '在 DSH 打开'), endless.count()])
     outside.clear(); to_dsh.click(); asks_first.wait_for(); pg.wait_for_timeout(300); shows = [asks_first.inner_text(), [b.inner_text() for b in asks_first.locator('.ant-btn-primary').all()], pg.evaluate(SMALL, '.ant-popconfirm:not(.ant-popover-hidden)'), pale_in_both(pg, '.ant-popconfirm:not(.ant-popover-hidden)')]
     check('点了先问一句：写明会怎样，「先不打开」最显眼；点得中、两种配色都看得清', all(t in shows[0] for t in ['现在打开，可能把整台拖停', '装不下的话，那台上的会话会一起停', '还是打开']) and shows[1:] == [['先不打开'], [], []], shows)
     asks_first.get_by_role('button', name='先不打开').click(); shut = until(pg, lambda: asks_first.count() == 0); pg.wait_for_timeout(300); shut = shut and outside == []
@@ -382,11 +383,11 @@ def walk(p):
     with pg.context.expect_page() as tab: asks_first.get_by_role('button', name='还是打开').click()
     check('「先不打开」就什么都没开；刷新以后还是先问，记的只有编号和时刻；「还是打开」才到那个会话', shut and until(pg, lambda: [u.split('#')[0] for u in outside] == [cfg['sites']['甲'] + '/']) and all(isinstance(t, (int, float)) for t in marks()['seen'].values()) and '备件' not in json.dumps(marks(), ensure_ascii=False), [shut, outside, marks()])
     tab.value.close(); outside.clear(); ctl(row=['甲', 42, {'mtimeMs': time.time() * 1000}])
-    check('它又动了：叫醒过了，「在 DSH 打开」照常一点就开', until(pg, lambda: [x[0].split('#')[-1] for x in go(pg, '在 DSH 打开')] == [f'a2a-session={cfg["talk"][:-2]}42'], 40_000), go(pg, '在 DSH 打开')); ctl(row=['甲', 42, {'mtimeMs': (time.time() - 26 * 3600) * 1000}])
-    row(pg, '备件库存核对').click(); until(pg, lambda: opened(pg, '备件库存核对') and there_is(pg).count() == 1); pg.evaluate("() => navigator.clipboard.writeText('别的')"); saying_of(pg).get_by_role('button', name='接着做').click(); full = '暂时叫不醒它，多半是这台内存不够。你这句还留在输入框，过一会儿再发。先别去 DSH 打开它，会把整台拖停。'; shows = refused(full)
-    there_is(pg).click(); asks_first.wait_for(); pg.wait_for_timeout(300); still = [outside[:], pg.evaluate("() => navigator.clipboard.readText()")]
+    check('它又动了：叫醒过了，「在 DSH 打开」照常一点就开，「让它自己一直做」回来', until(pg, lambda: [x[0].split('#')[-1] for x in go(pg, '在 DSH 打开')] == [f'a2a-session={cfg["talk"][:-2]}42'] and endless.count() == 1, 40_000), [go(pg, '在 DSH 打开'), endless.count()]); ctl(row=['甲', 42, {'mtimeMs': (time.time() - 26 * 3600) * 1000}])
+    row(pg, '备件库存核对').click(); until(pg, lambda: opened(pg, '备件库存核对') and there_is(pg).count() == 1); saying_of(pg).get_by_role('button', name='接着做').click(); full = '暂时叫不醒它，多半是这台内存不够。你这句还留在输入框，过一会儿再发。先别去 DSH 打开它，会把整台拖停。'; shows = refused(full)
+    gone = until(pg, lambda: there_is(pg).count() == 0); to_dsh.click(); asks_first.wait_for(); pg.wait_for_timeout(300); still = outside[:]
     with pg.context.expect_page() as tab: asks_first.get_by_role('button', name='还是打开').click()
-    check('旧版的那台不说为什么：照实写多半是内存不够；复制好去 DSH 说的那个按钮也先问，点了「还是打开」才复制、才开', shows == [[full], '接着做'] and still == [[], '别的'] and until(pg, lambda: outside == [cfg['sites']['乙'] + '/']) and pg.evaluate("() => navigator.clipboard.readText()").startswith('照你的系统提示词，给自己建一个长期目标') and not pg.errors, [shows, still, outside, pg.errors])
+    check('旧版的那台不说为什么：照实写多半是内存不够；请他去那边说的那个按钮收起；去 DSH 也先问，点了「还是打开」才开', shows == [[full], '接着做'] and gone and still == [] and until(pg, lambda: outside == [cfg['sites']['乙'] + '/']) and not pg.errors, [shows, gone, still, outside, pg.errors])
     tab.value.close(); outside.clear(); pg.context.close(); ctl(asleep=[])
 
     # —— 他本人的话：停着的目标一下恢复；页面脚本点的不算；那台不认了，先不发 ——
@@ -406,6 +407,35 @@ def walk(p):
     check('再点一次「发出」：按代办送到', until(pg, lambda: '先算第六套' in said(pg).last.inner_text() and unsent.count() == 0) and got()['by'] == 0 and who_last(pg).inner_text() == '合成属主（代办）', [got(), said(pg).last.inner_text()])
     ctl(voice=True); pg.reload(); said(pg).first.wait_for(); check('重新配好以后：不再写代办', until(pg, lambda: opened(pg, '轴承寿命试算') and proxy.count() == 0) and not pg.errors, [proxy.count(), pg.errors])
     pg.context.close(); ctl(say=[43, 'it', '第六套算好了。'], goal=False)   # 答了才不算没人回：没回的过一分钟多一个「不用管了」
+
+    # —— 目标走到哪、上一轮怎么断的：清单和窗口都写明；没入网、目标没做完的收成一行 ——
+    def goal_at(why=None, rounds=2): return {'goal': {'id': 'g-1', 'state': 'stopped' if why else 'active', **({'why': why} if why else {}), 'rounds': rounds, 'maxRounds': 9}}
+    def broke(code, **more): return {'state': 'stopped', 'why': 'error', 'failed': {'code': code, 'at': (time.time() - 600) * 1000}, **more}
+    far = [[71, '冷却水水质月报', goal_at('blocked')['goal']], [72, '吊具年检排期', goal_at('disarmed', 0)['goal']]]
+    ctl(goal=True, tells={43: goal_at('disarmed'), 42: goal_at('paused'), 41: broke('QUOTA')}, outside=far)
+    pg = page(cfg['owner'], clock=True); goal, unsent, receipt, box = part('goal'), part('send-error'), part('receipt'), pg.locator('[data-composer-input]'); endless, apart = pg.get_by_test_id('session-endless'), pg.get_by_test_id('sessions-outside')
+    quiet = lambda name: row(pg, name).locator('.wm-ss-quiet').inner_text().split(' · ')[1:]; state = lambda: pg.get_by_test_id('session-state').inner_text().split(' · ')[1:]
+    def now(**k): ctl(row=['甲', 43, {'status': 'idle'}], outside=far, **k); pg.clock.fast_forward(31_000)   # 清单半分钟读一遍
+    pg.goto(M + '/sessions'); said(pg).first.wait_for(); until(pg, lambda: row(pg, '轴承寿命试算').count() == 1)
+    check('清单上写明目标走到哪、上一轮怎么断的，没有目标的不写', [quiet(x) for x in ['轴承寿命试算', '备件领用登记', '夜班交接记录', '备件库存核对']] == [['目标停着 2/9 轮'], ['目标按停了 2/9 轮'], ['停了：模型的额度用完'], []], [quiet(x) for x in ['轴承寿命试算', '备件领用登记', '夜班交接记录', '备件库存核对']])
+    row(pg, '轴承寿命试算').click(); until(pg, lambda: opened(pg, '轴承寿命试算') and goal.count() == 1); shows = [state(), endless.count()]; row(pg, '备件领用登记').click()
+    check('窗口标题上也写；停着的、按停了的都给「恢复目标」，不给「让它自己一直做」；看过以后，目标停着的归进「停了」，自己按停的还是空着', shows == [['空着', '目标停着 2/9 轮'], 0] and until(pg, lambda: opened(pg, '备件领用登记') and goal.count() == 1) and endless.count() == 0 and until(pg, lambda: '轴承寿命试算' in in_part(pg, 'stopped')) and '备件领用登记' in in_part(pg, 'idle'), [shows, goal.count(), endless.count(), in_part(pg, 'stopped'), in_part(pg, 'idle')])
+    row(pg, '轴承寿命试算').click(); until(pg, lambda: opened(pg, '轴承寿命试算') and goal.count() == 1); goal.get_by_role('button').click()
+    check('恢复以后写着在转，那一行收起', until(pg, lambda: state() == ['在干活', '目标在转 2/9 轮'] and goal.count() == 0) and quiet('轴承寿命试算') == ['目标在转 2/9 轮'] and '轴承寿命试算' in in_part(pg, 'working'), [state(), goal.count(), quiet('轴承寿命试算'), in_part(pg, 'working')])
+    now(tells={43: goal_at('blocked', 5)}); shows = until(pg, lambda: state() == ['空着', '它说目标做不下去 5/9 轮'])
+    check('它自己说做不下去的：写明，先答它，恢复和一直做都不给', shows and [goal.count(), endless.count()] == [0, 0] and saying_of(pg).get_by_role('button', name='接着做', exact=True).count() == 1, [state(), goal.count(), endless.count()])
+    now(tells={43: goal_at('round-limit', 9)}); until(pg, lambda: endless.count() == 1); shows = [state(), goal.count(), endless.all_inner_texts()]; endless.click(); more = box.inner_text().strip(); saying_of(pg).get_by_role('button', name='接着做', exact=True).click()
+    check('轮数用完了的：给「再加 20 轮，接着做」，点了放进输入框；没改过的，点别的就换掉', shows == [['空着', '目标的轮数用完了 9/9 轮'], 0, ['再加 20 轮，接着做']] and more == '目标再加 20 轮，接着做。' and box.inner_text().strip() == '接着做', [shows, more, box.inner_text()])
+    now(tells={43: goal_at('complete', 9)}); check('目标做完了的：不再写，又能叫它自己一直做', until(pg, lambda: endless.all_inner_texts() == ['让它自己一直做']) and [state(), goal.count()] == [['空着'], 0], [state(), goal.count(), endless.all_inner_texts()])
+    now(tells={43: broke('AUTH', **goal_at('disarmed'))}); shows = until(pg, lambda: state() == ['停了：模型的凭据不能用', '目标停着 2/9 轮'])
+    check('模型的凭据不能用的：写明，说什么它都做不了，恢复和一直做都不给', shows and [goal.count(), endless.count()] == [0, 0], [state(), goal.count(), endless.count()])
+    now(tells={43: broke('SERVER', **goal_at('disarmed'))}); check('模型断了的：写明，恢复目标就接着转', until(pg, lambda: state() == ['停了：模型断了', '目标停着 2/9 轮'] and goal.count() == 1) and endless.count() == 0, [state(), goal.count(), endless.count()])
+    shut = [apart.locator('summary').inner_text().split(), apart.locator('li:visible').count()]; apart.locator('summary').click(); mine = lambda: [[' '.join(x.locator('b').all_inner_texts()), x.locator('.wm-ss-quiet').inner_text().split(' · ')[1:]] for x in apart.locator('li:visible').all()]
+    shows = [mine(), pg.evaluate(SMALL, '[data-testid=sessions-outside]'), pale_in_both(pg, '[data-testid=sessions-outside]')]; outside.clear()
+    with pg.context.expect_page() as tab: apart.locator('li', has_text='吊具年检排期').get_by_role('link', name='在 DSH 打开').click()
+    check('没入网、目标没做完的收成一行，点开一个一行：叫什么、目标走到哪；点「在 DSH 打开」直接到那个会话；点得中、两种配色都看得清；不算进页头的数', shut == [['没入网，目标没做完', '2'], 0] and shows == [[['冷却水水质月报', ['它说目标做不下去 2/9 轮']], ['吊具年检排期', ['目标停着 0/9 轮']]], [], []] and until(pg, lambda: [u.split('#')[0] for u in outside] == [cfg['sites']['甲'] + '/']) and '没入网' not in top(pg), [shut, shows, outside, top(pg)])
+    tab.value.close(); pg.get_by_test_id('sessions-find').fill('吊具'); check('按名字也找得到它，找的时候自己摊开', until(pg, lambda: mine() == [['吊具年检排期', ['目标停着 0/9 轮']]]) and pg.get_by_test_id('session-row').count() == 0 and not pg.errors, [mine(), pg.errors])
+    pg.context.close(); ctl(goal=False, tells={}); outside.clear()
 
     # —— 智能体替他拟好的话：放在输入框里，他看过、点一次「发出」才算数 ——
     ctl(bench=True, row=['甲', 40, {'waiting': []}])

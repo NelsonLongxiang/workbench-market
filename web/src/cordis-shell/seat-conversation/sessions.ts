@@ -85,7 +85,7 @@ const nextFrame = (run: () => void): void => { if (typeof requestAnimationFrame 
 const PAGE = 100, RECENT = 20;
 
 /** 页面从别处知道的：它在不在干活、停没停（在等人的不算停）；at 是它的记录最后动过的时刻（它那台机器的钟），asked 是几时去问的（这个浏览器的钟） */
-export interface Standing { readonly running: boolean; readonly stopped: boolean; readonly at?: number; readonly asked: number }
+export interface Standing { readonly running: boolean; readonly stopped: boolean; readonly at?: number; readonly asked: number; readonly goal?: boolean }
 
 const same = (a: SessionEvent, b?: SessionEvent) => JSON.stringify(a) === JSON.stringify(b);
 /** 新读到的一页接不接得上手上的：重叠的每一件都一样才算，给出多出来的几件；接不上（隔了一整页以上、会话换了记录）是 null */
@@ -171,7 +171,7 @@ export function createSeatSessions<Scope>(options: {
   const draw = () => {
     const entries = drawEvents(held, { more: next !== undefined, ends, sentAs }), end = entries.at(-2)?.event;
     const left = standing?.stopped && end?.type === LEFT ? end.seq : null;
-    const was = snapshot.getSnapshot(), long = was.long && next !== undefined && !opened(held), goal = !!standing?.stopped && goalOpen(held);
+    const was = snapshot.getSnapshot(), long = was.long && next !== undefined && !opened(held), goal = !!standing?.stopped && (standing.goal ?? goalOpen(held));
     if (was.left !== left || was.long !== long || was.goal !== goal) patch({ left, long, goal });
     const task = options.onTask && taskOf(held);
     if (task?.seq !== wrote?.seq || task?.offer !== wrote?.offer) options.onTask?.(wrote = task);

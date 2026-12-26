@@ -22,8 +22,8 @@ import { createDesk, keptIn } from '../cordis-shell/seat-conversation/drafts';
 import { choiceText, nameOf, type Choice } from '../choice-view';
 import { decideDraft, sessionChannel } from '../node-session';
 import type { SessionEvent, SessionResult } from '../seat-session';
-import { addPhrase, askedAt, askLine, askText, choosing, ENDLESS, firstUp, harnessText, letGo, movedAt, nextRead, noteAsleep, offerText, parts, PHRASES, placesOf, plain, resting, rowState, seenTo, siteOf, standingOf, stateText, stillAsked, stillAsleep, summary, swapPhrase,
-  tailOf, taskText, taskWords, unread, withPin, withSeen, type Look, type Marks, type NodeList, type Row, type TaskSaid } from '../sessions-view';
+import { addPhrase, askedAt, askLine, askText, choosing, ENDLESS, firstUp, goalLine, harnessText, letGo, MORE_ROUNDS, movedAt, nextRead, noteAsleep, offerText, outsideRows, parts, PHRASES, placesOf, plain, resting, rowState, seenTo, siteOf, standingOf, stateText, stillAsked, stillAsleep, summary, swapPhrase,
+  tailOf, taskText, taskWords, unread, withPin, withSeen, wordsFor, type Look, type Marks, type NodeList, type Row, type TaskSaid } from '../sessions-view';
 import { doneWithUndo } from '../undo-message';
 import { useRepeat } from '../use-repeat';
 import { useSessions, type Drafts } from '../use-sessions';
@@ -109,7 +109,7 @@ function List({ lists, rows, look, reading, clear, picked, onPick, onAllSeen, un
   const machines = [...new Map(rows.map((r) => [r.where, r.place]))].sort(([a], [b]) => a.localeCompare(b, 'zh', { numeric: true })), places = placesOf(lists ?? []);
   const site = where && rows.find((r) => r.where === where && r.site)?.site;
   const groups = clear ? parts(where ? rows.filter((r) => r.where === where) : rows, { ...look, find }) : [];
-  const top = groups.filter((g) => g.part === 'pinned' || g.part === 'waiting');
+  const top = groups.filter((g) => g.part === 'pinned' || g.part === 'waiting'), outside = clear ? outsideRows(lists ?? [], where, find) : [];
   const group = ({ part, title, rows: mine }: typeof groups[number]) => {
     const name = <h2>{title}<span className="wm-sec-n">{mine.length}</span></h2>;
     const list = <ul>{mine.map((r) => {
@@ -146,7 +146,14 @@ function List({ lists, rows, look, reading, clear, picked, onPick, onAllSeen, un
       {undone && <div className="wm-ss-part" role="status" data-testid="sessions-undo">{undone}<Button type="link" size="small" onClick={onUndo}>撤回</Button></div>}
       {groups.slice(top.length).map(group)}
       {(reading || !clear) && <Skeleton active title={false} className="wm-ss-pad" data-testid="sessions-reading" />}
-      {!reading && clear && !groups.length && <p className="wm-ss-quiet">{find.trim() || where ? '没有找到，换个条件再看。' : lists?.length ? '这些机器上没有会话。' : '还没有登记节点。'}</p>}
+      {outside.length > 0 && <details open={!!find.trim() || !!where} data-testid="sessions-outside">
+        <summary className="wm-ss-part"><h2>没入网，目标没做完<span className="wm-sec-n">{outside.length}</span></h2></summary>
+        <div className="wm-ss-part">在这里看不了、说不了话，要去那台的 DSH。</div>
+        <ul>{outside.map((s) => <li key={s.key} className="wm-ss-out">
+          <div className="wm-ss-row"><span className="wm-ss-name"><b title={s.name}>{s.name}</b></span><span className="wm-ss-quiet" title={s.place}>{s.where} · {goalLine(s.goal)}</span></div>
+          <Button size="small" {...siteOf(s)} target="_blank" rel="noopener noreferrer">在 DSH 打开</Button>
+        </li>)}</ul></details>}
+      {!reading && clear && !groups.length && !outside.length && <p className="wm-ss-quiet">{find.trim() || where ? '没有找到，换个条件再看。' : lists?.length ? '这些机器上没有会话。' : '还没有登记节点。'}</p>}
       {clear && lists?.filter((l) => l.problem).map((l) => <p key={l.node.id} className="wm-ss-quiet" title={places.get(l.node.id)!.place} data-testid="session-node-problem">{places.get(l.node.id)!.where}：{l.problem}{l.sessions ? '上面是上次读到的。' : ''}</p>)}
       {lists?.some((l) => l.truncated) && <p className="wm-ss-quiet">有的机器会话太多，只列了最近的。</p>}
     </div>
@@ -156,11 +163,11 @@ function List({ lists, rows, look, reading, clear, picked, onPick, onAllSeen, un
 /** onActed：对它说了、停了；onStopped：停成了。自己停的，没答完也不放进「等你」；onChoice：窗口里看到它停下来让他选、有人选了、过了时间；onTold：说成了一句，那以前让他选的就算回过了；onAsleep：话没送到，没叫醒它，asleep：那以后它还没动过；onDrafted：一份草稿发了、不用了；onLetGo：没答完的、它在等回话的不用管了；words：清单上点的、要放进输入框的一句，放好了说一声（onPlaced）；fold：「当前任务」收没收起，没点过的看窗口高矮 */
 interface Acts { onRead: OnRead; onActed: () => void; onStopped: () => void; onChoice: (r: Row, choice: Choice | null) => void; onTold: (at: number) => void; asleep: boolean; onAsleep: () => void; drafts: Drafts | null; onDrafted: () => void; words?: string; onPlaced: () => void; fold?: boolean; onFold: (fold: boolean) => void }
 /** 去那台的 DSH：平常就是一个链接。刚才从这里没叫醒它的（asleep）先问一句，开不开由他定。first：开之前先办的，没办成就不开 */
-function ToDsh({ row, asleep, first, children, ...button }: { row: Row; asleep: boolean; first?: () => Promise<boolean>; children: ReactNode; size?: 'small'; 'data-testid'?: string }) {
-  const to = siteOf(row), go = async () => { if (!first || await first()) window.open(to.href, '_blank', 'noopener,noreferrer'); };
+function ToDsh({ row, asleep, first, children, ...button }: { row: Row; asleep?: boolean; first?: () => Promise<boolean>; children: ReactNode; size?: 'small'; 'data-testid'?: string }) {
+  const to = siteOf(row), go = () => window.open(to.href, '_blank', 'noopener,noreferrer');
   return asleep ? <Popconfirm title="现在打开，可能把整台拖停" description="刚才从这里没叫醒它，多半是那台内存不够。在 DSH 打开不看内存，装不下的话，那台上的会话会一起停。" placement="bottomRight" styles={{ root: { maxWidth: 360 } }}
-    okText="还是打开" okButtonProps={{ type: 'default', danger: true }} cancelText="先不打开" cancelButtonProps={{ type: 'primary' }} onConfirm={() => void go()}><Button {...button}>{children}</Button></Popconfirm>
-    : <Button {...button} {...to} target="_blank" rel="noopener noreferrer" onClick={first && ((e) => { e.preventDefault(); void go(); })}>{children}</Button>;
+    okText="还是打开" okButtonProps={{ type: 'default', danger: true }} cancelText="先不打开" cancelButtonProps={{ type: 'primary' }} onConfirm={go}><Button {...button}>{children}</Button></Popconfirm>
+    : <Button {...button} {...to} target="_blank" rel="noopener noreferrer" onClick={first && ((e) => { e.preventDefault(); void first().then((done) => done && go()); })}>{children}</Button>;
 }
 
 function Window({ row, pinned, onPin, onLetGo, onRead, ...acts }: Acts & { row: Row; pinned: boolean; onPin: (on: boolean) => void; onLetGo: () => void }) {
@@ -212,6 +219,8 @@ function Conversation({ row, onRead, onActed, onStopped, onChoice, onTold, aslee
   told.current = onTold;
   slept.current = onAsleep;
   latest.current = row;
+  const standing = useRef(standingOf(row, asleep));
+  standing.current = standingOf(row, asleep);
   const [desk] = useState(() => createDesk({
     ...keptIn(row.id), decide: decideDraft, acted: () => drafted.current(), dropped: ({ by }, undo) => doneWithUndo(message, `${by}拟的那句不用了`, undo),
   }));
@@ -221,7 +230,7 @@ function Conversation({ row, onRead, onActed, onStopped, onChoice, onTold, aslee
     const source = conversationDataSource(sessionChannel(row.node, row.id));
     const done = (r: SessionResult<string>) => { if (r.ok) { saidAt.current = Date.now(); acted.current(); } return r; };
     const mounted = await dsh.mountConversation(container, {
-      id: row.id, name: row.name, standing: standingOf(latest.current), desk, onTask: setTask, onChoice: (choice) => onChoice(latest.current, choice), onChoose: (words, was) => choose.current?.(words, was),
+      id: row.id, name: row.name, standing: standing.current, desk, onTask: setTask, onChoice: (choice) => onChoice(latest.current, choice), onChoose: (words, was) => choose.current?.(words, was),
       datasource: {
         ...source,
         readPage: async (ask, signal) => {
@@ -248,7 +257,7 @@ function Conversation({ row, onRead, onActed, onStopped, onChoice, onTold, aslee
     readAt.current = Date.now(); acted.current();
     return mounted;
   });
-  useEffect(() => { conversation?.setStanding(standingOf(latest.current)); }, [conversation, row.state, row.at, row.asked, row.waiting?.length]);
+  useEffect(() => { conversation?.setStanding(standing.current); }, [conversation, row.state, row.at, row.asked, row.waiting?.length, asleep]);
   useEffect(() => { conversation?.setSendMode(how); }, [conversation, how]);
   /** 只能看的，题目写在窗口最上面 */
   const choice = (says && row.choice) || null, choiceKey = JSON.stringify(choice);
@@ -262,14 +271,13 @@ function Conversation({ row, onRead, onActed, onStopped, onChoice, onTold, aslee
     await conversation.refresh(true);
     readAt.current = Date.now(); acted.current();
   }, 5_000, conversation !== null);
-  /** 停着、没有目标的，能不能在这里叫它自己一直做：那台把他说的话当他本人说的才行（true），当代办的不行（false）；有目标的、还不知道的是 null */
-  const alone = useSyncExternalStore(useCallback((on: () => void) => conversation?.state.subscribe(on) ?? (() => {}), [conversation]), () => {
-    const now = conversation?.state.getSnapshot();
-    return now && !now.goal ? now.voice : null;
-  });
+  const onState = useCallback((on: () => void) => conversation?.state.subscribe(on) ?? (() => {}), [conversation]);
+  /** 目标的事只认他本人的话。那台把他说的当他本人说的（voice 是 true）就放进输入框；当代办的（false），复制好，到它自己的 DSH 里说；还不知道的不给 */
+  const voice = useSyncExternalStore(onState, () => conversation?.state.getSnapshot().voice ?? null);
+  const more = useSyncExternalStore(onState, () => conversation && wordsFor(row, conversation.state.getSnapshot().goal, asleep)), called = more === ENDLESS ? '让它自己一直做' : '再加 20 轮，接着做';
   const [copied, setCopied] = useState<boolean>();
   /** 点一下就填进输入框的现成话：还没动过的换成新点的这句 */
-  const ready = [...PHRASES, ENDLESS, ...taskWords(task), ...taskWords(row.asks?.task)];
+  const ready = [...PHRASES, ENDLESS, MORE_ROUNDS, ...taskWords(task), ...taskWords(row.asks?.task)];
   const put = (words: string) => conversation?.edit((draft) => addPhrase(draft, words, ready));
   choose.current = (words, was) => conversation?.edit((draft) => swapPhrase(draft, was, words, ready));
   useEffect(() => { if (conversation && words) { put(words); onPlaced(); } }, [conversation, words]);
@@ -281,10 +289,10 @@ function Conversation({ row, onRead, onActed, onStopped, onChoice, onTold, aslee
     {conversation && !says && <p className="wm-ss-pad wm-ss-quiet" data-testid="session-mute">这个会话在这里只能看。要说话，去它自己的窗口里说。</p>}
     {conversation && says && <div className="wm-ss-say" data-testid="session-phrases">
       {PHRASES.map((p) => <Button key={p} onClick={() => put(p)}>{p}</Button>)}
-      {/* 当代办的那台立不了目标：复制好要说的话，到它自己的 DSH 里说。复制成了再开，不然新开的那一页抢走焦点，剪贴板写不进 */}
-      {standingOf(row).stopped && (alone ? <Button onClick={() => put(ENDLESS)} data-testid="session-endless">让它自己一直做</Button>
-        : alone === false && row.site && <ToDsh row={row} asleep={asleep} first={async () => { const done = await conversation.copy(ENDLESS); setCopied(done); return done; }} data-testid="session-endless-there">
-          {copied === undefined ? '让它自己一直做（复制好，去 DSH 说）' : copied ? '已复制，在那边贴上、发出' : '没复制成，再点一次'}</ToDsh>)}
+      {/* 复制成了再开，不然新开的那一页抢走焦点，剪贴板写不进 */}
+      {more && (voice ? <Button onClick={() => put(more)} data-testid="session-endless">{called}</Button>
+        : voice === false && row.site && <ToDsh row={row} first={async () => { const done = await conversation.copy(more); setCopied(done); return done; }} data-testid="session-endless-there">
+          {copied === undefined ? `${called}（复制好，去 DSH 说）` : copied ? '已复制，在那边贴上、发出' : '没复制成，再点一次'}</ToDsh>)}
       {working && <Segmented value={how} onChange={setHow} options={[{ value: 'queue', label: '排在后面' }, { value: 'steer', label: '现在插话' }]} data-testid="session-how" />}
     </div>}
   </>;

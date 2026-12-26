@@ -66,11 +66,11 @@ const manyRows = () => Array.from({ length: 200 }, (_, i) => [
   { id: `claude-code:${i}`, name: `合成别家${i}`, harness: 'claude-code', state: 'idle', machine: { id: 'm-1', name: '合成机器', seenAt: 1_790_000_000_000 }, said: { text: long, at: 1_790_000_000_000 } },
 ]).flat();
 
-/** 假节点怎么答清单、读、说、停。新的那种（A2A-NET 0.8.29）另给一份「属主本人的话」的委托，带着 speaker 的只收那一份送来的，照它的写法拒绝和执行 /goal。during：答之前插一段（等节点期间收回属主、停用节点）；busy：正忙；bad：清单不成样子；page：读到的一页；old：0.8.28 以前的，不认 format */
+/** 假节点怎么答清单、读、说、停。新的那种（A2A-NET 0.8.29）另给一份「属主本人的话」的委托，带着 speaker 的只收那一份送来的，照它的写法拒绝和执行 /goal。during：答之前插一段（等节点期间收回属主、停用节点）；busy：正忙；bad：清单不成样子；list、outside：清单上就这几行、没入网的这几个；page：读到的一页；old：0.8.28 以前的，不认 format */
 const fakeNode = (name, old = false) => Object.assign(fakeDshNode(name, old ? scope : [scope, VOICE], {
   '/__dsh_a2a/user/sessions': async ({ node }) => {
     await node.during?.();
-    return [200, { ok: true, count: 0, truncated: false, sessions: node.bad ? '不是清单' : node.many ? manyRows() : rows(), machine: { id: 'node-' + name, name: '合成节点' + name }, secret: node.token }];
+    return [200, { ok: true, count: 0, truncated: false, sessions: node.bad ? '不是清单' : node.many ? manyRows() : node.list ?? rows(), ...(node.outside === undefined ? {} : { outside: node.outside }), machine: { id: 'node-' + name, name: '合成节点' + name }, secret: node.token }];
   },
   '/__dsh_a2a/user/session': async ({ node, query }) => {
     await node.during?.();
@@ -100,7 +100,7 @@ const fakeNode = (name, old = false) => Object.assign(fakeDshNode(name, old ? sc
     return [200, { delivered: body.mode === 'steer' ? 'steered' : 'queued' }];
   },
   '/__dsh_a2a/user/session/stop': () => [200, { stopped: true }],
-}), { busy: false, wakeMs: 0, during: undefined, bad: false, many: false, page: PAGE, refusal: undefined, entries: undefined, asleep: undefined, revoked: false, breaks: false, mumbles: undefined, goal: { kind: 'success', text: 'Goal resumed\nStatus: active' } });
+}), { busy: false, wakeMs: 0, during: undefined, bad: false, many: false, list: undefined, outside: undefined, page: PAGE, refusal: undefined, entries: undefined, asleep: undefined, revoked: false, breaks: false, mumbles: undefined, goal: { kind: 'success', text: 'Goal resumed\nStatus: active' } });
 const one = fakeNode('one'), two = fakeNode('two', true);
 const heard = () => one.requests.length + two.requests.length + one.cards + two.cards;
 
@@ -226,6 +226,34 @@ try {
     for (const v of ['0.8.30', '0.8.31', '0.9.0', '1.0.0', '0.8.29', '0.7.99', '0.8.30-rc.1', '0.8.30-rc', '0.8', '30', 'x.y.z', '0.8.30.1', '', 31, ['0.8.31'], { major: 1 }]) told[JSON.stringify(v)] = await direct(v);
     assert.deepEqual(Object.keys(told).filter((v) => told[v] === true), ['"0.8.30"', '"0.8.31"', '"0.9.0"', '"1.0.0"']);
     assert(Object.values(told).every((v) => v === true || v === undefined) && Object.keys(told).length === 16, JSON.stringify(told)); one.version = undefined;
+  });
+  const GOAL = { id: 'goal-合成', objective: '合成目标原文-不该交出去', state: 'stopped', why: 'blocked', rounds: 3, maxRounds: 9 }, TOLD = { state: 'stopped', why: 'blocked', rounds: 3, maxRounds: 9 };
+  const row = (n, more) => ({ id: `session-${String(n).padStart(8, '0')}`, name: '合成席位' + n, harness: 'dsh', state: 'idle', can: ['read', 'say'], ...more });
+  const list = async (more) => {
+    Object.assign(one, more);
+    try { const got = await srv.call('GET', LIST + '?node=peer_01', owner); assert.equal(got.status, 200, got.text); assert(!got.text.includes('不该交出去'), got.text); return got.json; }
+    finally { one.version = one.list = one.outside = undefined; }
+  };
+  await check('清单写明目标走到哪：在转还是停着、为什么停、转了几轮，立的是什么目标不交出去；到了 0.8.31 的那台没写就是没有目标，更早的没写是说不出来；写得不成样子的不要，别家的不写', async () => {
+    const odd = ['在转', null, 7, {}, { ...GOAL, state: '没见过' }, { ...GOAL, rounds: '3' }, { ...GOAL, maxRounds: undefined }, { ...GOAL, rounds: -1 }, { ...GOAL, rounds: 1.5 }];
+    const told = async (version) => (await list({ version, list: [row(1, { goal: GOAL }), row(2, { goal: { state: 'active', rounds: 0, maxRounds: 1 } }), row(3, { goal: { ...GOAL, why: undefined } }), row(4), ...odd.map((goal, i) => row(10 + i, { goal })),
+      { id: other, name: '合成别家甲', harness: 'claude-code', state: 'idle', goal: GOAL }] })).sessions.map((s) => ('goal' in s ? s.goal : '没写'));
+    const three = [TOLD, { state: 'active', rounds: 0, maxRounds: 1 }, { state: 'stopped', rounds: 3, maxRounds: 9 }], rest = (none) => [...three, none, ...odd.map(() => none), '没写'];
+    for (const version of ['0.8.31', '0.9.0']) assert.deepEqual(await told(version), rest(null), version);
+    for (const version of ['0.8.30', '0.8.31-rc.1', undefined]) assert.deepEqual(await told(version), rest('没写'), String(version));
+  });
+  await check('清单写明上一轮是怎么断的：只给代号，宿主的原话不交出去；写得不成样子的不要，别家的不写', async () => {
+    const failed = (code) => ({ state: 'stopped', why: 'error', failed: { code, at: 1_790_000_000_000, after: 7, message: '宿主的原话-不该交出去' } });
+    const { sessions } = await list({ list: [row(1, failed('QUOTA')), row(2, failed('长'.repeat(200))), row(3, failed(7)), row(4, failed(' ')), row(5, { failed: 'QUOTA' }), row(6, { failed: null }), row(7), { id: other, name: '合成别家甲', harness: 'claude-code', ...failed('QUOTA') }] });
+    assert.deepEqual(sessions.map((s) => s.failed), ['QUOTA', '长'.repeat(64) + '…', ...Array(6).fill(undefined)]);
+  });
+  await check('没入网、目标没做完的：只给编号、名字、目标走到哪；认不出编号的、没说目标的不列，一个都没有就不写，最多五百个', async () => {
+    const out = (n, more) => ({ id: `session-${String(n).padStart(8, '0')}`, name: '没入网' + n, state: 'idle', goal: GOAL, said: { text: '它说的话-不该交出去' }, ...more });
+    const got = await list({ outside: { total: 9, goals: [out(1), out(2, { name: ' ' }), out(3, { goal: undefined }), out(4, { goal: { ...GOAL, rounds: 'x' } }), out(5, { id: 'claude-code:1' }), out(6, { id: 'session-1/../../x' }), null, '没入网'] } });
+    assert.deepEqual(got.outside, [{ id: 'session-00000001', name: '没入网1', goal: TOLD }, { id: 'session-00000002', name: 'session-00000002', goal: TOLD }]);
+    assert.equal(got.sessions.length, 5, '不混进会话里');
+    for (const outside of [undefined, null, [], 'x', { total: 3 }, { total: 1, goals: 'x' }, { total: 1, goals: [out(3, { goal: undefined })] }]) assert(!('outside' in await list({ outside })), JSON.stringify(outside));
+    assert.equal((await list({ outside: { total: 600, goals: Array.from({ length: 600 }, (_, i) => out(i)) } })).outside.length, 500);
   });
   await check('读一页：说的话、想的、调的工具、结果一件一条，只留认得的；代办人写的是属主', async () => {
     const got = await srv.call('GET', at('peer_01', session, '&before=8000000000000&limit=30&chars=500'), owner);
