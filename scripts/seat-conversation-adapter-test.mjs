@@ -844,6 +844,16 @@ await test('停着、目标没做完才给「恢复目标」：在干活、在�
   assert.deepEqual([...goals, s.snap().goal], [false, false, false, true, false]);
   await s.close();
 });
+await test('清单上说得出目标走到哪的，照清单，不照记录猜：记录里看不到目标的也给，说没有就不给；在干活、在等人的还是不给', async () => {
+  const s = await open(), at = (more) => { s.seat.setStanding({ running: false, stopped: true, at: T0 + 2, asked: Date.now(), ...more }); return s.snap().goal; };
+  s.datasource.log = [said(0, '把十二套都算一遍', { time: T0 }), answer(1, '算完五套', { time: T0 + 2 })];
+  await s.seat.refresh();
+  assert.deepEqual([at({}), at({ goal: true }), at({ goal: false }), at({ goal: true, running: true, stopped: false }), at({ goal: true, stopped: false })], [false, true, false, false, false]);
+  s.datasource.log = [...s.datasource.log, said(2, '<goal_round>\nObjective: "算完"\nRound: 1/9', { from: 'goal', time: T0 + 3 }), answer(3, '又算完两套', { time: T0 + 4 })];
+  await s.seat.refresh();
+  assert.deepEqual([at({ at: T0 + 4 }), at({ at: T0 + 4, goal: false })], [true, false]);
+  await s.close();
+});
 
 console.log('四、边界');
 await test('它写的「当前任务」：读到更新的一份说一声，往上翻到更早的不换；没有新的不重复说；人回了话，它建议改成的那句不再提；换了记录、看不到会话了就是没有', async () => {

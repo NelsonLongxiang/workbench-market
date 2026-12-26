@@ -1467,10 +1467,13 @@ button.wm-chat-option:hover { background: var(--wm-color-row-hover); }
 .wm-ss-part { display: flex; align-items: center; justify-content: space-between; gap: var(--wm-space-2); min-height: 36px; padding: var(--wm-space-2) var(--wm-space-3) 0; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body-sm); }
 .wm-ss-part > h2 { display: inline-flex; align-items: center; gap: var(--wm-space-2); margin: 0; font-size: inherit; font-weight: var(--wm-font-weight-body-strong); }
 /* 收成一行的那一段留着折叠的三角 */
-summary.wm-ss-part { display: list-item; padding-block: var(--wm-space-2); list-style-position: inside; }
+summary.wm-ss-part { display: list-item; min-height: 0; padding-block: var(--wm-space-2); list-style-position: inside; }
+details > div.wm-ss-part { min-height: 0; padding-top: 0; }
 .wm-ss-row { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: var(--wm-space-2) var(--wm-space-3); border: 0; background: none; color: inherit; font: inherit; text-align: left; }
 .wm-ss-row:focus-visible { outline-offset: -3px; }
 .wm-ss-do { display: flex; gap: var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-3) var(--wm-space-2); }
+.wm-ss-out { display: flex; align-items: center; padding-right: var(--wm-space-3); }
+.wm-ss-out > div { flex: 1; min-width: 0; }
 .wm-ss-name { display: flex; align-items: baseline; gap: var(--wm-space-2); }
 .wm-ss-name b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--wm-font-weight-body-strong); }
 .wm-ss-name .ant-typography { flex: none; }

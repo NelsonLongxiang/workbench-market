@@ -45,10 +45,19 @@ const machineOf = (v: unknown): JsonObject | undefined => {
   return id || name ? { ...(id ? { id } : {}), ...(name ? { name } : {}), ...(seenAt ? { seen_at: seenAt } : {}) } : undefined;
 };
 
+/** 它的目标走到哪：在转，或者停着、为什么停，转了几轮。立的是什么目标不交出去 */
+const goalOf = (v: unknown): JsonObject | undefined => (object(v) && (v.state === 'active' || v.state === 'stopped') && [v.rounds, v.maxRounds].every((n) => Number.isSafeInteger(n) && (n as number) >= 0)
+  ? { state: v.state, why: clip(v.why, 40), rounds: v.rounds, maxRounds: v.maxRounds } : undefined);
+/** 没入网、目标没做完的会话：在这里看不了、说不了话，只列出来 */
+const outsideOf = (v: unknown): JsonObject[] => (object(v) && Array.isArray(v.goals) ? v.goals.slice(0, MAX_ROWS).flatMap((x) => {
+  const goal = object(x) ? goalOf(x.goal) : undefined;
+  return goal && typeof x.id === 'string' && SESSION_ID.test(x.id) ? [{ id: x.id, name: clip(x.name, 200) ?? x.id, goal }] : [];
+}) : []);
+
 /** 页面上能对一个会话办的几样：翻看、说一句、停下这一轮 */
 const ABILITIES = ['read', 'say', 'stop'];
-/** 节点给的一行收成页面要的样子。认不出编号的、归档了的不要 */
-function rowOf(raw: unknown): JsonObject | null {
+/** 节点给的一行收成页面要的样子。认不出编号的、归档了的不要。tells：那台说得出目标走到哪，没写就是没有目标（null） */
+function rowOf(raw: unknown, tells = false): JsonObject | null {
   if (!object(raw) || typeof raw.id !== 'string' || !/^[\x21-\x7e]{1,300}$/.test(raw.id) || raw.archived === true) return null;
   // 节点自己的 DSH 会话，编号是这种写法。它在哪台机器，清单开头写了；0.8.28 起行里也写，不重复交出去
   const own = SESSION_ID.test(raw.id), machine = own ? undefined : machineOf(raw.machine);
@@ -68,18 +77,23 @@ function rowOf(raw: unknown): JsonObject | null {
     state: clip(raw.state, 40) ?? (raw.live === true && raw.status === 'running' ? 'working' : 'idle'),
     // here 只给第 76 批上线前就开着、一直没刷新的页面看：没有它，那种页面会说哪个都打不开。2026-12-29 起去掉
     can, here: own, why: clip(raw.why, 40), machine, ...(waiting.length ? { waiting } : {}),
+    // 上一轮是怎么断的，只给代号；宿主的原话节点也不给
+    ...(own ? { failed: object(raw.failed) ? clip(raw.failed.code, 64) : undefined, goal: goalOf(raw.goal) ?? (tells ? null : undefined) } : {}),
     ...(said ? { said: { text: said, at: instant((raw.said as JsonObject).at) } } : {}),
     queued: Number.isSafeInteger(raw.queued) && (raw.queued as number) > 0 ? raw.queued : undefined,
     at: instant(raw.mtimeMs), url: webLink(raw.url),
   };
 }
 
-/** 装的版本到没到 0.8.30（逐段比，它自己的试用版不算）：到了的，网页地址后面带上会话编号就直接打开那个会话 */
-const DIRECT = [0, 8, 30];
-const opensDirectly = (version = ''): boolean => {
-  const have = version.split('.').map(Number), n = DIRECT.findIndex((want, k) => have[k] !== want);
-  return have.length === 3 && (n < 0 || have[n] > DIRECT[n]);
+/** 装的版本到没到：逐段比，它自己的试用版不算 */
+const reached = (version = '', want: readonly number[]): boolean => {
+  const have = version.split('.').map(Number), n = want.findIndex((w, k) => have[k] !== w);
+  return have.length === 3 && (n < 0 || have[n] > want[n]);
 };
+/** 到了的，网页地址后面带上会话编号就直接打开那个会话 */
+const DIRECT = [0, 8, 30];
+/** 到了的，行上写着目标走到哪 */
+const GOALS = [0, 8, 31];
 
 type Actor = { principal: string; display_name: string };
 
@@ -153,11 +167,11 @@ export class NodeSessionService extends NodeDelegateService {
     if ('ok' in node) return 'unknown';
     const listed = await node.client().sessions();
     if (!listed.ok || !Array.isArray(listed.sessions)) return 'unknown';
-    const row = (listed.sessions as unknown[]).map(rowOf).find((r) => r?.id === session);
+    const row = (listed.sessions as unknown[]).map((raw) => rowOf(raw)).find((r) => r?.id === session);
     return row ? ((row.can as string[]).includes('say') ? 'yes' : 'mute') : listed.truncated === true ? 'unknown' : 'none';
   }
 
-  /** 一个节点上的会话。direct：那台的网页认得「直接打开某个会话」的地址 */
+  /** 一个节点上的会话。direct：那台的网页认得「直接打开某个会话」的地址；outside：没入网、目标没做完的 */
   async sessions(principal: string, peerId: string): Promise<UserResult<JsonObject>> {
     const list = async (): Promise<UserResult<JsonObject>> => {
       const node = await this.open(() => this.permit(principal), peerId);
@@ -168,8 +182,11 @@ export class NodeSessionService extends NodeDelegateService {
       if (gone) return gone;
       const rows: unknown = listed.sessions;
       if (!Array.isArray(rows)) return fail(502, 'node_session_node_response', '节点返回了无效的会话清单');
-      const sessions = rows.slice(0, MAX_ROWS).flatMap((raw) => rowOf(raw) ?? []);
-      return { ok: true, sessions, truncated: listed.truncated === true || rows.length > MAX_ROWS, machine: machineOf((listed as unknown as JsonObject).machine), ...(opensDirectly(node.card.version) ? { direct: true } : {}) };
+      const { machine, outside } = listed as unknown as JsonObject, { version } = node.card, unjoined = outsideOf(outside), tells = reached(version, GOALS);
+      return {
+        ok: true, sessions: rows.slice(0, MAX_ROWS).flatMap((raw) => rowOf(raw, tells) ?? []), truncated: listed.truncated === true || rows.length > MAX_ROWS,
+        machine: machineOf(machine), ...(unjoined.length ? { outside: unjoined } : {}), ...(reached(version, DIRECT) ? { direct: true } : {}),
+      };
     };
     return this.audit(principal, peerId, 'list', null, await list());
   }

@@ -122,7 +122,7 @@ const LISTS = {
 const rowsOf = (name) => (name === '乙' ? LISTS.乙 : LISTS[name].map((s) => {
   if (!s.id.startsWith('session-')) return s;
   const { status, ...row } = s, last = short(s.id).findLast((e) => e.type === 'assistant/message' && words(e));
-  return { ...row, harness: 'dsh', machine: { id: 'node-' + name, name: `合成车间${name}` }, state: status === 'running' ? 'working' : 'idle', can: row.can ?? ['read', 'say', ...(s.live ? ['stop'] : [])], said: { text: words(last), at: last.time } };
+  return { ...row, harness: 'dsh', machine: { id: 'node-' + name, name: `合成车间${name}` }, state: status === 'running' ? 'working' : 'idle', can: row.can ?? ['read', 'say', ...(s.live ? ['stop'] : [])], said: { text: words(last), at: last.time }, ...tells.get(s.id) };
 }));
 /** 算有人在说话的来历；别的是宿主自己塞的提示 */
 const SPEAKS = new Set(['user', 'user-question-reply', 'a2a-owner-proxy', 'a2a-relay', 'peer', 'schedule']);
@@ -148,9 +148,12 @@ let ahead = 0;
 /** 甲节点还认不认他本人的话；哪几个会话有停着的目标；哪几个叫不醒、那台说的是为什么（空的是没说，旧版本都不说） */
 let heeds = true, pairVoice;
 const goals = new Set(), asleep = new Map();
+/** 说得出目标走到哪的版本（0.8.31）：哪几行上多写什么；没入网、目标没做完的几个 */
+const tells = new Map();
+let unjoined;
 const answers = (name) => ({
   '/__dsh_a2a/user/sessions': () => (down.has(name) ? [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }]
-    : [200, { ok: true, count: 0, truncated: false, sessions: rowsOf(name), machine: { id: 'node-' + name, name: `合成车间${name}` } }]),
+    : [200, { ok: true, count: 0, truncated: false, sessions: rowsOf(name), machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(name === '甲' && tells.size ? { outside: { total: unjoined.length, goals: unjoined } } : {}) }]),
   '/__dsh_a2a/user/session': ({ query }) => {
     if (down.has(name) || mute.has(query.id)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
     return [200, { ok: true, id: query.id, ...(name === '乙' ? wordsPage : eventsPage)(short(query.id), { ...query, limit: Number(query.limit), chars: Number(query.chars) }) }];
@@ -165,6 +168,7 @@ const answers = (name) => ({
     if (own && body.text === '/goal resume') {
       const goal = goals.delete(body.id);
       if (goal) Object.assign(row, { status: 'running', mtimeMs: now });
+      if (goal && tells.has(body.id)) { const { why, ...on } = tells.get(body.id).goal; tells.set(body.id, { goal: { ...on, state: 'active' } }); }
       return [200, { ok: true, delivered: 'command', speaker: body.speaker, result: goal ? { kind: 'success', text: 'Goal resumed\nStatus: active' } : { kind: 'error', text: 'The goal command is not valid for the current state. Run /goal to view available commands.' } }];
     }
     if (body.mode === 'trigger' && row.status === 'running') return [409, { ok: false, code: 'busy', error: 'trigger requires an idle session' }];
@@ -184,7 +188,7 @@ const nodes = { 甲: fakeDshNode('jia', [SCOPE, VOICE], answers('甲')), 乙: fa
 nodes.甲.version = '0.8.30'; nodes.乙.version = '0.8.27';
 
 /** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
- *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, voice: 甲节点认不认他本人的话（重新认要再配一次对）,
+ *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）, outside: [[会话号, 名字, 目标], …] 它没入网的, voice: 甲节点认不认他本人的话（重新认要再配一次对）,
  *  agent: [第几个智能体, 工具, 参数] }，回节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪）、智能体那一下的结果 */
 let agents = [];
 const ctl = createServer(async (req, res) => {
@@ -207,6 +211,7 @@ const ctl = createServer(async (req, res) => {
     for (let i = 1; i <= steps; i++) { add(all, it('', begun + i * 1000, { calls: [[`work-${i}`, 'run_code', { description: `核第 ${i} 件`, code: 'return check()' }]] })); add(all, back(`work-${i}`, '对得上', begun + i * 1000)); }
   }
   if (ask.asleep) { asleep.clear(); for (const [n, why] of ask.asleep) asleep.set(dsh(n), why); }
+  if (ask.tells) { tells.clear(); for (const [n, more] of Object.entries(ask.tells)) tells.set(dsh(n), more); nodes.甲.version = tells.size ? '0.8.31' : '0.8.30'; unjoined = (ask.outside ?? []).map(([n, name, goal]) => ({ id: dsh(n), name, state: 'idle', goal })); }
   if (ask.goal !== undefined) {
     LISTS.甲 = LISTS.甲.filter((s) => s.id !== dsh(43));
     if (ask.goal) { LISTS.甲.push({ id: dsh(43), name: '轴承寿命试算', joined: true, live: true, archived: false, status: 'idle', mtimeMs: ago(20 * MIN) }); goals.add(dsh(43)); }

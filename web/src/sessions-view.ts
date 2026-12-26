@@ -9,11 +9,17 @@ import { choiceText, leftText, type Choice } from './choice-view.ts';
 import { askOf, calmOf } from './closing-view.ts';
 import type { SessionEvent } from './seat-session.ts';
 
+/** 一个会话的目标走到哪：在转（active），或者停着（stopped）、为什么停；转了几轮、最多几轮 */
+export interface Goal { state: string; why?: string; rounds: number; maxRounds: number }
 export interface SessionRow {
   id: string; name: string; harness: string; state: string;
   /** 在这里能对它办的：翻看（read）、说一句（say）、停下这一轮（stop） */
   can: readonly string[];
   why?: string;
+  /** 上一轮是怎么断的，DSH 的代号 */
+  failed?: string;
+  /** null：那台说得出目标走到哪，这个会话没有。没写的，那台说不出来（A2A-NET 0.8.30 以前） */
+  goal?: Goal | null;
   machine?: Machine;
   waiting?: { what: string; by?: string; since?: number }[];
   said?: { text: string; at?: number };
@@ -22,7 +28,7 @@ export interface SessionRow {
 type Machine = { id?: string; name?: string; seen_at?: number };
 export interface NodeRow { id: string; address: string; /** 那台 DSH 的网页 */ url: string; paired: boolean }
 /** 一个节点读到的清单；sessions 为 null：还没读到，或者没应答（problem 写着原因） */
-export interface NodeList { node: NodeRow; machine?: Machine; sessions: SessionRow[] | null; truncated?: boolean; /** 那台的网页能直接打开某一个会话 */ direct?: boolean; problem?: string; /** 几时去读的（这个浏览器的钟） */ asked?: number }
+export interface NodeList { node: NodeRow; machine?: Machine; sessions: SessionRow[] | null; /** 没入网、目标没做完的 */ outside?: { id: string; name: string; goal: Goal }[]; truncated?: boolean; /** 那台的网页能直接打开某一个会话 */ direct?: boolean; problem?: string; /** 几时去读的（这个浏览器的钟） */ asked?: number }
 /** 在哪台机器。where：清单上写的，短的；place：全名，鼠标放上去看 */
 export interface Place { where: string; place: string }
 /** 人问了一句，它没答完就停了：问的是什么、几时问的 */
@@ -63,6 +69,14 @@ export function allRows(lists: readonly NodeList[]): Row[] {
 /** 「在 DSH 打开」去哪、悬停写什么：那台认得的（A2A-NET 0.8.30 起）直接打开这个会话，不认得的开它的首页 */
 export const siteOf = (r: Pick<Row, 'site' | 'direct' | 'id' | 'name'>): { href?: string; title: string } => (r.direct
   ? { href: `${r.site}/#a2a-session=${encodeURIComponent(r.id)}`, title: '直接打开这个会话。那台还没登录的话，先登录，再点一次' } : { href: r.site, title: `打开后按名字找：${r.name}` });
+
+/** 没入网、目标没做完的：在这里看不了、说不了话，只能去那台的 DSH */
+export type Outside = NonNullable<NodeList['outside']>[number] & Place & Pick<Row, 'key' | 'site' | 'direct'>;
+export function outsideRows(lists: readonly NodeList[], where?: string, find = ''): Outside[] {
+  const places = placesOf(lists), words = findWords(find);
+  const all = lists.flatMap((l) => (l.outside ?? []).map((s) => ({ ...s, ...places.get(l.node.id)!, key: `${l.node.id} ${s.id}`, site: l.node.url, direct: l.direct })));
+  return all.filter((s) => (!where || s.where === where) && hasWords(findText([s.name, s.where, s.place]), words));
+}
 
 /** 从这里没叫醒它（内存那一关没过），是几时的：和看到哪儿记在同一处，刷新还在 */
 export const noteAsleep = (key: string, at: number): Record<string, number> => ({ [`${key} asleep`]: at });
@@ -117,9 +131,12 @@ export const askedAt = ({ left, asks, choice }: Row): number => Math.max(left?.a
 
 /** 最后有动静是什么时候：有草稿等他发，就是放草稿的时候。空着的看最后一句是几时说的：宿主插的提示、重启也会改记录的时刻，不算它动过 */
 export const movedAt = (r: Pick<Row, 'state' | 'said' | 'at' | 'left' | 'asks' | 'draft'>): number | undefined => r.draft?.at ?? (r.state === 'idle' ? r.left?.at ?? r.asks?.at ?? r.said?.at ?? r.at : r.at ?? r.said?.at);
-/** 窗口要知道的：它在不在干活、停没停、清单是几时的。还在等人的不算停；断了联系的不知道停没停，也不替它说「已停止」 */
-export const standingOf = (r: Row): { running: boolean; stopped: boolean; at?: number; asked: number } =>
-  ({ running: r.state === 'working', stopped: !r.waiting?.length && (r.state === 'idle' || r.state === 'stopped'), at: r.at, asked: r.asked });
+/** 窗口要知道的：它在不在干活、停没停、清单是几时的。还在等人的不算停；断了联系的不知道停没停，也不替它说「已停止」。
+ *  goal：它停着的目标，一条命令（/goal resume）就接着转；那台说不出来的不写，窗口照记录认。asleep：从这里叫不醒它，命令也送不到 */
+export const standingOf = (r: Row, asleep = false): { running: boolean; stopped: boolean; at?: number; asked: number; goal?: boolean } => ({
+  running: r.state === 'working', stopped: !r.waiting?.length && (r.state === 'idle' || r.state === 'stopped'), at: r.at, asked: r.asked,
+  ...(asleep || helpless(r) ? { goal: false } : r.goal === undefined ? {} : { goal: r.goal?.why === 'paused' || r.goal?.why === 'disarmed' }),
+});
 /** 这一轮停下了，也没在等人 */
 export const resting = (r: Row): boolean => r.state === 'idle' && !r.waiting?.length;
 /** 说完了你还没看：停下了，最后一句是你上次看过以后说的 */
@@ -230,26 +247,53 @@ export function partOf(r: Row, look: Look): Part {
   if (r.waiting?.length || r.draft || choosing(r)) return 'waiting';
   const state = STATES.find((s) => s === r.state) ?? 'other', recent = (look.now ?? Date.now()) - (movedAt(r) ?? 0) < OLD;
   if (state !== 'idle') return state;
-  return (r.left || r.asks) && recent ? 'waiting' : isNew(r, look) ? (r.calm ? 'routine' : 'unread') : recent ? 'idle' : 'old';
+  return (r.left || r.asks) && recent ? 'waiting' : isNew(r, look) ? (r.calm ? 'routine' : 'unread') : !recent ? 'old' : stuck(r) ? 'stopped' : 'idle';
 }
 
 const WHY: Record<string, string> = { limit: '额度用完', error: '出错', dialog: '等弹窗', exited: '进程没了' };
-type Stated = Pick<Row, 'state' | 'why' | 'at' | 'waiting' | 'left' | 'asks' | 'choice'>;
+/** 这两种先要修好，在那以前说什么它都做不了 */
+const NO_KEY = '模型的凭据不能用', NO_MODEL = '它用的模型没有了';
+/** 上一轮怎么断的：DSH 的代号（它的 LLM_FAILURE_CODES）和节点加的两个（interrupted、max-tokens），按意思归成几类 */
+const BROKE: readonly (readonly [RegExp, string])[] = [
+  [/^(AUTH|(INVALID|MISSING)_CREDENTIAL|NO_CREDENTIAL_STORE|ACCOUNT_(SIGN_IN_REQUIRED|TOKEN_INVALID)|HTTP_40[13])$/, NO_KEY],
+  [/^(UNKNOWN_MODEL|MODEL_UNSUPPORTED|NO_ADAPTER)$/, NO_MODEL],
+  [/^(RATE_LIMIT|HTTP_429)$/, '模型限流'],
+  [/^(ACCOUNT_)?QUOTA$/, '模型的额度用完'],
+  [/^CONTEXT_WINDOW_EXCEEDED$/, '上下文满了'],
+  [/^max-tokens$/, '一次写得太长，被截断'],
+  [/^interrupted$/, '做到一半，那台停过'],
+  [/^(SERVER|TIMEOUT|TRANSPORT|STREAM_CLOSED|(EMPTY|MALFORMED|INVALID)_RESPONSE|PI_AI_ERROR|HTTP_5\d\d)$/, '模型断了'],
+  // 那台自己也没认出是什么
+  [/^(UNKNOWN|error)$/, WHY.error],
+];
+const brokeText = (code: string): string => BROKE.find(([re]) => re.test(code))?.[1] ?? `${WHY.error}（${code}）`;
+const helpless = ({ failed }: Pick<Row, 'failed'>): boolean => !!failed && [NO_KEY, NO_MODEL].includes(brokeText(failed));
+
+/** 目标停着，是哪一种停：他按停的；那台重启过、它睡过、上一轮断了；它自己说做不下去；轮数用完 */
+const STANDS: Record<string, string> = { paused: '目标按停了', disarmed: '目标停着', blocked: '它说目标做不下去', 'round-limit': '目标的轮数用完了' };
+/** 它的目标走到哪；没有目标的、做完了的不写 */
+export const goalLine = (goal?: Goal | null): string => (!goal || goal.why === 'complete' ? '' : `${goal.state === 'active' ? '目标在转' : STANDS[goal.why!] ?? STANDS.disarmed} ${goal.rounds}/${goal.maxRounds} 轮`);
+/** 目标没做完、停在那里，要他说一声才接着转。他自己按停的不算 */
+const stuck = ({ goal }: Row): boolean => goal?.state === 'stopped' && goal.why !== 'complete' && goal.why !== 'paused';
+
+type Stated = Pick<Row, 'state' | 'why' | 'at' | 'waiting' | 'left' | 'asks' | 'choice' | 'failed' | 'goal'>;
 /** 在干活的，记录这么久没动过就要写出来：可能在跑一件长的，也可能卡住了，和正常干活的要看得出区别 */
 const STILL = 5 * 60_000;
 /** 多久没有新记录；在等人的不算。写一段长回答、跑一条很久的命令时都不添记录，所以只说没有新记录，不说卡住了 */
 const still = ({ state, at, waiting, choice }: Stated, now: number): string =>
   (state === 'working' && !waiting?.length && !choice && at && now - at >= STILL ? `${waited(new Date(at).toISOString(), now)}没有新记录` : '');
+const besides = (r: Stated, now: number): string => [still(r, now), goalLine(r.goal)].filter(Boolean).join(' · ');
 export function stateText(r: Stated, now = Date.now()): string {
   const choice = choosing(r);
   if (choice) return choice.over ? '没人答，它已经自己往下做了' : `在等你选${choice.questions.length > 1 ? ` ${choice.questions.length} 题` : ''}${choice.until ? ` · ${leftText(choice.until, now)}` : ''}`;
   const known = STATES.find((s) => s === r.state), state = r.left ? '停了，还没回答' : r.asks ? '等你回话' : known ? titleOf(known) : r.state;
-  return [r.why ? `${state}：${WHY[r.why] ?? r.why}` : state, still(r, now)].filter(Boolean).join(' · ');
+  const why = r.why === 'error' && r.failed ? brokeText(r.failed) : r.why && (WHY[r.why] ?? r.why);
+  return [why ? `${state}：${why}` : state, besides(r, now)].filter(Boolean).join(' · ');
 }
-/** 一行里要不要再写状态：段名已经说了就不写，除非还有原因、或者很久没动静要说。钉住的几个什么状态都有，都写 */
+/** 一行里要不要再写状态：段名已经说了就不写，除非还有原因、很久没动静、目标走到哪要说。钉住的几个什么状态都有，都写 */
 export function rowState(r: Row, part: Part, look: Look): string {
   if (part === 'pinned' && partOf(r, look) === 'unread') return titleOf('unread');
-  return part === 'pinned' || part === 'waiting' || part === 'other' || r.why || r.left ? stateText(r, look.now) : still(r, look.now ?? Date.now());
+  return part === 'pinned' || part === 'waiting' || part === 'other' || r.why || r.left ? stateText(r, look.now) : besides(r, look.now ?? Date.now());
 }
 
 /** 清单里那一句只写字：标题号、加粗、代码、链接、表格这些写法去掉 */
@@ -327,6 +371,15 @@ export function summary(rows: readonly Row[], look: Look): string {
 export const PHRASES = ['按你推荐的做', '接着做', '说说做到哪了、卡在哪', '先别动，等我看完'] as const;
 /** 空着、没有目标的会话，「接着做」只多做一轮。要它一轮接一轮自己做下去，得给它立个目标；立目标只认他本人的话，所以整段写好，他看过再发 */
 export const ENDLESS = '照你的系统提示词，给自己建一个长期目标，只管你该管的那一段，内容你自己写：什么算成果、下一件从哪里取。每轮先看上一轮的真实结果，改一条自己的规则，再接下一件。连着三轮没有新成果就换方法，再不行就收住，告诉我缺什么。写业务系统、对外发送仍等我点头。现在就开始。';
+/** 目标的轮数用完了，要他说加几轮，会话自己先加上再接着转 */
+export const MORE_ROUNDS = '目标再加 20 轮，接着做。';
+/** 停着的会话，常用的话后面再给哪一段：没有目标的叫它自己一直做，轮数用完的再加几轮。一条命令就接着转的有「恢复目标」，它说做不下去的先答它，都不另给；说了也送不到、做不了的也不给。
+ *  seen：那台说不出目标走到哪的，照记录看有没有没做完的 */
+export function wordsFor(r: Row, seen: boolean, asleep: boolean): string | undefined {
+  if (!standingOf(r).stopped || asleep || helpless(r)) return undefined;
+  if (r.goal === undefined ? !seen : !r.goal || r.goal.why === 'complete') return ENDLESS;
+  return r.goal?.why === 'round-limit' ? MORE_ROUNDS : undefined;
+}
 /** 输入框空着、或者里面就是一句现成的（ready：点一下填进去的那几句）：换成这句；写了别的就接在后面 */
 export function addPhrase(draft: string, phrase: string, ready: readonly string[] = PHRASES): string {
   const now = draft.trim();
