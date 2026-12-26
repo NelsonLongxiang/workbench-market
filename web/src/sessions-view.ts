@@ -64,6 +64,11 @@ export function allRows(lists: readonly NodeList[]): Row[] {
 export const siteOf = (r: Pick<Row, 'site' | 'direct' | 'id' | 'name'>): { href?: string; title: string } => (r.direct
   ? { href: `${r.site}/#a2a-session=${encodeURIComponent(r.id)}`, title: '直接打开这个会话。那台还没登录的话，先登录，再点一次' } : { href: r.site, title: `打开后按名字找：${r.name}` });
 
+/** 从这里没叫醒它（内存那一关没过），是几时的：和看到哪儿记在同一处，刷新还在 */
+export const noteAsleep = (key: string, at: number): Record<string, number> => ({ [`${key} asleep`]: at });
+/** 那以后它也没再动过：要去那台的 DSH 打开它，先问一句 */
+export const stillAsleep = (r: Pick<Row, 'key' | 'state' | 'at'>, m: Marks): boolean => r.state !== 'working' && (m.seen[`${r.key} asleep`] ?? 0) > (r.at ?? 0);
+
 /** 清单上添上等他发的草稿，几份的写先放的那份。只能看的会话发不出去，不提 */
 export const withDrafts = (rows: readonly Row[], drafts: readonly { session: string; by: string; at: number }[]): Row[] => rows.map((r) => {
   const first = r.can.includes('say') ? drafts.find((d) => d.session === r.id) : undefined;

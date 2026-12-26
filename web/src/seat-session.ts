@@ -18,8 +18,8 @@ export interface SessionEvent {
 export interface SessionPage { events: SessionEvent[]; next?: number; voice?: boolean }
 /** 读哪一段、多少件、每段话要多长；said：只要两边说的话 */
 export interface PageAsk { before?: number; limit?: number; chars?: number; said?: boolean }
-/** unheard：那台不认他本人的话了，这句没发出去，再发就是代办；gone：照着发的那份草稿刚被收回、发过了，这句也没发出去 */
-export type SessionProblem = { ok: false; text: string; unavailable: boolean; unheard?: true; gone?: true };
+/** unheard：那台不认他本人的话了，这句没发出去，再发就是代办；gone：照着发的那份草稿刚被收回、发过了，这句也没发出去；asleep：没叫醒它，从那台的 DSH 打开可能把整台拖停 */
+export type SessionProblem = { ok: false; text: string; unavailable: boolean; unheard?: true; gone?: true; asleep?: true };
 export type SessionResult<T> = { ok: true; data: T; decision?: boolean } | SessionProblem;
 /** 发之前就写在输入框旁边的：节点太旧，或者还没给市场配「属主本人的话」那份委托 */
 export const AS_PROXY = '这台现在会把你的话当成代办。要算你本人说的，到它自己的 DSH 里说。';
@@ -66,6 +66,20 @@ export async function getSeatSessionRelations(signal: AbortSignal): Promise<unkn
 /** 本人的话没按本人说的送成：照服务端的原话写，会话照样看 */
 export const ownProblem = ({ code, error }: Record<string, unknown> = {}): SessionProblem | null =>
   (typeof code === 'string' && code.startsWith('owner_voice_') && typeof error === 'string' ? { ok: false, text: error, unavailable: false, ...(code === 'owner_voice_refused' ? { unheard: true } : {}) } : null);
+
+/** 睡着的会话没叫醒，话没送到：照那台说的为什么写，没说的（A2A-NET 0.8.29 和更早）多半也是内存不够。
+ *  在那台的 DSH 里打开它是不看内存的，装不下整台会停：内存那一关没过的（asleep），都不引他去那里 */
+export function notWoken(action: SeatAction, body: Record<string, unknown> | null): SessionProblem | null {
+  if (body?.code !== 'not-live') return null;
+  const said = (text: string, asleep = false): SessionProblem => ({ ok: false, text, unavailable: false, ...(asleep ? { asleep } : {}) });
+  const kept = '你这句还留在输入框，', later = kept + '过一会儿再发。', stay = '先别去 DSH 打开它，会把整台拖停。';
+  if (action.action === 'stop') return said('它没在跑，没有要停的。');
+  if (body.why === 'loading') return said(`它正在醒过来，一时还没好。${kept}过半分钟再发。`);
+  if (body.why === 'reset') return said(`上一次重置还没收尾，现在说什么它都收不到。${kept}先到那台 DSH 的重置插件里收尾。`);
+  if (body.why === 'failed') return said(`那台没能把它加载起来，原因记在那台的 a2a/plugin.log 里。${later}`);
+  if (body.why === 'excluded') return said(`那台设定了不叫醒它，只能在那台的 DSH 里打开。那样打开不看内存，装不下会把整台拖停，先看看那台还剩多少内存。${kept.slice(0, -1)}。`, true);
+  return said((body.why === 'memory' ? '这台内存不够，暂时叫不醒它。' : '暂时叫不醒它，多半是这台内存不够。') + later + stay, true);
+}
 
 /** 助理所在节点还没和市场接通时，给本人看的话：说清现状和该由谁做，不把凭据库、配对这些管理员的词抛给本人 */
 export const SEAT_NOT_CONNECTED = '助理暂时连不上：市场还没和它所在的节点接通。你不用做什么，管理员接通后就能直接跟它说话。';
@@ -122,7 +136,7 @@ export const requestId = () => Array.from(crypto.getRandomValues(new Uint8Array(
 
 export async function sendSeatAction(target: SeatTarget, action: SeatAction, signal: AbortSignal): Promise<SessionResult<string>> {
   const r = await call(ROUTE, signal, { ...target, ...action, request_id: requestId() });
-  if (r.status !== 200 || r.body?.ok !== true) return problem(r.status, r.body, true);
+  if (r.status !== 200 || r.body?.ok !== true) return notWoken(action, r.body) ?? problem(r.status, r.body, true);
   if (r.body.conversation_decision === true) {
     const state = r.body.state === 'held' ? '已撤回放行' : r.body.state === 'delivered' ? '已放行，等待派出' :
       r.body.state === 'done' ? '已验收' : '已退回';

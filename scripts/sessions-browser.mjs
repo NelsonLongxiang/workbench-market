@@ -145,9 +145,9 @@ function wordsPage(all, { limit, lines, before }) {
 /** 没应答的节点；读不到的会话；停在提问里、先排着的话；节点的钟比真的快多少（页面的钟往前拨时一起拨） */
 const down = new Set(), mute = new Set(), held = new Map();
 let ahead = 0;
-/** 甲节点还认不认他本人的话；哪几个会话有停着的目标 */
+/** 甲节点还认不认他本人的话；哪几个会话有停着的目标；哪几个叫不醒、那台说的是为什么（空的是没说，旧版本都不说） */
 let heeds = true, pairVoice;
-const goals = new Set();
+const goals = new Set(), asleep = new Map();
 const answers = (name) => ({
   '/__dsh_a2a/user/sessions': () => (down.has(name) ? [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }]
     : [200, { ok: true, count: 0, truncated: false, sessions: rowsOf(name), machine: { id: 'node-' + name, name: `合成车间${name}` } }]),
@@ -161,6 +161,7 @@ const answers = (name) => ({
     // 本人的话只认单独那份委托，那份也只送本人的话；委托撤了就都不认
     if (own !== (body.speaker?.kind === 'owner')) return [403, { ok: false, code: 'owner-voice-required', error: 'nothing was delivered' }];
     if (own && !heeds) return [403, { ok: false, code: 'owner-delegate', error: 'revoked' }];
+    if (asleep.has(body.id)) return [409, { ok: false, code: 'not-live', error: 'the session is joined but not running', ...(asleep.get(body.id) ? { why: asleep.get(body.id) } : {}) }];
     if (own && body.text === '/goal resume') {
       const goal = goals.delete(body.id);
       if (goal) Object.assign(row, { status: 'running', mtimeMs: now });
@@ -183,7 +184,7 @@ const nodes = { 甲: fakeDshNode('jia', [SCOPE, VOICE], answers('甲')), 乙: fa
 nodes.甲.version = '0.8.30'; nodes.乙.version = '0.8.27';
 
 /** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
- *  goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, voice: 甲节点认不认他本人的话（重新认要再配一次对）,
+ *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, voice: 甲节点认不认他本人的话（重新认要再配一次对）,
  *  agent: [第几个智能体, 工具, 参数] }，回节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪）、智能体那一下的结果 */
 let agents = [];
 const ctl = createServer(async (req, res) => {
@@ -205,6 +206,7 @@ const ctl = createServer(async (req, res) => {
     add(all, they('把这一批都核一遍。', begun, 'user'));
     for (let i = 1; i <= steps; i++) { add(all, it('', begun + i * 1000, { calls: [[`work-${i}`, 'run_code', { description: `核第 ${i} 件`, code: 'return check()' }]] })); add(all, back(`work-${i}`, '对得上', begun + i * 1000)); }
   }
+  if (ask.asleep) { asleep.clear(); for (const [n, why] of ask.asleep) asleep.set(dsh(n), why); }
   if (ask.goal !== undefined) {
     LISTS.甲 = LISTS.甲.filter((s) => s.id !== dsh(43));
     if (ask.goal) { LISTS.甲.push({ id: dsh(43), name: '轴承寿命试算', joined: true, live: true, archived: false, status: 'idle', mtimeMs: ago(20 * MIN) }); goals.add(dsh(43)); }

@@ -75,11 +75,11 @@ export function Left({ node: { data }, useSession }: { node: { readonly data: Le
   return <p role="status" className="wm-chat-left" data-testid="seat-conversation-left">{data.ask && <span>「{data.ask}」</span>}这句还没有回答，那一轮停了</p>;
 }
 
-/** 输入框上面那一行：刚才那句的答复、没发成的原因、重读没成的原因（上游自己只弹一下就没了，「请先刷新确认」这种话得留着），
+/** 输入框上面那一行：刚才那句的答复、没发成的原因、重读没成的原因（「请先刷新确认」这种话得留着），
  *  它停着的目标，和这台把从这里说的话当成谁说的。say：替人说一句现成的，和他自己打的一样算 */
 export function SayLine({ useSession, say }: { useSession: UseSession; say: (text: string) => Promise<unknown> }) {
   const receipt = useSession((s) => s.receipt);
-  const unsent = useSession((s) => s.promptError?.error.message);
+  const unsent = useSession((s) => s.unsent);
   const unread = useSession((s) => s.readError?.message);
   const long = useSession((s) => s.long);
   const voice = useSession((s) => s.voice), goal = useSession((s) => s.goal) && voice === true;

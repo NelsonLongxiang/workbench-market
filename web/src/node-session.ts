@@ -1,7 +1,7 @@
 /** 「会话」页读写各节点会话的接口（server/src/routes/node-sessions.ts），和智能体替他拟好的草稿。是不是属主、能不能读能不能说，每次都由服务端判 */
 import { choiceIn } from './asked-view.ts';
 import type { Choice } from './choice-view.ts';
-import { actionResult, call, ownProblem, pageOf, pageQuery, requestId, type PageAsk, type SessionEvent, type SessionPage, type SessionProblem, type SessionResult } from './seat-session.ts';
+import { actionResult, call, notWoken, ownProblem, pageOf, pageQuery, requestId, type PageAsk, type SessionEvent, type SessionPage, type SessionProblem, type SessionResult } from './seat-session.ts';
 import type { SessionChannel } from './cordis-shell/conversation-datasource.ts';
 import type { Draft } from './cordis-shell/seat-conversation/drafts.ts';
 import { tailOf, type NodeList, type NodeRow, type SessionRow, type Tail } from './sessions-view.ts';
@@ -16,7 +16,6 @@ const REFUSED: Record<string, string> = {
   'machine-silent': '那台机器没应答，稍后会再试。',
   archived: '这个会话归档了，不再接话。',
   'not-joined': '这个会话没有接入组网，不能从这里说话。',
-  'not-live': '叫不醒这个会话，它没在跑。',
 };
 /** unavailable：不许看了、会话没了，已经显示的也要清掉 */
 function problem(status: number, body: Record<string, unknown> | null, writing = false): SessionProblem {
@@ -82,7 +81,7 @@ export const sessionChannel = (node: string, session: string): SessionChannel =>
   read: (ask, signal) => read(node, session, ask, signal),
   async act(action, signal) {
     const r = await call(MESSAGES, signal, { node, session, ...action, request_id: requestId() });
-    if (r.status !== 200 || r.body?.ok !== true) return problem(r.status, r.body, true);
+    if (r.status !== 200 || r.body?.ok !== true) return notWoken(action, r.body) ?? problem(r.status, r.body, true);
     return actionResult(action, r.body, '已叫醒它，正在处理这句话。') ?? { ok: false, text: '节点没说清结果。先看看会话里有没有这句话。', unavailable: false };
   },
 });
