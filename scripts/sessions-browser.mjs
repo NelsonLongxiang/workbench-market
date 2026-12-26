@@ -122,7 +122,7 @@ const LISTS = {
 const rowsOf = (name) => (name === '乙' ? LISTS.乙 : LISTS[name].map((s) => {
   if (!s.id.startsWith('session-')) return s;
   const { status, ...row } = s, last = short(s.id).findLast((e) => e.type === 'assistant/message' && words(e));
-  return { ...row, harness: 'dsh', machine: { id: 'node-' + name, name: `合成车间${name}` }, state: status === 'running' ? 'working' : 'idle', can: ['read', 'say', ...(s.live ? ['stop'] : [])], said: { text: words(last), at: last.time } };
+  return { ...row, harness: 'dsh', machine: { id: 'node-' + name, name: `合成车间${name}` }, state: status === 'running' ? 'working' : 'idle', can: row.can ?? ['read', 'say', ...(s.live ? ['stop'] : [])], said: { text: words(last), at: last.time } };
 }));
 /** 算有人在说话的来历；别的是宿主自己塞的提示 */
 const SPEAKS = new Set(['user', 'user-question-reply', 'a2a-owner-proxy', 'a2a-relay', 'peer', 'schedule']);

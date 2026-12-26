@@ -2,6 +2,7 @@
  * 「会话」页的判断都在这里，页面只管画：清单怎么分、怎么排、怎么找，窗口里一句话是谁说的。
  * 清单一行的样子由服务端给（server/src/services/node-sessions.ts 的 rowOf）；没见过的状态、原因、harness 原样写出来。
  */
+import { besidesTask, taskIn, type Task } from '../../server/src/task-lines.ts';
 import { waited } from './attention-view.ts';
 import { findText, findWords, hasWords } from './bench-blocks/blocks-view.ts';
 import type { SessionEvent } from './seat-session.ts';
@@ -71,8 +72,8 @@ export const MARKS_KEY = 'wm.sessions';
 const HOUR = 3_600_000;
 /** 记到这么多个会话，再多就去掉最早的 */
 const SEEN_MAX = 500;
-/** seen：每个会话看到哪一刻（节点的钟）；since 以前说的都当看过；pins 按钉的先后 */
-export interface Marks { since: number; seen: Readonly<Record<string, number>>; pins: readonly string[] }
+/** seen：每个会话看到哪一刻（节点的钟）；since 以前说的都当看过；pins 按钉的先后；fold：窗口顶上的「当前任务」收没收起，没点过就没有 */
+export interface Marks { since: number; seen: Readonly<Record<string, number>>; pins: readonly string[]; fold?: boolean }
 /** 头一次用：最近一天说完的才算没看过，更早的不翻旧账 */
 export const newMarks = (now: number): Marks => ({ since: now - 24 * HOUR, seen: {}, pins: [] });
 
@@ -81,9 +82,9 @@ export function parseMarks(raw: string | null, who: string): Marks | null {
   if (!raw || !who) return null;
   let d: unknown;
   try { d = JSON.parse(raw); } catch { return null; }
-  const { who: owner, since, seen, pins } = (d ?? {}) as Record<string, unknown>;
+  const { who: owner, since, seen, pins, fold } = (d ?? {}) as Record<string, unknown>;
   if (owner !== who || !Number.isFinite(since) || !seen || typeof seen !== 'object' || !Array.isArray(pins)) return null;
-  return { since: since as number, seen: Object.fromEntries(Object.entries(seen).filter(([, at]) => Number.isFinite(at))), pins: pins.filter((p): p is string => typeof p === 'string') };
+  return { since: since as number, seen: Object.fromEntries(Object.entries(seen).filter(([, at]) => Number.isFinite(at))), pins: pins.filter((p): p is string => typeof p === 'string'), ...(typeof fold === 'boolean' ? { fold } : {}) };
 }
 export const marksText = (who: string, marks: Marks): string => JSON.stringify({ who, ...marks });
 
@@ -117,7 +118,7 @@ export const unsure = (r: Row, now = Date.now()): boolean => resting(r) && r.can
 /** 一段会话里它自己说的最后一句；没写时刻的不算 */
 export function lastSaid(events: readonly SessionEvent[]): { text: string; at: number } | undefined {
   const last = [...events].reverse().find((e) => e.type === 'assistant/message' && e.time && wordsIn(e).trim());
-  return last && { text: wordsIn(last).slice(0, 200), at: last.time! };
+  return last && { text: besidesTask(wordsIn(last)).slice(0, 200), at: last.time! };
 }
 /** 人问的哪一句，它没答完就停在那里了（停没停由叫的人看）。从最后往回看：先见到人问的，就是那一件；先见到它答完的、或者人自己按了停，是 undefined。
  *  别的智能体、定时提醒来的不算人问的。都没见到是 null：说不准，更早的不在这一段里 */
@@ -228,11 +229,37 @@ export function summary(rows: readonly Row[], look: Look): string {
 
 /** 常用的话：点一下填进输入框，看过再发 */
 export const PHRASES = ['按你推荐的做', '接着做', '说说做到哪了、卡在哪', '先别动，等我看完'] as const;
-/** 输入框空着、或者里面就是一句常用的话：换成这句；写了别的就接在后面 */
-export function addPhrase(draft: string, phrase: string): string {
+/** 输入框空着、或者里面就是一句现成的（ready：点一下填进去的那几句）：换成这句；写了别的就接在后面 */
+export function addPhrase(draft: string, phrase: string, ready: readonly string[] = PHRASES): string {
   const now = draft.trim();
-  return !now || (PHRASES as readonly string[]).includes(now) ? phrase : `${draft.trimEnd()}\n${phrase}`;
+  return !now || ready.includes(now) ? phrase : `${draft.trimEnd()}\n${phrase}`;
 }
+
+// —— 它自己写的「当前任务」：最新那份摆在窗口最上面 ——
+
+/** seq、at：写在哪一件事里、几时写的 */
+export interface TaskSaid extends Task { readonly seq: number; readonly at?: number }
+/** 只认它自己说的话里写的，别人发给它的、它查到的不算。它写完以后人又对它说过话的，「建议改成」不再提：那是在等人回话，回过了 */
+export function taskOf(events: readonly SessionEvent[]): TaskSaid | undefined {
+  let replied = false;
+  for (const e of [...events].reverse()) {
+    if (e.type === 'user/message') replied ||= !!saidIn(e)?.mine;
+    if (e.type !== 'assistant/message') continue;
+    const task = e.content.flatMap((b) => (b.type === 'text' && b.text && taskIn(b.text)?.task) || []).at(-1);
+    if (task) return { parts: task.parts, ...(task.offer && !replied ? { offer: task.offer } : {}), seq: e.seq, ...(e.time ? { at: e.time } : {}) };
+  }
+  return undefined;
+}
+/** 几点写的，和它那条回复下面的写法一样：当天的只写几点，早些的带上哪天 */
+export function clockOf(at: number, now = Date.now()): string {
+  const [d, n] = [at, now].map((t) => new Date(t)), two = (x: number) => String(x).padStart(2, '0'), year = d.getFullYear() === n.getFullYear();
+  const day = year && d.getMonth() === n.getMonth() && d.getDate() === n.getDate() ? '' : `${year ? '' : `${d.getFullYear()}年`}${d.getMonth() + 1}月${d.getDate()}日 `;
+  return `${day}${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+const CHANGE = '把当前任务改成：';
+/** 放进输入框、由人点「发出」的两句：照着改的四行，和它建议改成的那一句 */
+export const taskText = ({ parts }: Task): string => [CHANGE, ...parts.map(([name, words]) => `${name}：${plain(words)}`)].join('\n');
+export const offerText = (offer: string): string => CHANGE + plain(offer);
 
 // —— 窗口里的一句话 ——
 

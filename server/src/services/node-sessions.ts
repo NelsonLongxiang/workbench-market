@@ -16,6 +16,7 @@ import { actOnSession, clientOptions, SEAT_SESSION_DELEGATE, SESSION_ID, session
 import type { OwnerVoiceService } from './owner-voice.ts';
 import type { GrantService } from './grant.ts';
 import type { PrincipalService } from './principal.ts';
+import { besidesTask } from '../task-lines.ts';
 
 /** 别家 harness 报来的会话：前面是哪一家 */
 const REPORTED_ID = /^[a-z0-9][a-z0-9-]{0,31}:[A-Za-z0-9._:-]{1,128}$/;
@@ -56,8 +57,9 @@ function rowOf(raw: unknown): JsonObject | null {
     return what ? [{ what, by: clip((x as JsonObject).by, 40), since: instant((x as JsonObject).since) }] : [];
   }) : [];
   const can = ABILITIES.filter((what) => (Array.isArray(raw.can) ? raw.can.includes(what) : own));
-  // 打得开的，清单上只要最后一句的开头；打不开的，页面上就靠这一句
-  const said = object(raw.said) ? clip(raw.said.text, can.includes('read') ? 300 : 2000) : undefined;
+  // 打得开的，清单上只要最后一句的开头，它写在最前面的「当前任务」四行不算；打不开的，页面上就靠这一句
+  const last = object(raw.said) ? raw.said.text : undefined;
+  const said = can.includes('read') ? clip(typeof last === 'string' ? besidesTask(last) : undefined, 300) : clip(last, 2000);
   return {
     id: raw.id,
     name: clip(raw.name, 200) ?? raw.id,

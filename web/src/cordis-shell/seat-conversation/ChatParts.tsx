@@ -4,6 +4,7 @@
  */
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
 import { MarkdownDelegateProvider, MarkdownText, UserTextRun, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives';
+import { taskIn } from '../../../../server/src/task-lines.ts';
 import { safeLink } from '../../bench-blocks/blocks-view.ts';
 import { AS_PROXY } from '../../seat-session.ts';
 import { longText, plain } from '../../sessions-view.ts';
@@ -50,6 +51,18 @@ export const AnswerText = memo(function AnswerText({ text, ...rest }: ComponentP
     <div ref={box} className="wm-chat-answer"><MarkdownText {...rest} text={drawn} pathImages={undefined} fileMentions={undefined} /></div>
     {file.path && <p role="status" className="wm-chat-file" data-testid="seat-conversation-file">{file.words}<span>{file.path}</span></p>}
   </MarkdownDelegateProvider>;
+});
+
+/** 「会话」页的正文：它写在里面的「当前任务」，最新那份摆在窗口最上面（components/TaskLines.tsx），这里收成一行，点开是当时写的。它想的（compact）不收 */
+export const TaskAnswer = memo(function TaskAnswer({ text, ...rest }: ComponentProps<typeof MarkdownText>) {
+  const found = useMemo(() => (rest.variant === 'compact' ? null : taskIn(text)), [rest.variant, text]);
+  if (!found) return <AnswerText {...rest} text={text} />;
+  const { task: { parts, offer }, rest: words } = found;
+  return <>
+    <details className="wm-chat-task" data-testid="seat-conversation-task"><summary>写了当前任务</summary>
+      {[...parts, ...(offer ? [['建议改成', offer] as const] : [])].map(([name, what]) => <p key={name}>{name}：{plain(what)}</p>)}</details>
+    {words && <AnswerText {...rest} text={words} />}
+  </>;
 });
 
 /** 放在回复下面「复制、几点」那一行里的记号：这条没有时间，样式凭它不写几点 */
