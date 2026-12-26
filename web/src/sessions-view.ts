@@ -35,8 +35,8 @@ export interface Place { where: string; place: string }
 export interface Left { ask: string; at: number }
 /** 它说完了，在等人回话：问的是哪一句、几时说的；task：等的是它的「建议改成」，那份「当前任务」都带着 */
 export interface Asks extends Left { task?: Task }
-/** 清单里的一行：哪个节点报的、在哪台机器、这份清单几时去读的；site：它那台 DSH 的网页，direct：能直接打开这个会话，别家的会话两样都没有；draft：智能体替他拟好一句、等他发，谁拟的、几时放的；calm：最后这句是定时的例行回报，写明没有变化；choice：它停下来让人选的一次 */
-export interface Row extends SessionRow, Place { node: string; key: string; asked: number; site?: string; direct?: boolean; left?: Left; asks?: Asks; calm?: true; draft?: { by: string; at: number }; choice?: Choice }
+/** 清单里的一行：哪个节点报的、在哪台机器、这份清单几时去读的；site：它那台 DSH 的网页，direct：能直接打开这个会话，别家的会话两样都没有；draft：智能体替他拟好一句、等他发，谁拟的、几时放的；calm：最后这句是定时的例行回报，写明没有变化；choice：它停下来让人选的一次；dialog：停在它自己窗口的弹窗上等人点，那台没说里面问的是什么 */
+export interface Row extends SessionRow, Place { node: string; key: string; asked: number; site?: string; direct?: boolean; left?: Left; asks?: Asks; calm?: true; draft?: { by: string; at: number }; choice?: Choice; dialog?: true }
 
 /** 地址拆成主机和端口；主机写短，只留末段（「.65」），不是这种地址的照原样 */
 const hostOf = (address: string): [host: string, short: string, port: string] => {
@@ -127,14 +127,14 @@ export const withPin = (m: Marks, key: string, on: boolean): Marks => ({ ...m, p
 /** 没答完的、它在等回话的、让人选的，不用管了：和看到哪儿记在同一处，这个会话里那以前的都不再提 */
 export const letGo = (key: string, at: number): Record<string, number> => ({ [`${key} left`]: at });
 /** 这一行里等人的几样，最晚的那样是几时的 */
-export const askedAt = ({ left, asks, choice }: Row): number => Math.max(left?.at ?? 0, asks?.at ?? 0, choice?.at ?? 0);
+export const askedAt = ({ left, asks, choice, dialog, at }: Row): number => Math.max(left?.at ?? 0, asks?.at ?? 0, choice?.at ?? 0, (dialog && at) || 0);
 
 /** 最后有动静是什么时候：有草稿等他发，就是放草稿的时候。空着的看最后一句是几时说的：宿主插的提示、重启也会改记录的时刻，不算它动过 */
 export const movedAt = (r: Pick<Row, 'state' | 'said' | 'at' | 'left' | 'asks' | 'draft'>): number | undefined => r.draft?.at ?? (r.state === 'idle' ? r.left?.at ?? r.asks?.at ?? r.said?.at ?? r.at : r.at ?? r.said?.at);
 /** 窗口要知道的：它在不在干活、停没停、清单是几时的。还在等人的不算停；断了联系的不知道停没停，也不替它说「已停止」。
  *  goal：它停着的目标，一条命令（/goal resume）就接着转；那台说不出来的不写，窗口照记录认。asleep：从这里叫不醒它，命令也送不到 */
 export const standingOf = (r: Row, asleep = false): { running: boolean; stopped: boolean; at?: number; asked: number; goal?: boolean } => ({
-  running: r.state === 'working', stopped: !r.waiting?.length && (r.state === 'idle' || r.state === 'stopped'), at: r.at, asked: r.asked,
+  running: r.state === 'working' && !unheard(r), stopped: !r.waiting?.length && !r.dialog && (r.state === 'idle' || r.state === 'stopped'), at: r.at, asked: r.asked,
   ...(asleep || helpless(r) ? { goal: false } : r.goal === undefined ? {} : { goal: r.goal?.why === 'paused' || r.goal?.why === 'disarmed' }),
 });
 /** 这一轮停下了，也没在等人 */
@@ -208,11 +208,12 @@ export function tailOf(events: readonly SessionEvent[]): { tail: Tail; sure: boo
 /** 刚问的一句先等它这么久：叫醒、排上队都要一会儿 */
 export const SOON = 60_000;
 /** 清单上的一行，添上去会话里看到的；at 是看的时候清单上的时刻。那以后它又说过话、或者正在干活，看到的就不作数了。
- *  例行回报前面还有一次你没看过的，这一行写那一次的 */
+ *  例行回报前面还有一次你没看过的，这一行写那一次的。停在弹窗上的，点了「不用管了」以后又动过才再提 */
 export function withTail(r: Row, tail: (Tail & { at?: number }) | undefined, m: Marks, now = Date.now()): Row {
   const { left, asks, calm, result }: Tail = resting(r) && (r.said?.at ?? 0) <= (tail?.at ?? 0) ? tail ?? {} : {}, gone = seenTo(m, `${r.key} left`);
   const said = result && result.at > seenTo(m, r.key) ? result : undefined;
-  return { ...r, said: said ?? r.said ?? tail?.said, ...(left && now - left.at >= SOON && left.at > gone ? { left } : {}), ...(asks && asks.at > gone ? { asks } : {}), ...(calm && !said ? { calm } : {}) };
+  return { ...r, said: said ?? r.said ?? tail?.said, ...(left && now - left.at >= SOON && left.at > gone ? { left } : {}), ...(asks && asks.at > gone ? { asks } : {}), ...(calm && !said ? { calm } : {}),
+    ...(r.state === 'stopped' && r.why === 'dialog' && !r.waiting?.length && (r.at ?? now) > (m.seen[`${r.key} left`] ?? 0) ? { dialog: true } : {}) };
 }
 /** 清单上的一行，添上它停下来让人选的那一次。以后有人说过话的不作数；停下了的，也不再等人选。
  *  他回过话、点了「不用管了」的（told）：还在等的留着，窗口里要写它几时才读得到；过了时间的不提。那以后它又在问别的，写新的那句 */
@@ -244,13 +245,14 @@ const isNew = (r: Row, { marks, open }: Look): boolean => (r.key === open?.key ?
 const OLD = 60 * HOUR;
 /** 该在哪一段；钉没钉另算 */
 export function partOf(r: Row, look: Look): Part {
-  if (r.waiting?.length || r.draft || choosing(r)) return 'waiting';
+  if (r.waiting?.length || r.draft || r.dialog || choosing(r)) return 'waiting';
+  if (unheard(r)) return 'lost';
   const state = STATES.find((s) => s === r.state) ?? 'other', recent = (look.now ?? Date.now()) - (movedAt(r) ?? 0) < OLD;
   if (state !== 'idle') return state;
   return (r.left || r.asks) && recent ? 'waiting' : isNew(r, look) ? (r.calm ? 'routine' : 'unread') : !recent ? 'old' : stuck(r) ? 'stopped' : 'idle';
 }
 
-const WHY: Record<string, string> = { limit: '额度用完', error: '出错', dialog: '等弹窗', exited: '进程没了' };
+const WHY: Record<string, string> = { limit: '额度用完', error: '出错', dialog: '在等你答', exited: '进程没了' };
 /** 这两种先要修好，在那以前说什么它都做不了 */
 const NO_KEY = '模型的凭据不能用', NO_MODEL = '它用的模型没有了';
 /** 上一轮怎么断的：DSH 的代号（它的 LLM_FAILURE_CODES）和节点加的两个（interrupted、max-tokens），按意思归成几类 */
@@ -276,19 +278,24 @@ export const goalLine = (goal?: Goal | null): string => (!goal || goal.why === '
 /** 目标没做完、停在那里，要他说一声才接着转。他自己按停的不算 */
 const stuck = ({ goal }: Row): boolean => goal?.state === 'stopped' && goal.why !== 'complete' && goal.why !== 'paused';
 
-type Stated = Pick<Row, 'state' | 'why' | 'at' | 'waiting' | 'left' | 'asks' | 'choice' | 'failed' | 'goal'>;
+type Stated = Pick<Row, 'state' | 'why' | 'at' | 'waiting' | 'left' | 'asks' | 'choice' | 'failed' | 'goal' | 'dialog' | 'machine'> & Partial<Pick<Row, 'asked'>>;
 /** 在干活的，记录这么久没动过就要写出来：可能在跑一件长的，也可能卡住了，和正常干活的要看得出区别 */
 const STILL = 5 * 60_000;
+/** 别的机器报来的：读这份清单时，那台已经这么久没报过，它这会儿在做什么说不准。给最后一次报是几时。节点要过十五分钟才写断了 */
+const unheard = ({ machine, asked }: Pick<Stated, 'machine' | 'asked'>): number | undefined => (machine?.seen_at && asked && asked - machine.seen_at >= STILL ? machine.seen_at : undefined);
 /** 多久没有新记录；在等人的不算。写一段长回答、跑一条很久的命令时都不添记录，所以只说没有新记录，不说卡住了 */
 const still = ({ state, at, waiting, choice }: Stated, now: number): string =>
   (state === 'working' && !waiting?.length && !choice && at && now - at >= STILL ? `${waited(new Date(at).toISOString(), now)}没有新记录` : '');
-const besides = (r: Stated, now: number): string => [still(r, now), goalLine(r.goal)].filter(Boolean).join(' · ');
+const besides = (r: Stated, now: number): string => {
+  const heard = unheard(r);
+  return [heard ? `这台 ${waited(new Date(heard).toISOString(), r.asked)}没报了` : still(r, now), goalLine(r.goal)].filter(Boolean).join(' · ');
+};
 export function stateText(r: Stated, now = Date.now()): string {
   const choice = choosing(r);
   if (choice) return choice.over ? '没人答，它已经自己往下做了' : `在等你选${choice.questions.length > 1 ? ` ${choice.questions.length} 题` : ''}${choice.until ? ` · ${leftText(choice.until, now)}` : ''}`;
   const known = STATES.find((s) => s === r.state), state = r.left ? '停了，还没回答' : r.asks ? '等你回话' : known ? titleOf(known) : r.state;
   const why = r.why === 'error' && r.failed ? brokeText(r.failed) : r.why && (WHY[r.why] ?? r.why);
-  return [why ? `${state}：${why}` : state, besides(r, now)].filter(Boolean).join(' · ');
+  return [unheard(r) && !r.waiting?.length && !r.dialog ? '' : why ? `${state}：${why}` : state, besides(r, now)].filter(Boolean).join(' · ');
 }
 /** 一行里要不要再写状态：段名已经说了就不写，除非还有原因、很久没动静、目标走到哪要说。钉住的几个什么状态都有，都写 */
 export function rowState(r: Row, part: Part, look: Look): string {
@@ -312,11 +319,14 @@ export function askText({ what, by }: { what: string; by?: string }): string {
   return by ? `${day ? `${Number(day[1])}月${Number(day[2])}日` : by}前 · ${what}` : what;
 }
 
-/** 一行里它在等什么：让他选的、等他定的、替他拟好的、问了没答完的、它在问的；没在等的是空的 */
+/** 只知道停在它自己窗口的弹窗上：网页点不进那个窗口，写明要到那台上去 */
+export const AT_DIALOG = '它的窗口里有一题等你选，到那台上去点';
+/** 一行里它在等什么：让他选的、等他定的、停在弹窗上的、替他拟好的、问了没答完的、它在问的；没在等的是空的 */
 export function askLine(r: Row): string {
   const choice = choosing(r);
   if (choice) return plain(choiceText(choice));
   if (r.waiting?.length) return askText(r.waiting[0]);
+  if (r.dialog) return AT_DIALOG;
   if (r.draft) return draftText(r.draft);
   return r.left ? `问的是：${plain(r.left.ask)}` : r.asks ? `${r.asks.task ? '建议改成：' : ''}${plain(r.asks.ask)}` : '';
 }

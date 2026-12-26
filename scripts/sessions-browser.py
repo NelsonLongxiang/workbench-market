@@ -16,6 +16,7 @@
   · 他亲手打、亲手点「发出」的，到节点算他本人说的，和智能体替他发的、页面脚本点的分得开；那台不认的，发之前就在输入框上面写明；它停着的目标，一下恢复；
   · 空着、没有目标的会话，一下就能叫它自己一直做：整段话放进输入框，他看过再发；那台不认他本人的话，就请他到那边说，话能复制；
   · 目标走到哪、上一轮怎么断的，清单和窗口都写明；停着的目标，一声就接着转的给「恢复目标」，轮数用完的给「再加 20 轮」，它说做不下去的先答它；没入网、目标没做完的收成一行，点了去那台的 DSH；
+  · 停在它自己窗口弹窗上的，全景和清单都算「等你」，写明到哪台、找哪个窗口；只报状态的写明在这里只看得到状态；五分钟没报的归「断了」；
   · 叫不醒的会话（多半是那台内存装不下）：输入框上面写明白，写的字还在；要去那台的 DSH 打开它，先问一句，由他定；它又跑起来就不再问；
   · 智能体替他拟好的话：放在那个会话的输入框里、写明是谁拟的，他看过、改不改都行，点一次「发出」才算数；框里有他的字、他点进去正要打的只摆在旁边；智能体收回了就跟着拿走，他改过的留着；
   · 窗口里是 DSH 官方的消息列表：写明每句话谁说的、几点；长的先收起来；写的内容不当网页执行，外面的图不去取，钱不当公式；
@@ -436,6 +437,17 @@ def walk(p):
     check('没入网、目标没做完的收成一行，点开一个一行：叫什么、目标走到哪；点「在 DSH 打开」直接到那个会话；点得中、两种配色都看得清；不算进页头的数', shut == [['没入网，目标没做完', '2'], 0] and shows == [[['冷却水水质月报', ['它说目标做不下去 2/9 轮']], ['吊具年检排期', ['目标停着 0/9 轮']]], [], []] and until(pg, lambda: [u.split('#')[0] for u in outside] == [cfg['sites']['甲'] + '/']) and '没入网' not in top(pg), [shut, shows, outside, top(pg)])
     tab.value.close(); pg.get_by_test_id('sessions-outside').locator('summary').click(); shut = mine() == []; pg.get_by_test_id('sessions-find').fill('吊具'); check('按名字也找得到它，找的时候自己摊开', shut and until(pg, lambda: mine() == [['吊具年检排期', ['目标停着 0/9 轮']]]) and pg.get_by_test_id('session-row').count() == 0 and not pg.errors, [mine(), pg.errors])
     pg.context.close(); ctl(goal=False, tells={}); outside.clear()
+
+    # —— 停在它自己窗口的弹窗上：算「等你」，写明到哪台、找哪个窗口；只报状态的写明；好几分钟没报的归「断了」 ——
+    ctl(mac=20_000); pg = page(cfg['owner']); pg.goto(M + '/'); land(pg); DIALOG = '排班提醒整理'; mine = pg.get_by_test_id('home-talk').filter(has=pg.locator('b', has_text=DIALOG))
+    check('停在它自己窗口弹窗上的：全景上就列在「在等你的会话」里，写明要到哪台上去点', [t.split('\n')[:3] for t in pg.get_by_test_id('home-talks-waiting').get_by_test_id('home-talk').all_inner_texts() if DIALOG in t] == [[DIALOG, '合成 Mac', '它的窗口里有一题等你选，到那台上去点']], pg.get_by_test_id('home-talk').all_inner_texts())
+    mine.click(); told, state, gone = pg.get_by_test_id('session-waiting'), pg.get_by_test_id('session-state'), pg.get_by_test_id('session-let-go'); told.wait_for(); small, pale = pg.evaluate(SMALL, '[data-testid=session-window]'), pale_in_both(pg, '[data-testid=session-window]')
+    check('点过去：写明到哪台上、找叫什么的哪家窗口，答完自己消失；在这里只看得到状态，不画点不了的按钮；点得中、两种配色都看得清', opened(pg, DIALOG) and told.inner_text().split('\n') == ['它的窗口里有一题等你选，到那台上去点', f'到 合成 Mac 上，找叫「{DIALOG}」的 Claude Code 窗口，在里面答。答完，这一条自己消失。'] and state.inner_text() == '合成 Mac · Claude Code · 停了：在等你答' and pg.get_by_test_id('session-said').inner_text() == '这是 Claude Code 的会话，在这里只看得到它的状态。要跟它说话，去它自己的窗口里说。' and pg.locator('.wm-ss-acts .ant-btn').all_inner_texts() == ['钉在最上面', '不用管了'] and small == [] and pale == [], [told.all_inner_texts(), state.inner_text(), pg.get_by_test_id('session-said').all_inner_texts(), small, pale])
+    held = DIALOG in in_part(pg, 'waiting') and '图纸归档' in in_part(pg, 'working'); gone.click(); let = until(pg, lambda: DIALOG in in_part(pg, 'stopped') and DIALOG not in in_part(pg, 'waiting')); pg.get_by_test_id('sessions-undo').get_by_role('button').click()
+    check('清单上在「等你」里；「不用管了」拿走，点错了能撤回', held and let and until(pg, lambda: DIALOG in in_part(pg, 'waiting')), parts(pg))
+    ctl(mac=490_000); pg.reload(); until(pg, lambda: pg.get_by_test_id('session-row').count() > 5); quiet = lambda name: row(pg, name).locator('.wm-ss-quiet').inner_text()
+    check('那台八分钟没报：在干活的归「断了」，写明几分钟没报；在等他的还在「等你」，也写明', until(pg, lambda: '图纸归档' in in_part(pg, 'lost')) and '图纸归档' not in in_part(pg, 'working') and quiet('图纸归档').endswith('这台 8 分钟没报了') and DIALOG in in_part(pg, 'waiting') and quiet(DIALOG).endswith('停了：在等你答 · 这台 8 分钟没报了') and not pg.errors, [parts(pg), quiet('图纸归档'), quiet(DIALOG), pg.errors])
+    pg.context.close(); ctl(mac=None)
 
     # —— 智能体替他拟好的话：放在输入框里，他看过、点一次「发出」才算数 ——
     ctl(bench=True, row=['甲', 40, {'waiting': []}])

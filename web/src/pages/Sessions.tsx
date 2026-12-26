@@ -22,7 +22,7 @@ import { createDesk, keptIn } from '../cordis-shell/seat-conversation/drafts';
 import { choiceText, nameOf, type Choice } from '../choice-view';
 import { decideDraft, sessionChannel } from '../node-session';
 import type { SessionEvent, SessionResult } from '../seat-session';
-import { addPhrase, askedAt, askLine, askText, choosing, ENDLESS, firstUp, goalLine, harnessText, letGo, MORE_ROUNDS, movedAt, nextRead, noteAsleep, offerText, outsideRows, parts, PHRASES, placesOf, plain, resting, rowState, seenTo, siteOf, standingOf, stateText, stillAsked, stillAsleep, summary, swapPhrase,
+import { addPhrase, askedAt, askLine, AT_DIALOG, askText, choosing, ENDLESS, firstUp, goalLine, harnessText, letGo, MORE_ROUNDS, movedAt, nextRead, noteAsleep, offerText, outsideRows, parts, PHRASES, placesOf, plain, resting, rowState, seenTo, siteOf, standingOf, stateText, stillAsked, stillAsleep, summary, swapPhrase,
   tailOf, taskText, taskWords, unread, withPin, withSeen, wordsFor, type Look, type Marks, type NodeList, type Row, type TaskSaid } from '../sessions-view';
 import { doneWithUndo } from '../undo-message';
 import { useRepeat } from '../use-repeat';
@@ -174,6 +174,8 @@ function Window({ row, pinned, onPin, onLetGo, onRead, ...acts }: Acts & { row: 
   const [stop, setStop] = useState<(() => void) | null>(null);
   // 在这里打不开的，它最后说的就摆在窗口里：摆出来就算看过
   const opens = row.can.includes('read'), choice = choosing(row);
+  /** 在这里回不了的，写明到哪去答 */
+  const there = row.can.includes('say') ? undefined : row.url ? '点右上角「去它自己的界面」，在那边答。' : `到 ${row.place} 上，找叫「${row.name}」的 ${harnessText(row.harness)} 窗口，在里面答。答完，这一条自己消失。`;
   const shown = opens ? undefined : row.said?.at, latest = useRef(row);
   latest.current = row;
   useEffect(() => { if (shown) onRead(latest.current, []); }, [shown, onRead]);
@@ -185,17 +187,18 @@ function Window({ row, pinned, onPin, onLetGo, onRead, ...acts }: Acts & { row: 
         {row.url ? <Button size="small" href={row.url} target="_blank" rel="noopener noreferrer">去它自己的界面</Button>
           : row.site && <ToDsh size="small" row={row} asleep={acts.asleep}>在 DSH 打开</ToDsh>}
         {/* 有草稿等着发的，点了也还在「等你」里：先发出去，或者点草稿旁边的「不用」 */}
-        {(row.left || row.asks || choice) && !row.draft && <Button size="small" onClick={onLetGo} title="不再放在「等你」里" data-testid="session-let-go">不用管了</Button>}
+        {(row.left || row.asks || row.dialog || choice) && !row.draft && <Button size="small" onClick={onLetGo} title="不再放在「等你」里" data-testid="session-let-go">不用管了</Button>}
         {stop && row.state === 'working' && row.can.includes('stop') && <Button size="small" danger onClick={stop} data-testid="session-stop">停下这一轮</Button>}
       </div>
     </header>
-    {(!row.choice || row.choice.over) && row.waiting?.map((w, i) => <Alert key={i} banner type="warning" message={<>{askText(w)} {ago(w.since)}</>} data-testid="session-waiting" />)}
+    {(!row.choice || row.choice.over) && row.waiting?.map((w, i) => <Alert key={i} banner type="warning" message={<>{askText(w)} {ago(w.since)}</>} description={there} data-testid="session-waiting" />)}
+    {row.dialog && <Alert banner type="warning" message={AT_DIALOG} description={there} data-testid="session-waiting" />}
     {/* 在这里说得了话的，题目摆在输入框上面 */}
     {choice && !row.can.includes('say') && <Alert banner type="warning" message={choiceText(choice)} description={choice.questions.map((q) => q.options.map((o) => nameOf(o).name).join(' / ')).join('；')} data-testid="session-choice" />}
     {opens ? <Conversation row={row} onRead={onRead} {...acts} onStop={setStop} />
       : <div className="wm-ss-pad" data-testid="session-said">
         {row.said ? <><p className="wm-ss-quiet">它最后说的 · {ago(row.said.at)}</p><p className="wm-ss-words">{row.said.text}</p></> : null}
-        <p className="wm-ss-quiet">这是 {harnessText(row.harness)} 的会话，在这里还打不开，先看到这些。</p>
+        <p className="wm-ss-quiet">这是 {harnessText(row.harness)} 的会话，{row.said ? '在这里还打不开，先看到这些。' : '在这里只看得到它的状态。要跟它说话，去它自己的窗口里说。'}</p>
       </div>}
   </>;
 }

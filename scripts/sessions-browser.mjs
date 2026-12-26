@@ -118,8 +118,15 @@ const LISTS = {
     same,
   ],
 };
+/** 只报状态的一台：一个停在自己窗口的弹窗上，一个在干活（ctl 的 mac，写它几毫秒以前报过，空的就没有这台） */
+const macRows = (heard) => {
+  const machine = { id: 'm-mac', name: '合成 Mac', seenAt: new Date(ago(heard)).toISOString() };
+  return [{ id: 'claude-code:c3', name: '排班提醒整理', harness: 'claude-code', machine, state: 'stopped', why: 'dialog', can: [], mtimeMs: ago(3 * HOUR) },
+    { id: 'antigravity:a1', name: '图纸归档', harness: 'antigravity', machine, state: 'working', can: [], mtimeMs: ago(MIN) }];
+};
+let mac = null;
 /** 新版节点自己的会话也写明在哪台机器、什么状态、能办哪几样、最后说了什么；旧版这些都不写 */
-const rowsOf = (name) => (name === '乙' ? LISTS.乙 : LISTS[name].map((s) => {
+const rowsOf = (name) => (name === '乙' ? LISTS.乙 : [...LISTS[name], ...(mac === null ? [] : macRows(mac))].map((s) => {
   if (!s.id.startsWith('session-')) return s;
   const { status, ...row } = s, last = short(s.id).findLast((e) => e.type === 'assistant/message' && words(e));
   return { ...row, harness: 'dsh', machine: { id: 'node-' + name, name: `合成车间${name}` }, state: status === 'running' ? 'working' : 'idle', can: row.can ?? ['read', 'say', ...(s.live ? ['stop'] : [])], said: { text: words(last), at: last.time }, ...tells.get(s.id) };
@@ -188,7 +195,7 @@ const nodes = { 甲: fakeDshNode('jia', [SCOPE, VOICE], answers('甲')), 乙: fa
 nodes.甲.version = '0.8.30'; nodes.乙.version = '0.8.27';
 
 /** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
- *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）, outside: [[会话号, 名字, 目标], …] 它没入网的, voice: 甲节点认不认他本人的话（重新认要再配一次对）,
+ *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）, outside: [[会话号, 名字, 目标], …] 它没入网的, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）,
  *  agent: [第几个智能体, 工具, 参数] }，回节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪）、智能体那一下的结果 */
 let agents = [];
 const ctl = createServer(async (req, res) => {
@@ -212,6 +219,7 @@ const ctl = createServer(async (req, res) => {
   }
   if (ask.asleep) { asleep.clear(); for (const [n, why] of ask.asleep) asleep.set(dsh(n), why); }
   if (ask.tells) { tells.clear(); for (const [n, more] of Object.entries(ask.tells)) tells.set(dsh(n), more); nodes.甲.version = tells.size ? '0.8.31' : '0.8.30'; unjoined = (ask.outside ?? []).map(([n, name, goal]) => ({ id: dsh(n), name, state: 'idle', goal })); }
+  if (ask.mac !== undefined) mac = ask.mac;
   if (ask.goal !== undefined) {
     LISTS.甲 = LISTS.甲.filter((s) => s.id !== dsh(43));
     if (ask.goal) { LISTS.甲.push({ id: dsh(43), name: '轴承寿命试算', joined: true, live: true, archived: false, status: 'idle', mtimeMs: ago(20 * MIN) }); goals.add(dsh(43)); }
