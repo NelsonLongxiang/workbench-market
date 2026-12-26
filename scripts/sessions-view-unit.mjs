@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, answered, askedAt, askText, choosing, clockOf, draftText, firstUp, goalOpen, harnessText, inlineOnly, lastSaid, letGo, longText, marksText, movedAt, newMarks, nextRead, offerText, parseMarks, partOf, parts, PHRASES, placesOf, plain, rowState, SOON, spoken, standingOf, stateText, stillAsked, summary, swapPhrase, tailOf, taskOf, taskText, taskWords, unanswered, unread, withChoice, withDrafts, withPin, withSeen, withTail, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, answered, askedAt, askText, choosing, clockOf, draftText, ENDLESS, firstUp, goalOpen, harnessText, inlineOnly, lastSaid, letGo, longText, marksText, movedAt, newMarks, nextRead, offerText, parseMarks, partOf, parts, PHRASES, placesOf, plain, rowState, siteOf, SOON, spoken, standingOf, stateText, stillAsked, summary, swapPhrase, tailOf, taskOf, taskText, taskWords, unanswered, unread, withChoice, withDrafts, withPin, withSeen, withTail, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
 
@@ -56,6 +56,11 @@ test('节点开始报机器名以后，钉住的、看过的还认得；一台�
 test('它那台 DSH 的网页：节点自己的 DSH 会话才有，别家的、别的机器上的没有', () => {
   const rows = allRows([{ node: node('peer_a'), sessions: [session('s1'), session('claude-code:1', { harness: 'claude-code' }), session('s2', { machine: { id: 'm2', name: '机器二' } })] }]);
   assert.deepEqual(rows.map((r) => r.site), ['http://peer_a.example:1', undefined, undefined]);
+});
+test('「在 DSH 打开」：那台认得的，地址直接到这个会话，写明没登录的要再点一次；不认得的开首页，写明按名字找', () => {
+  const at = (direct) => siteOf(allRows([{ node: node('peer_a'), direct, sessions: [session('session-0a', { name: '点检排班' })] }])[0]);
+  assert.deepEqual(at(true), { href: 'http://peer_a.example:1/#a2a-session=session-0a', title: '直接打开这个会话。那台还没登录的话，先登录，再点一次' });
+  assert.deepEqual([at(false), at(undefined)], Array(2).fill({ href: 'http://peer_a.example:1', title: '打开后按名字找：点检排班' }));
 });
 test('在等人的不管什么状态都进「等你」；没见过的状态进「其他」，原样写出来', () => {
   const at = (more) => partOf(listOf(session('s', more))[0], look);
@@ -441,6 +446,12 @@ test('点常用的话：空着就填上，换一句就换掉，自己写了字�
   const [a, b] = PHRASES;
   assert.deepEqual([addPhrase('', a), addPhrase('  \n', a), addPhrase(a, b), addPhrase(a, a)], [a, a, b, a]);
   assert.equal(addPhrase('先写完三号\n', a), `先写完三号\n${a}`);
+});
+test('「让它自己一直做」是一整段：没改过的，点别的整段换掉；改过的接在后面。写明每轮看结果、没成果就收住、要紧的仍等他点头', () => {
+  const ready = [...PHRASES, ENDLESS], [a] = PHRASES;
+  assert.deepEqual([addPhrase('', ENDLESS, ready), addPhrase(ENDLESS, a, ready), addPhrase(a, ENDLESS, ready)], [ENDLESS, a, ENDLESS]);
+  assert.equal(addPhrase(`${ENDLESS}先做采集。`, a, ready), `${ENDLESS}先做采集。\n${a}`);
+  for (const must of ['长期目标', '看上一轮的真实结果', '改一条自己的规则', '再不行就收住', '写业务系统、对外发送仍等我点头']) assert(ENDLESS.includes(must), must);
 });
 
 console.log('五、它自己写的「当前任务」');

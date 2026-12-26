@@ -8,7 +8,7 @@ import { Service } from '@deepseek-ai/cordis';
 import { acceptScopedUserDelegate, createUserClient, type OwnerAction, type UserFailure, type UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { noteBlocked, outboundOff } from '../outbound-gate.ts';
 import { putVaultCredential, vaultCredential, vaultAvailable } from '../vault-api.ts';
-import { keyFingerprint, type A2aPeerService, type PeerRow } from './a2a-peers.ts';
+import { keyFingerprint, type A2aPeerService, type PeerRow, type SeenCard } from './a2a-peers.ts';
 import type { NodeBinding } from './team.ts';
 
 const PAIR_PATH = '/__dsh_a2a/owner-delegates/pair';
@@ -119,11 +119,12 @@ export abstract class NodeDelegateService extends Service {
     return this.pin({ peer_root: peer.root_url, key_fingerprint: peer.key_fingerprint })?.id === peer.id;
   }
 
-  protected async checkCard(peer: PinnedPeer): Promise<boolean> {
+  /** 名片还是登记时那一张的，交出这次取到的；对不上、取不到是 null */
+  protected async checkCard(peer: PinnedPeer): Promise<SeenCard | null> {
     try {
       const card = await this.peers.fetchVerifiedCard(peer.root_url);
-      return keyFingerprint(card.publicKey) === peer.key_fingerprint && this.current(peer);
-    } catch { return false; }
+      return keyFingerprint(card.publicKey) === peer.key_fingerprint && this.current(peer) ? card : null;
+    } catch { return null; }
   }
 
   /** 和这份委托记在一条里、取的时候也要对上的：范围，本人的那份另有是谁配的 */

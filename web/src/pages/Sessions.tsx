@@ -23,7 +23,7 @@ import { createDesk, keptIn, type Draft } from '../cordis-shell/seat-conversatio
 import { choiceText, nameOf, type Choice } from '../choice-view';
 import { decideDraft, getChoice, getDrafts, getNodes, getSessions, getTail, sessionChannel } from '../node-session';
 import type { SessionEvent, SessionProblem, SessionResult } from '../seat-session';
-import { addPhrase, allRows, askedAt, askText, choosing, draftText, firstUp, harnessText, letGo, MARKS_KEY, marksText, movedAt, newMarks, nextRead, offerText, parseMarks, parts, PHRASES, placesOf, plain, resting, rowState, seenTo, standingOf, stateText, stillAsked, summary, swapPhrase,
+import { addPhrase, allRows, askedAt, askText, choosing, draftText, ENDLESS, firstUp, harnessText, letGo, MARKS_KEY, marksText, movedAt, newMarks, nextRead, offerText, parseMarks, parts, PHRASES, placesOf, plain, resting, rowState, seenTo, siteOf, standingOf, stateText, stillAsked, summary, swapPhrase,
   tailOf, taskText, taskWords, unread, withChoice, withDrafts, withPin, withSeen, withTail, worthAsk, worthLook, worthScan, type Look, type Looked, type Marks, type NodeList, type NodeRow, type Row, type Tail, type TaskSaid } from '../sessions-view';
 import { doneWithUndo } from '../undo-message';
 import { useRepeat } from '../use-repeat';
@@ -310,7 +310,7 @@ function Window({ row, pinned, onPin, onLetGo, onRead, ...acts }: Acts & { row: 
       <div className="wm-ss-acts">
         <Button size="small" onClick={() => onPin(!pinned)} data-testid="session-pin">{pinned ? '不再钉住' : '钉在最上面'}</Button>
         {row.url ? <Button size="small" href={row.url} target="_blank" rel="noopener noreferrer">去它自己的界面</Button>
-          : row.site && <Button size="small" href={row.site} target="_blank" rel="noopener noreferrer" title={`打开后按名字找：${row.name}`}>在 DSH 打开</Button>}
+          : row.site && <Button size="small" {...siteOf(row)} target="_blank" rel="noopener noreferrer">在 DSH 打开</Button>}
         {/* 有草稿等着发的，点了也还在「等你」里：先发出去，或者点草稿旁边的「不用」 */}
         {(row.left || row.asks || choice) && !row.draft && <Button size="small" onClick={onLetGo} title="不再放在「等你」里" data-testid="session-let-go">不用管了</Button>}
         {stop && row.state === 'working' && row.can.includes('stop') && <Button size="small" danger onClick={stop} data-testid="session-stop">停下这一轮</Button>}
@@ -394,8 +394,14 @@ function Conversation({ row, onRead, onActed, onStopped, onChoice, onTold, onSto
     await conversation.refresh(true);
     readAt.current = Date.now(); acted.current();
   }, 5_000, conversation !== null);
+  /** 停着、没有目标的，能不能在这里叫它自己一直做：那台把他说的话当他本人说的才行（true），当代办的不行（false）；有目标的、还不知道的是 null */
+  const alone = useSyncExternalStore(useCallback((on: () => void) => conversation?.state.subscribe(on) ?? (() => {}), [conversation]), () => {
+    const now = conversation?.state.getSnapshot();
+    return now && !now.goal ? now.voice : null;
+  });
+  const [copied, setCopied] = useState<boolean>();
   /** 点一下就填进输入框的现成话：还没动过的换成新点的这句 */
-  const ready = [...PHRASES, ...taskWords(task), ...taskWords(row.asks?.task)];
+  const ready = [...PHRASES, ENDLESS, ...taskWords(task), ...taskWords(row.asks?.task)];
   const put = (words: string) => conversation?.edit((draft) => addPhrase(draft, words, ready));
   choose.current = (words, was) => conversation?.edit((draft) => swapPhrase(draft, was, words, ready));
   useEffect(() => { if (conversation && words) { put(words); onPlaced(); } }, [conversation, words]);
@@ -407,6 +413,12 @@ function Conversation({ row, onRead, onActed, onStopped, onChoice, onTold, onSto
     {conversation && !says && <p className="wm-ss-pad wm-ss-quiet" data-testid="session-mute">这个会话在这里只能看。要说话，去它自己的窗口里说。</p>}
     {conversation && says && <div className="wm-ss-say" data-testid="session-phrases">
       {PHRASES.map((p) => <Button key={p} onClick={() => put(p)}>{p}</Button>)}
+      {/* 当代办的那台立不了目标：复制好要说的话，到它自己的 DSH 里说。复制成了再开，不然新开的那一页抢走焦点，剪贴板写不进 */}
+      {standingOf(row).stopped && (alone ? <Button onClick={() => put(ENDLESS)} data-testid="session-endless">让它自己一直做</Button>
+        : alone === false && row.site && <Button {...siteOf(row)} data-testid="session-endless-there" onClick={(e) => {
+          e.preventDefault();
+          void conversation.copy(ENDLESS).then((done) => { setCopied(done); if (done) window.open(siteOf(row).href, '_blank', 'noopener,noreferrer'); });
+        }}>{copied === undefined ? '让它自己一直做（复制好，去 DSH 说）' : copied ? '已复制，在那边贴上、发出' : '没复制成，再点一次'}</Button>)}
       {working && <Segmented value={how} onChange={setHow} options={[{ value: 'queue', label: '排在后面' }, { value: 'steer', label: '现在插话' }]} data-testid="session-how" />}
     </div>}
   </>;

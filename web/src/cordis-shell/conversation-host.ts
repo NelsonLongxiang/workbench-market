@@ -28,7 +28,7 @@ import { AnswerText, copyPath, DraftLine, Left, LongText, SayLine, TaskAnswer, U
 import { ChoiceLine, type Choose } from './seat-conversation/ChoiceCard.tsx';
 import type { Desk } from './seat-conversation/drafts.ts';
 import { LEFT_ROW, QUIET_ROW } from './seat-conversation/events.ts';
-import { createSeatSessions, type Standing } from './seat-conversation/sessions.ts';
+import { createSeatSessions, type Observable, type SeatSnapshot, type Standing } from './seat-conversation/sessions.ts';
 import type { Choice } from '../choice-view.ts';
 import type { SeatTarget } from '../seat-session.ts';
 import type { TaskSaid } from '../sessions-view.ts';
@@ -68,6 +68,10 @@ export interface MountedConversation {
   readonly setStanding: (now: Standing) => void;
   /** 输入框上面摆哪一次的选择题；null 是不摆 */
   readonly setChoice: (choice: Choice | null) => void;
+  /** 窗口里现在的样子：它有没有停着的目标（goal）、那台把他从这里说的话当成谁说的（voice） */
+  readonly state: Observable<SeatSnapshot>;
+  /** 放进剪贴板，按 http 打开的也行。返回放成了没有 */
+  readonly copy: (text: string) => Promise<boolean>;
   readonly dispose: () => Promise<void>;
 }
 
@@ -269,5 +273,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     edit: (change) => { write(change(read())); focus(); },
     setStanding: (now) => seat!.setStanding(now),
     setChoice: (choice) => seat!.setChoice(choice),
+    state: seat!.binding.session,
+    copy: DshUiPrimitives.writeClipboard,
   };
 }

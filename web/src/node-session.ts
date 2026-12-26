@@ -43,10 +43,10 @@ export async function getNodes(signal: AbortSignal): Promise<SessionResult<NodeR
   return r.status === 200 && Array.isArray(r.body?.nodes) ? { ok: true, data: r.body.nodes as NodeRow[] } : problem(r.status, r.body);
 }
 
-export async function getSessions(node: string, signal: AbortSignal): Promise<SessionResult<Pick<NodeList, 'machine' | 'truncated'> & { sessions: SessionRow[] }>> {
+export async function getSessions(node: string, signal: AbortSignal): Promise<SessionResult<Pick<NodeList, 'machine' | 'truncated' | 'direct'> & { sessions: SessionRow[] }>> {
   const r = await call(`${LIST}?${new URLSearchParams({ node })}`, signal);
   if (r.status !== 200 || !Array.isArray(r.body?.sessions)) return problem(r.status, r.body);
-  return { ok: true, data: { sessions: r.body.sessions as SessionRow[], machine: r.body.machine as NodeList['machine'], truncated: r.body.truncated === true } };
+  return { ok: true, data: { sessions: r.body.sessions as SessionRow[], machine: r.body.machine as NodeList['machine'], truncated: r.body.truncated === true, direct: r.body.direct === true } };
 }
 
 async function read(node: string, session: string, ask: PageAsk, signal: AbortSignal): Promise<SessionResult<SessionPage>> {
