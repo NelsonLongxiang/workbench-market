@@ -17,6 +17,7 @@
   · 空着、没有目标的会话，一下就能叫它自己一直做：整段话放进输入框，他看过再发；那台不认他本人的话，就请他到那边说，话能复制；
   · 目标走到哪、上一轮怎么断的，清单和窗口都写明；停着的目标，一声就接着转的给「恢复目标」，轮数用完的给「再加 20 轮」，它说做不下去的先答它；没入网、目标没做完的收成一行，点了去那台的 DSH；
   · 停在它自己窗口弹窗上的，全景和清单都算「等你」，写明到哪台、找哪个窗口；只报状态的写明在这里只看得到状态；五分钟没报的归「断了」；
+  · 别的机器报上来的（线路可能很慢）：清单照它带来的最后一句分，不在后台挨个去取；点开只取一页，取来以前、那台没应答时，先看得到它最后说的；
   · 叫不醒的会话（多半是那台内存装不下）：输入框上面写明白，写的字还在；要去那台的 DSH 打开它，先问一句，由他定；它又跑起来就不再问；
   · 智能体替他拟好的话：放在那个会话的输入框里、写明是谁拟的，他看过、改不改都行，点一次「发出」才算数；框里有他的字、他点进去正要打的只摆在旁边；智能体收回了就跟着拿走，他改过的留着；
   · 窗口里是 DSH 官方的消息列表：写明每句话谁说的、几点；长的先收起来；写的内容不当网页执行，外面的图不去取，钱不当公式；
@@ -449,6 +450,26 @@ def walk(p):
     check('那台八分钟没报：在干活的归「断了」，写明几分钟没报；在等他的还在「等你」，也写明', until(pg, lambda: '图纸归档' in in_part(pg, 'lost')) and '图纸归档' not in in_part(pg, 'working') and quiet('图纸归档').endswith('这台 8 分钟没报了') and DIALOG in in_part(pg, 'waiting') and quiet(DIALOG).endswith('停了：在等你答 · 这台 8 分钟没报了') and not pg.errors, [parts(pg), quiet('图纸归档'), quiet(DIALOG), pg.errors])
     pg.context.close(); ctl(mac=None)
 
+    # —— 别的机器报上来的：清单不去取，点开只取一页，取来以前先看得到它最后说的 ——
+    ctl(away=True); AWAY, WORDS = '装配图校对', '60 张都核完了，第 4 张的孔距和总图差 2 毫米。\n\n先按总图改，还是先问供方？'
+    pg = page(cfg['owner'], clock=True); took, silent, first = [], [], pg.get_by_test_id('session-first')
+    pg.on('request', lambda r: '/messages?' in r.url and re.search('session=(claude|antigravity|codex)', r.url) and took.append(re.sub('.*c4&', '', r.url)))
+    pg.route(re.compile(r'/messages\?.*c4'), lambda r: r.fulfill(status=504, content_type='application/json', body='{"ok":false,"code":"machine-silent"}') if silent else r.fallback())
+    pg.goto(M + '/sessions?s=' + urllib.request.quote(cfg['talk'])); said(pg).first.wait_for(); until(pg, lambda: AWAY in in_part(pg, 'waiting'))
+    for _ in range(3): pg.clock.fast_forward(6_000); pg.wait_for_timeout(700)
+    check('清单照它带来的最后一句，看得出它在等他回话，写着问的那句；过了十几秒，别的机器上的一个都没去取', AWAY in in_part(pg, 'waiting') and row(pg, AWAY).locator('.wm-ss-ask').inner_text() == '先按总图改，还是先问供方？' and took == [], [parts(pg), took])
+    release = hold(pg, '**/api/node-sessions/messages?*', lambda r: 'c4' in r.request.url); row(pg, AWAY).click(); first.wait_for()
+    check('点开，还在取：先看得到它最后说的整段话，写明正在取', first.inner_text().split('\n', 1)[1].strip() == WORDS and '线路慢的话要几秒' in pg.get_by_test_id('conversation-loading').inner_text(), pg.get_by_test_id('session-window').inner_text())
+    release(); said(pg).first.wait_for(); until(pg, lambda: first.count() == 0); pg.wait_for_timeout(1_500); once = list(took)
+    check('取来了就换成过程；只取一页，问的那句在更早的地方，也不自己往前连着取；往前翻的按钮在', len(once) == 1 and 'limit=100' in once[0] and 'before' not in once[0] and first.count() == 0 and said(pg).last.inner_text().startswith('60 张都核完了') and pg.locator('[data-chat-history] button').count() == 1, [once, pg.get_by_test_id('session-window').inner_text()[:300]])
+    for _ in range(3): pg.clock.fast_forward(16_000); pg.wait_for_timeout(500)
+    still = took[1:]; ctl(row=['甲', 'claude-code:c4', {'mtimeMs': time.time() * 1000 + 60_000}]); pg.clock.fast_forward(31_000); pg.wait_for_timeout(700); pg.clock.fast_forward(16_000)
+    check('它没再动过就不重取；清单上看得出它又动了，才再取一次，只要最后几件', still == [] and until(pg, lambda: len(took) == 2) and 'limit=20' in took[1], [still, took])
+    silent.append(1); row(pg, '夜班交接记录').click(); said(pg).first.wait_for(); row(pg, AWAY).click(); first.wait_for(); until(pg, lambda: '没应答' in pg.get_by_test_id('session-window').inner_text())
+    blank = [WORDS in first.inner_text(), pg.get_by_test_id('conversation-loading').count(), '那台机器没应答，稍后会再试。' in pg.get_by_test_id('session-window').inner_text()]; silent.clear(); pg.clock.fast_forward(16_000)
+    check('那台没应答：不留空白，它最后说的还在，写明没应答；过一会儿自己再取，取来就换上', blank == [True, 0, True] and until(pg, lambda: first.count() == 0 and said(pg).last.inner_text().startswith('60 张都核完了')) and not pg.errors, [blank, pg.get_by_test_id('session-window').inner_text()[:300], pg.errors])
+    pg.context.close(); ctl(away=False)
+
     # —— 智能体替他拟好的话：放在输入框里，他看过、点一次「发出」才算数 ——
     ctl(bench=True, row=['甲', 40, {'waiting': []}])
     def agent(who, tool, **args): return ctl(agent=[who, 'session_draft_' + tool, args])['did']
@@ -516,8 +537,9 @@ def walk(p):
     ctl(say=[44, 'it', TASK + BODY]); pg.clock.fast_forward(16_000); block.wait_for(); pg.wait_for_timeout(300)
     check('它写了：四行摆在标题下面，一件一行，加粗的记号去掉、尖括号照字面写；对话还停在最后', top_lines() == [['做成什么样', WHAT], ['做到哪', '五台排好，三台缺轴承温度。'], ['下一步', '温度一到就补这三台，<b>再</b>核一遍。'], ['能动什么', '能改这张表；停机时间要你点头。']]
         and block.locator('b b, span b').count() == 0 and pg.evaluate("document.querySelector('.wm-ss-head').nextElementSibling.dataset.testid") == 'session-task' and at_end(pg), [top_lines(), at_end(pg)])
-    wrote, under = block.get_by_test_id('session-task-at').inner_text(), pg.locator('.wm-ss-chat [data-clock]').last.inner_text().strip()
-    check('写着几点写的，和它那条回复下面的一样', wrote == under + ' 写的' and re.search(r'\d\d:\d\d$', under) is not None, [wrote, under])
+    # 回复下面的时刻要等那一轮画完才有，在那以前最后一个还是上一句的
+    wrote, under = lambda: block.get_by_test_id('session-task-at').inner_text(), lambda: pg.locator('.wm-ss-chat [data-clock]').last.inner_text().strip()
+    check('写着几点写的，和它那条回复下面的一样', until(pg, lambda: wrote() == under() + ' 写的') and re.search(r'\d\d:\d\d$', under()) is not None, [wrote(), under()])
     check('话里的那几行收成一行，跟着的分隔线也不留；清单上那一句是它说的正文', answers()[:2] == ['写了当前任务', '五台排好了，三台等温度。'] and said(pg).last.locator('hr').count() == 0 and until(pg, lambda: row(pg, '润滑周期表').inner_text().endswith('五台排好了，三台等温度。')), [answers(), row(pg, '润滑周期表').inner_text()])
     said(pg).last.get_by_text('写了当前任务').click()
     check('点开还是它当时写的那几行，加粗的记号去掉', '做成什么样：' + WHAT in answers() and '下一步：温度一到就补这三台，<b>再</b>核一遍。' in answers() and '做到哪：五台排好，三台缺轴承温度。' in answers(), answers())

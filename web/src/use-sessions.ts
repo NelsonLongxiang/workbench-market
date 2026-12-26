@@ -10,7 +10,7 @@ import type { Choice } from './choice-view';
 import type { Draft } from './cordis-shell/seat-conversation/drafts';
 import { getChoice, getDrafts, getNodes, getSessions, getTail } from './node-session';
 import type { SessionProblem } from './seat-session';
-import { allRows, MARKS_KEY, marksText, newMarks, parseMarks, seenTo, withChoice, withDrafts, withTail, worthAsk, worthLook, worthScan, type Looked, type Marks, type NodeList, type NodeRow, type Row, type Tail } from './sessions-view';
+import { allRows, MARKS_KEY, marksText, near, newMarks, parseMarks, seenTo, withChoice, withDrafts, withTail, worthAsk, worthLook, worthScan, type Looked, type Marks, type NodeList, type NodeRow, type Row, type Tail } from './sessions-view';
 import { useRepeat } from './use-repeat';
 
 /** 去会话里看到的：停在哪、有没有停下来让他选；again 是没读到、几时再试 */
@@ -95,7 +95,7 @@ function useLooks(rows: Row[], marks: Marks, reading: boolean, picked: string, r
     // 刚才在等他选、又动了的：翻到问的那一件为止，看等到人没有
     const was = found[r.key]?.choice, answer = await getChoice(r.node, r.id, signal, was && !was.over ? was.at : undefined);
     return answer.ok ? (all) => (told(all, r) ? all : putChoice(all, r, answer.data)) : null;
-  }), 1_000, rows.some((r) => asks(r) || (r.state === 'working' && r.can.includes('read'))));
+  }), 1_000, rows.some((r) => asks(r) || (r.state === 'working' && near(r))));
   /** 还有没看过第一遍的：停在哪、是不是在等他选 */
   const first = (due: (r: Row) => boolean) => rows.some((r) => due(r) && !found[r.key]?.again);
   const looking = first(stops), asking = first(asks);

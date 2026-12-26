@@ -108,6 +108,8 @@ export function createSeatSessions<Scope>(options: {
   onTask?: (task: TaskSaid | undefined) => void;
   /** 它停下来让人选了、有人理了、过了时间，都说一声；手上这一段看不出来就不说 */
   onChoice?: (choice: Choice | null) => void;
+  /** 去那台的线路很慢：打开时只读一页，不自己往前补 */
+  slow?: boolean;
 }) {
   const { sessionId, datasource, scope } = options;
   const abort = new AbortController();
@@ -161,7 +163,7 @@ export function createSeatSessions<Scope>(options: {
   /** 刚打开时一页可能不够，再往前读几段。看的人要先知道问的是什么；没有那一轮的开头，消息列表也当它是旧的一轮，收成一行，看不到它在做哪一步，
    *  写不出用时。停着的，还要看得出人问的答了没有 */
   async function toOpening(page: SessionPage): Promise<SessionPage> {
-    for (let left = 4; left && page.events.length && page.next !== undefined && (!opened(page.events) || (standing?.stopped && unanswered(page.events) === null)); left--) {
+    for (let left = options.slow ? 0 : 4; left && page.events.length && page.next !== undefined && (!opened(page.events) || (standing?.stopped && unanswered(page.events) === null)); left--) {
       const older = await read({ before: page.next, limit: PAGE }, page.events[0].seq);
       if (older.problem) break;
       page = { events: [...older.events, ...page.events], next: older.next };

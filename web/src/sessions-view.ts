@@ -141,17 +141,21 @@ export const standingOf = (r: Row, asleep = false): { running: boolean; stopped:
 export const resting = (r: Row): boolean => r.state === 'idle' && !r.waiting?.length;
 /** 说完了你还没看：停下了，最后一句是你上次看过以后说的 */
 export const unread = (r: Row, m: Marks): boolean => resting(r) && (r.said?.at ?? 0) > seenTo(m, r.key);
+/** 别的机器报上来的：内容要从那台现取，线路可能很慢（家里、办公室的一台电脑，上行常常一秒只有几万字节）。清单带着它整段的最后一句和在等什么，就照这些看，点开了才去取 */
+export const far = ({ machine }: Pick<Row, 'machine'>): boolean => !!machine?.seen_at;
+/** 清单能不能在后台去会话里看 */
+export const near = (r: Row): boolean => r.can.includes('read') && !far(r);
 /** 停下了的都去会话里看一眼它停在哪：清单只带它最后一句的开头，在问人的那句多半在结尾，也不知道这一轮是谁叫它做的。三天没动的不去翻 */
-export const worthLook = (r: Row, now = Date.now()): boolean => resting(r) && r.can.includes('read') && now - (r.at ?? 0) < OLD;
+export const worthLook = (r: Row, now = Date.now()): boolean => resting(r) && near(r) && now - (r.at ?? 0) < OLD;
 /** 去看过了什么：at 是看停在哪的时候、upTo 是看有没有让人选的时候，清单上的时刻 */
 export interface Looked { at?: number; upTo?: number; choice?: Choice | null }
 /** 在干活、记录停了这么久的，多半在跑一件长的，也可能停在那里等人选：一直等着的话，记录不会再动 */
 const QUIET = 10_000;
 /** 要不要去看它是不是停下来让人选：记录停下了的；刚才在等人选、记录又动了的，马上看有没有人选了 */
-export const worthAsk = (r: Row, saw?: Looked, now = Date.now()): boolean => r.can.includes('read') && saw?.upTo !== r.at && now - (r.at ?? 0) < OLD
+export const worthAsk = (r: Row, saw?: Looked, now = Date.now()): boolean => near(r) && saw?.upTo !== r.at && now - (r.at ?? 0) < OLD
   && ((saw?.choice && !saw.choice.over) || !!r.waiting?.length || (r.state === 'working' && now - (r.at ?? 0) >= QUIET));
 /** 值不值得往前翻几页，看有没有让人选过、过了时间没人选：看过以后又动过的 */
-export const worthScan = (r: Row, m: Marks, now = Date.now()): boolean => r.can.includes('read') && now - (r.at ?? 0) < OLD && (r.at ?? 0) > seenTo(m, r.key);
+export const worthScan = (r: Row, m: Marks, now = Date.now()): boolean => near(r) && now - (r.at ?? 0) < OLD && (r.at ?? 0) > seenTo(m, r.key);
 
 // —— 停在哪 ——
 
@@ -205,12 +209,14 @@ export function tailOf(events: readonly SessionEvent[]): { tail: Tail; sure: boo
     tail: { said: lastSaid(events), ...(ask?.time ? { left: { ask: saidIn(ask)!.text.slice(0, 200), at: ask.time } } : {}), ...(asks ? { asks } : {}), ...(spoke ? { spoke } : {}), ...(routine ? { calm: true } : {}), ...(result ? { result: wordsOf(result.e) } : {}) },
   };
 }
+/** 清单带来的最后一句看得出它停在哪：是不是在等人回话 */
+const tailIn = ({ said }: Row): Tail => { const words = said?.at && askOf(said.text); return words ? { asks: { ask: words.slice(0, 200), at: said.at! } } : {}; };
 /** 刚问的一句先等它这么久：叫醒、排上队都要一会儿 */
 export const SOON = 60_000;
 /** 清单上的一行，添上去会话里看到的；at 是看的时候清单上的时刻。那以后它又说过话、或者正在干活，看到的就不作数了。
  *  例行回报前面还有一次你没看过的，这一行写那一次的。停在弹窗上的，点了「不用管了」以后又动过才再提 */
 export function withTail(r: Row, tail: (Tail & { at?: number }) | undefined, m: Marks, now = Date.now()): Row {
-  const { left, asks, calm, result }: Tail = resting(r) && (r.said?.at ?? 0) <= (tail?.at ?? 0) ? tail ?? {} : {}, gone = seenTo(m, `${r.key} left`);
+  const { left, asks, calm, result }: Tail = !resting(r) ? {} : tail && (r.said?.at ?? 0) <= (tail.at ?? 0) ? tail : far(r) ? tailIn(r) : {}, gone = seenTo(m, `${r.key} left`);
   const said = result && result.at > seenTo(m, r.key) ? result : undefined;
   return { ...r, said: said ?? r.said ?? tail?.said, ...(left && now - left.at >= SOON && left.at > gone ? { left } : {}), ...(asks && asks.at > gone ? { asks } : {}), ...(calm && !said ? { calm } : {}),
     ...(r.state === 'stopped' && r.why === 'dialog' && !r.waiting?.length && (r.at ?? now) > (m.seen[`${r.key} left`] ?? 0) ? { dialog: true } : {}) };
@@ -363,8 +369,8 @@ export function parts(rows: readonly Row[], look: Look): { part: Part; title: st
 }
 
 /** 没选过时先打开哪个：等你的里头最急的，在这里回不了的往后排；没有就最近说完、你还没看的 */
-export function firstUp(rows: readonly Row[], marks: Marks): Row | undefined {
-  const up = parts(rows, { marks: { ...marks, pins: [] } }).find((g) => g.part === 'waiting' || g.part === 'unread');
+export function firstUp(rows: readonly Row[], marks: Marks, now?: number): Row | undefined {
+  const up = parts(rows, { marks: { ...marks, pins: [] }, now }).find((g) => g.part === 'waiting' || g.part === 'unread');
   return up?.rows.find((r) => r.can.includes(up.part === 'waiting' ? 'say' : 'read')) ?? up?.rows[0];
 }
 
@@ -517,8 +523,8 @@ export const saidIn = (e: SessionEvent): Said | null => spoken(wordsIn(e), e.fro
 /** A2A-NET 0.8.26 以前的节点会把换行压成空格：没有换行的只认行内写法（加粗、代码、链接），免得一整段变成一个大标题 */
 export const inlineOnly = (text: string): boolean => !text.includes('\n');
 
-/** 多久再读一遍这个会话：在干活或者刚说过话就勤一点 */
-export const nextRead = (working: boolean, sinceSaid: number): number => (working || sinceSaid < 60_000 ? 5_000 : 15_000);
+/** 多久再读一遍这个会话：在干活或者刚说过话就勤一点，别的机器上的不勤 */
+export const nextRead = (working: boolean, sinceSaid: number, away = false): number => (!away && (working || sinceSaid < 60_000) ? 5_000 : 15_000);
 
 /** 人和别的智能体发来的长话先收起来 */
 export const longText = (text: string): boolean => text.length > 400 || text.split('\n').length > 8;
