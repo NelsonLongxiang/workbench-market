@@ -434,7 +434,7 @@ def walk(p):
     shows = [mine(), pg.evaluate(SMALL, '[data-testid=sessions-outside]'), pale_in_both(pg, '[data-testid=sessions-outside]')]; outside.clear()
     with pg.context.expect_page() as tab: apart.locator('li', has_text='吊具年检排期').get_by_role('link', name='在 DSH 打开').click()
     check('没入网、目标没做完的收成一行，点开一个一行：叫什么、目标走到哪；点「在 DSH 打开」直接到那个会话；点得中、两种配色都看得清；不算进页头的数', shut == [['没入网，目标没做完', '2'], 0] and shows == [[['冷却水水质月报', ['它说目标做不下去 2/9 轮']], ['吊具年检排期', ['目标停着 0/9 轮']]], [], []] and until(pg, lambda: [u.split('#')[0] for u in outside] == [cfg['sites']['甲'] + '/']) and '没入网' not in top(pg), [shut, shows, outside, top(pg)])
-    tab.value.close(); pg.get_by_test_id('sessions-find').fill('吊具'); check('按名字也找得到它，找的时候自己摊开', until(pg, lambda: mine() == [['吊具年检排期', ['目标停着 0/9 轮']]]) and pg.get_by_test_id('session-row').count() == 0 and not pg.errors, [mine(), pg.errors])
+    tab.value.close(); pg.get_by_test_id('sessions-outside').locator('summary').click(); shut = mine() == []; pg.get_by_test_id('sessions-find').fill('吊具'); check('按名字也找得到它，找的时候自己摊开', shut and until(pg, lambda: mine() == [['吊具年检排期', ['目标停着 0/9 轮']]]) and pg.get_by_test_id('session-row').count() == 0 and not pg.errors, [mine(), pg.errors])
     pg.context.close(); ctl(goal=False, tells={}); outside.clear()
 
     # —— 智能体替他拟好的话：放在输入框里，他看过、点一次「发出」才算数 ——
@@ -476,7 +476,7 @@ def walk(p):
     fifth = put('把润滑周期写进台账。'); tick(); placed = inbox(); away(); agent(0, 'withdraw', draft=fifth); tick(); home()
     check('放好了没动过、换去看别的会话，这时智能体收回了：回来框里是空的，不留一句冒充他打的', placed == '把润滑周期写进台账。' and inbox() == '' and draft.count() == 0, [placed, inbox(), line()])
     sixth = put('把润滑周期写进台账。'); tick(); box.press_sequentially('写清楚是谁核的。'); away(); home(); kept = [inbox(), line()]
-    pg.reload(); until(pg, lambda: inbox() != ''); again = [inbox(), line()]
+    pg.reload(); until(pg, lambda: inbox() != '' and len(line()) > 1); again = [inbox(), line()]
     check('他改过的：换个会话回来、刷新以后都还在，还写着是谁拟的', kept == again == ['把润滑周期写进台账。写清楚是谁核的。', ['synthetic-planner 替你拟的，可以改', '不用']], [kept, again])
     out.click(); until(pg, lambda: len(reached()) == 4)
     check('改过再发：送到的是改过的，智能体查得到他改过', reached()[3] == [kept[0], 1] and [agent(0, 'list')['drafts'][0][k] for k in ('id', 'state', 'changed', 'own')] == [sixth, 'sent', True, True], [reached()[3:], agent(0, 'list')['drafts'][0]]); ctl(say=[44, 'it', '写好了。'])
