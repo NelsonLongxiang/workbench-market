@@ -31,7 +31,7 @@ import { LEFT_ROW, QUIET_ROW } from './seat-conversation/events.ts';
 import { createSeatSessions, type Observable, type SeatSnapshot, type Standing } from './seat-conversation/sessions.ts';
 import type { Choice } from '../choice-view.ts';
 import type { SeatTarget } from '../seat-session.ts';
-import type { TaskSaid } from '../sessions-view.ts';
+import type { Plan, TaskSaid } from '../sessions-view.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- 上游插件之间的服务类型不引进来（api 类包会带进 DSH 运行时） */
 type Plugin = { name: string; inject?: any; apply: (ctx: any) => unknown };
@@ -46,6 +46,8 @@ export interface ConversationOptions {
   readonly standing?: Standing;
   /** 停当前轮之前先问一句 */
   readonly confirmStop?: () => Promise<boolean>;
+  /** 他亲手发的这句，要不要先动它的目标。只有「会话」页有 */
+  readonly plan?: (text: string, goal: boolean) => Plan;
   /** 智能体替他拟好、等他发的话往哪放。只有「会话」页有 */
   readonly desk?: Desk;
   /** 它自己写的「当前任务」由页面另外摆出来：读到了更新的一份、没有了都说一声，话里的那几行收成一行。不给就照原样写在话里 */
@@ -150,7 +152,7 @@ function Frame(props: { renderSlot: (name: string, p: object, o: { entryKey: str
 export const mountSeatConversation = (container: HTMLElement, target: SeatTarget): Promise<MountedConversation> =>
   mountConversation(container, { id: target.seat_id, name: '席位', datasource: createSeatConversationDataSource(target) });
 
-export async function mountConversation(container: HTMLElement, { id, name, datasource, standing, confirmStop, desk, onTask, onChoice, onChoose, slow }: ConversationOptions): Promise<MountedConversation> {
+export async function mountConversation(container: HTMLElement, { id, name, datasource, standing, confirmStop, plan, desk, onTask, onChoice, onChoose, slow }: ConversationOptions): Promise<MountedConversation> {
   const renderer = await loadDshUiRenderer();
   const locale = await plugin('@deepseek-ai/dsh-client-locale', () => import('@deepseek-ai/dsh-client-locale/client' as string));
   const uiSession = await plugin('@deepseek-ai/dsh-client-ui-session', () => import('@deepseek-ai/dsh-client-ui-session/client' as string));
@@ -201,7 +203,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
       name: 'wm.seat.services',
       apply(ctx: any) {
         for (const [name, value] of Object.entries(standIns(enter, openFile))) ctx.provide(name, value);
-        seat = createSeatSessions<unknown>({ sessionId: id, datasource, scope: ctx, sendMode, confirmStop, onTask, onChoice, slow });
+        seat = createSeatSessions<unknown>({ sessionId: id, datasource, scope: ctx, sendMode, confirmStop, plan, onTask, onChoice, slow });
         if (standing) seat.setStanding(standing);
         ctx.provide('sessions', seat.sessions);
       },

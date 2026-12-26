@@ -18,8 +18,8 @@ export interface SessionEvent {
 export interface SessionPage { events: SessionEvent[]; next?: number; voice?: boolean }
 /** 读哪一段、多少件、每段话要多长；said：只要两边说的话 */
 export interface PageAsk { before?: number; limit?: number; chars?: number; said?: boolean }
-/** unheard：那台不认他本人的话了，这句没发出去，再发就是代办；gone：照着发的那份草稿刚被收回、发过了，这句也没发出去；asleep：没叫醒它，从那台的 DSH 打开可能把整台拖停 */
-export type SessionProblem = { ok: false; text: string; unavailable: boolean; unheard?: true; gone?: true; asleep?: true };
+/** unheard：那台不认他本人的话了，这句没发出去，再发就是代办；gone：照着发的那份草稿刚被收回、发过了，这句也没发出去；asleep：没叫醒它，从那台的 DSH 打开可能把整台拖停；answered：送到了，那台答的是这条命令现在办不了 */
+export type SessionProblem = { ok: false; text: string; unavailable: boolean; unheard?: true; gone?: true; asleep?: true; answered?: true };
 export type SessionResult<T> = { ok: true; data: T; decision?: boolean } | SessionProblem;
 /** 发之前就写在输入框旁边的：节点太旧，或者还没给市场配「属主本人的话」那份委托 */
 export const AS_PROXY_SHORT = '这台会当成代办的话';
@@ -152,6 +152,7 @@ export async function sendSeatAction(target: SeatTarget, action: SeatAction, sig
 /** 「/goal …」那台当场办的结果是英文的：常见的几句写成中文，别的照原文 */
 export function goalText(done: boolean, said: string): string {
   if (/^Goal resumed/.test(said)) return '目标恢复了，它会接着做。';
+  if (/^Goal paused/.test(said)) return '目标按停了。';
   if (/^No goal/.test(said)) return '它现在没有目标。';
   if (/not valid for the current state/.test(said)) return '这条现在办不了：它的目标可能已经在做、已经做完，或者轮数用完了。轮数用完的，说一句「加几轮，继续做」。';
   return said.trim() || (done ? '办好了。' : '没办成，那台没说原因。');
@@ -165,7 +166,7 @@ export function actionResult(action: SeatAction, body: Record<string, unknown>, 
   // 本人说的「/goal …」：那台当场办了，不进会话
   if (body.delivered === 'command') {
     const text = goalText(body.done === true, String(body.result ?? ''));
-    return body.done === true ? { ok: true, data: text, decision: true } : { ok: false, text, unavailable: false };
+    return body.done === true ? { ok: true, data: text, decision: true } : { ok: false, text, unavailable: false, answered: true };
   }
   if (body.delivered !== (action.action === 'steer' ? 'steered' : 'queued')) return null;
   // #1107：席位闲着时服务端先叫醒它再送话（woken），本人看到的是「它已经在处理」，不是「排上了」

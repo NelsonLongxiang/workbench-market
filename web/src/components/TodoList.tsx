@@ -3,7 +3,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { App, Button } from 'antd';
-import { aboutOf, choosing, homeGo, homeLine, optionsOf, type Row } from '../sessions-view';
+import { aboutOf, choosing, homeGo, homeLine, optionsOf, toneOf, type Row } from '../sessions-view';
 import { nameOf, type Option } from '../choice-view';
 import { findNav } from '../nav';
 import { pageLink } from '../page-paths';
@@ -85,7 +85,7 @@ export default function TodoList({ items, admin, again }: { items: readonly Todo
   if (!items.length) return null;
   return <section aria-label="要你动手" data-testid="home-todo">
     <div className="wm-sec-h"><h3>要你动手</h3><span className="wm-sec-n" data-testid="home-todo-n">{items.length}</span></div>
-    <ul className="wm-talks wm-todos" onMouseEnter={() => setOver(order.map((x) => x.key))} onMouseLeave={() => setOver(null)}>{shown.map((x, i) => <li key={x.key} data-testid="home-todo-item" data-kind={x.kind}>
+    <ul className="wm-talks wm-todos" onMouseEnter={() => setOver(order.map((x) => x.key))} onMouseLeave={() => setOver(null)}>{shown.map((x, i) => <li key={x.key} className="wm-state wm-state-card" data-tone={toneOf('waiting')} data-testid="home-todo-item" data-kind={x.kind}>
       {x.kind === 'talk' ? <Talk row={x.row} until={x.until} at={x.at} lead={i === 0} /> : x.kind === 'entry' ? <Entry todo={x} lead={i === 0} again={again} />
         : x.kind === 'click' ? <Ask {...x} lead={i === 0} /> : <DecisionCard item={x.item} admin={admin} onDone={() => undefined} lead={i === 0} />}
     </li>)}</ul>

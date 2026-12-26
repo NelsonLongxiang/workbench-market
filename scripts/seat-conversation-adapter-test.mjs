@@ -822,6 +822,61 @@ await test('那台不认他本人的话了：这句没送成，原因留着；�
   assert.deepEqual(s.datasource.calls.filter(([what]) => what === 'send'), [['send', 'queue', '先停一下', '本人'], ['send', 'queue', '先停一下']]);
   await s.close();
 });
+await test('先动目标再说这一句：那台答了才说；写目标怎么样了，留到下一次说；那台说办不了的，这句照样说', async () => {
+  for (const [answer, told] of [[{ ok: true, data: '目标按停了。', decision: true }, '停住了'], [{ ok: false, text: '现在办不了', unavailable: false, answered: true }, '没停住']]) {
+    const s = await open({ plan: (text) => ({ command: '/目标命令', text, done: '停住了', refused: '没停住' }) }), cleared = [], sends = s.datasource.send;
+    s.datasource.voice = true;
+    await s.seat.refresh();
+    s.datasource.send = async (text, ...rest) => { const r = await sends(text, ...rest); if (!text.startsWith('/')) return { ok: true, data: '已叫醒它。' }; await frame(); cleared.push(s.datasource.calls.filter(([what]) => what === 'send').length); return answer; };
+    const { requestId } = s.seat.binding.session.beginSubmission({ onAccept: () => cleared.push('清掉') });
+    assert.equal((await say(s, '先别动', 'queue', requestId)).ok, true);
+    assert.deepEqual(s.datasource.calls.filter(([what]) => what === 'send'), [['send', 'queue', '/目标命令', '本人'], ['send', 'queue', '先别动', '本人']]);
+    assert.deepEqual([cleared, s.snap().receipt, s.snap().unsent, sentOf(s)], [[1, '清掉'], told, null, ['transcript:先别动']], '命令有了答复才说第二句，字只清一次');
+    arrive(s, '先别动'); await s.seat.refresh(true); await frame();
+    assert.deepEqual([s.snap().receipt, sentOf(s)], [told, []], '那句出现了，目标怎么样了还写着');
+    await s.close();
+  }
+});
+await test('只动目标、不另说的：办成了就是说成了，不列成一句；那台说办不了，原来那句照样说', async () => {
+  const s = await open({ plan: () => ({ command: '/目标命令', refused: '没接上' }) });
+  s.datasource.voice = true;
+  await s.seat.refresh();
+  const sent = () => s.datasource.calls.splice(0).filter(([what]) => what === 'send').map((c) => c[2]), sends = s.datasource.send;
+  s.datasource.send = async (text, ...rest) => { await sends(text, ...rest); return { ok: true, data: '目标恢复了。', decision: true }; };
+  await say(s, '接着做');
+  assert.deepEqual([sent(), s.snap().receipt, sentOf(s)], [['/目标命令'], '目标恢复了。', []]);
+  s.datasource.send = async (text, ...rest) => { await sends(text, ...rest); return text.startsWith('/') ? { ok: false, text: '现在办不了', unavailable: false, answered: true } : { ok: true, data: 'ok' }; };
+  await say(s, '接着做');
+  assert.deepEqual([sent(), s.snap().receipt, s.snap().unsent, sentOf(s)], [['/目标命令', '接着做'], '没接上', null, ['transcript:接着做']]);
+  await s.close();
+});
+await test('目标那一下没送到（断网、叫不醒、那台不认本人的话了）：到此为止，这句不说，字留着；目标停了、这句没送成的，两样都写', async () => {
+  for (const [broken, sent, unsent, receipt] of [['/目标命令', ['/目标命令'], '没送到', null], ['先别动', ['/目标命令', '先别动'], '没送到', '停住了']]) {
+    const s = await open({ plan: (text) => ({ command: '/目标命令', text, done: '停住了', refused: '没停住' }) }), cleared = [], sends = s.datasource.send;
+    s.datasource.voice = true;
+    await s.seat.refresh();
+    s.datasource.send = async (text, ...rest) => { await sends(text, ...rest); return text === broken ? { ok: false, text: '没送到', unavailable: false } : { ok: true, data: '好了', decision: true }; };
+    const { requestId } = s.seat.binding.session.beginSubmission({ onAccept: () => cleared.push('清掉') });
+    assert.equal((await say(s, '先别动', 'queue', requestId)).ok, false);
+    assert.deepEqual([s.datasource.calls.filter(([what]) => what === 'send').map((c) => c[2]), s.snap().unsent, s.snap().receipt, cleared, sentOf(s)], [sent, unsent, receipt, [], []]);
+    await s.close();
+  }
+});
+await test('换成别的话说的（先加几轮）：发出去、列出来、在会话里认的都是换过的那句；代办的、没有这一问的，照原样说，不动目标', async () => {
+  const asked = [], s = await open({ plan: (text, goal) => { asked.push([text, goal]); return { text: '再加几轮，接着做' }; } }), sent = () => s.datasource.calls.splice(0).filter(([what]) => what === 'send').map((c) => c.slice(2));
+  s.datasource.voice = true;
+  await s.seat.refresh();
+  s.seat.setStanding({ running: false, stopped: true, at: T0 + 99_000, asked: Date.now(), goal: true });
+  await say(s, '继续');
+  assert.deepEqual([asked.splice(0), sent(), sentOf(s)], [[['继续', true]], [['再加几轮，接着做', '本人']], ['transcript:再加几轮，接着做']]);
+  arrive(s, '再加几轮，接着做'); await s.seat.refresh(true); await frame();
+  assert.deepEqual(sentOf(s), [], '会话里出现的是换过的那句，照它认');
+  s.datasource.voice = false;
+  await s.seat.refresh(true);
+  await say(s, '接着做');
+  assert.deepEqual([asked, sent()], [[], [['接着做']]]);
+  await s.close();
+});
 await test('代办的没送成：不多读一遍', async () => {
   const s = await open();
   await s.seat.refresh();

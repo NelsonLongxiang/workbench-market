@@ -179,6 +179,11 @@ const answers = (name) => ({
     if (own !== (body.speaker?.kind === 'owner')) return [403, { ok: false, code: 'owner-voice-required', error: 'nothing was delivered' }];
     if (own && !heeds) return [403, { ok: false, code: 'owner-delegate', error: 'revoked' }];
     if (asleep.has(body.id)) return [409, { ok: false, code: 'not-live', error: 'the session is joined but not running', ...(asleep.get(body.id) ? { why: asleep.get(body.id) } : {}) }];
+    if (own && body.text === '/goal pause') {
+      const goal = tells.get(body.id)?.goal, on = goal?.state === 'active' || goal?.why === 'disarmed';
+      if (on) { Object.assign(row, { status: 'idle', mtimeMs: now }); goals.add(body.id); tells.set(body.id, { goal: { ...goal, state: 'stopped', why: 'paused' } }); }
+      return [200, { ok: true, delivered: 'command', speaker: body.speaker, result: on ? { kind: 'success', text: 'Goal paused\nStatus: paused' } : { kind: 'error', text: 'The goal command is not valid for the current state. Run /goal to view available commands.' } }];
+    }
     if (own && body.text === '/goal resume') {
       const goal = goals.delete(body.id);
       if (goal) Object.assign(row, { status: 'running', mtimeMs: now });
@@ -229,8 +234,9 @@ const ctl = createServer(async (req, res) => {
   if (ask.mac !== undefined) mac = ask.mac;
   if (ask.clicks !== undefined) clicks = ask.clicks ?? undefined;
   if (ask.goal !== undefined) {
-    LISTS.甲 = LISTS.甲.filter((s) => s.id !== dsh(43));
-    if (ask.goal) { LISTS.甲.push({ id: dsh(43), name: '轴承寿命试算', joined: true, live: true, archived: false, status: 'idle', mtimeMs: ago(20 * MIN) }); goals.add(dsh(43)); }
+    if (!ask.goal) LISTS.甲 = LISTS.甲.filter((s) => s.id !== dsh(43));
+    else if (!LISTS.甲.some((s) => s.id === dsh(43))) LISTS.甲.push({ id: dsh(43), name: '轴承寿命试算', joined: true, live: true, archived: false, status: 'idle', mtimeMs: ago(20 * MIN) });
+    if (ask.goal) goals.add(dsh(43));
   }
   if (ask.bench !== undefined) {
     LISTS.甲 = LISTS.甲.filter((s) => s.id !== dsh(44));

@@ -1,7 +1,7 @@
 /** 全景上说完了他还没看的会话，只有市场属主看得到。一行一个，整行都能点，直接到那个会话。在等他的在上面那张单子里（TodoList.tsx）。
  *  谁排在哪、那一句写什么，和「会话」页是同一份判断（web/src/sessions-view.ts）；在这里列出来不算看过，点进去才算。 */
 import { Link } from 'react-router-dom';
-import { homeGo, homeLine, movedAt, type Row } from '../sessions-view';
+import { homeGo, homeLine, movedAt, toneOf, type Row } from '../sessions-view';
 import RelTime from './RelTime';
 
 /** max：最多列几个，其余到「会话」看 */
@@ -11,7 +11,7 @@ export default function HomeTalks({ rows, max }: { rows: readonly Row[]; max: nu
     <div className="wm-sec-h"><h3>说完了你还没看的会话</h3><span className="wm-sec-n">{rows.length}</span><Link to="/sessions" className="wm-sec-more">全部 →</Link></div>
     <ul className="wm-talks">{rows.slice(0, max).map((r) => {
       const at = movedAt(r);
-      return <li key={r.key}><Link to={`/sessions?${new URLSearchParams({ node: r.node, s: r.id })}`} className="wm-talk" data-testid="home-talk">
+      return <li key={r.key} className="wm-state wm-state-card" data-tone={toneOf('unread')}><Link to={`/sessions?${new URLSearchParams({ node: r.node, s: r.id })}`} className="wm-talk" data-testid="home-talk">
         <span className="wm-talk-who" title={`${r.name} · ${r.place}`}><b>{r.name}</b><span>{r.where}</span></span>
         <span className="wm-talk-said">{homeLine(r)}</span>
         <span className="wm-talk-at">{at ? <RelTime value={new Date(at).toISOString()} /> : null}</span>
