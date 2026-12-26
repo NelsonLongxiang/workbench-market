@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, answered, askedAt, askText, choosing, clockOf, draftText, ENDLESS, firstUp, goalLine, goalOpen, harnessText, homeGo, homeLine, inlineOnly, lastSaid, letGo, longText, marksText, MORE_ROUNDS, movedAt, newMarks, nextRead, noteAsleep, offerText, outsideRows, parseMarks, partOf, parts, PHRASES, placesOf, plain, rowState, siteOf, SOON, spoken, standingOf, stateText, stillAsked, stillAsleep, summary, swapPhrase, tailOf, taskOf, taskText, taskWords, unanswered, unread, withChoice, withDrafts, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, answered, askedAt, askLine, askText, AT_DIALOG, choosing, clockOf, draftText, ENDLESS, firstUp, goalLine, goalOpen, harnessText, homeGo, homeLine, inlineOnly, lastSaid, letGo, longText, marksText, MORE_ROUNDS, movedAt, newMarks, nextRead, noteAsleep, offerText, outsideRows, parseMarks, partOf, parts, PHRASES, placesOf, plain, rowState, siteOf, SOON, spoken, standingOf, stateText, stillAsked, stillAsleep, summary, swapPhrase, tailOf, taskOf, taskText, taskWords, unanswered, unread, withChoice, withDrafts, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
 import { notWoken } from '../web/src/seat-session.ts';
@@ -69,10 +69,42 @@ test('在等人的不管什么状态都进「等你」；没见过的状态进�
   assert.deepEqual([at({ state: 'stopped', waiting: [{ what: '选一个' }] }), at({ waiting: [] }), at({ state: 'paused' })], ['waiting', 'idle', 'other']);
   assert.equal(stateText({ state: 'paused' }), 'paused');
 });
+test('停在它自己窗口弹窗上的算「等你」，写明要到那台上去点；说了问什么的照它说的写', () => {
+  const marks = newMarks(NOW), stop = (more = {}) => listOf(session('claude-code:1', { harness: 'claude-code', state: 'stopped', why: 'dialog', can: [], ...more }))[0], at = (r, m = marks) => withTail(r, undefined, m, NOW);
+  const r = at(stop());
+  assert.deepEqual([partOf(r, { marks, now: NOW }), askLine(r), homeLine(r), homeGo(r), stateText(r, NOW)], ['waiting', AT_DIALOG, AT_DIALOG, '去看', '停了：在等你答']);
+  assert.deepEqual([standingOf(r).stopped, summary([r], { marks, now: NOW })], [false, '1 个在等你'], '在等人的不算停了');
+  assert.equal(partOf(at(stop({ at: ago(24 * 9) })), { marks, now: NOW }), 'waiting', '停了九天的也还在等');
+  assert.equal(partOf(at(stop({ at: undefined })), { marks, now: NOW }), 'waiting', '没写几时动过的也算');
+  const told = at(stop({ waiting: [{ what: '选哪家？' }] }));
+  assert.deepEqual([told.dialog, askLine(told)], [undefined, '选哪家？']);
+  for (const more of [{ why: 'limit' }, { why: 'error' }, { why: undefined }, { state: 'working' }]) assert.equal(at(stop(more)).dialog, undefined, JSON.stringify(more));
+});
+test('停在弹窗上的点了「不用管了」：不再提，它又动过才再提', () => {
+  const marks = newMarks(NOW), stop = (at) => withTail(listOf(session('claude-code:1', { harness: 'claude-code', state: 'stopped', why: 'dialog', can: [], at }))[0], undefined, now, NOW);
+  let now = marks;
+  const r = stop(ago(2));
+  assert.equal(askedAt(r), ago(2));
+  now = withSeen(marks, letGo(r.key, askedAt(r)));
+  assert.deepEqual([partOf(stop(ago(2)), { marks: now, now: NOW }), partOf(stop(ago(1)), { marks: now, now: NOW })], ['stopped', 'waiting']);
+});
+test('别的机器报来的，读清单时五分钟没报过：归「断了」，写几分钟没报，不再说它在干活；在等人的留在「等你」', () => {
+  const marks = newMarks(NOW), look = { marks, now: NOW }, MIN = 60_000;
+  const row = (quiet, more = {}, asked = NOW) => withTail(allRows([{ node: node('peer_a'), asked, sessions: [session('claude-code:1', { harness: 'claude-code', can: ['read'], state: 'working', at: NOW - MIN, machine: { id: 'm1', name: '机器一', seen_at: asked - quiet }, ...more })] }])[0], undefined, marks, NOW);
+  const says = (r) => [partOf(r, look), stateText(r, NOW), rowState(r, partOf(r, look), look), standingOf(r).running];
+  assert.deepEqual(says(row(5 * MIN - 1)), ['working', '在干活', '', true]);
+  assert.deepEqual(says(row(5 * MIN)), ['lost', '这台 5 分钟没报了', '这台 5 分钟没报了', false]);
+  assert.deepEqual(says(row(20 * MIN, { state: 'lost' })), ['lost', '这台 20 分钟没报了', '这台 20 分钟没报了', false]);
+  assert.deepEqual(says(row(8 * MIN, { state: 'idle', said: { text: '好了。', at: NOW - MIN } })).slice(0, 2), ['lost', '这台 8 分钟没报了'], '不算说完了没看');
+  assert.deepEqual(says(row(8 * MIN, { state: 'stopped', why: 'dialog' })).slice(0, 2), ['waiting', '停了：在等你答 · 这台 8 分钟没报了']);
+  assert.deepEqual(says(row(8 * MIN, { state: 'stopped', why: 'dialog', waiting: [{ what: '选哪家？' }] })).slice(0, 2), ['waiting', '停了：在等你答 · 这台 8 分钟没报了']);
+  assert.equal(partOf(row(20_000, {}, NOW - 30 * MIN), look), 'working', '清单是半小时前读的、那时它刚报过：等清单重读，不先说断了');
+  assert.equal(partOf(listOf(session('s1', { state: 'working', at: NOW - MIN }))[0], look), 'working', '节点自己的会话没有这一说');
+});
 test('停了写明为什么；没见过的原因原样写', () => {
   assert.equal(stateText({ state: 'stopped', why: 'limit' }), '停了：额度用完');
   assert.equal(stateText({ state: 'stopped', why: 'error' }), '停了：出错');
-  assert.equal(stateText({ state: 'stopped', why: 'dialog' }), '停了：等弹窗');
+  assert.equal(stateText({ state: 'stopped', why: 'dialog' }), '停了：在等你答');
   assert.equal(stateText({ state: 'stopped', why: 'exited' }), '停了：进程没了');
   assert.equal(stateText({ state: 'stopped', why: 'quota-2' }), '停了：quota-2');
   assert.equal(stateText({ state: 'working' }), '在干活');
