@@ -76,19 +76,22 @@ export function Left({ node: { data }, useSession }: { node: { readonly data: Le
 }
 
 /** 输入框上面那一行：刚才那句的答复、没发成的原因、重读没成的原因（「请先刷新确认」这种话得留着），
- *  它停着的目标，和这台把从这里说的话当成谁说的。say：替人说一句现成的，和他自己打的一样算 */
-export function SayLine({ useSession, say }: { useSession: UseSession; say: (text: string) => Promise<unknown> }) {
+ *  要他去那台电脑上点的「允许」，它停着的目标，和这台把从这里说的话当成谁说的。say：替人说一句现成的，和他自己打的一样算；giveUp：不等他点「允许」了 */
+export function SayLine({ useSession, say, giveUp }: { useSession: UseSession; say: (text: string) => Promise<unknown>; giveUp: () => void }) {
   const receipt = useSession((s) => s.receipt);
   const unsent = useSession((s) => s.unsent);
+  const confirm = useSession((s) => s.confirm);
   const unread = useSession((s) => s.readError?.message);
   const long = useSession((s) => s.long);
   const voice = useSession((s) => s.voice), goal = useSession((s) => s.goal) && voice === true;
   const [saying, setSaying] = useState(false);
   const resume = async () => { setSaying(true); try { await say('/goal resume'); } finally { setSaying(false); } };
-  if (!receipt && !unsent && !unread && !long && !goal && voice !== false) return null;
+  if (!receipt && !unsent && !unread && !long && !goal && confirm === null && voice !== false) return null;
   return <div className="wm-chat-line">
     {unread && <p role="alert" data-testid="seat-conversation-error">{unread}</p>}
     {unsent && <p role="alert" data-testid="seat-conversation-send-error">{unsent}</p>}
+    {confirm !== null && <p role="status" className="wm-state wm-chat-goal wm-chat-confirm" data-tone="waiting" data-testid="seat-conversation-confirm"><span>第一次从这个浏览器对它说话，要你点一下：那台电脑上弹出了一个框，{confirm ? <>短码是 <b>{confirm}</b> 就点「允许」</> : '点「允许」'}，这句自动送进去</span>
+      <button type="button" className="wm-chat-more" onClick={giveUp}>不等了</button></p>}
     {receipt && <p role="status" data-testid="seat-conversation-receipt">{receipt}</p>}
     {long && <p role="status" data-testid="seat-conversation-long">这一轮较长，开头还没读到：往上翻到头，点「加载更早」</p>}
     {goal && <p role="status" className="wm-chat-goal" data-testid="seat-conversation-goal">它的目标还没做完，现在停着

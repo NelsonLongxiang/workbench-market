@@ -9,9 +9,9 @@
  */
 import { choiceIn } from '../../asked-view.ts';
 import type { Choice } from '../../choice-view.ts';
-import { byHand, type PageAsk, type SessionEvent, type SessionPage, type SessionResult } from '../../seat-session.ts';
+import { byHand, newerIn, type PageAsk, type SessionBlock, type SessionEvent, type SessionPage, type SessionResult } from '../../seat-session.ts';
 import { answered, goalOpen, SOON, taskOf, unanswered, wordsIn, type Plan, type TaskSaid } from '../../sessions-view.ts';
-import type { ConversationDataSource, ConversationPage } from '../conversation-datasource.ts';
+import type { ConversationDataSource, ConversationPage, Waits } from '../conversation-datasource.ts';
 import { endOf, eventDrawer, LEFT, opened, SeatEventSource, SEQ_SPAN, type End } from './events.ts';
 
 export interface Observable<T> {
@@ -53,6 +53,8 @@ export interface SeatSnapshot {
   readonly awaitingFirstTurn: boolean;
   /** 下面几样上游没有，给 ChatParts.tsx 用。刚才那句没发成的原因 */
   readonly unsent: string | null;
+  /** 刚才那句在等他去那台电脑上点「允许」：要对的短码；null 是没在等 */
+  readonly confirm: string | null;
   /** 停在末尾、人问的还没答的那一行；后面又说了话、又在干活，就没有 */
   readonly left: number | null;
   /** 往前补读了几段，还没见到最近一次有人对它说的那句 */
@@ -83,16 +85,26 @@ const nextFrame = (run: () => void): void => { if (typeof requestAnimationFrame 
 
 /** 头一页、往前翻、接不上时重读，一次要这么多件；平常重读只看最后几件 */
 const PAGE = 100, RECENT = 20;
+/** 线路慢的那台：头一页少要一点，先看得到。每段话只有开头的，随后把最后几句取全 */
+const FIRST: PageAsk = { limit: 40, chars: 2000 }, FILL = 3;
 
 /** 页面从别处知道的：它在不在干活、停没停（在等人的不算停）；at 是它的记录最后动过的时刻（它那台机器的钟），asked 是几时去问的（这个浏览器的钟） */
 export interface Standing { readonly running: boolean; readonly stopped: boolean; readonly at?: number; readonly asked: number; readonly goal?: boolean }
 
-const same = (a: SessionEvent, b?: SessionEvent) => JSON.stringify(a) === JSON.stringify(b);
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** 同一件事，两次要的长短不一样：短的那份正好是长的那份的开头，也算一样 */
+const alike = (a: SessionEvent, b?: SessionEvent): boolean => {
+  const textOf = (x: SessionBlock) => x.text ?? x.arguments ?? '';
+  return same(a, b) || (!!b && a.seq === b.seq && a.type === b.type && a.content.length === b.content.length && a.content.every((x, i) => {
+    const y = b.content[i], [s, t] = [textOf(x), textOf(y)];
+    return same(x, y) || (x.type === y.type && (x.cut && t.startsWith(s) || !!y.cut && s.startsWith(t)));
+  }));
+};
 /** 新读到的一页接不接得上手上的：重叠的每一件都一样才算，给出多出来的几件；接不上（隔了一整页以上、会话换了记录）是 null */
 function freshIn(held: readonly SessionEvent[], events: readonly SessionEvent[]): readonly SessionEvent[] | null {
   const page = events.filter((e) => e.seq >= (held[0]?.seq ?? 0));
   const both = page.length ? held.filter((e) => e.seq >= page[0].seq) : [];
-  return both.length && both.every((e, i) => same(e, page[i])) ? page.slice(both.length) : null;
+  return both.length && both.every((e, i) => alike(e, page[i])) ? page.slice(both.length) : null;
 }
 
 /** 送到了，那台答的是这条命令现在办不了 */
@@ -112,7 +124,7 @@ export function createSeatSessions<Scope>(options: {
   onTask?: (task: TaskSaid | undefined) => void;
   /** 它停下来让人选了、有人理了、过了时间，都说一声；手上这一段看不出来就不说 */
   onChoice?: (choice: Choice | null) => void;
-  /** 去那台的线路很慢：打开时只读一页，不自己往前补 */
+  /** 去那台的线路很慢：打开时只读一页，不自己往前补；隔得更久才整页对一遍 */
   slow?: boolean;
 }) {
   const { sessionId, datasource, scope } = options;
@@ -145,13 +157,18 @@ export function createSeatSessions<Scope>(options: {
   let order = 0, told = 0, asked = 0;
   /** 是在这里按停的，还没再说话 */
   let halted = false;
+  /** 几时整页对过一遍。平常只要手上最后一件以后的；隔一阵、页面藏起来再回来，先整页取一次，那边的记录换过也看得出来 */
+  let wholeAt = 0;
+  const whole = () => Date.now() - wholeAt >= (options.slow ? 5 : 1) * 60_000;
+  /** 不再等他去点「允许」 */
+  let giveUp: (() => void) | null = null;
   let wrote: TaskSaid | undefined;
   let chose: Choice | null | undefined;
 
   const snapshot = store<SeatSnapshot>({
     sessionId, pendingSubmissions: [], running: false, subagent: null, removed: false,
     openState: 'loading', openError: null, hasMore: false, historyWasPartial: false, loadingOlder: false,
-    historyLoadStatus: 'idle', promptError: null, unsent: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false,
+    historyLoadStatus: 'idle', promptError: null, unsent: null, confirm: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false,
     left: null, long: false, goal: false, choice: null, voice: null, receipt: null, readError: null,
   });
   const patch = (change: Partial<SeatSnapshot>) => snapshot.set({ ...snapshot.getSnapshot(), ...change });
@@ -161,7 +178,7 @@ export function createSeatSessions<Scope>(options: {
     for (let left = 4; ; left--) {
       const page = await datasource.readPage(ask, abort.signal), events = page.events.filter((e) => e.seq < upTo);
       if (events.length || page.problem || page.next === undefined || !left) return { ...page, events };
-      ask = { ...ask, before: page.next };
+      ask = { ...ask, before: page.next, after: undefined };
     }
   }
   /** 刚打开时一页可能不够，再往前读几段。看的人要先知道问的是什么；没有那一轮的开头，消息列表也当它是旧的一轮，收成一行，看不到它在做哪一步，
@@ -229,11 +246,12 @@ export function createSeatSessions<Scope>(options: {
     if (disposed) return;
     const mine = ++generation;
     let page: ConversationPage, turn: number, fresh: readonly SessionEvent[] | null;
-    for (let limit = held.length ? RECENT : PAGE; ; limit = PAGE) {
+    let after = whole() ? undefined : held.at(-1)?.seq;
+    for (let limit = held.length ? RECENT : PAGE; ; limit = PAGE, after = undefined) {
       turn = ++order;
-      page = await read({ limit });
+      page = await read(after !== undefined ? { after, limit } : options.slow && limit === PAGE ? FIRST : { limit });
       if (disposed || mine !== generation) return;
-      fresh = freshIn(held, page.events);
+      fresh = newerIn(page, after) ?? freshIn(held, page.events);
       if (fresh || page.problem || limit === PAGE) break;
     }
     if (page.problem) {
@@ -244,6 +262,7 @@ export function createSeatSessions<Scope>(options: {
       return;
     }
     asked = turn;
+    if (after === undefined) wholeAt = Date.now();
     const { voice = null } = page;
     if (!fresh) {
       page = await toOpening(page);
@@ -258,6 +277,17 @@ export function createSeatSessions<Scope>(options: {
     retire();
     // 重读成功＝人已经能核对上一次到底发没发出去，那句提示收掉
     patch({ openState: 'open', openError: null, readError: null, voice, ...(quiet ? {} : { unsent: null }), hasMore: next !== undefined, blank: !held.length && next === undefined });
+    if (!fresh && options.slow) void fill();
+  }
+
+  /** 头一页每段话只有开头的，把最后几句取全：它在问人的那一句多半在结尾。取齐了一起换上，换一件就要整张重画一遍。
+   *  只换手上还在的那几件：等的工夫里换过记录，迟到的就没有地方放 */
+  async function fill(): Promise<void> {
+    const cut = held.filter((e) => e.type !== 'tool/result' && e.content.some((b) => b.type === 'text' && b.cut)).slice(-FILL);
+    const full = new Map((await Promise.all(cut.map(({ seq }) => datasource.readPage({ before: seq + 1, limit: 1 }, abort.signal)))).flatMap(({ events }) => events.map((e) => [e.seq, e] as const)));
+    if (disposed || !cut.some((e) => full.has(e.seq))) return;
+    held = held.map((e) => (cut.includes(e) && full.get(e.seq)) || e);
+    draw();
   }
 
   /** defer：消息列表要自己挑时候接，读回来先放着，等它调 consumeOlder */
@@ -266,7 +296,7 @@ export function createSeatSessions<Scope>(options: {
     if (disposed || ready || next === undefined || snapshot.getSnapshot().loadingOlder) return;
     const mine = epoch;
     patch({ loadingOlder: true, historyLoadStatus: 'loading' });
-    const page = await read({ before: next, limit: PAGE }, held[0]?.seq);
+    const page = await read({ before: next, limit: options.slow ? FIRST.limit : PAGE }, held[0]?.seq);
     if (disposed || mine !== epoch) return;
     if (page.problem) {
       if (page.problem.unavailable) {
@@ -339,7 +369,9 @@ export function createSeatSessions<Scope>(options: {
       const hand = byHand(snapshot.getSnapshot().voice);
       // 目标只认他本人的话：代办的照原样说
       const plan: Plan = (hand.own && options.plan?.(typed, snapshot.getSnapshot().goal)) || { text: typed }, text = plan.text ?? typed;
-      const say = (words: string) => act(() => datasource.send(words, how, abort.signal, hand));
+      const asking = new AbortController(), asks: Waits = { stop: asking.signal, confirm: (confirm) => { if (!disposed && confirm !== snapshot.getSnapshot().confirm) patch({ confirm, unsent: null }); } };
+      giveUp = () => asking.abort();
+      const say = (words: string) => act(() => datasource.send(words, how, abort.signal, hand, asks));
       let result = await say(plan.command ?? text), told: string | undefined;
       // 目标那一下有了答复，再说这一句：办成了、没有要说的就到这里；说办不了的，这句照样说。没送到的到此为止，字还留着
       if (plan.command && !disposed && (result.ok ? plan.text !== undefined : result.error.code === REFUSED)) {
@@ -416,6 +448,8 @@ export function createSeatSessions<Scope>(options: {
     sessions,
     binding,
     refresh,
+    /** 不等他去那台电脑上点「允许」了：那句不送，字留着 */
+    giveUp: (): void => giveUp?.(),
     /** 在输入框上面写一句，留到下一次发 */
     note(words: string): void { if (!disposed) { receiptFor = null; patch({ receipt: words }); } },
     setChoice(choice: Choice | null): void { if (!disposed) patch({ choice }); },

@@ -2,8 +2,8 @@
  * 属主的会话页（只给市场属主）。
  *   GET  /api/node-sessions                       登记着的节点，和接没接通
  *   GET  /api/node-sessions?node=<节点>           这个节点上的会话。一个节点一个请求，哪台没应答不拖住别的
- *   GET  /api/node-sessions/messages?node&session&before&limit&chars&steps   一个会话的最近过程，往前翻页；steps=none 只要两边说的话
- *   POST /api/node-sessions/messages              说一句（steer 插进当前轮 / queue 排到下一轮；own 是本人在页面上亲手发的；draft 是照哪份草稿发的）或停当前轮（stop）
+ *   GET  /api/node-sessions/messages?node&session&before&after&limit&chars&steps   一个会话的最近过程，before 往前翻页，after 只要那一件之后的；steps=none 只要两边说的话
+ *   POST /api/node-sessions/messages              说一句（steer 插进当前轮 / queue 排到下一轮；own 是本人在页面上亲手发的，别的电脑上开着的窗口只收这种；draft 是照哪份草稿发的）或停当前轮（stop）
  *   GET  /api/node-sessions/drafts                智能体放给他的：拟好、等他发的话，请他办的事（services/session-drafts.ts）
  *   POST /api/node-sessions/drafts                点了请他办的事里的一个回答（pick，answer 是第几个，从 0 数），不用了（drop），或者点错了要回来（back）
  *   GET  /api/node-sessions/says?before           智能体用自己的名字对会话说过的话（services/session-agents.ts），新的在前
@@ -17,9 +17,11 @@ import { svc } from '../context.ts';
 import { HttpError } from '../errors.ts';
 import { requestPerson } from '../request-person.ts';
 import { isSessionId, type NodeSessionService } from '../services/node-sessions.ts';
+import { SESSION_ID } from '../services/seat-sessions.ts';
 import type { SessionAgentService } from '../services/session-agents.ts';
 import type { SessionDraftService } from '../services/session-drafts.ts';
-import { ownWords, type OwnerVoiceService } from '../services/owner-voice.ts';
+import { ownWords, type OwnerVoiceService, type OwnWords } from '../services/owner-voice.ts';
+import { ownerBrowser } from '../owner-browser.ts';
 import { MAX_PLACE } from '../services/session-page.ts';
 
 const JUDGED_HERE = '由服务判市场属主，并核节点登记和配对；节点也会拒绝';
@@ -51,17 +53,21 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
   const requestOf = (v: unknown) => str(v, 'request_id', /^[A-Za-z0-9._:-]{1,64}$/, 64);
   const draftOf = (v: unknown, name: string) => str(v, name, /^draft_[0-9a-f]{24}$/, 30);
   const saidOnly = (v: unknown) => v !== undefined && str(v, 'steps', /^none$/, 4) === 'none';
+  /** 送进别的电脑上的窗口，还要报上是哪个浏览器。编号只给核过的属主本人，用不上的时候不给 */
+  const inWindow = (req: express.Request, person: string, session: string, own?: OwnWords): OwnWords | undefined => (
+    own && !SESSION_ID.test(session) && !('ok' in sessions().permit(person)) ? { ...own, browser: ownerBrowser(req, req.res!, person) } : own);
   const bodyOf = (req: express.Request): Record<string, unknown> => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
 
   app.get('/api/node-sessions', { action: 'node-session.list', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => (
     req.query.node === undefined ? sessions().nodes(person) : sessions().sessions(person, nodeOf(req.query.node)))));
 
-  app.get('/api/node-sessions/messages', { action: 'node-session.read', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => (
-    sessions().act(person, nodeOf(req.query.node), sessionOf(req.query.session), { kind: 'read', said: saidOnly(req.query.steps), steps: true, page: {
-      before: page(req.query.before, 'before', 0, MAX_PLACE),
-      limit: page(req.query.limit, 'limit', 1, 100),
-      chars: page(req.query.chars, 'chars', 1, 4000),
-    } }))));
+  app.get('/api/node-sessions/messages', { action: 'node-session.read', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => {
+    const before = page(req.query.before, 'before', 0, MAX_PLACE), after = page(req.query.after, 'after', 0, MAX_PLACE);
+    if (before !== undefined && after !== undefined) throw new HttpError(400, 'before 和 after 只能给一个', { code: 'after_invalid' });
+    return sessions().act(person, nodeOf(req.query.node), sessionOf(req.query.session), { kind: 'read', said: saidOnly(req.query.steps), steps: true, page: {
+      before, after, limit: page(req.query.limit, 'limit', 1, 100), chars: page(req.query.chars, 'chars', 1, 4000),
+    } });
+  }));
 
   app.post('/api/node-sessions/messages', { action: 'node-session.write', kind: 'write', statusNotVerdict: JUDGED_HERE }, route((req, person) => {
     const body = bodyOf(req), node = nodeOf(body.node), session = sessionOf(body.session);
@@ -72,7 +78,7 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
       throw new HttpError(400, '要说的话须为 1 到 8000 字', { code: 'node_session_text_invalid' });
     }
     const { action, text } = body, own = ownWords(body, req.headers.origin), draft = body.draft === undefined ? undefined : draftOf(body.draft, 'draft');
-    const say = () => sessions().act(person, node, session, { kind: action, text, requestId, own });
+    const say = () => sessions().act(person, node, session, { kind: action, text, requestId, own: inWindow(req, person, session, own) });
     return draft ? drafts().send({ id: draft, node, session, text, own: !!own }, person, say) : say();
   }));
 
@@ -85,7 +91,7 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
     if (body.action === 'pick') {
       const { answer } = body, requestId = requestOf(body.request_id), own = ownWords(body, req.headers.origin);
       if (typeof answer !== 'number') throw new HttpError(400, 'answer 是第几个回答，从 0 数', { code: 'session_draft_answer_invalid' });
-      return 'ok' in no ? no : drafts().pick({ id, answer, own: !!own }, person, ({ node, session, text }) => sessions().act(person, node, session, { kind: 'steer', text, requestId, own }));
+      return 'ok' in no ? no : drafts().pick({ id, answer, own: !!own }, person, ({ node, session, text }) => sessions().act(person, node, session, { kind: 'steer', text, requestId, own: inWindow(req, person, session, own) }));
     }
     if (body.action !== 'drop' && body.action !== 'back') throw new HttpError(400, '未知草稿操作', { code: 'node_session_draft_action_invalid' });
     return 'ok' in no ? no : drafts().decide(id, body.action, person);

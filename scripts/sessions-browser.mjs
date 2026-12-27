@@ -138,16 +138,20 @@ const rowsOf = (name) => (name === '乙' ? LISTS.乙 : [...LISTS[name], ...(mac 
 }));
 /** 算有人在说话的来历；别的是宿主自己塞的提示 */
 const SPEAKS = new Set(['user', 'user-question-reply', 'a2a-owner-proxy', 'a2a-relay', 'peer', 'schedule']);
-/** 新版节点的一页：一件事一条，从末尾往前数；steps=none 只要两边说的话，每句写着下一句以前又调了几个工具 */
-function eventsPage(all, { limit, chars, before = Infinity, steps }) {
+/** 新版节点的一页：一件事一条，从末尾往前数；steps=none 只要两边说的话，每句写着下一句以前又调了几个工具。
+ *  after 是只要这一件以后的：中间隔着一整页的、记录换过的，照旧给一整页 */
+function eventsPage(all, { limit, chars, before = Infinity, after, steps }) {
   const spoke = (e) => e.type !== 'tool/result' && !!words(e) && SPEAKS.has(e.data.source?.kind ?? 'user');
   const cut = (b) => { const k = b.arguments === undefined ? 'text' : 'arguments'; return b[k]?.length > chars ? { ...b, [k]: b[k].slice(0, chars), cut: true } : b; };
   const upTo = all.filter((e) => e.seq < before && (steps !== 'none' || spoke(e))), page = upTo.slice(-limit);
-  const after = (e) => all.filter((x) => x.seq >= e.seq && x.seq < (upTo[upTo.indexOf(e) + 1]?.seq ?? before)).flatMap((x) => x.data.message?.content ?? []).filter((b) => b.type === 'tool-call').length;
-  return { format: 'events', ...(page.length < upTo.length ? { next: page[0].seq } : {}), events: page.map((e) => {
+  const did = (e) => all.filter((x) => x.seq >= e.seq && x.seq < (upTo[upTo.indexOf(e) + 1]?.seq ?? before)).flatMap((x) => x.data.message?.content ?? []).filter((b) => b.type === 'tool-call').length;
+  const next = page.length < upTo.length ? page[0].seq : undefined, events = page.map((e) => {
     const from = e.data.message ?? e.data, content = from.content.filter((b) => steps !== 'none' || b.type === 'text').map(cut);
-    return { ...e, ...(steps === 'none' && after(e) ? { steps: after(e) } : {}), data: e.data.message ? { message: { ...from, content } } : { ...from, content } };
-  }) };
+    return { ...e, ...(steps === 'none' && did(e) ? { steps: did(e) } : {}), data: e.data.message ? { message: { ...from, content } } : { ...from, content } };
+  });
+  const whole = { format: 'events', ...(next === undefined ? {} : { next }), events }, at = events.findIndex((e) => e.seq === Number(after));
+  if (after === undefined || (next ?? 0) > Number(after)) return whole;
+  return at < 0 ? { ...whole, anew: true } : { format: 'events', events: events.slice(at + 1) };
 }
 /** 旧版节点的一页：两边说的话，按第几条编号。要了 lines=keep 才留换行，没要就压成一行（表格、列表就画不出来了） */
 function wordsPage(all, { limit, lines, before }) {
@@ -165,12 +169,39 @@ const tells = new Map();
 let unjoined;
 /** 甲节点上等他点「允许」的几条；没给过的，那台还说不出来（旧版本） */
 let clicks;
+/** 会话这会儿在做什么，读一页时带上；清单上写的是一分钟报一次的，会晚一点。没单独写的照清单 */
+const lives = new Map();
+const doing = (id) => { const { state = 'idle', why } = lives.get(id) ?? rowsOf('甲').find((s) => s.id === id) ?? {}; return { state, ...(why ? { why } : {}) }; };
+/** 别的电脑上开着的窗口：那台的程序替他打进去。没见过的浏览器先弹个框问他（allow：他点了允许、不允许，没点是 null）；
+ *  windows：接下来几句那台怎么答，没有就是打进去了。打进去过的编号记着，同一句再送来不再打 */
+const browsers = new Map(), typed = new Map();
+let allow = null, windows = [];
+function typeInto(row, { id, text, speaker, browser, request_id: ask }, now) {
+  const no = (status, code, more) => [status, { ok: false, code, error: 'nothing was typed', ...more }];
+  if (!speaker) return no(403, 'owner-voice-required');
+  if (/^[/!]/.test(text)) return no(422, 'command');
+  if (!/^[\w-]{32,64}$/.test(browser?.id ?? '') || !browser.name || browser.name.length > 80) return no(400, 'browser');
+  if (!row.can.includes('say')) return no(409, 'window', { why: row.mute });
+  if (typed.has(ask)) return [200, { ...typed.get(ask), replayed: true }];
+  if (!browsers.has(browser.id) && allow !== null) { browsers.set(browser.id, allow); allow = null; }
+  if (!browsers.has(browser.id)) return no(409, 'browser-asks', { confirm: 'HKMQ' });
+  if (!browsers.get(browser.id)) return no(403, 'browser-refused');
+  const how = windows.shift();
+  if (how === 'silent') return no(504, 'machine-silent');
+  if (how && how !== 'lost') return no(409, 'window', { why: how });
+  // 打进窗口的，在它的记录里就是人说的一句
+  const busy = doing(id).state === 'working', told = { ok: true, id, delivered: busy ? 'queued' : 'steered', request_id: ask };
+  // 它在忙的，这句先停在那个窗口里，手上这一步完了才进记录
+  if (busy) held.set(id, [...held.get(id) ?? [], they(text, now, 'user')]); else add(short(id), they(text, now, 'user'));
+  lives.set(id, { state: 'working' }); typed.set(ask, told);
+  return how === 'lost' ? (res) => res.destroy() : [200, told];
+}
 const answers = (name) => ({
   '/__dsh_a2a/user/sessions': () => (down.has(name) ? [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }]
     : [200, { ok: true, count: 0, truncated: false, sessions: rowsOf(name), machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(name === '甲' && tells.size ? { outside: { total: unjoined.length, goals: unjoined } } : {}), ...(name === '甲' && clicks ? { clicks } : {}) }]),
   '/__dsh_a2a/user/session': ({ query }) => {
     if (down.has(name) || mute.has(query.id)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
-    return [200, { ok: true, id: query.id, ...(name === '乙' ? wordsPage : eventsPage)(short(query.id), { ...query, limit: Number(query.limit), chars: Number(query.chars) }) }];
+    return [200, { ok: true, id: query.id, ...(name === '乙' ? wordsPage : eventsPage)(short(query.id), { ...query, limit: Number(query.limit), chars: Number(query.chars) }), ...(name === '乙' || query.before ? {} : { now: doing(query.id) }) }];
   },
   '/__dsh_a2a/user/session/prompt': ({ body, by }) => {
     if (down.has(name)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
@@ -178,6 +209,7 @@ const answers = (name) => ({
     // 本人的话只认单独那份委托，那份也只送本人的话；委托撤了就都不认
     if (own !== (body.speaker?.kind === 'owner')) return [403, { ok: false, code: 'owner-voice-required', error: 'nothing was delivered' }];
     if (own && !heeds) return [403, { ok: false, code: 'owner-delegate', error: 'revoked' }];
+    if (!body.id.startsWith('session-')) return typeInto(row, body, now);
     if (asleep.has(body.id)) return [409, { ok: false, code: 'not-live', error: 'the session is joined but not running', ...(asleep.get(body.id) ? { why: asleep.get(body.id) } : {}) }];
     if (own && body.text === '/goal pause') {
       const goal = tells.get(body.id)?.goal, on = goal?.state === 'active' || goal?.why === 'disarmed';
@@ -207,9 +239,11 @@ const nodes = { 甲: fakeDshNode('jia', [SCOPE, VOICE], answers('甲')), 乙: fa
 nodes.甲.version = '0.8.30'; nodes.乙.version = '0.8.27';
 
 /** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
- *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）, outside: [[会话号, 名字, 目标], …] 它没入网的, clicks: 甲节点上等他点「允许」的几条（null 是那台还说不出来）, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）, away: 列不列别的机器报上来、内容要现取的那个,
- *  agent: [第几个智能体, 工具, 参数] }，回节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪）、智能体那一下的结果 */
+ *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）, outside: [[会话号, 名字, 目标], …] 它没入网的, clicks: 甲节点上等他点「允许」的几条（null 是那台还说不出来）, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）, away: 列不列别的机器报上来、内容要现取的那个（写成几样的，照着改它那一行）,
+ *  live: [会话号, 这会儿在做什么] 比清单新的（空的照清单）, heard: 办公室那台刚报过, allow: 那台弹出的框，他点了允许没有, windows: [接下来几句往窗口里打，那台怎么答] 不能打的原因、silent 没应答、lost 打进去了答复没回来,
+ *  agent: [第几个智能体, 工具, 参数] }，会话号写整个的也行；回节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪）、智能体那一下的结果 */
 let agents = [];
+const numbered = (n) => (typeof n === 'number' ? dsh(n) : n);
 const ctl = createServer(async (req, res) => {
   let text = '';
   for await (const c of req) text += c;
@@ -217,12 +251,18 @@ const ctl = createServer(async (req, res) => {
   ahead = ask.ahead ?? ahead;
   if (ask.down) down.add(ask.down);
   if (ask.up) down.delete(ask.up);
-  if (ask.mute) mute.add(dsh(ask.mute));
+  if (ask.mute) mute.add(numbered(ask.mute));
+  if (ask.live) { if (ask.live[1]) lives.set(ask.live[0], ask.live[1]); else lives.delete(ask.live[0]); }
+  if (ask.heard) office.seenAt = new Date(Date.now() + ahead).toISOString();
+  if (ask.allow !== undefined) allow = ask.allow;
+  if (ask.windows) windows = ask.windows;
   if (ask.say) {
-    const [n, who, text, more, failed] = ask.say, time = Date.now() + ahead;
-    add(short(dsh(n)), who === 'back' ? back(text, more, time, failed) : who === 'it' ? it(text, time, more) : they(text, time, more));
-    if (who === 'back') { for (const e of held.get(dsh(n)) ?? []) add(short(dsh(n)), { ...e, time }); held.delete(dsh(n)); }
-    Object.values(LISTS).flat().find((s) => s.id === dsh(n)).mtimeMs = time;
+    const [n, who, text, more, failed] = ask.say, id = numbered(n), time = Date.now() + ahead;
+    if (!id.startsWith('session-')) { for (const e of held.get(id) ?? []) add(short(id), { ...e, time }); held.delete(id); }
+    add(short(id), who === 'back' ? back(text, more, time, failed) : who === 'it' ? it(text, time, more) : they(text, time, more));
+    if (who === 'back') { for (const e of held.get(id) ?? []) add(short(id), { ...e, time }); held.delete(id); }
+    // 别的电脑报来的，清单上的要等它下一次报
+    if (id.startsWith('session-')) Object.values(LISTS).flat().find((s) => s.id === id).mtimeMs = time;
   }
   if (ask.work) {
     const [n, steps] = ask.work, all = short(dsh(n)), begun = Date.now() - steps * 1000;
@@ -242,7 +282,7 @@ const ctl = createServer(async (req, res) => {
     LISTS.甲 = LISTS.甲.filter((s) => s.id !== dsh(44));
     if (ask.bench) LISTS.甲.push({ id: dsh(44), name: '润滑周期表', joined: true, live: true, archived: false, status: 'idle', mtimeMs: short(dsh(44)).at(-1).time });
   }
-  if (ask.away !== undefined) LISTS.甲 = [...LISTS.甲.filter((s) => s.id !== away.id), ...(ask.away ? [{ ...away }] : [])];
+  if (ask.away !== undefined) LISTS.甲 = [...LISTS.甲.filter((s) => s.id !== away.id), ...(ask.away ? [{ ...away, ...ask.away }] : [])];
   if (ask.voice !== undefined) { heeds = ask.voice; if (heeds) await pairVoice(); }
   if (ask.row) Object.assign(LISTS[ask.row[0]].find((s) => [ask.row[1], dsh(ask.row[1])].includes(s.id)), ask.row[2]);
   const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body, by: r.by })));

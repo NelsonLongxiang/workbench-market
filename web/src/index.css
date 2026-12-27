@@ -1453,6 +1453,10 @@ body .wm-chat-answer a:not([href]) { color: inherit; text-decoration: none; curs
 .wm-chat-goal > .wm-chat-offer { flex: 1 1 200px; max-width: max-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wm-chat-more:disabled { opacity: 0.4; cursor: default; }
 .wm-chat-line .wm-chat-proxy { margin-bottom: var(--wm-space-1); padding: 0; background: none; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+/* 要他去那台电脑上点一下「允许」的：和「等你」同一种橙色；要对的短码写大一点 */
+.wm-chat-line .wm-chat-confirm { border: 1px solid var(--wm-state); background: var(--wm-state-bg); color: var(--wm-state-ink); }
+.wm-chat-confirm > span { flex: 1 1 240px; padding-block: var(--wm-space-1); }
+.wm-chat-confirm b { font-size: var(--wm-font-size-subtitle); letter-spacing: 0.12em; }
 .wm-chat-left { margin: 0; }
 /* 它停下来让他选：题目一行起，选项一样一行，再长自己滚 */
 .wm-chat-choice { max-height: 340px; margin: 0 0 var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-3) var(--wm-space-2); overflow-y: auto; border: 1px solid var(--wm-color-border-strong); border-radius: var(--wm-radius-md); background: var(--wm-color-surface); font-size: var(--wm-font-size-body-sm); }

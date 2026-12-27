@@ -55,7 +55,7 @@ export interface ConversationOptions {
   /** 它停下来让人选：认出来、有变化都说一声，页面定了再用 setChoice 摆出来；点了哪一样，写进输入框也由页面办（onChoose）。只有「会话」页有 */
   readonly onChoice?: (choice: Choice | null) => void;
   readonly onChoose?: Choose;
-  /** 去那台的线路很慢：打开时只读一页，更早的由人往前翻 */
+  /** 去那台的线路很慢：打开时只读一页，更早的由人往前翻，平常只要新的 */
   readonly slow?: boolean;
 }
 
@@ -246,7 +246,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
         put('conversation.user.text.node', { key: 'text' }, LongText);
         put('conversation.chat.assistant-actions', { id: 'wm.untimed', order: 0 }, Untimed);
         const say = (text: string) => seat!.binding.session.prompt([{ type: 'text', text }], 'queue');
-        put('conversation.input.dock', { id: 'wm.say', order: 10, inject: () => ({ say }) }, SayLine);
+        put('conversation.input.dock', { id: 'wm.say', order: 10, inject: () => ({ say, giveUp: () => seat!.giveUp() }) }, SayLine);
         if (desk) put('conversation.input.dock', { id: 'wm.draft', order: 11, inject: () => ({ desk }) }, DraftLine);
         if (onChoose) put('conversation.input.dock', { id: 'wm.choice', order: 9, inject: () => ({ choose: onChoose }) }, ChoiceLine);
         put('conversation.chat.node', { key: QUIET_ROW.kind }, () => null);

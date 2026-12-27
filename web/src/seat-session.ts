@@ -14,10 +14,11 @@ export interface SessionEvent {
   type: 'user/message' | 'assistant/message' | 'tool/result';
   seq: number; time?: number; from?: string; speaker?: { kind: 'owner' | 'colleague' | 'agent'; name: string; via?: string; note?: string }; call?: string; failed?: boolean; steps?: number; content: SessionBlock[];
 }
-/** 从旧到新。next：还有更早的，从它往前读；voice：他从这里说的话，那台当他本人说的（true），还是当代办（false）。只给属主 */
-export interface SessionPage { events: SessionEvent[]; next?: number; voice?: boolean }
-/** 读哪一段、多少件、每段话要多长；said：只要两边说的话 */
-export interface PageAsk { before?: number; limit?: number; chars?: number; said?: boolean }
+/** 从旧到新。next：还有更早的，从它往前读；anew：那边的记录换过了，手上的都不算数；now：读的时候它在做什么；voice：他从这里说的话，那台当他本人说的（true），还是当代办（false）。后两样只给属主 */
+export interface SessionPage { events: SessionEvent[]; next?: number; anew?: boolean; now?: Doing; voice?: boolean }
+export interface Doing { state: string; why?: string }
+/** 读哪一段、多少件、每段话要多长；after：只要这一件以后的，和 before 不一起用；said：只要两边说的话 */
+export interface PageAsk { before?: number; after?: number; limit?: number; chars?: number; said?: boolean }
 /** unheard：那台不认他本人的话了，这句没发出去，再发就是代办；gone：照着发的那份草稿刚被收回、发过了，这句也没发出去；asleep：没叫醒它，从那台的 DSH 打开可能把整台拖停；answered：送到了，那台答的是这条命令现在办不了 */
 export type SessionProblem = { ok: false; text: string; unavailable: boolean; unheard?: true; gone?: true; asleep?: true; answered?: true };
 export type SessionResult<T> = { ok: true; data: T; decision?: boolean } | SessionProblem;
@@ -112,16 +113,20 @@ function problem(status: number, body: Record<string, unknown> | null, writing =
   };
 }
 
+/** 只要了 after 以后的，那台照办了没有：中间没隔着，也没说记录换过，就是多出来的几件。旧版本不认，给的是一整页：null，要自己去对 */
+export const newerIn = ({ events, next, anew }: SessionPage, after: number | undefined): readonly SessionEvent[] | null =>
+  (after !== undefined && !anew && next === undefined && events.every((e) => e.seq > after) ? events : null);
 /** 读一页的查询参数 */
-export function pageQuery(target: Record<string, string>, { before, limit = 20, chars = 4000, said }: PageAsk): URLSearchParams {
+export function pageQuery(target: Record<string, string>, { before, after, limit = 20, chars = 4000, said }: PageAsk): URLSearchParams {
   const query = new URLSearchParams({ ...target, limit: String(limit), chars: String(chars) });
   if (before !== undefined) query.set('before', String(before));
+  if (after !== undefined) query.set('after', String(after));
   if (said) query.set('steps', 'none');
   return query;
 }
 /** 读到的一页。每件事的样子服务端逐项核过；这里只认得出是不是这种页（刚上线时，开着的旧页面会读到新写法，反过来也有） */
-export function pageOf({ events, next, voice }: Record<string, unknown>): SessionResult<SessionPage> {
-  return Array.isArray(events) ? { ok: true, data: { events, ...(typeof next === 'number' ? { next } : {}), ...(typeof voice === 'boolean' ? { voice } : {}) } }
+export function pageOf({ events, next, anew, now, voice }: Record<string, unknown>): SessionResult<SessionPage> {
+  return Array.isArray(events) ? { ok: true, data: { events, ...(typeof next === 'number' ? { next } : {}), ...(anew === true ? { anew } : {}), ...(now ? { now: now as Doing } : {}), ...(typeof voice === 'boolean' ? { voice } : {}) } }
     : { ok: false, text: '市场刚更新过，请刷新页面再看。', unavailable: true };
 }
 
@@ -163,6 +168,8 @@ export function actionResult(action: SeatAction, body: Record<string, unknown>, 
   if (action.action === 'stop') {
     return typeof body.stopped !== 'boolean' ? null : { ok: true, data: body.stopped ? '已停止当前轮，队列保留。' : '当前没有可停止的轮次。' };
   }
+  // 别的电脑上开着的窗口：那台的程序替他打进去的
+  if (body.window === true) return body.delivered === 'steered' ? { ok: true, data: '打进它的窗口了，它开始做了。' } : body.delivered === 'queued' ? { ok: true, data: '打进它的窗口了。它在忙，手上这一步完了就看到。' } : null;
   // 本人说的「/goal …」：那台当场办了，不进会话
   if (body.delivered === 'command') {
     const text = goalText(body.done === true, String(body.result ?? ''));

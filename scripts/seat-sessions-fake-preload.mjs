@@ -8,7 +8,7 @@ const origin = 'https://seat-session.synthetic.invalid';
 const key = createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.alloc(32, 47)]), format: 'der', type: 'pkcs8' });
 const delegate = 'dshod_synthetic-replay-delegate', voice = 'dshod_synthetic-replay-owner-voice';
 let scope;
-const session = 'session-11223344-0000-0000-0000-aabbccddeeff';
+const session = 'session-11223344-0000-0000-0000-aabbccddeeff', typed = 'claude-code:synthetic-1';
 const fetchOriginal = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
@@ -35,9 +35,15 @@ globalThis.fetch = async (input, init) => {
     if ((body.speaker?.kind === 'owner') !== (given === voice)) return json({ ok: false, code: 'owner-voice-required', error: 'nothing was delivered' }, 403);
     return json({ ok: true, delivered: body.mode === 'queue' ? 'queued' : 'steered', ...(body.speaker ? { speaker: body.speaker } : {}) });
   }
+  // 和 0.8.32 起的一样：别的电脑上开着的窗口只收属主本人的，还要写明是哪个浏览器；头一次要他在那台上点「允许」
+  if (url.pathname === '/__dsh_a2a/user/session/prompt' && method === 'POST' && body.id === typed && given === voice && body.speaker?.kind === 'owner' && /^[\w-]{32,64}$/.test(body.browser?.id ?? '') && body.browser.name) {
+    return body.text === '接着做' ? json({ ok: true, id: typed, delivered: 'steered', request_id: body.request_id }) : json({ ok: false, code: 'browser-asks', confirm: 'HKMQ', error: 'waiting for the owner' }, 409);
+  }
   if (given !== delegate) return json({ code: 'scope', error: 'missing synthetic delegate' }, 403);
   if (url.pathname === '/__dsh_a2a/user/sessions' && method === 'GET' && ['fixture/11223344', null].includes(url.searchParams.get('team'))) {
-    return json({ sessions: [{ id: session, team: 'fixture/11223344', joined: true, live: true, archived: false }], count: 1, truncated: false });
+    const own = { id: session, team: 'fixture/11223344', joined: true, live: true, archived: false }, machine = { id: 'm-synthetic', name: '合成电脑', seenAt: '2029-12-31T23:59:30Z' };
+    const window = { id: typed, name: '合成窗口', harness: 'claude-code', machine, state: 'idle', can: ['read'], mute: 'off', said: { text: 'replay synthetic last words', at: 1_790_000_060_000 }, mtimeMs: 1_790_000_060_000 };
+    return json({ sessions: url.searchParams.get('team') ? [own] : [own, window], count: 1, truncated: false });
   }
   if (url.pathname === '/__dsh_a2a/user/session' && method === 'GET' && url.searchParams.get('id') === session) {
     // 和 A2A-NET 0.8.28 起的节点一样，一件事一条；steps=none 只给说的话
@@ -47,6 +53,9 @@ globalThis.fetch = async (input, init) => {
       { type: 'assistant/message', seq: 20, time: 1_790_000_060_000, data: { message: { role: 'assistant', content: [text('replay synthetic answer'), ...(all ? [{ type: 'tool-call', id: 'call-1', name: 'bash', arguments: '{"command":"ls"}' }] : [])] } } },
       { type: 'tool/result', seq: 30, time: 1_790_000_061_000, data: { message: { role: 'tool', toolCallId: 'call-1', content: [text('replay synthetic output')] } } },
     ];
+    // 只要手上那一件以后的（0.8.32 起）
+    const after = url.searchParams.get('after');
+    if (after) return json({ ok: true, id: session, format: 'events', events: events.filter((e) => e.seq > Number(after)), now: { state: 'working', since: 1_790_000_060_000 } });
     return json({ ok: true, id: session, format: 'events', events: all ? events : events.slice(0, 2), next: 10 });
   }
   if (url.pathname === '/__dsh_a2a/user/session/stop' && method === 'POST' && body.id === session) {

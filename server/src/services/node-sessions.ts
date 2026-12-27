@@ -9,11 +9,12 @@
  * 清单一行的样子由 A2A-NET 定（GET /__dsh_a2a/user/sessions，0.8.28 起齐全），别家 harness 的会话也报到同一处。
  * 0.8.32 起清单外面还有 clicks：这台上要属主本人点「允许」的配对。没有这一项是那台还说不出，不是没有。
  * 还没报 harness、state、can 的节点，按它现有的 live、status 推；没见过的 harness、state、why 原样交出去。
+ * 别的电脑上开着的窗口（也是 0.8.32 起），那台肯代他打字的，can 里有 say；不肯的写着为什么（mute）。那里只认他本人亲手发的话。
  */
 import type { UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { vaultHasCredential } from '../vault-api.ts';
 import { fail, NodeDelegateService, nodeFailure, object, type JsonObject } from './node-delegate.ts';
-import { actOnSession, clientOptions, SEAT_SESSION_DELEGATE, SESSION_ID, sessionClient, type SessionOperation } from './seat-sessions.ts';
+import { actOnSession, clientOptions, SEAT_SESSION_DELEGATE, SESSION_ID, sessionClient, type SessionClient, type SessionOperation } from './seat-sessions.ts';
 import { goalByHand, type OwnerVoiceService } from './owner-voice.ts';
 import type { GrantService } from './grant.ts';
 import type { PrincipalService } from './principal.ts';
@@ -46,9 +47,12 @@ const machineOf = (v: unknown): JsonObject | undefined => {
   return id || name ? { ...(id ? { id } : {}), ...(name ? { name } : {}), ...(seenAt ? { seen_at: seenAt } : {}) } : undefined;
 };
 
+/** 断线、那台重启停下的目标，宿主自己会接着转（0.8.32 起）：接过几次、最近一次几时、下一次几时；over 是不再自己接，why 是为什么停 */
+const pickupOf = (v: unknown): JsonObject | undefined => (object(v) && Number.isSafeInteger(v.times) && (v.times as number) >= 0
+  ? { times: v.times, at: instant(v.at), next: instant(v.next), ...(v.over === true ? { over: true } : {}), why: clip(v.why, 40) } : undefined);
 /** 它的目标走到哪：在转，或者停着、为什么停，转了几轮。立的是什么目标不交出去 */
 const goalOf = (v: unknown): JsonObject | undefined => (object(v) && (v.state === 'active' || v.state === 'stopped') && [v.rounds, v.maxRounds].every((n) => Number.isSafeInteger(n) && (n as number) >= 0)
-  ? { state: v.state, why: clip(v.why, 40), rounds: v.rounds, maxRounds: v.maxRounds } : undefined);
+  ? { state: v.state, why: clip(v.why, 40), rounds: v.rounds, maxRounds: v.maxRounds, pickup: pickupOf(v.pickup) } : undefined);
 /** 没入网、目标没做完的会话：在这里看不了、说不了话，只列出来 */
 const outsideOf = (v: unknown): JsonObject[] => (object(v) && Array.isArray(v.goals) ? v.goals.slice(0, MAX_ROWS).flatMap((x) => {
   const goal = object(x) ? goalOf(x.goal) : undefined;
@@ -67,6 +71,8 @@ const clicksOf = (v: unknown[]): JsonObject[] => v.slice(0, 50).flatMap((x) => {
 
 /** 页面上能对一个会话办的几样：翻看、说一句、停下这一轮 */
 const ABILITIES = ['read', 'say', 'stop'];
+/** 别的电脑上的窗口，为什么不能代他打字：那台没开、不在能代打的窗口里、会话已经结束 */
+const MUTE = ['off', 'window', 'exited'];
 /** 节点给的一行收成页面要的样子。认不出编号的、归档了的不要。tells：那台说得出目标走到哪，没写就是没有目标（null） */
 function rowOf(raw: unknown, tells = false): JsonObject | null {
   if (!object(raw) || typeof raw.id !== 'string' || !/^[\x21-\x7e]{1,300}$/.test(raw.id) || raw.archived === true) return null;
@@ -90,7 +96,7 @@ function rowOf(raw: unknown, tells = false): JsonObject | null {
     // here 只给第 76 批上线前就开着、一直没刷新的页面看：没有它，那种页面会说哪个都打不开。2026-12-29 起去掉
     can, here: own, why: clip(raw.why, 40), machine, ...(waiting.length ? { waiting } : {}),
     // 上一轮是怎么断的，只给代号；宿主的原话节点也不给
-    ...(own ? { failed: object(raw.failed) ? clip(raw.failed.code, 64) : undefined, goal: goalOf(raw.goal) ?? (tells ? null : undefined) } : {}),
+    ...(own ? { failed: object(raw.failed) ? clip(raw.failed.code, 64) : undefined, goal: goalOf(raw.goal) ?? (tells ? null : undefined) } : { mute: MUTE.find((x) => x === raw.mute) }),
     ...(said ? { said: { text: said, at: instant((raw.said as JsonObject).at) } } : {}),
     queued: Number.isSafeInteger(raw.queued) && (raw.queued as number) > 0 ? raw.queued : undefined,
     at: instant(raw.mtimeMs), url: webLink(raw.url),
@@ -205,6 +211,14 @@ export class NodeSessionService extends NodeDelegateService {
     return this.audit(principal, peerId, 'list', null, await list());
   }
 
+  /** 打进别的电脑上开着的窗口：没有「先叫醒」「排队」之分。steered 是它开始做了，queued 是它在忙，话排在它自己那里 */
+  private async typeInto(client: Pick<SessionClient, 'prompt'>, session: string, text: string, requestId: string, secret: string): Promise<UserResult<JsonObject>> {
+    const said = await client.prompt(session, { mode: 'steer', text, requestId });
+    if (!said.ok) return nodeFailure(said, secret);
+    if (said.delivered !== 'steered' && said.delivered !== 'queued') return fail(502, 'node_session_node_response', '节点返回了无效操作结果');
+    return { ok: true, delivered: said.delivered, window: true, replayed: said.replayed === true };
+  }
+
   /** 读一页、说一句、停当前轮。who 同上 */
   async act(principal: string, peerId: string, session: string, op: SessionOperation, who: () => Actor | UserFailure = () => this.permit(principal)): Promise<UserResult<JsonObject>> {
     const own = op.kind === 'steer' || op.kind === 'queue' ? op.own : undefined;
@@ -213,12 +227,14 @@ export class NodeSessionService extends NodeDelegateService {
       if ('ok' in node) return node;
       const held = (op.kind === 'steer' || op.kind === 'queue') && goalByHand(op.text, own);
       if (held) return held;
+      const typed = !SESSION_ID.test(session) && (op.kind === 'steer' || op.kind === 'queue') ? op : undefined;
+      if (typed && !own?.browser) return fail(403, 'owner_voice_by_hand', '别的电脑上开着的窗口只认市场属主本人亲手点：这句没有送过去。');
       const voice = this.ctx.get('ownerVoice') as OwnerVoiceService;
       const client = await voice.through(sessionClient(node.client(clientOptions(op))), own, node.peer, node.actor);
       if ('ok' in client) return client;
       const heard = op.kind === 'read' ? await voice.heard(node.peer, principal) : undefined, gone = node.still();
       if (gone) return gone;
-      const result = await actOnSession(client, session, op, node.secret, node.still);
+      const result = await (typed ? this.typeInto(client, session, typed.text, typed.requestId, node.secret) : actOnSession(client, session, op, node.secret, node.still));
       return result.ok && heard !== undefined ? { ...result, voice: heard } : result;
     };
     return this.audit(principal, peerId, op.kind, session, await run(), !!own);

@@ -58,17 +58,22 @@ const answer = (seq, text, { time, calls = [], think } = {}) => ({ type: 'assist
 const result = (seq, call, text, { time, failed, cut } = {}) => ({ type: 'tool/result', seq, call, ...(time === undefined ? {} : { time }), ...(failed ? { failed } : {}), content: [words(text, cut && { cut })] });
 
 const LOG = Array.from({ length: TOTAL }, (_, i) => (i % 2 ? answer : said)(i, `合成第 ${i} 条`));
-/** 节点那一头：log 是这个会话的全部事件，一页至多给 size 件（真的节点也会比要的少给，一页有字数上限） */
+/** 节点那一头：log 是这个会话的全部事件，一页至多给 size 件（真的节点也会比要的少给，一页有字数上限）；
+ *  after 为真：认得「只要这一件以后的」（A2A-NET 0.8.32 起），接不上就给一整页，写明记录换过没有。不认的不理这一问，照旧给一整页 */
 function fakeSource() {
-  const calls = [];
+  const calls = [], asks = [];
   const source = {
-    calls, log: [...LOG], size: 2, problem: null, gate: null,
-    readPage: async ({ before, limit }) => {
-      calls.push(['read', before]);
+    calls, asks, log: [...LOG], size: 2, problem: null, gate: null, after: false,
+    readPage: async (ask) => {
+      const { before, after, limit, chars = 4000 } = ask;
+      calls.push(['read', before]); asks.push(ask);
       if (source.gate) await source.gate;
       if (source.problem) return { events: [], problem: source.problem };
-      const seen = source.log.filter((e) => e.seq < (before ?? Infinity)), events = seen.slice(-Math.min(limit, source.size));
-      return { events, ...(seen.length > events.length ? { next: events[0].seq } : {}), ...(source.voice === undefined ? {} : { voice: source.voice }) };
+      const seen = source.log.filter((e) => e.seq < (before ?? Infinity)), events = seen.slice(-Math.min(limit, source.size)).map((e) => ({ ...e, content: e.content.map((b) => (b.text?.length > chars ? { ...b, text: b.text.slice(0, chars), cut: true } : b)) }));
+      const voice = source.voice === undefined ? {} : { voice: source.voice }, page = { events, ...(seen.length > events.length ? { next: events[0].seq } : {}), ...voice };
+      if (!source.after || after === undefined || (page.next ?? 0) > after) return page;
+      const at = events.findIndex((e) => e.seq === after);
+      return at < 0 ? { ...page, anew: true } : { events: events.slice(at + 1), ...voice };
     },
     send: async (text, mode, _signal, hand) => { calls.push(['send', mode, text, ...(hand?.own ? ['本人'] : [])]); return source.refuse?.(hand) ?? { ok: true, data: 'ok' }; },
     stop: async () => { calls.push(['stop']); return { ok: true, data: source.stopText ?? 'ok' }; },
@@ -258,6 +263,103 @@ await test('隔得不远：先只看最后几件，接不上再要一整页，�
   assert.deepEqual(heard(s), range(0, 50));
   assert.equal(s.seat.binding.eventSource.getSnapshot().change.kind, 'append');
   await s.close();
+});
+/** 过一阵再看：只拨这个浏览器的钟 */
+async function after(ms, run) { const { now } = Date; Date.now = () => now() + ms; try { return await run(); } finally { Date.now = now; } }
+/** 重读一遍，这一遍去要了什么 */
+const asking = async (s) => { s.datasource.asks.length = 0; await s.seat.refresh(true); return [...s.datasource.asks]; };
+const shown = (s) => s.seat.binding.eventSource.getSnapshot();
+await test('平常重读只要手上最后一件以后的：多出来的接在后面，没有新的什么都不动；隔一分钟整页对一遍，线路慢的隔五分钟', async () => {
+  for (const [slow, quiet] of [[false, 60_000], [true, 300_000]]) {
+    const s = await open({ slow }), chat = growing(s, 10);
+    Object.assign(s.datasource, { size: Infinity, after: true });
+    await s.seat.refresh();
+    const { revision } = shown(s);
+    assert.deepEqual([await asking(s), shown(s).revision], [[{ after: 9, limit: 20 }], revision]);
+    chat.say(2);
+    assert.deepEqual([await asking(s), heard(s), shown(s).change.kind], [[{ after: 9, limit: 20 }], range(0, 12), 'append']);
+    assert.deepEqual(await after(quiet - 2_000, () => asking(s)), [{ after: 11, limit: 20 }]);
+    await after(quiet + 2_000, async () => assert.deepEqual([await asking(s), await asking(s)], [[{ limit: 20 }], [{ after: 11, limit: 20 }]], '对过一遍，又只要新的'));
+    await s.close();
+  }
+});
+await test('只要新的，接不上就照整页对，不漏也不拼错：那台不认这一问、隔得远了、记录换过', async () => {
+  const s = await open(), chat = growing(s, 10);
+  s.datasource.size = Infinity;
+  await s.seat.refresh();
+  chat.say(2);
+  assert.deepEqual([await asking(s), heard(s)], [[{ after: 9, limit: 20 }], range(0, 12)], '不认的给了一整页，那一页就够对');
+  s.datasource.after = true;
+  chat.say(30);
+  assert.deepEqual([await asking(s), heard(s), shown(s).change.kind], [[{ after: 11, limit: 20 }, { limit: 100 }], range(0, 42), 'append'], '隔了三十件');
+  s.datasource.log = [said(100, '合成长会话 900', { time: 1 }), answer(101, '合成长会话 901', { time: 2 })];
+  assert.deepEqual([await asking(s), heard(s)], [[{ after: 41, limit: 20 }, { limit: 100 }], [900, 901]], '换过记录，后面的编号还更大：不接在旧的后面');
+  await s.close();
+});
+/** 很长的一句：头一页只有开头，问的那句在结尾 */
+const longWords = (n, more = '') => `合成长话 ${n}${more} ${'字'.repeat(3000)}完`;
+const whole = (s) => s.datasource.log.flatMap(({ seq, content: [b] }) => (s.rows().some((n) => JSON.stringify(n.data).includes(b?.text)) ? [seq] : []));
+function longChat(s) {
+  const log = Array.from({ length: 60 }, (_, k) => (k % 2 ? answer : said)(k, k > 18 && k < 24 ? longWords(k) : `合成短话 ${k}。`, { time: T0 + k }));
+  log.splice(50, 7, said(50, longWords(50), { time: T0 + 50 }), answer(51, longWords(51), { time: T0 + 51, calls: [['c1', 'bash', { command: 'ls' }]] }), result(52, 'c1', longWords(52), { time: T0 + 52 }),
+    answer(53, '看过了。', { time: T0 + 53 }), said(54, longWords(54), { time: T0 + 54 }), said(55, '合成短话 55。', { time: T0 + 55 }), answer(56, longWords(56), { time: T0 + 56 }));
+  return Object.assign(s.datasource, { log, size: Infinity, after: true }).log;
+}
+await test('线路慢的：头一页少要一点，先画出来；最后三句只有开头的随后取全，一起换上，更早的、工具的结果不取；往前翻一次也少要。不慢的照旧', async () => {
+  const s = await open({ slow: true });
+  longChat(s);
+  const { readPage } = s.datasource; let release; const gate = new Promise((go) => { release = go; });
+  s.datasource.readPage = async (ask) => { const page = await readPage(ask); if (ask.limit === 1) await gate; return page; };
+  await s.seat.refresh();
+  const long = [19, 20, 21, 22, 23, 50, 51, 52, 54, 56], full = () => whole(s).filter((seq) => long.includes(seq)), { revision } = shown(s);
+  assert.deepEqual([s.datasource.asks, s.rows().length > 20, full(), s.snap().openState], [[{ limit: 40, chars: 2000 }, { before: 52, limit: 1 }, { before: 55, limit: 1 }, { before: 57, limit: 1 }], true, [], 'open'], '还没取全就看得到了');
+  release(); await frame();
+  assert.deepEqual([full(), shown(s).revision], [[51, 54, 56], revision + 1], '一起换上，只重画一遍');
+  s.datasource.asks.length = 0;
+  await s.seat.binding.session.loadOlder();
+  assert.deepEqual([s.datasource.asks, full()], [[{ before: 20, limit: 40 }], [19, 51, 54, 56]]);
+  await s.close();
+  const t = await open();
+  longChat(t);
+  await t.seat.refresh(); await frame();
+  assert.deepEqual([t.datasource.asks, whole(t).filter((seq) => long.includes(seq)).length], [[{ limit: 100 }], long.length]);
+  await t.close();
+});
+await test('同一件，两次要的长短不一样，短的正好是长的开头：是同一件，整页对的时候不重来。字真的变了、换了工具的参数，才整窗换掉', async () => {
+  const s = await open({ slow: true }), log = longChat(s);
+  await s.seat.refresh(); await frame(); await s.seat.binding.session.loadOlder();
+  const from = () => s.rows().length, all = from(), { revision } = shown(s);
+  await after(400_000, async () => {
+    assert.deepEqual([await asking(s), from(), shown(s).revision], [[{ limit: 20 }], all, revision]);
+  });
+  for (const [seq, changed] of [[50, said(50, longWords(50, ' 改过'), { time: T0 + 50 })], [51, answer(51, longWords(51), { time: T0 + 51, calls: [['c1', 'bash', { command: 'pwd' }]] })]]) {
+    const was = log[seq]; log[seq] = changed;
+    await after(800_000 + seq * 400_000, async () => assert.deepEqual([(await asking(s)).slice(0, 2), from() < all], [[{ limit: 20 }, { limit: 40, chars: 2000 }], true], `第 ${seq} 件变了`));
+    log[seq] = was; await after(1_000_000 + seq * 400_000, () => s.seat.refresh()); await frame(); await s.seat.binding.session.loadOlder(); assert.equal(from(), all);
+  }
+  await s.close();
+});
+await test('取全的工夫里会话换了记录、窗口关了：迟到的那几句不要；一句都没取到的，开头照旧留着', async () => {
+  const s = await open({ slow: true });
+  longChat(s);
+  const { readPage } = s.datasource; let release, gate = new Promise((go) => { release = go; });
+  s.datasource.readPage = async (ask) => { const page = await readPage(ask); if (ask.limit === 1) await gate; return page; };
+  await s.seat.refresh();
+  s.datasource.log = [said(56, '换过记录以后的第一句')];
+  await s.seat.refresh();
+  release(); await frame();
+  assert.deepEqual(s.texts(), ['user:换过记录以后的第一句']);
+  longChat(s); gate = new Promise((go) => { release = go; });
+  await s.seat.refresh();
+  const { revision } = shown(s); s.seat.dispose(); release(); await frame();
+  assert.equal(shown(s).revision, revision);
+  await s.close();
+  const t = await open({ slow: true });
+  longChat(t);
+  const read = t.datasource.readPage; t.datasource.readPage = (ask) => (ask.limit === 1 ? { events: [], problem: { text: '没应答', unavailable: false } } : read(ask));
+  await t.seat.refresh(); await frame();
+  assert.deepEqual([t.snap().openState, t.snap().readError, t.rows().length > 0], ['open', null, true]);
+  await t.close();
 });
 await test('节点给了空的一段（全是记账的）：接着往前要，最多连要五段；给到头了还是空的，就是没有话', async () => {
   const s = await open(), read = s.datasource.readPage;
@@ -875,6 +977,28 @@ await test('换成别的话说的（先加几轮）：发出去、列出来、�
   await s.seat.refresh(true);
   await say(s, '接着做');
   assert.deepEqual([asked, sent()], [[], [['接着做']]]);
+  await s.close();
+});
+await test('要他去那台电脑上点「允许」：短码写出来，上一次没发成的那句先收掉；「不等了」只停正在等的这一句；有了结果短码就收起', async () => {
+  const s = await open(), told = [], stops = [], one = (code) => async (_text, _mode, _signal, _hand, waits) => {
+    const was = waits.stop.aborted; waits.confirm(code); told.push([s.snap().confirm, s.snap().unsent]); waits.confirm(code);
+    if (!was) await Promise.race([new Promise((go) => waits.stop.addEventListener('abort', go, { once: true })), new Promise((go) => setTimeout(go, 500))]);
+    stops.push([was, waits.stop.aborted]); waits.confirm(null); return { ok: false, text: '没有再等，字还在。', unavailable: false };
+  };
+  await s.seat.refresh();
+  s.seat.giveUp();
+  for (const code of ['KQXD', 'WNRT']) {
+    s.datasource.send = one(code);
+    const going = say(s, '接着做'); await frame();
+    assert.equal(s.snap().confirm, code);
+    s.seat.giveUp();
+    assert.equal((await going).ok, false);
+    assert.deepEqual([s.snap().confirm, s.snap().unsent, sentOf(s)], [null, '没有再等，字还在。', []]);
+  }
+  assert.deepEqual([told, stops], [[['KQXD', null], ['WNRT', null]], [[false, true], [false, true]]], '第二句从头等');
+  s.datasource.send = one('ABCD');
+  const going = say(s, '接着做'); await frame(); s.seat.dispose(); s.seat.giveUp(); await going;
+  assert.equal(s.snap().confirm, 'ABCD', '窗口关了，不再改它');
   await s.close();
 });
 await test('代办的没送成：不多读一遍', async () => {

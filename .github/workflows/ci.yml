@@ -645,6 +645,8 @@ jobs:
         run: node scripts/seat-conversation-text-unit.mjs
       - name: 「会话」页的判断单测（纯函数，清单怎么分怎么排·一句话是谁说的·常用的话怎么填；单列一步）
         run: node scripts/sessions-view-unit.mjs
+      - name: 「会话」页说一句话的那一头单测（一句一个编号，没收到答复的再送不会送两遍·往别的电脑上的窗口里说，等他去那台点「允许」；单列一步）
+        run: node scripts/node-session-unit.mjs
       - name: 会话收尾那几句是哪一种的单测（纯函数，在等人回话和问的是哪一句·定时的例行回报、没有变化；单列一步）
         run: node scripts/closing-view-unit.mjs
       - name: 会话停下来让人选什么的单测（纯函数，从那次调用的参数里认题目、选项、等到几时·一个词一个词地读，不执行·有人选了、没人答、回过了怎么分；单列一步）

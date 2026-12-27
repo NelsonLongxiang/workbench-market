@@ -7,11 +7,14 @@ import { readSeatSession, sendSeatAction, type PageAsk, type SaidWith, type Seat
 /** 读到的一页；problem 是没读成的原因，这时候一件事都没有。`unavailable`＝没权限或会话没了，已经显示的内容该清掉 */
 export type ConversationPage = SessionPage & { problem?: { text: string; unavailable: boolean } };
 
+/** 送出去还要等他在那台电脑上点「允许」的。confirm：写出要对的短码，null 是不用等了；stop：他说不等了 */
+export interface Waits { readonly confirm: (code: string | null) => void; readonly stop: AbortSignal }
+
 export interface ConversationDataSource {
   /** 不给 before 就是最新的一页 */
   readonly readPage: (ask: PageAsk, signal: AbortSignal) => Promise<ConversationPage>;
   /** 插话或排队。hand：他本人亲手发的才带 */
-  readonly send: (text: string, mode: 'steer' | 'queue', signal: AbortSignal, hand?: SaidWith) => Promise<SessionResult<string>>;
+  readonly send: (text: string, mode: 'steer' | 'queue', signal: AbortSignal, hand?: SaidWith, waits?: Waits) => Promise<SessionResult<string>>;
   /** 停当前轮 */
   readonly stop: (signal: AbortSignal) => Promise<SessionResult<string>>;
 }
@@ -19,7 +22,7 @@ export interface ConversationDataSource {
 /** 一个会话的读一页和办一件事，收成数据源 */
 export interface SessionChannel {
   readonly read: (ask: PageAsk, signal: AbortSignal) => Promise<SessionResult<SessionPage>>;
-  readonly act: (action: SeatAction, signal: AbortSignal) => Promise<SessionResult<string>>;
+  readonly act: (action: SeatAction, signal: AbortSignal, waits?: Waits) => Promise<SessionResult<string>>;
 }
 
 export const createSeatConversationDataSource = (target: SeatTarget): ConversationDataSource => conversationDataSource({
@@ -33,7 +36,7 @@ export function conversationDataSource(channel: SessionChannel): ConversationDat
       const result = await channel.read(ask, signal);
       return result.ok ? result.data : { events: [], problem: { text: result.text, unavailable: result.unavailable } };
     },
-    send: (text, mode, signal, hand) => channel.act({ action: mode, text, ...hand }, signal),
+    send: (text, mode, signal, hand, waits) => channel.act({ action: mode, text, ...hand }, signal, waits),
     stop: (signal) => channel.act({ action: 'stop' }, signal),
   };
 }
