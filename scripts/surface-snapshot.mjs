@@ -168,6 +168,9 @@ async function exportSurfaces(extensionsDir = '') {
 
 const render = (value) => `${JSON.stringify(value, null, 2)}\n`;
 
+// Git 在 Windows 可把换行检出为 CRLF。只还原行尾，保留 JSON 字符串里的转义、缩进和顺序。
+const snapshotText = (text) => text.replace(/\r\n/g, '\n');
+
 /** 两份文本的差异：多出来的行、少掉的行；行都一样但文本不同，就是顺序变了。 */
 export function diffLines(before, after) {
   const a = before.split('\n'), b = after.split('\n');
@@ -183,6 +186,9 @@ function selftest() {
   let failed = 0;
   const check = (ok, label) => { console.log(`  ${ok ? '✓' : '✗'} ${label}`); if (!ok) failed++; };
   const base = 'a\nb\nc\n';
+  check(snapshotText('a\r\nb\r\nc\r\n') === base, 'Windows 检出的快照和原文件一致');
+  check(snapshotText(render(['a\r\nb']).replaceAll('\n', '\r\n')) !== render(['a\nb']), '字符串里的转义不同仍算变化');
+  check(snapshotText('b\r\na\r\nc\r\n') !== base, 'Windows 换行下仍能发现顺序变化');
   check(diffLines(base, base).added.length === 0 && !diffLines(base, base).reordered, '相同：没有差异');
   check(diffLines(base, 'a\nb\nc\nd\n').added.join() === 'd', '多了一行：点名多出来的');
   check(diffLines(base, 'a\nc\n').removed.join() === 'b', '少了一行：点名少掉的');
@@ -246,7 +252,7 @@ async function main() {
   const changed = [];
   for (const [key, name] of Object.entries(FILES)) {
     const file = join(OUT, name);
-    const before = existsSync(file) ? readFileSync(file, 'utf8') : '';
+    const before = existsSync(file) ? snapshotText(readFileSync(file, 'utf8')) : '';
     const after = render(fresh[key]);
     if (before === after) continue;
     changed.push(name);

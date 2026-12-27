@@ -124,12 +124,15 @@ const LISTS = {
 /** 那台报上来、内容要现取的一个（ctl 的 away） */
 const away = { id: 'claude-code:c4', name: '装配图校对', harness: 'claude-code', machine: office, state: 'idle', can: ['read'], said: { text: AWAY, at: ago(50 * MIN) }, mtimeMs: ago(50 * MIN) };
 /** 只报状态的一台：一个停在自己窗口的弹窗上，一个在干活（ctl 的 mac，写它几毫秒以前报过，空的就没有这台） */
+// 清单会被重复读取。上报时刻可以变化，同一条等待事项的时间不能跟着变。
+const macDialogAt = ago(3 * HOUR);
 const macRows = (heard) => {
   const machine = { id: 'm-mac', name: '合成 Mac', seenAt: new Date(ago(heard)).toISOString() };
-  return [{ id: 'claude-code:c3', name: '排班提醒整理', harness: 'claude-code', machine, state: 'stopped', why: 'dialog', can: [], mtimeMs: ago(3 * HOUR) },
+  return [{ id: 'claude-code:c3', name: '排班提醒整理', harness: 'claude-code', machine, state: 'stopped', why: 'dialog', can: [], mtimeMs: macDialogAt },
     { id: 'antigravity:a1', name: '图纸归档', harness: 'antigravity', machine, state: 'working', can: [], mtimeMs: ago(MIN) }];
 };
-let mac = null;
+const chatId = '019b67d2-1071-70a6-b254-0123456789ab';
+let mac = null, onlyChats = false;
 /** 新版节点自己的会话也写明在哪台机器、什么状态、能办哪几样、最后说了什么；旧版这些都不写 */
 const rowsOf = (name) => (name === '乙' ? LISTS.乙 : [...LISTS[name], ...(mac === null ? [] : macRows(mac))].map((s) => {
   if (!s.id.startsWith('session-')) return s;
@@ -198,7 +201,7 @@ function typeInto(row, { id, text, speaker, browser, request_id: ask }, now) {
 }
 const answers = (name) => ({
   '/__dsh_a2a/user/sessions': () => (down.has(name) ? [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }]
-    : [200, { ok: true, count: 0, truncated: false, sessions: rowsOf(name), machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(name === '甲' && tells.size ? { outside: { total: unjoined.length, goals: unjoined } } : {}), ...(name === '甲' && clicks ? { clicks } : {}) }]),
+    : [200, { ok: true, count: 0, truncated: false, sessions: rowsOf(name).filter((s) => !onlyChats || s.id.endsWith(chatId)), machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(name === '甲' && tells.size ? { outside: { total: unjoined.length, goals: unjoined } } : {}), ...(name === '甲' && clicks ? { clicks } : {}) }]),
   '/__dsh_a2a/user/session': ({ query }) => {
     if (down.has(name) || mute.has(query.id)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
     return [200, { ok: true, id: query.id, ...(name === '乙' ? wordsPage : eventsPage)(short(query.id), { ...query, limit: Number(query.limit), chars: Number(query.chars) }), ...(name === '乙' || query.before ? {} : { now: doing(query.id) }) }];
@@ -272,6 +275,23 @@ const ctl = createServer(async (req, res) => {
   if (ask.asleep) { asleep.clear(); for (const [n, why] of ask.asleep) asleep.set(dsh(n), why); }
   if (ask.tells) { tells.clear(); for (const [n, more] of Object.entries(ask.tells)) tells.set(dsh(n), more); nodes.甲.version = tells.size ? '0.8.31' : '0.8.30'; unjoined = (ask.outside ?? []).map(([n, name, goal]) => ({ id: dsh(n), name, state: 'idle', goal })); }
   if (ask.mac !== undefined) mac = ask.mac;
+  if (ask.onlyChats !== undefined) onlyChats = ask.onlyChats;
+  if (ask.chats !== undefined) {
+    LISTS.甲 = LISTS.甲.filter((s) => !s.id.endsWith(chatId));
+    if (ask.chats) for (const [harness, name, question, answer] of [
+      ['codex', '巡检脚本复核', '漏了哪些巡检点？', '正核对三号泵的采样记录。'],
+      ['pi-web', '到货数量复核', '到货数量和清单一致吗？', '已核对前两箱，数量一致。'],
+      ...(ask.native ? [['claude-code', '出库单复核', '出库单都收齐了吗？', '都收到了。']] : []),
+    ]) {
+      const id = harness + ':' + chatId, at = ago(MIN);
+      TALKS[id] = log([they(question, at - MIN, 'user'), it(answer, at)]);
+      LISTS.甲.push({ id, name, harness, machine: { ...office, seenAt: new Date().toISOString() }, mtimeMs: at, can: ['read'], said: { text: answer, at },
+        ...(ask.native ? { state: harness === 'codex' ? 'working' : 'idle', can: ['read', 'say'], ...(harness === 'pi-web' ? { delivery: 'native' } : {}) }
+          : onlyChats ? (harness === 'codex' ? { state: 'idle' } : { state: 'stopped', why: 'dialog' })
+          : harness === 'codex' ? { state: 'working' } : { state: 'stopped', why: 'interrupted' }) });
+      if (ask.duplicate && harness === 'codex') LISTS.甲.push({ ...LISTS.甲.at(-1), name: '分厂巡检', machine: { id: 'branch', name: '分厂' }, said: { text: '另一台的进展', at } });
+    }
+  }
   if (ask.clicks !== undefined) clicks = ask.clicks ?? undefined;
   if (ask.goal !== undefined) {
     if (!ask.goal) LISTS.甲 = LISTS.甲.filter((s) => s.id !== dsh(43));

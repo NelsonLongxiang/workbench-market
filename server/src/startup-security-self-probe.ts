@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { request, type IncomingMessage, type Server } from 'node:http';
 import type { RequestHandler } from 'express';
 import { marketAliasOrigins, marketPublicOrigin } from './surfaces.ts';
+import { acceptsIndexedText, indexedReport } from './session-sources.ts';
 
 const internalRequests = new WeakSet<IncomingMessage>();
 export const isStartupProbeRequest = (req: IncomingMessage): boolean => internalRequests.has(req);
@@ -290,6 +291,20 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
       }
       state.rows.push(row);
       log({ source: 'self-probe', ...row }); // allowlisted fields only, no headers, body, marker or raw error
+    }
+    // 只用合成行核对索引会话的发话能力，不开节点、不发消息。
+    {
+      const ok = ['codex', 'pi-web'].every((harness) => {
+        const id = harness + ':019b67d2-1071-70a6-b254-0123456789ab';
+        const chat = { harness, state: 'idle', can: ['read', 'say'] }, machine = { id: 'probe', seen_at: 1 };
+        return indexedReport(id) && acceptsIndexedText(chat, id, machine) && !acceptsIndexedText(chat, id) &&
+          !acceptsIndexedText({ ...chat, can: ['read'] }, id, machine) &&
+          !acceptsIndexedText({ ...chat, ambiguous: true }, id, machine) &&
+          !acceptsIndexedText({ ...chat, why: 'dialog' }, id, machine);
+      });
+      const row: Row = { id: 'market.node-sessions.indexed-text', surface: 'market', method: 'CHECK', path: '/api/node-sessions/messages', verdict: ok ? 'pass' : 'fail', status: null, reason: ok ? null : 'indexed-text-capability' };
+      state.rows.push(row);
+      log({ source: 'self-probe', ...row });
     }
     // 门户转发前去掉市场自身的认证信息：拿编出来的请求头过一遍门户转发用的那份清单，市场的口令、令牌、会话 cookie 摘干净、台自己的留下才算过。不过就拒绝启动
     if (portalForward) {

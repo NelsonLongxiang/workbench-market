@@ -230,3 +230,15 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 `simple-icons` is released under CC0 1.0 Universal; brand names and logos it depicts remain trademarks of their owners.
+
+### Session clients
+
+The session list identifies clients by name and logo. DSH and Claude Code use the
+DeepSeek and Claude Code marks from `simple-icons`. The PNGs in
+`web/src/assets/harnesses/` are bundled client assets from the following sources.
+
+- Antigravity — Google Antigravity desktop, `icon.png`
+- Codex — OpenAI Codex desktop, `codex-app-ga-logo.dfddfb85d7.png`
+- Pi Web — `@agegr/pi-web` 0.25.0, `public/icons/icon-192.png`
+
+These names and logos belong to their respective owners.

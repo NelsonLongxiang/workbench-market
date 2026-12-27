@@ -107,7 +107,7 @@ const prompted = async ({ node, body, by }) => {
 const fakeNode = (name, old = false) => Object.assign(fakeDshNode(name, old ? scope : [scope, VOICE], {
   '/__dsh_a2a/user/sessions': async ({ node }) => {
     await node.during?.();
-    return [200, { ok: true, count: 0, truncated: false, sessions: node.bad ? '不是清单' : node.many ? manyRows() : node.list ?? rows(), ...(node.outside === undefined ? {} : { outside: node.outside }), ...(node.clicks === undefined ? {} : { clicks: node.clicks }), machine: { id: 'node-' + name, name: '合成节点' + name }, secret: node.token }];
+    return [200, { ok: true, count: 0, truncated: node.truncated === true, sessions: node.bad ? '不是清单' : node.many ? manyRows() : node.list ?? rows(), ...(node.outside === undefined ? {} : { outside: node.outside }), ...(node.clicks === undefined ? {} : { clicks: node.clicks }), machine: { id: 'node-' + name, name: '合成节点' + name }, secret: node.token }];
   },
   '/__dsh_a2a/user/session': async ({ node, query }) => {
     await node.during?.();
@@ -133,7 +133,16 @@ const one = fakeNode('one'), two = fakeNode('two', true);
 const heard = () => one.requests.length + two.requests.length + one.cards + two.cards;
 
 let count = 0;
-async function check(name, test) { await test(); count++; console.log('  ✓ ' + name); }
+async function check(name, test) {
+  try { await test(); }
+  catch (err) {
+    // 变异测试只把明确的断言失败算作抓到变体。实例没起来或请求超时仍按没跑成处理。
+    if (err instanceof assert.AssertionError) console.log('  ✗ ' + name);
+    throw err;
+  }
+  count++;
+  console.log('  ✓ ' + name);
+}
 const running = [];
 
 async function start(name, outbound, more = {}) {
@@ -325,6 +334,32 @@ try {
     assert.equal(one.requests.at(-1).query.id, other);
     assert.equal((await srv.call('POST', MSG, { ...owner, body: say('stop', { session: other }) })).status, 200);
     assert.equal(one.requests.at(-1).body.id, other);
+  });
+  await check('Codex 和 Pi Web 默认只读，缺少机器或越权的清单不会开通发送', async () => {
+    for (const harness of ['codex', 'pi-web']) {
+      const id = harness + ':019b67d2-1071-70a6-b254-0123456789ab';
+      const chat = { id, harness, name: '合成对话', state: 'working', said: { text: '正在对照清单', at: 1_790_000_000_000 } };
+      const { sessions: [shown] } = await list({ list: [{ ...chat, can: ['say', 'stop', 'read'] }] });
+      assert.deepEqual([shown.id, shown.harness, shown.state, shown.said, shown.can], [id, harness, chat.state, chat.said, ['read']]);
+      assert.deepEqual((await list({ list: [chat] })).sessions[0].can, [], '没有详情能力时不补上');
+      assert.deepEqual((await srv.call('GET', at('peer_01', id), owner)).json, SHOWN);
+      assert.equal(one.requests.at(-1).query.id, id);
+      const before = heard();
+      for (const action of ['queue', 'steer', 'stop']) {
+        const got = await srv.call('POST', MSG, { ...owner, body: say(action, { session: id }) });
+        assert.deepEqual([got.status, got.json.code], [403, 'node_session_read_only']);
+      }
+      assert.equal(heard(), before, '写请求不应到达节点');
+    }
+  });
+  await check('一个节点收到同号外部会话，保留各自摘要，无法指定机器时不取正文', async () => {
+    const chat = (machine) => ({ id: 'codex:same', name: machine, can: ['read', 'say'], machine: { id: machine, seenAt: 1e99 },
+      said: { text: machine.repeat(400), at: 1e99 } });
+    const { sessions } = await list({ list: [chat('甲'), chat('乙'), { ...chat('丙'), id: 'pi-web:same' }] });
+    assert.deepEqual(sessions.map((s) => [s.harness, s.can, s.ambiguous, s.said.text, s.machine.seen_at, s.said.at]), [
+      ['codex', [], true, '甲'.repeat(400), undefined, undefined], ['codex', [], true, '乙'.repeat(400), undefined, undefined],
+      ['pi-web', ['read'], undefined, '丙'.repeat(400), undefined, undefined],
+    ]);
   });
   await check('一页有一处对不上就整页不要：502，一个字都不交出去', async () => {
     const [ask, answer, , result] = PAGE.events, message = (more) => ({ ...answer, data: { message: { ...answer.data.message, ...more } } });
@@ -602,6 +637,39 @@ try {
   const typedSince = (before) => one.requests.slice(before).filter((r) => r.path.endsWith('/prompt'));
   const keyOf = (got) => got.cookies.filter((c) => c.startsWith('wm_browser=')).map((c) => /^wm_browser=([^;]*)/.exec(c)[1])[0];
   const send = (body, { headers = {}, ...opts } = owner) => srv.call('POST', MSG, { ...opts, body, headers: { 'user-agent': CHROME, ...headers } });
+  await check('Codex 和 Pi Web 使用原有的本人发话配对，发送前复核机器、权限、重号和等待确认状态', async () => {
+    for (const harness of ['codex', 'pi-web']) {
+      const id = harness + ':019b67d2-1071-70a6-b254-0123456789ab';
+      const chat = { id, harness, name: '合成会话', machine: { id: 'm1', seenAt: Date.now() }, state: 'idle', can: ['read', 'say'] };
+      for (const row of [chat, { ...chat, delivery: 'native' }]) {
+        assert.deepEqual((await list({ list: [row] })).sessions[0].can, ['read', 'say']);
+      }
+      const message = into({ session: id, request_id: 'fixture-native-' + harness });
+      try {
+        one.list = [chat];
+        const start = one.requests.length, got = await send(message);
+        assert.equal(got.status, 200, got.text);
+        const [sent, ...others] = typedSince(start);
+        assert.deepEqual([got.json.window, sent.by, sent.body.speaker.kind, sent.body.id, sent.body.request_id, others.length],
+          [true, 1, 'owner', id, message.request_id, 0]);
+        const before = one.requests.length;
+        for (const change of [{ can: ['read'] }, { can: ['read', 'say', 'stop'] }, { ambiguous: true }, { archived: true },
+          { why: 'dialog' }, { state: 'lost' }, { harness: 'dsh' }, { machine: undefined }, { delivery: 'shell' }]) {
+          one.list = [{ ...chat, ...change }];
+          assert.equal((await send(message)).status, 403);
+        }
+        one.list = [chat, { ...chat, machine: { id: 'm2', seenAt: Date.now() } }];
+        assert.equal((await send(message)).status, 403);
+        one.list = [null, {}];
+        assert.equal((await send(message)).status, 403);
+        one.truncated = true;
+        assert.deepEqual((await list({ list: [chat] })).sessions[0].can, ['read']);
+        one.list = [chat];
+        assert.equal((await send(message)).status, 403);
+        assert.equal(typedSince(before).length, 0);
+      } finally { one.list = one.truncated = undefined; }
+    }
+  });
   await check('清单照节点写的给：别的电脑上的窗口能不能说话，不能的写着为什么；没见过的原因不给，那台自己的会话不带这一项', async () => {
     const far = (n, more) => ({ id: 'claude-code:' + n, name: '合成窗口' + n, harness: 'claude-code', state: 'idle', machine: { id: 'm-1', name: '合成机器', seenAt: 1_790_000_000_000 }, can: ['read'], ...more });
     const { sessions } = await list({ list: [far(1, { can: ['read', 'say'] }), ...['off', 'window', 'exited', 'else', 7, null].map((mute, i) => far(2 + i, { mute })), far(9), row(1, { mute: 'off' })] });
@@ -1096,6 +1164,25 @@ try {
     for (const node of ['peer_ff', 'peer_04', '198.51.100.7:1', '', 7]) assert.deepEqual(why(await nora('session_list', { node })), [404, 'session_agent_node_unknown'], String(node));
     for (const find of ['', ' ', 7, '字'.repeat(61)]) assert.deepEqual(why(await nora('session_list', { find })), [400, 'session_agent_find_invalid'], String(find).slice(0, 9));
     assert.notEqual((await nora('session_list', { node: 'peer_03' })).status, 200, '点名要的那台没应答：这一次就是没成');
+  });
+  await check('四个来源共用已授权的 MCP 清单与按页阅读，智能体不能代属主向外部窗口发话', async () => {
+    const prior = one.list, harnesses = ['claude-code', 'antigravity', 'codex', 'pi-web'];
+    one.list = harnesses.map((harness) => ({
+      id: harness + ':same', harness, name: harness, state: 'idle', mtimeMs: ago(2), machine: { id: 'mac', name: '合成工作站' },
+      can: ['read', 'say', 'stop'], said: { text: '收到 ' + harness, at: ago(3) },
+    }));
+    try {
+      const [node] = nodesOf(await nora('session_list', { node: 'peer_01' }));
+      assert.deepEqual(node.sessions.map((r) => r.harness).sort(), [...harnesses].sort());
+      for (const r of node.sessions) {
+        assert.deepEqual([r.id, r.say, r.said], [r.harness + ':same', false, '收到 ' + r.harness]);
+        const page = await nora('session_read', { node: 'peer_01', session: r.id, limit: 2 });
+        assert.deepEqual([page.status, page.json.messages.map((m) => m.text), one.requests.at(-1).query.id], [200, [twoLines(asked), said], r.id]);
+        const before = one.requests.length;
+        assert.deepEqual(why(await sayTo(nora, { session: r.id })), [409, 'session_say_mute']);
+        assert.equal(one.requests.length, before);
+      }
+    } finally { one.list = prior; }
   });
   await check('读一个会话：说的话一条一条，它想的不给；要过程的才有调了什么、回了什么；照应答里的位置往前翻；像令牌、私钥、密码的遮住，别的一个字不改', async () => {
     const read = (args = {}, by = nora) => by('session_read', { node: 'peer_01', session, ...args }), time = '2026-09-21T14:13:20.000Z';

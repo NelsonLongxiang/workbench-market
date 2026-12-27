@@ -50,6 +50,10 @@ const PRELOAD = 'scripts/identity-fake-preload.mjs', FAKE = 'scripts/identity-fa
 
 /** 变体：file 里的 find 恰好出现一次，换成 replace。suites 里的每一套都必须变红。 */
 const MUTANTS = [
+  { id: 'indexed-session-stale-say', what: '索引会话发送前不核对当前的发话权限', file: 'server/src/services/node-sessions.ts', suites: ['node-sessions-test.mjs'],
+    find: "if (!row || !(row.can as string[]).includes('say'))", replace: 'if (!row)' },
+  { id: 'indexed-session-duplicate', what: '多台上报同号索引会话时发到第一台', file: 'server/src/services/node-sessions.ts', suites: ['node-sessions-test.mjs'],
+    find: 'matches.length === 1 && listed.truncated !== true', replace: 'matches.length > 0 && listed.truncated !== true' },
   // —— 接缝本身：身份服务对提供方的回答收得不严 ——
   // （admin-flag-default-true 已删：提供方回答里的管理员标记不再参与认定，elevated() 一律按授予重算，写法改不改都一样；由 core-trusts-provider-admin 守）
   { id: 'subject-not-checked', what: '不核对主体和登录名是否一致（冒名）', file: IDENTITY, suites: [CONTRACT, SMOKE],

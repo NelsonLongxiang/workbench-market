@@ -8,6 +8,7 @@ import * as homeView from '../web/src/home-view.ts';
 import { REASONS, joinReason, reasonsFor, stanceReasons } from '../web/src/reasons.ts';
 import { RECENT_MAX, parseRecent, recentOfView, recentText, withRecent, withoutRecent } from '../web/src/recent-view.ts';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 const { cardWording, splitAskTitle, greeting, decideLine, decideFailed, DECIDE_SIGNED_OUT } = homeView;
 
 let pass = 0, fail = 0;
@@ -106,8 +107,8 @@ ok('没列全的那句：说清只列了最早的一批、还有更多，不说�
   ok('清退：首页模块里行、格子、点格筛选、线路说法都不在了', ['buildRows', 'splitRows', 'stageColumns', 'panoramaType', 'summaryLine', 'downLine', 'failedLine', 'LINES_DOWN', 'toggleFocus', 'filterAttention', 'daysLabel', 'objectLabel'].every((k) => !(k in homeView)));
   ok('清退：总结句不再说「几条线在走」「红色标出来的格子」', !decideLine(3, 1, 2, 1, 1).includes('线在走') && !decideLine(3, 0).includes('格子') && decideLine(3, 0) === '有 3 件等你拍板。');
   const files = [];
-  const walk = (dir) => { for (const n of readdirSync(dir)) { const f = dir + '/' + n; if (statSync(f).isDirectory()) walk(f); else if (/\.(ts|tsx)$/.test(n)) files.push(f); } };
-  walk(new URL('../web/src', import.meta.url).pathname);
+  const walk = (dir) => { for (const n of readdirSync(dir)) { const f = join(dir, n); if (statSync(f).isDirectory()) walk(f); else if (/\.(ts|tsx)$/.test(n)) files.push(f); } };
+  walk(join(import.meta.dirname, '../web/src'));
   const readers = files.filter((f) => /\/api\/lifecycle\b|getLifecycle(NameSources)?\(|lifecycleNames\(/.test(readFileSync(f, 'utf8')));
   ok('清退：前端没有哪个文件再读 /api/lifecycle（事项列表、事项详情也不再取线和阶段的名字）', files.length > 50 && readers.length === 0, readers.join(' '));
 }

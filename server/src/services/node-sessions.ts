@@ -18,6 +18,7 @@ import { actOnSession, clientOptions, SEAT_SESSION_DELEGATE, SESSION_ID, session
 import { goalByHand, type OwnerVoiceService } from './owner-voice.ts';
 import type { GrantService } from './grant.ts';
 import type { PrincipalService } from './principal.ts';
+import { acceptsIndexedText, indexedReport } from '../session-sources.ts';
 import { besidesTask } from '../task-lines.ts';
 
 /** 别家 harness 报来的会话：前面是哪一家 */
@@ -35,7 +36,7 @@ const clip = (v: unknown, max: number): string | undefined => {
 /** 时刻：毫秒数，或者能认出来的时间写法 */
 const instant = (v: unknown): number | undefined => {
   const ms = typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) : NaN;
-  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
+  return ms > 0 && ms <= 8_640_000_000_000_000 ? ms : undefined;
 };
 const webLink = (v: unknown): string | undefined => {
   if (typeof v !== 'string' || v.length > 2000) return undefined;
@@ -73,6 +74,7 @@ const clicksOf = (v: unknown[]): JsonObject[] => v.slice(0, 50).flatMap((x) => {
 const ABILITIES = ['read', 'say', 'stop'];
 /** 别的电脑上的窗口，为什么不能代他打字：那台没开、不在能代打的窗口里、会话已经结束 */
 const MUTE = ['off', 'window', 'exited'];
+
 /** 节点给的一行收成页面要的样子。认不出编号的、归档了的不要。tells：那台说得出目标走到哪，没写就是没有目标（null） */
 function rowOf(raw: unknown, tells = false): JsonObject | null {
   if (!object(raw) || typeof raw.id !== 'string' || !/^[\x21-\x7e]{1,300}$/.test(raw.id) || raw.archived === true) return null;
@@ -82,21 +84,23 @@ function rowOf(raw: unknown, tells = false): JsonObject | null {
     const what = object(x) ? clip(x.what, 500) : undefined;
     return what ? [{ what, by: clip((x as JsonObject).by, 40), since: instant((x as JsonObject).since) }] : [];
   }) : [];
-  const can = ABILITIES.filter((what) => (Array.isArray(raw.can) ? raw.can.includes(what) : own));
+  const chat = indexedReport(raw.id);
+  const allowed = chat ? (acceptsIndexedText(raw, raw.id, machine) ? ['read', 'say'] : ['read']) : ABILITIES;
+  const can = allowed.filter((what) => (Array.isArray(raw.can) ? raw.can.includes(what) : own));
   // 打得开的，清单上只要最后一句的开头，它写在最前面的「当前任务」四行不算；打不开的，页面上就靠这一句。
   // 别的机器报上来的（写着几时报过）也整段给：内容要从那台现取，线路可能很慢，页面照这一句看它是不是在等人
   const last = object(raw.said) ? raw.said.text : undefined, opens = can.includes('read');
-  const said = clip(opens && typeof last === 'string' ? besidesTask(last) : last, opens && !machine?.seen_at ? 300 : 2000);
+  const said = clip(opens && !chat && typeof last === 'string' ? besidesTask(last) : last, opens && !chat && !machine?.seen_at ? 300 : 2000);
   return {
     id: raw.id,
     name: clip(raw.name, 200) ?? raw.id,
-    harness: clip(raw.harness, 40) ?? 'dsh',
+    harness: chat ? raw.id.split(':', 1)[0] : clip(raw.harness, 40) ?? 'dsh',
     // 在干活的会话一定在内存里；收起来的（live 为 false）一叫就醒，等于空着
     state: clip(raw.state, 40) ?? (raw.live === true && raw.status === 'running' ? 'working' : 'idle'),
     // here 只给第 76 批上线前就开着、一直没刷新的页面看：没有它，那种页面会说哪个都打不开。2026-12-29 起去掉
     can, here: own, why: clip(raw.why, 40), machine, ...(waiting.length ? { waiting } : {}),
     // 上一轮是怎么断的，只给代号；宿主的原话节点也不给
-    ...(own ? { failed: object(raw.failed) ? clip(raw.failed.code, 64) : undefined, goal: goalOf(raw.goal) ?? (tells ? null : undefined) } : { mute: MUTE.find((x) => x === raw.mute) }),
+    ...(own ? { failed: object(raw.failed) ? clip(raw.failed.code, 64) : undefined, goal: goalOf(raw.goal) ?? (tells ? null : undefined) } : { mute: chat ? undefined : MUTE.find((x) => x === raw.mute) }),
     ...(said ? { said: { text: said, at: instant((raw.said as JsonObject).at) } } : {}),
     queued: Number.isSafeInteger(raw.queued) && (raw.queued as number) > 0 ? raw.queued : undefined,
     at: instant(raw.mtimeMs), url: webLink(raw.url),
@@ -207,8 +211,24 @@ export class NodeSessionService extends NodeDelegateService {
       const rows: unknown = listed.sessions;
       if (!Array.isArray(rows)) return fail(502, 'node_session_node_response', '节点返回了无效的会话清单');
       const { machine, outside, clicks } = listed as unknown as JsonObject, { version } = node.card, unjoined = outsideOf(outside), tells = reached(version, GOALS);
+      // 节点的取页接口只收编号。多台机器报了同号对话时只给各自的清单，避免把甲的正文放在乙的窗口里。
+      const seen = new Set<string>(), repeated = new Set<string>();
+      for (const row of rows) if (object(row) && typeof row.id === 'string' && indexedReport(row.id) && row.archived !== true) {
+        if (seen.has(row.id)) repeated.add(row.id);
+        seen.add(row.id);
+      }
+      const sessions = rows.slice(0, MAX_ROWS).flatMap((raw) => {
+        const row = rowOf(raw, tells);
+        if (!row) return [];
+        const ambiguous = repeated.has(String(row.id)) || (object(raw) && raw.ambiguous === true);
+        if (ambiguous) return [{ ...row, can: [], ambiguous: true }];
+        if (listed.truncated === true && indexedReport(String(row.id))) {
+          return [{ ...row, can: (row.can as string[]).filter((what) => what === 'read') }];
+        }
+        return [row];
+      });
       return {
-        ok: true, sessions: rows.slice(0, MAX_ROWS).flatMap((raw) => rowOf(raw, tells) ?? []), truncated: listed.truncated === true || rows.length > MAX_ROWS,
+        ok: true, sessions, truncated: listed.truncated === true || rows.length > MAX_ROWS,
         machine: machineOf(machine), ...(Array.isArray(clicks) ? { clicks: clicksOf(clicks) } : {}), ...(unjoined.length ? { outside: unjoined } : {}), ...(reached(version, DIRECT) ? { direct: true } : {}),
       };
     };
@@ -227,12 +247,27 @@ export class NodeSessionService extends NodeDelegateService {
   async act(principal: string, peerId: string, session: string, op: SessionOperation, who: () => Actor | UserFailure = () => this.permit(principal)): Promise<UserResult<JsonObject>> {
     const own = op.kind === 'steer' || op.kind === 'queue' ? op.own : undefined;
     const run = async (): Promise<UserResult<JsonObject>> => {
+      const indexed = indexedReport(session);
+      if (indexed && op.kind !== 'read' && (op.kind === 'stop' || !own?.browser)) {
+        const may = who();
+        return 'ok' in may ? may : fail(403, 'node_session_read_only', '这个会话只接受属主本人从浏览器发来的文字');
+      }
       const node = await this.open(who, peerId);
       if ('ok' in node) return node;
       const held = (op.kind === 'steer' || op.kind === 'queue') && goalByHand(op.text, own);
       if (held) return held;
       const typed = !SESSION_ID.test(session) && (op.kind === 'steer' || op.kind === 'queue') ? op : undefined;
       if (typed && !own?.browser) return fail(403, 'owner_voice_by_hand', '别的电脑上开着的窗口只认市场属主本人亲手点：这句没有送过去。');
+      if (indexed && typed) {
+        // 页面打开后可能归档、离线或出现同号副本。派发前按当前清单再核对，保留原请求编号。
+        const listed = await node.client().sessions();
+        if (!listed.ok) return nodeFailure(listed, node.secret);
+        const gone = node.still();
+        if (gone) return gone;
+        const matches = Array.isArray(listed.sessions) ? listed.sessions.filter((r) => object(r) && r.id === session) : [];
+        const row = matches.length === 1 && listed.truncated !== true ? rowOf(matches[0]) : null;
+        if (!row || !(row.can as string[]).includes('say')) return fail(403, 'node_session_read_only', '这个会话目前无法接收消息，文字已保留。');
+      }
       const voice = this.ctx.get('ownerVoice') as OwnerVoiceService;
       const client = await voice.through(sessionClient(node.client(clientOptions(op))), own, node.peer, node.actor);
       if ('ok' in client) return client;

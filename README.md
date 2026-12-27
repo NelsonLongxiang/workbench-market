@@ -300,6 +300,55 @@ GET              /api/health/ready              就绪：含 `redis` 只读 PING
 派单 run 完成时向**绑定上人填的 `callback_url`** 投递回执（`[A2A receipt] task <id>` + 上游 `receipt.ts` 信封，outcome=completed、幂等键 `run-<id>-finished`）；被作废的投 outcome=abandoned、幂等键 `run-<id>-voided`，话里带作废的原因。一个 run 只回执一次，撤销作废收不回已经发出的；
 自报 callback 与绑定不一致 → 不投递且 `receipt=rejected:callback-mismatch`；人自己开的 run 不回执。outbox 退避 1m/5m/15m/1h、5 次后 dead（`A2A_OUTBOX_BACKOFF_SCALE` 可加速）；`GET /api/sop/runs/:id` 返回 `receipt`（none/pending/sent/dead/rejected:*）。
 
+### 在会话页查看和回复 Codex 与 Pi Web
+
+Claude Code 和 Antigravity（agy）已经在生产使用。Codex 和 Pi Web 也走同一条 `user report`、同一份机器清单、同一个「会话」页。市场属主可按来源、机器、名字组合筛选，清空来源即可回到原清单。左侧看状态、时间和最近答复，点开后在右侧核对双方原话、翻看更早的内容。
+
+**已有电脑接入时，只改原命令。** 打开「会话 → 接入外部会话」，选节点，查看四种来源各自的清单和最近联系。面板不会读取电脑上的启动配置，勾选只更新示例。用上报机器的 `a2a-net --help` 确认支持 `--sources` 后，在原启动命令里添加或替换一处参数，保留已有的 `--home`、`--interval`、`--name`、`--skip`、`--say` 和 `--open` 等选项。然后重启原上报程序。
+
+```text
+--sources "claude-code,antigravity,codex,pi-web"
+```
+
+不改原命令时仍然只有 Claude Code 和 agy。只加 Codex 可写 `--sources "claude-code,antigravity,codex"`。显式指定的是完整来源列表。同一台电脑、同一用户目录向同一节点的新清单会整份替换旧清单，不要另开第二个进程。使用 `--open` 要保留两个原来源。回退时恢复原参数，等下一次成功上报后刷新清单。直接停进程会留下最近一次清单。
+
+**首次接入新电脑。** 在面板展开「首次接入新电脑」。已有 `session.report` 委托可跳过配对。已有其他用途的委托时，打开单独的终端，按示例第一行为上报程序指定独立配置目录，避免覆盖原配对。已有上报委托且要继续使用时，跳过前两行。下面的 PowerShell 示例在已构建、支持 `--sources` 的 `dsh-open-a2a-net` 目录运行。替换节点地址并在节点端核对配对码。新版已安装时可把 `node cli/a2a.mjs` 换成 `a2a-net`。
+
+```powershell
+$env:A2A_CLI_HOME = Join-Path $HOME '.a2a-session-report'
+node cli/a2a.mjs user pair --home "<节点地址>" --scope session.report
+node cli/a2a.mjs user report --home "<节点地址>" --sources "claude-code,antigravity,codex,pi-web" --interval 30
+```
+
+**在 Windows 上启用本人发话**
+
+在支持 `--send-to` 的上报程序中，把下面的参数加到已有命令，保留原来的 `--interval` 和 `--sources`。只填需要发送且已经上报的来源。仅加 `--sources` 时，Codex 和 Pi Web 保持只读。原有的终端代打设置继续用于未选中的 Claude Code 和 agy。
+
+```text
+--send-to "claude-code,codex,pi-web"
+```
+
+启用 Codex 时，在运行上报程序的 PowerShell 窗口中先设置 `$env:A2A_CODEX_BIN`，填入可信且支持 `queue` 的 `codex.exe` 绝对路径。这个设置只供本机上报程序使用。通过 Microsoft Store 安装的 Codex 可用以下命令定位可执行文件。
+
+```powershell
+$app = Get-AppxPackage -Name OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1
+$env:A2A_CODEX_BIN = Join-Path $app.InstallLocation 'app\resources\codex.exe'
+& $env:A2A_CODEX_BIN queue --help
+```
+
+市场属主的浏览器通过原有的 `session.owner-voice` 配对发送。上报程序只需要 `session.report`。首次发送请核对网页和 Windows 弹窗上的四位短码。确认一致后点「允许」，停留在页面等待原请求重试。只有在本人独用的浏览器上授权。
+
+- Claude Code 用运行中的原会话收件箱。处于确认界面、关闭或拒收时，先在客户端处理。
+- Codex 按会话编号加入队列。未运行的会话可能要下次打开才处理。入队时文字会短暂出现在本机进程参数中，请勿发送密钥。
+- Pi Web 需要本机回环地址上的服务可用。空闲时直接接收，忙时在本轮后处理。
+- 只发文字。以 `/` 或 `!` 开头的命令请在原客户端操作。没有确认回执时，先核对原会话，避免重复发送。
+
+移除 `--send-to` 并重启同一个上报程序可关掉这项能力。
+
+**权限与排查。** 上报会把标题、状态、时间、最近回复和等待事项交给所选节点。只有市场属主能打开网页的「会话」。已经单独授权的市场 MCP 智能体也可以通过 `session_list`、`session_read` 按权限查询。请先核对接收节点和现有授权。原有窗口的代打、待答、受管会话仍按原权限运行，Codex 和 Pi Web 仅传双方可见的文字，未开启发送的会话只读。市场不能停止这两个来源的会话或在其中开窗。每个新增来源最多报 32 条，优先列出活跃会话。单份清单最多 200 条，压缩前不超过 2 MiB。上报程序先保留原有窗口、受管会话和开窗信息，再轮流加入 Codex 和 Pi Web。容量不够时，终端会提示省略了多少条索引会话。归档后下一次成功上报会撤下。若只显示清单，检查上报程序是否持续运行，省略 `--interval` 只能报一次。节点收到同一来源的重号会话时，新增来源只显示各自摘要。
+
+查询业务规则另走市场 MCP 网关。查看会话不会把正文发送给 `dsh-taste-loop`，也不会授予记录判断或背书的权限。三个项目的分工和后续安排见[会话与品味闭环](docs/productization/12-implementation-plan.md#会话与品味闭环)。
+
 ### A2A 节点（单进程，经上游官方子路径）
 
 市场自己就是 A2A 网上的一个节点，跑在同一个进程、同一个端口（9800）里，不另起宿主。
@@ -448,6 +497,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   bench-card-delete.ts（删一张卡片时连带它的台库：台库里有数据时要持管理层授予（或本机命令行）并带 confirm_bench_data，只有管理口令、系统管理员身份、MCP 会话的一律 409，409 只给规模·删前备份进 bench-stores/.deleted/ 留 30 天·台的登记、授予、卡片在一个事务里删，之后删库文件、清 Redis 键，清不掉的由清扫补）
   bench-mcp-tools.ts（数据视图的 MCP 工具定义：纯数据，十五个工具的名字、说明、类别和参数；都必须限定到台，授予和执行在 services/bench-mcp.ts）
   bench-query.ts（数据视图的查询描述：台的作者和 agent 不写 SQL，只给筛选、分组、聚合、排序、行数上限；这里核对并翻成参数化语句·名字只认白名单且必须已定义·值全走参数·见 docs/data-views.md）
+  session-sources.ts（会话页和服务端共用的上报来源、名称、默认选择和只读限制）
   task-lines.ts（会话在自己回复里写的「当前任务」怎么认、怎么从话里拿掉：清单那一句和会话页窗口共用这一份·纯函数、不引任何模块，浏览器按相对路径引它、构建时打进包里）
   value-format.ts（#1085 + #1095 数字显示格式：报告冻结时的 $format、统计卡 format 和数据视图列的 format 共用这一个实现·纯函数、不引任何模块，浏览器按相对路径引它、构建时打进包里·没配格式的数原样写、只加千分位）
   bench-views.ts（数据视图的视图描述：保存前核对组件类型、键、引用的数据集和列、查询、筛选栏参数；两个版本之间的差异·第一批八种组件）

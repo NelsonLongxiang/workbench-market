@@ -3,7 +3,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { App, Button } from 'antd';
-import { goOf, signOf, toneOf } from '../sessions-view';
+import { sessionParams, goOf, signOf, toneOf } from '../sessions-view';
 import { nameOf, type Option } from '../choice-view';
 import { findNav } from '../nav';
 import { pageLink } from '../page-paths';
@@ -14,6 +14,7 @@ import { clickLines, clickTitle, dueText, type Todo } from '../todo-view';
 import DecisionCard from './DecisionCard';
 import RelTime from './RelTime';
 import Sign from './Sign';
+import { TalkWho } from './SessionOrigin';
 
 /** 先摆这么多件，其余的点一下在原处展开 */
 const SHOWN = 8;
@@ -28,8 +29,8 @@ export const Options = ({ options }: { options: readonly Option[] }) => <ol clas
 /** 一个会话等着他的一件：整行都能点，直接到那个会话。名字前面写它自己此刻怎样 */
 function Talk({ row, need, until, at, lead }: Extract<Todo, { kind: 'talk' }> & { lead: boolean }) {
   const { ask, alone, about, options, rest } = need;
-  return <Link to={`/sessions?${new URLSearchParams({ node: row.node, s: row.id })}`} className="wm-talk" data-testid="home-talk">
-    <span className="wm-talk-who" title={`${row.name} · ${row.place}`}><Sign {...signOf(row)} /><b>{row.name}</b><span>{row.where}</span></span>
+  return <Link to={`/sessions?${new URLSearchParams(sessionParams(row))}`} className="wm-talk" data-testid="home-talk">
+    <TalkWho row={row} sign={<Sign {...signOf(row)} />} />
     <span className="wm-talk-said ask">{alone ?? ask}</span>
     <span className="wm-talk-at">{until ? dueText(until) : ago(at)}</span>
     <span className={lead ? 'wm-go-btn' : 'wm-talk-go'}>{goOf(row, need)}</span>

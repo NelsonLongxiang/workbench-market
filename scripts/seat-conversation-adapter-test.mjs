@@ -485,6 +485,17 @@ await test('别人说了一句：它不是最后一行，消息列表就不把�
     await s.close();
   }
 });
+await test('报来明确中断时，已经说过进展的一轮也写已停止；旧清单不能替新一轮收尾', async () => {
+  const s = await give(await open(), [said(1, '查这批', at(1)), answer(2, '查到一半', at(2))]);
+  const abort = (when) => s.seat.setStanding({ running: false, stopped: true, aborted: true, at: when, asked: Date.now() });
+  abort(at(1).time);
+  assert.equal(s.turns()[0][0], 'open');
+  abort(at(3).time);
+  assert.equal(s.turns()[0][1], 'aborted');
+  await s.seat.refresh();
+  assert.equal(s.turns()[0][1], 'aborted');
+  await s.close();
+});
 await test('正在干活：最后一轮开着，没有结果的那个调用还在等；停了才算完，写明是说完了还是没说完', async () => {
   const s = await give(await open(), WORK.slice(0, 7));
   s.stands(true, T0 + 7000);

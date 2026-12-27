@@ -29,7 +29,8 @@ const tellSide = (n?: number) => { if (n !== sideCount.get()) { carry.set(SIDE, 
 /** 留着的清单多久以内还拿来先摆：再旧的，谁在等他多半变了 */
 const FRESH = 60_000;
 /** 摆上一页读到的。先问到了有哪几台、还没读到会话的，补上那时候的 */
-const fill = (now: NodeList[] | null, kept: NodeList[]): NodeList[] => (now ? now.map((l) => (l.sessions === null && !l.problem ? { ...l, ...kept.find((k) => k.node.id === l.node.id), node: l.node } : l)) : kept);
+const sameNode = (a: NodeRow, b: NodeRow) => a.id === b.id && a.url === b.url && a.paired === b.paired;
+const fill = (now: NodeList[] | null, kept: NodeList[]): NodeList[] => (now ? now.map((l) => (l.sessions === null && !l.problem ? { ...l, ...kept.find((k) => sameNode(k.node, l.node)), node: l.node } : l)) : kept);
 /** 头一次：各台的清单、停下来的停在哪都看清了再一起摆，哪台慢，最多等这么久。从真的开始读算起：开在后台的标签页不读，等他翻到这一页再数 */
 const PATIENCE = 2_500;
 
@@ -152,7 +153,12 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
   /** 读一个节点；没应答就留着上次读到的，写明没应答。同时读了两次，先问的后到，不拿旧的盖新的 */
   const readNode = useCallback(async (node: NodeRow, signal: AbortSignal) => {
     const asked = Date.now(), r = await getSessions(node.id, signal);
-    if (!signal.aborted) setLists((all) => all && all.map((l) => (l.node.id !== node.id || (l.asked ?? 0) > asked ? l : r.ok ? { node, ...r.data, asked } : { ...l, node, problem: r.text })));
+    if (!signal.aborted) setLists((all) => all && all.map((l) => {
+      if (!sameNode(l.node, node) || (l.asked ?? 0) > asked) return l;
+      if (r.ok) return { node, ...r.data, asked };
+      // 撤权、撤销配对时不展示旧会话。线路一时没应答才沿用原来的清单。
+      return r.unavailable ? { node, sessions: null, problem: r.text, asked } : { ...l, problem: r.text };
+    }));
   }, []);
   const [began, setBegan] = useState(false), [late, setLate] = useState(false);
   useEffect(() => { if (!began) return; const timer = setTimeout(() => setLate(true), PATIENCE); return () => clearTimeout(timer); }, [began]);
@@ -162,7 +168,9 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
     if (signal.aborted) return;
     setProblem(r.ok ? null : r);
     if (!r.ok) { if (r.unavailable) setLists(null); return; }
-    setLists((old) => r.data.map((node) => ({ sessions: null, ...old?.find((l) => l.node.id === node.id), node, ...(node.paired ? {} : { problem: '市场还没和它接通，要管理员配对。' }) })));
+    setLists((old) => r.data.map((node) => node.paired
+      ? { sessions: null, ...old?.find((l) => sameNode(l.node, node)), node }
+      : { node, sessions: null, problem: '市场还没和它接通，要管理员配对。' }));
     // 一个节点一个请求：哪台慢、哪台没应答，不拖住别的
     await Promise.all(r.data.filter((n) => n.paired).map((n) => readNode(n, signal)));
   }, 30_000, on);
@@ -176,7 +184,7 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
   useEffect(() => { const now = page.current = new AbortController(); return () => now.abort(); }, []);
   const again = useCallback((id: string) => {
     const node = latest.current?.find((l) => l.node.id === id)?.node;
-    if (node) void readNode(node, page.current.signal);
+    if (node?.paired) return readNode(node, page.current.signal);
   }, [readNode]);
   const latest = useRef(lists);
   latest.current = lists;

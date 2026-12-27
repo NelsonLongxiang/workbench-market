@@ -5,6 +5,7 @@ import { actionResult, call, notWoken, ownProblem, pageOf, pageQuery, requestId,
 import type { SessionChannel } from './cordis-shell/conversation-datasource.ts';
 import { tailOf, wordsIn, type NodeList, type NodeRow, type SessionRow, type Tail } from './sessions-view.ts';
 import type { Placed } from './todo-view.ts';
+import { indexedReport } from '../../server/src/session-sources.ts';
 
 const LIST = '/api/node-sessions', MESSAGES = '/api/node-sessions/messages', DRAFTS = '/api/node-sessions/drafts';
 
@@ -14,6 +15,8 @@ const REFUSED: Record<string, string> = {
   'not-readable': '这个会话的记录在这里读不出来。',
   'too-large': '这一段太大，节点没有给。',
   'machine-silent': '那台机器没应答，稍后会再试。',
+  'ambiguous-session': '多台电脑报告了同一个会话，暂时无法发送。',
+  node_session_read_only: '这个会话目前无法接收消息。请刷新清单，或回到原客户端继续。',
   archived: '这个会话归档了，不再接话。',
   'not-joined': '这个会话没有接入组网，不能从这里说话。',
   'browser-refused': '这个浏览器在那台电脑上被点了「不允许」，这句没有送过去。十分钟后可以再试一次。',
@@ -44,8 +47,8 @@ function problem(status: number, body: Record<string, unknown> | null, writing =
   if (code === 'node_session_owner_required') return said('只有市场属主能看各节点的会话。', true);
   if (code === 'outbound_off') return said('这个实例对外断开了，读不到节点。', true);
   if (code === 'node_session_node_changed') return said('这个节点现在连不上，稍后会再试。');
-  if (/^node_session_(vault_unavailable|pairing_[a-z_]+|node_version)$/.test(code)) return said('市场还没和这个节点接通，要管理员配对。');
-  if (/^owner-delegate/.test(code)) return said('市场在这个节点上的委托失效了，要管理员重新配对。');
+  if (/^node_session_(vault_unavailable|pairing_[a-z_]+|node_version)$/.test(code)) return said('市场还没和这个节点接通，要管理员配对。', true);
+  if (/^owner-delegate/.test(code)) return said('市场在这个节点上的委托失效了，要管理员重新配对。', true);
   // 首页上点的没有地方等：写明去点哪个框，点完再来
   if (code === 'browser-asks') return said(`第一次从这个浏览器对它说话，这句没有送过去。去那台电脑上点「允许」（短码 ${String(body?.confirm ?? '看那边的框')}），再点一次。`);
   if (code === 'window') return said(NOT_TYPED[String(body?.why)] ?? '没有打进它的窗口，去那边看一眼。');
@@ -154,6 +157,13 @@ export function sessionChannel(node: string, session: string): SessionChannel {
       else if (last?.id === id) doubts.delete(place);
       if (asked && r.body?.code === 'browser-asks') return { ok: false, text: `${waits!.stop.aborted ? '没有再等，' : '五分钟没有等到你在那台电脑上点「允许」，'}这句没有送过去，字还在。`, unavailable: false };
       if (taken) return { ok: false, text: UNSURE, unavailable: false, gone: true };
+      if (indexedReport(session)) {
+        if (r.body?.code === 'window' && r.body.why === 'unsent') return { ok: false, text: '没有收到客户端确认。请先去原会话核对，避免重复发送。', unavailable: false };
+        if (r.status === 200 && r.body?.ok === true && r.body.window === true) {
+          if (r.body.delivered === 'steered') return { ok: true, data: '原会话已接收消息。' };
+          if (r.body.delivered === 'queued') return { ok: true, data: session.startsWith('codex:') ? '已进入 Codex 队列。如果会话已关闭，下次打开时处理。' : '已排队，当前一轮结束后处理。' };
+        }
+      }
       if (r.status !== 200 || r.body?.ok !== true) return notWoken(action, r.body) ?? problem(r.status, r.body, true);
       return actionResult(action, r.body, '已叫醒它，正在处理这句话。') ?? { ok: false, text: '节点没说清结果。先看看会话里有没有这句话。', unavailable: false };
     },
