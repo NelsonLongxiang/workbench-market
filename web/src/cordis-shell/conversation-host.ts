@@ -8,7 +8,7 @@
  * - 一个只声明 `main` 插槽的最小外框（上游的整套应用框架不引）；
  * - 上游留好的插口里放市场自己的几小块（seat-conversation/ChatParts.tsx），颜色和字号照 dsh-theme.css。
  *
- * 换会话＝dispose 后按新的再装一次。只由页面按需 import：这个文件往下的依赖都不进首屏。
+ * 换会话＝dispose 后按新的再装一次，包本身一页里只执行一次。只由页面按需 import：这个文件往下的依赖都不进首屏。
  */
 import { Context } from '@deepseek-ai/cordis';
 import { createSnapshotStore, defineStore, notifySubscribers } from '@deepseek-ai/dsh-client-store';
@@ -30,7 +30,7 @@ import type { Desk } from './seat-conversation/drafts.ts';
 import { LEFT_ROW, QUIET_ROW } from './seat-conversation/events.ts';
 import { createSeatSessions, type Observable, type SeatSnapshot, type Standing } from './seat-conversation/sessions.ts';
 import type { Choice } from '../choice-view.ts';
-import type { SeatTarget } from '../seat-session.ts';
+import type { SeatTarget, SessionEvent } from '../seat-session.ts';
 import type { Plan, TaskSaid } from '../sessions-view.ts';
 import type { Shelf } from '../unseen.ts';
 
@@ -100,10 +100,24 @@ const SHARED: Record<string, unknown> = {
   zod: { z: { array, boolean, enum: zodEnum, number, object, string } },
 };
 
-/** `own`：只给这一个包换掉的模块 */
-async function plugin(id: string, importer: () => Promise<unknown>, own: Record<string, unknown> = {}): Promise<Plugin> {
+/** 执行过的包，按换没换正文组件分开记。一页里只执行一次，每个窗口各自 apply，上游就是这么用的。每开一个窗口都重新执行，
+ *  它带的编辑器每次往 window 上挂一个监听、从不摘，那一整份就一直留着，换一次会话多占约 0.4 MB */
+const installed = new Map<unknown, Map<string, Promise<Plugin>>>();
+/** `MarkdownText`：这个包画正文用哪个组件，不给就用上游的 */
+function plugin(id: string, importer: () => Promise<unknown>, MarkdownText?: unknown): Promise<Plugin> {
+  const those = installed.get(MarkdownText) ?? new Map<string, Promise<Plugin>>();
+  installed.set(MarkdownText, those);
+  let ready = those.get(id);
+  if (!ready) {
+    those.set(id, (ready = install(id, importer, MarkdownText)));
+    ready.catch(() => those.delete(id));
+  }
+  return ready;
+}
+
+async function install(id: string, importer: () => Promise<unknown>, MarkdownText?: unknown): Promise<Plugin> {
   const factory = await captureDshFactory(id, importer);
-  const given = { ...SHARED, ...own };
+  const given: Record<string, unknown> = MarkdownText ? { ...SHARED, '@deepseek-ai/dsh-client-ui-primitives': { ...DshUiPrimitives, MarkdownText } } : SHARED;
   const require = (specifier: string) => {
     if (!(specifier in given)) throw new Error(`unexpected dependency requested by ${id}: ${specifier}`);
     return given[specifier];
@@ -164,9 +178,8 @@ export async function mountConversation(container: HTMLElement, { id, name, data
   const contextMenu = await plugin('@deepseek-ai/dsh-client-ui-context-menu', () => import('@deepseek-ai/dsh-client-ui-context-menu/client' as string));
   const conversation = await plugin('@deepseek-ai/dsh-client-ui-conversation', () => import('@deepseek-ai/dsh-client-ui-conversation/client' as string));
   // 它写的正文、工具查回来的东西，都经 AnswerText 画
-  const own = (MarkdownText: unknown) => ({ '@deepseek-ai/dsh-client-ui-primitives': { ...DshUiPrimitives, MarkdownText } });
-  const chat = await plugin('@deepseek-ai/dsh-client-ui-chat', () => import('@deepseek-ai/dsh-client-ui-chat/client' as string), own(onTask ? TaskAnswer : AnswerText));
-  const tool = await plugin('@deepseek-ai/dsh-client-ui-tool', () => import('@deepseek-ai/dsh-client-ui-tool/client' as string), own(AnswerText));
+  const chat = await plugin('@deepseek-ai/dsh-client-ui-chat', () => import('@deepseek-ai/dsh-client-ui-chat/client' as string), onTask ? TaskAnswer : AnswerText);
+  const tool = await plugin('@deepseek-ai/dsh-client-ui-tool', () => import('@deepseek-ai/dsh-client-ui-tool/client' as string), AnswerText);
 
   const root = new Context() as any;
   const fibers: Array<{ dispose: () => Promise<void> }> = [];
@@ -196,6 +209,17 @@ export async function mountConversation(container: HTMLElement, { id, name, data
   container.addEventListener('focusin', ({ relatedTarget: was }) => {
     if (was instanceof HTMLElement && !container.contains(was) && was.matches('input, textarea') && performance.now() - came > 300) was.focus({ preventScroll: true });
   }, { signal: listening.signal });
+  // 停在最新一句上、一分钟没人碰过、也没选着字的时候，前面的可以收起来：只收离眼前还隔着一屏以上的，他看不出来
+  let touched = Date.now();
+  for (const type of ['wheel', 'pointerdown', 'touchstart', 'keydown']) container.addEventListener(type, () => { touched = Date.now(); }, { capture: true, passive: true, signal: listening.signal });
+  const above = () => {
+    const chosen = getSelection(), box = container.querySelector('[data-conversation-scroll]');
+    if (!box || Date.now() - touched < 60_000 || !container.querySelector('[data-chat-following-tail]') || (chosen && !chosen.isCollapsed && container.contains(chosen.anchorNode))) return null;
+    // 一行的键是「几个字的种类：种类、是哪一件」
+    const far = box.getBoundingClientRect().top - box.clientHeight, gone = new Set([...container.querySelectorAll<HTMLElement>('[data-chat-node-key]')]
+      .filter((row) => row.getClientRects().length && row.getBoundingClientRect().top < far).map(({ dataset: { chatNodeKey: key = '' } }) => key.slice(key.indexOf(':') + 1 + parseInt(key, 10))));
+    return (e: SessionEvent) => gone.has(e.content.find((b) => b.type === 'tool-call')?.id ?? `${id}:${e.seq}`);
+  };
   if (desk) for (const type of ['pointerdown', 'keydown', 'focusout']) container.addEventListener(type, (e) => {
     if ((e.target as Element).closest('[data-composer-input]')) typing = type !== 'focusout';
   }, { capture: true, signal: listening.signal });
@@ -215,7 +239,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
       name: 'wm.seat.services',
       apply(ctx: any) {
         for (const [name, value] of Object.entries(standIns(enter, openFile))) ctx.provide(name, value);
-        seat = createSeatSessions<unknown>({ sessionId: id, datasource, scope: ctx, sendMode, confirmStop, plan, onTask, onChoice, slow, shelf });
+        seat = createSeatSessions<unknown>({ sessionId: id, datasource, scope: ctx, sendMode, confirmStop, plan, onTask, onChoice, slow, shelf, above });
         if (standing) seat.setStanding(standing);
         ctx.provide('sessions', seat.sessions);
       },

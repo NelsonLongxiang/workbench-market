@@ -84,9 +84,24 @@ function turnsOf(held: readonly SessionEvent[], more: boolean, ends: ReadonlyMap
   return { rest: shown < idle.length, turns: turns.slice(0, shown).flatMap((t, n) => (!idle[n] ? [t] : idle[n - 1] ? [] : [{ ...t, idle: true, events: turns.slice(n, until(n)).flatMap((x) => x.events) }])) };
 }
 
-/** 还有更早的没读到时，手上够不够看懂：最近一次有人对它说的那句、连同那一轮的开头，都在里面 */
-export const opened = (held: readonly SessionEvent[]): boolean =>
-  turnsOf(held, true, new Map()).turns.some((t, n) => n > 0 && t.events.some((e) => isInput(e) && !!saidIn(e)));
+/**
+ * 从哪一件画起，末尾才留得下 least 件。从一轮的开头画起；那一轮自己就太长、留下来要超过 most 件的，从它中间又想了一次的地方起。
+ * fits：从这一件画起行不行。没有这么多件、前面本来就没有能画的、哪里都不行的，从头画（-Infinity）。
+ */
+export function drawFrom(held: readonly SessionEvent[], { more, ends }: Pick<Known, 'more' | 'ends'>, least: number, most: number, fits: (e: SessionEvent) => boolean = () => true): number {
+  const near = held.length - least;
+  if (near <= 0) return -Infinity;
+  const { turns } = turnsOf(held, more, ends), first = turns[0]?.events[0].seq ?? Infinity;
+  const begins = turns.filter((t) => !t.idle && t.events[0].seq <= held[near].seq).reverse().find((t) => t.events[0].seq === first || fits(t.events[0]))?.events[0].seq;
+  const whole = begins === undefined || begins === first ? -Infinity : begins;
+  if (begins !== undefined && begins >= held[Math.max(0, held.length - most)].seq) return whole;
+  for (let i = near; i > 0 && held[i].seq > first; i--) if (held[i].type === 'assistant/message' && held[i - 1].type !== 'assistant/message' && fits(held[i])) return held[i].seq;
+  return whole;
+}
+
+/** 从 since 画起，看不看得懂：最近一次有人对它说的那句、连同那一轮的开头，都画着。更早的还没读到（more）时，头一轮的开头算没有 */
+export const opened = (held: readonly SessionEvent[], more = true, since = -Infinity): boolean =>
+  turnsOf(held, more, new Map()).turns.some((t) => t.begun && t.events[0].seq >= since && t.events.some((e) => isInput(e) && !!saidIn(e)));
 
 /** 别家的工具换成对话组件认得的名字（它按名字挑标题、图标和卡片），参数名跟着换。不在这里的照原名画 */
 const TOOLS: Readonly<Record<string, readonly [name: string, params?: Readonly<Record<string, string>>]>> = {
@@ -146,6 +161,8 @@ export interface Known {
   readonly ends: ReadonlyMap<number, End>;
   /** 第几件是这个页面刚发出去的哪一句：消息列表凭它把「还没到」的那一条换成这一条 */
   readonly sentAs: ReadonlyMap<number, string>;
+  /** 从这一件画起，更早的手上有、先不画（drawFrom 挑的）；不给就都画 */
+  readonly since?: number;
 }
 
 /** 把手上的事件画成对话组件要的。没有变的那几件，每次给的是同一个对象：谁多出来了，比一比就知道 */
@@ -166,13 +183,13 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
   const append = { surfaceOp: 'append' as const }, idOf = (e: SessionEvent) => `${sessionId}:${e.seq}${e.time === undefined ? UNTIMED : ''}`;
   let anchor: number | undefined;
 
-  /** opens：这一轮的开头，还没轮到它；start：这一轮从它起；steps：这一步从它起；calls：它调的工具里头一回见到的；drop：不知道是谁的结果 */
-  type How = { turn: number; step: number; opens: boolean; start: boolean; steps: boolean; calls: readonly number[]; drop: boolean };
+  /** opens：这一轮的开头，还没轮到它；start：这一轮从它画起，写的是这一轮几时开始的；steps：这一步从它起；calls：它调的工具里头一回见到的；drop：不知道是谁的结果 */
+  type How = { turn: number; step: number; opens: boolean; start?: number; steps: boolean; calls: readonly number[]; drop: boolean };
   function draw(e: SessionEvent, { turn, step, opens, start, steps, calls, drop }: How, rpcId?: string): SeatEventEntry[] {
     const out: SeatEventEntry[] = [];
     const put = (...what: [k: number, type: string, data: Record<string, unknown>, more?: Partial<SeatSessionEvent>]) => { out.push(entry(e, ...what)); };
     const id = idOf(e);
-    if (start && e.time !== undefined) put(0, 'turn/start', { turn });
+    if (start !== undefined) put(0, 'turn/start', { turn }, { time: start });
     // 一步不先说开始，往后接的时候消息列表认不出它在哪一步，那句答话就不画；几时开始的不知道，不给
     if (steps) put(1, 'step/start', { turn, step }, { time: undefined });
     if (e.type === 'assistant/message') {
@@ -192,12 +209,16 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
     return out;
   }
 
-  return (held, { more, ends, sentAs }) => {
+  return (held, { more, ends, sentAs, since = -Infinity }) => {
     const { turns, rest } = turnsOf(held, more, ends);
     anchor ??= turns[0]?.events[0].seq;
     const zero = turns.findIndex((t) => t.events.at(-1)!.seq >= anchor!);
     const called = new Set<string>(), replied = new Set<string>();
     return turns.flatMap(({ events, begun, idle }, n) => {
+      /** 这一轮从第几件画起：前面收起来的不画、画过的也不记了，轮和步照整份的数 */
+      const from = events.findIndex((e) => e.seq >= since);
+      for (const e of from < 0 ? events : events.slice(0, from)) { drawn.delete(e); closed.delete(e); }
+      if (from < 0) return [];
       if (idle) return kept(drawn, events[0], { notes: events.length }, () => [entry(events[0], 2, 'user/message',
         { id: idOf(events[0]), role: 'user', content: [{ type: 'text', text: events.map(inputText).join('\n\n') }], source: { kind: events.length > 1 ? `${events.length} 条` : '' } }, append)]);
       const last = events.at(-1)!, opening = events.findIndex((e) => !isInput(e)), turn = FIRST_TURN + n - zero;
@@ -212,12 +233,13 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
        *  见到新的一步就收口，还在跑的那几个会画成「已中断」 */
       const open = new Map<number, Set<string>>();
       return events.flatMap((e, i) => {
+        if (i < from) return [];
         if (e.type === 'assistant/message') step = e.seq + 2;
         const calls = e.type !== 'assistant/message' ? [] : e.content.flatMap((b, k) => (b.type === 'tool-call' && b.id && !called.has(b.id) ? [called.add(b.id) && k] : []));
         // 一个调用只留头一个结果；不知道是谁的不画（它的调用在更早的一页里）
         const drop = e.type === 'tool/result' && (!called.has(e.call!) || replied.has(e.call!));
         if (e.call) { replied.add(e.call); for (const left of open.values()) left.delete(e.call); }
-        const how: How = { turn, step, opens: opening < 0 || i < opening, start: begun && i === 0, steps: i === 0 || e.type === 'assistant/message', calls, drop };
+        const how: How = { turn, step, opens: opening < 0 || i < opening, start: begun && i === from ? events[0].time : undefined, steps: i === from || e.type === 'assistant/message', calls, drop };
         if (how.steps) open.set(step, new Set(calls.map((k) => e.content[k].id!)));
         const entries = kept(drawn, e, how, () => draw(e, how, sentAs.get(e.seq)));
         if (e === last && !kind) return entries;

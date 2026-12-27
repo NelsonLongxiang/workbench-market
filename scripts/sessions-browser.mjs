@@ -320,9 +320,9 @@ const ctl = createServer(async (req, res) => {
     if (id.startsWith('session-')) Object.values(LISTS).flat().find((s) => s.id === id).mtimeMs = time;
   }
   if (ask.work) {
-    const [n, steps] = ask.work, all = short(dsh(n)), begun = Date.now() - steps * 1000;
+    const [n, steps] = ask.work, all = short(dsh(n)), begun = Date.now() + ahead - steps * 1000;
     add(all, they('把这一批都核一遍。', begun, 'user'));
-    for (let i = 1; i <= steps; i++) { add(all, it('', begun + i * 1000, { calls: [[`work-${i}`, 'run_code', { description: `核第 ${i} 件`, code: 'return check()' }]] })); add(all, back(`work-${i}`, '对得上', begun + i * 1000)); }
+    for (let i = 1; i <= steps; i++) { const id = `work-${all.length}`; add(all, it('', begun + i * 1000, { calls: [[id, 'run_code', { description: `核第 ${i} 件`, code: 'return check()' }]] })); add(all, back(id, '对得上', begun + i * 1000)); }
   }
   if (ask.asleep) { asleep.clear(); for (const [n, why] of ask.asleep) asleep.set(dsh(n), why); }
   if (ask.tells) { tells.clear(); for (const [n, more] of Object.entries(ask.tells)) tells.set(dsh(n), more); nodes.甲.version = tells.size ? '0.8.31' : '0.8.30'; unjoined = (ask.outside ?? []).map(([n, name, goal]) => ({ id: dsh(n), name, state: 'idle', goal })); }

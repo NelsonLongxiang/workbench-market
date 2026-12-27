@@ -547,8 +547,10 @@ def walk(p):
         came_up = until(pg, boxed); pg.wait_for_timeout(600); kept_it = holds()
         check('窗口装好的时候' + way, came_up and kept_it and not pg.errors, [came_up, kept_it, cursor(), pg.errors])
     into_box = lambda: pg.evaluate("!!document.activeElement.closest('[data-composer-input]')"); pg.get_by_test_id('sessions-find').click(); pg.locator('[data-composer-input]').click(); by_mouse = until(pg, into_box); pg.wait_for_timeout(500)
-    pg.evaluate("document.querySelector('[data-composer-card]').before(Object.assign(document.createElement('input'), { id: 'beside' }))"); pg.locator('#beside').focus(); pg.keyboard.press('Tab'); by_tab = until(pg, into_box)
-    check('他自己从别的格子点进输入框、按 Tab 过来的，光标就留在输入框里', by_mouse and by_tab and not pg.errors, [by_mouse, by_tab, cursor(), pg.errors])
+    # 紧挨着窗口、在它外面的一个格子
+    pg.evaluate("document.querySelector('[data-testid=session-conversation]').prepend(Object.assign(document.createElement('input'), { id: 'beside' }))"); pg.locator('#beside').focus(); pg.keyboard.press('Tab')
+    by_tab = until(pg, lambda: pg.evaluate("document.activeElement.id !== 'beside' && !!document.activeElement.closest('[data-testid=session-conversation]')"), 1_000)
+    check('他自己从别的格子点进输入框的，光标留在输入框里；按 Tab 进窗口的，不被弹回去', by_mouse and by_tab and not pg.errors, [by_mouse, by_tab, pg.evaluate('document.activeElement.outerHTML.slice(0, 120)'), pg.errors])
     pg.context.close()
 
     # 两个来源的会话号相同。先从清单看最近一句，再点开核对各自的正文。
@@ -1105,6 +1107,33 @@ def walk(p):
     more.scroll_into_view_if_needed(); more.click()
     check('再长的，往前补五段还没见到问它的那句：写明在哪里看；翻到了那一行就收起', was == '已完成' and until(pg, lambda: long.count() == 0 and re.match(r'已完成，用时 \d+分', (turns(pg) or [''])[-1])), [was, turns(pg)[-2:], long.all_inner_texts()])
     pg.context.close()
+
+    # —— 开着的窗口里它一直在干活：离眼前够远的几轮先收起来，眼前的不动；往上翻马上摆回来，不用问那台。换几个会话，关掉的不留东西 ——
+    pg = page(cfg['owner'], 1920, 940, clock=True); pg.add_init_script("{ window.__kept = new Set(); const add = window.addEventListener; window.addEventListener = function (type, on, ...rest) { if (type === 'textInput') __kept.add(on); return add.call(this, type, on, ...rest); }; }")
+    rereads, further = [], []; pg.on('request', lambda r: '/messages?' in r.url and f'{41:012d}' in r.url and (further if 'before=' in r.url else rereads).append(r.url))
+    ctl(row=['甲', 41, {'status': 'running'}]); pg.goto(M + '/sessions?s=session-00000000-0000-4000-8000-' + f'{41:012d}'); until(pg, lambda: '又核完一批。' in said(pg).last.inner_text()); pg.locator('[data-conversation-scroll]').hover()
+    for i in range(1, 5):
+        pg.mouse.wheel(0, 40); pg.wait_for_timeout(50); pg.clock.fast_forward(50_000); ctl(ahead=pg.evaluate('Date.now()') - round(time.time() * 1000), work=[41, 45]); ctl(say=[41, 'it', f'第 {i} 批核完了。\n\n' + '\n'.join(f'{k}. 第 {i} 批第 {k} 件：铭牌、润滑、紧固都对得上。' for k in range(1, 13))]); pg.clock.fast_forward(6_000); until(pg, lambda: f'第 {i} 批核完了。' in said(pg).last.inner_text())
+    def rests(ms):
+        """过这么久，窗口重读过一次以后，画着几行"""
+        n = len(rereads); pg.clock.fast_forward(ms); until(pg, lambda: len(rereads) > n); pg.wait_for_timeout(400); return drawn()
+    drawn, tail = lambda: pg.locator('[data-chat-node-key]').count(), pg.get_by_role('button', name='回到最新')
+    pg.mouse.wheel(0, -900); tail.wait_for(); pg.wait_for_timeout(400); full, looking = drawn(), rests(61_000); tail.click(); until(pg, lambda: at_end(pg)); just = rests(50_000)
+    pg.evaluate("getSelection().selectAllChildren([...document.querySelectorAll('[data-chat-flow-kind=assistant-step]')].at(-1))"); chosen = rests(61_000)
+    check('正往上看的、一分钟里碰过的、选着字的：前面的一行都不收', [looking, just, chosen] == [full] * 3 and full > 300, [full, looking, just, chosen])
+    # 眼前每一行在哪；换的时候每一刻都记一遍
+    pg.evaluate("""() => { getSelection().removeAllRanges(); const box = document.querySelector('[data-conversation-scroll]'), view = () => { const s = box.getBoundingClientRect(); return JSON.stringify([...box.querySelectorAll('[data-chat-node-key]')].map((e) => [e.dataset.chatNodeKey, e.getBoundingClientRect()]).filter(([, r]) => r.height && r.bottom > s.top && r.top < s.bottom).map(([key, r]) => [key, Math.round(r.top)])); };
+        window.__views = new Set([view()]); new MutationObserver(() => __views.add(view())).observe(box, { childList: true, subtree: true }); }""")
+    few, views = rests(6_000), pg.evaluate('[...__views]')
+    check('一分钟没碰、停在最新一句上：离眼前一屏以外的几轮收起来，眼前的一行没动过', few < full - 250 and len(views) == 1 and at_end(pg) and '把这一批都核一遍。' in said(pg).first.inner_text() and '第 2 批核完了。' in said(pg).nth(1).inner_text() and pg.get_by_test_id('seat-conversation-long').count() == 0, [full, few, [v[:160] for v in views[:3]], [t[:30] for t in said(pg).all_inner_texts()[:2]]])
+    asked = len(further); pg.evaluate("() => { window.__then = []; const go = window.fetch; window.fetch = function (url, ...rest) { if (String(url).includes('before=')) __then.push(document.querySelectorAll('[data-chat-node-key]').length); return go.call(this, url, ...rest); }; }")
+    check('往上翻到头：收起来的先从手上摆回来，一行不少；手上的翻完，才去问那台', until(pg, lambda: pg.mouse.wheel(0, -20_000) or (drawn() >= full and len(further) > asked)) and pg.evaluate('__then[0]') >= full, [full, few, drawn(), len(further) - asked, pg.evaluate('__then')])
+    pg.set_viewport_size({'width': 1920, 'height': 1500}); ctl(row=['甲', 41, {'status': 'idle'}]); pg.clock.fast_forward(31_000); until(pg, lambda: pg.locator('[data-chat-running]').count() == 0); tail.click(); until(pg, lambda: at_end(pg)); full, folded = drawn(), rests(61_000); height = pg.evaluate("() => { const s = document.querySelector('[data-conversation-scroll]'); return [Math.round(s.scrollTop), s.clientHeight]; }")
+    check('都办完、各收成一行的几轮，件数再多，离眼前不到一屏的也不收：往上一滚还是满的', folded == full or height[0] >= height[1], [full, folded, height])
+    pg.set_viewport_size({'width': 1920, 'height': 940}); kept = pg.evaluate('__kept.size')
+    for name in ('备件领用登记', '点检排班', '夜班交接记录'): row(pg, name).click(); until(pg, lambda: opened(pg, name) and pg.locator('[data-composer-input]').count() == 1); pg.wait_for_timeout(300)
+    check('换了三个会话，整页上没有多挂监听：关掉的窗口不留在内存里', kept == 1 and pg.evaluate('__kept.size') == 1 and not pg.errors, [kept, pg.evaluate('__kept.size'), pg.errors])
+    pg.context.close(); ctl(ahead=0, say=[41, 'it', '又核完一批。'], row=['甲', 41, {'status': 'idle'}])
 
     # —— 全景只有一张单子「要你动手」：等他本人的都在上面，有期限的在前、其余新来的在前；说完了他还没看的会话在下面，点一下就到；读不到的写明，不说「没有」 ——
     home = lambda pg, part='todo': (pg.get_by_test_id('home-todo-item') if part == 'todo' else pg.get_by_test_id('home-talks-unread').get_by_test_id('home-talk')).evaluate_all("(all) => all.map((e) => e.innerText.split('\\n').slice(e.querySelector('.wm-ss-sign') ? 1 : 0))"); signs = lambda pg: {e.locator('b').first.inner_text(): e.locator('.wm-ss-sign').inner_text() for e in pg.get_by_test_id('home-todo-item').filter(has=pg.locator('.wm-ss-sign')).all()}; heads = lambda pg: pg.locator('.wm-home .wm-sec-h h3').all_inner_texts(); line = lambda pg: pg.get_by_test_id('home-summary').inner_text()
