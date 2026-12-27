@@ -81,10 +81,15 @@ const readBehind = async (kind: keyof typeof BEHIND, ...of: Parameters<typeof re
   await new Promise<void>((start) => { queue.push({ most: BEHIND[kind], start }); pump(); });
   try { return await read(...of); } finally { going--; pump(); }
 };
-/** 它停在哪：只取两边最后说的几句，每句要全文：在问人的那一句多半在结尾 */
-export async function getTail(node: string, session: string, signal: AbortSignal): Promise<SessionResult<Tail>> {
+/** 它停在哪：只取两边最后说的几句，每句要全文：在问人的那一句多半在结尾。
+ *  整页没有一件要他看的，再往前翻一页：出过事的，不能让后面一遍遍的例行回报顶掉。翻到他看过的那一刻（since）为止 */
+export async function getTail(node: string, session: string, signal: AbortSignal, since = 0): Promise<SessionResult<Tail>> {
   const page = await readBehind('tail', node, session, { chars: 4000, said: true }, signal);
-  return page.ok ? { ok: true, data: tailOf(page.data.events).tail } : page;
+  if (!page.ok) return page;
+  const { events, next } = page.data, { tail, more } = tailOf(events);
+  if (!more || next === undefined || (events[0]?.time ?? 0) <= since) return { ok: true, data: tail };
+  const older = await readBehind('tail', node, session, { before: next, limit: 100, chars: 4000, said: true }, signal);
+  return { ok: true, data: older.ok ? tailOf([...older.data.events, ...events]).tail : tail };
 }
 /** 它有没有停下来让人选，连着每一步翻。只看最后几件：正等着人选的，记录就停在那里。
  *  给了 back 就往前翻，翻到有人说过话、或者那一刻以前为止，最多三页：过了时间没人选的，后面它又做了很多步 */

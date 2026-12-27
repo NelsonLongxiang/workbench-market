@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
-import { decideDraft, pickAnswer, sessionChannel } from '../web/src/node-session.ts';
+import { decideDraft, getTail, pickAnswer, sessionChannel } from '../web/src/node-session.ts';
 
 let passed = 0, failed = 0;
 async function test(name, fn) {
@@ -14,10 +14,10 @@ async function test(name, fn) {
 }
 mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-12-24T12:00:00+08:00') });
 
-/** 市场那一头收到的（POST 的内容、GET 的地址），和接下来依次怎么答：[状态, 内容]；'断' 是没收到答复，'等' 是等人叫它答。答完了的照最后一样答 */
+/** 市场那一头收到的（POST 的内容、GET 的地址），和接下来依次怎么答：[状态, 内容]；'断' 是没收到答复，'等' 是等人叫它答；读的可以照地址答（函数）。答完了的照最后一样答 */
 let sent = [], queries = [], replies = [], held = [];
 globalThis.fetch = async (url, init = {}) => {
-  if (init.method !== 'POST') { queries.push(new URL(url, 'http://market.example').searchParams); return Response.json(replies[0][1], { status: replies[0][0] }); }
+  if (init.method !== 'POST') { const q = new URL(url, 'http://market.example').searchParams, [status, body] = typeof replies[0] === 'function' ? replies[0](q) : replies[0]; queries.push(q); return Response.json(body, { status }); }
   sent.push(JSON.parse(init.body));
   const how = replies.length > 1 ? replies.shift() : replies[0];
   if (how === '断') throw new TypeError('fetch failed');
@@ -193,6 +193,18 @@ await test('只要手上那一件以后的：写进地址；记录换过、读�
   start([200, { ok: true, events: [], anew: true, now: { state: 'working' }, voice: true }]);
   assert.deepEqual(await sessionChannel('peer_a', fresh(WINDOW)).read({ after: 41, limit: 20 }, live()), { ok: true, data: { events: [], anew: true, now: { state: 'working' }, voice: true } });
   assert.deepEqual([queries[0].get('after'), queries[0].get('before'), queries[0].get('limit')], ['41', null, '20']);
+});
+await test('看它停在哪：整页没有一件要他看的，再往前翻一页，只多翻这一页；翻到他看过的那一刻、有一件要他看的、到头了，都不翻；那一页没读到，先照这一页说', async () => {
+  const content = (text) => [{ type: 'text', text }], timer = (seq) => ({ seq, time: seq * 1000, type: 'user/message', from: 'schedule', content: content('[SCHEDULE REMINDER] 核一遍甲表') }), it = (seq, text) => ({ seq, time: seq * 1000, type: 'assistant/message', content: content(text) });
+  const same = '甲表核过，没有变化。', bad = '乙表没取到，登录过期。', newest = [timer(51), it(52, same), timer(53), it(54, same)], page = (events, next) => [200, { ok: true, events, ...(next === undefined ? {} : { next }) }];
+  const look = async (since, older, first = page(newest, 51)) => { start((q) => (q.has('before') ? older : first)); return (await getTail('peer_a', DSH, live(), since)).data; }, wrong = { text: bad, at: 42_000, wrong: true };
+  assert.deepEqual(await look(0, page([timer(41), it(42, bad)], 41)), { said: { text: same, at: 54_000 }, calm: 'same', result: wrong });
+  assert.deepEqual(queries.map((q) => [q.get('before'), q.get('limit'), q.get('chars'), q.get('steps')]), [[null, '20', '4000', 'none'], ['51', '100', '4000', 'none']]);
+  assert.equal((await look(0, page([timer(41), it(42, same)], 41))).result, undefined); assert.equal(queries.length, 2, '那一页也没有，不接着翻');
+  assert.equal((await look(50_999, page([timer(41), it(42, bad)], 41))).result.text, bad); assert.equal(queries.length, 2);
+  for (const [since, first] of [[51_000], [0, page(newest)], [0, page([timer(49), it(50, bad), ...newest], 49)], [0, page([{ ...timer(49), from: 'user', content: content('接着核') }, ...newest], 49)]]) { await look(since, page([it(42, bad)]), first); assert.equal(queries.length, 1); }
+  assert.deepEqual(await look(0, [502, { code: 'node-unavailable', error: 'synthetic' }]), { said: { text: same, at: 54_000 }, calm: 'same' });
+  start([502, { code: 'node-unavailable', error: 'synthetic' }]); assert.equal((await getTail('peer_a', DSH, live())).ok, false);
 });
 await test('首页上点一个回答，那台要他点「允许」：写明去哪点、短码是什么，点完再点一次', async () => {
   start(ASKS);
