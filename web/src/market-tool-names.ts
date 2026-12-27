@@ -44,11 +44,6 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
     change_requests: '看有哪些变更申请',
     change_request_create: '提一个变更申请',
   } },
-  { key: 'draft', title: '替属主拟话', note: '把拟好的一句放进会话的输入框，发不发由他点', says: {
-    session_draft_list: '看拟的几句他发了没有',
-    session_draft_put: '替属主拟一句，等他发',
-    session_draft_withdraw: '收回自己拟的一句',
-  } },
   { key: 'session', title: '进会话', note: '看各节点的会话、用它自己的名字对会话说一句。只有属主本人给得出去，「全部一起」不带它', byOwner: true, says: {
     session_list: '看有哪些会话',
     session_read: '读一个会话说了什么',
@@ -68,6 +63,9 @@ export const FREE_TOOL_SAYS: Readonly<Record<string, string>> = {
   skills_list: '看有哪些技能',
   skill_read: '读技能的正文',
   skill_search: '按需求找技能',
+  session_draft_put: '把要属主定的事放到他首页',
+  session_draft_list: '看放给属主的几件他点了没有',
+  session_draft_withdraw: '收回自己放给属主的一件',
 };
 
 /** 给不了会话，只凭本人签的代办委托用 */

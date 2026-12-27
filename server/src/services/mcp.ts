@@ -92,9 +92,16 @@ export class McpService extends Service {
   }
   sessionGrants(id: number, grants: string) {
     const out = db.prepare('UPDATE mcp_sessions SET grants = ? WHERE id = ?').run(grants, id);
-    // 常在事务提交前调用。通知是同步写进套接字，宿主的重拉是之后的另一次请求，提交先完成（#1452）
+    // 常在事务提交前调用。通知最早也是同步写进套接字，宿主的重拉是之后的另一次请求，提交先完成（#1452）
     notifyToolsChanged(id);
     return out;
+  }
+  /** 这个登记的工具表（sha 是它的指纹）和上回挂通知流时比，换过没有。换了不到十分钟的也算：几条连接共用一个登记时，别的几条多半还没听说 */
+  toolsChanged(id: number, sha: string, now = Date.now()): boolean {
+    const was = db.prepare('SELECT tools_sha256, tools_since FROM mcp_sessions WHERE id = ?').get(id) as { tools_sha256: string; tools_since: number };
+    if (was.tools_sha256 === sha) return now - was.tools_since < 10 * 60_000;
+    db.prepare('UPDATE mcp_sessions SET tools_sha256 = ?, tools_since = ? WHERE id = ?').run(sha, now, id);
+    return true;
   }
   sessionTouched(id: number) {
     return db.prepare("UPDATE mcp_sessions SET last_used_at = datetime('now') WHERE id = ?").run(id);

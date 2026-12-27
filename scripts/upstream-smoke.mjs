@@ -173,7 +173,7 @@ try {
   const listR = await fetch(B3 + '/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
   const lj = await listR.json();
   const lnames = (lj.result?.tools ?? []).map((t) => t.name);
-  ok('网关 tools/list 仅授权面（1 个 + 免授权的七个：权限自助两个、通用调用、分段读大结果、读技能三个）', [...lnames].sort().join() === 'access_info,access_request,invoke,result_read,skill_read,skill_search,skills_list,taste__rules', JSON.stringify(lnames));
+  ok('网关 tools/list 仅授权面（1 个 + 免授权的十个：权限自助两个、通用调用、分段读大结果、读技能三个、放给属主等他点的三个）', [...lnames].sort().join() === 'access_info,access_request,invoke,result_read,session_draft_list,session_draft_put,session_draft_withdraw,skill_read,skill_search,skills_list,taste__rules', JSON.stringify(lnames));
   // access_info 目录含上游工具：readOnlyHint=true → read，未声明 → write（保守）
   const infoR = await fetch(B3 + '/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'access_info', arguments: {} } }) });
   const cat = JSON.parse((await infoR.json()).result?.content?.[0]?.text ?? '{}').catalog ?? [];

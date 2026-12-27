@@ -23,6 +23,8 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } f
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
+import { mock } from 'node:test';
 import { spawn } from './owned-script-fixture.mjs';
 import { spawn as spawnCli } from 'node:child_process';
 import { SESSIONS } from './identity-fake-provider.mjs';
@@ -164,7 +166,7 @@ try {
   sseReq.end();
   const noteCount = () => sseBuf.split('notifications/tools/list_changed').length - 1;
   const waitNote = async (from) => {
-    const end = Date.now() + 2500;
+    const end = Date.now() + 5000; // 刚调过工具的，歇够三秒才说
     while (Date.now() < end) { if (noteCount() > from) return noteCount(); await sleep(40); }
     return noteCount();
   };
@@ -187,6 +189,59 @@ try {
   check(sessGrant.status === 200 && afterSess > notes && namesSess.includes('workbench_list'), '#1452 会话 grants 变更同样通知，目录跟上', { status: sessGrant.status, notes: afterSess, body: sessGrant.text.slice(0, 160) });
   await srv.call('PUT', '/api/mcp/sessions/' + A.id + '/grants', { ...admin, body: { grants: [] } });
   sseReq.destroy();
+
+  console.log('一之三、上线换了工具：宿主重新挂上通知流时先听到；没换的不惊动；等它歇下来再说');
+  {
+    let m = await boot('relist'); const CHANGED = 'notifications/tools/list_changed', local = { headers: { 'x-admin-token': ADMIN_TOKEN } };
+    const reg = async (name) => (await m.call('POST', '/api/mcp/sessions', { ...local, body: { name, responsibility: 'system' } })).json;
+    /** 挂上通知流。text 是流上写过的全部，told 是说过几次「工具表变了」 */
+    const hang = async ({ token }) => {
+      const stop = new AbortController(), on = { text: '', told: () => on.text.split(CHANGED).length - 1, close: () => stop.abort() };
+      const r = await fetch(m.base + '/mcp', { headers: { ...REMOTE, accept: 'text/event-stream', authorization: `Bearer ${token}` }, signal: stop.signal });
+      (async () => { try { for await (const c of r.body.pipeThrough(new TextDecoderStream())) on.text += c; } catch { /* 挂断了 */ } })();
+      await sleep(250);
+      return on;
+    };
+    const row = (id, sql, ...more) => m.db().prepare(sql).run(...more, id);
+    const [same, moved] = [await reg('list-same'), await reg('list-moved')];
+    const first = [await hang(same), await hang(same), await hang(moved)];
+    check(first.every((x) => x.text.startsWith('retry: 30000\n:ok\n\n') && x.told() === 1), '头一次来挂的：写明断了过三十秒再来，工具表是新的先说一声；同一个登记的几条连接都听得到', first.map((x) => x.text));
+    await m.stop(); first.forEach((x) => x.close());
+    for (const id of [same.id, moved.id]) row(id, 'UPDATE mcp_sessions SET tools_since = tools_since - 660000 WHERE id = ?');
+    row(moved.id, 'UPDATE mcp_sessions SET tools_sha256 = ? WHERE id = ?', '换之前的那张');
+    m = await boot('relist');
+    const again = [await hang(same), await hang(moved), await hang(moved)].map((x) => x.told());
+    check(again.join() === '0,1,1', '市场重启以后：工具没换的一句都不说，换了的才说', again);
+    await m.call('PUT', `/api/mcp/sessions/${same.id}/grants`, { ...local, body: { grants: ['workbench_list'] } });
+    const later = [await hang(same), await hang(moved)].map((x) => x.told());
+    check(later.join() === '1,1', '没挂着的时候授予变了：再挂上时说', later);
+    const mcp = async (method, params) => (await m.call('POST', '/mcp', { headers: { ...REMOTE, authorization: `Bearer ${same.token}` }, body: { jsonrpc: '2.0', id: 1, method, params } })).json.result;
+    const now = (await mcp('tools/list')).tools.map((t) => [t.name, t.description, t.inputSchema]), kept = m.db().prepare('SELECT tools_sha256 FROM mcp_sessions WHERE id = ?').get(same.id).tools_sha256;
+    check(now.some(([name]) => name === 'workbench_list') && kept === createHash('sha256').update(JSON.stringify(now)).digest('hex'), '比的就是它拉得到的那张表：名字、说明、参数，给它的都算上', { kept, tools: now.length });
+    const on = await hang(same), had = on.told(); await mcp('tools/call', { name: 'access_info', arguments: {} });
+    await m.call('PUT', `/api/mcp/sessions/${same.id}/grants`, { ...local, body: { grants: [] } }); await sleep(1500); const soon = on.told(); await sleep(2200);
+    check([had, soon, on.told()].join() === '1,1,2', '刚调过工具的，歇够三秒才说', [had, soon, on.told()]);
+    await m.stop();
+  }
+  {
+    const bus = await import(pathToFileURL(join(ROOT, 'server/src/mcp-tool-list-bus.ts')).href);
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    try {
+      const told = [], on = (id, name) => bus.addMcpListStream(id, () => told.push(name)), pass = (ms) => { for (let t = 0; t < ms; t += 500) mock.timers.tick(500); }, said = () => told.splice(0).join();
+      const a = on(1, 'a'), b = on(1, 'b'), other = on(2, '别的'), seen = [];
+      const done = bus.calling(1); bus.notifyToolsChanged(1); bus.notifyToolsChanged(1); bus.notifyToolsChanged(2); seen.push(said()); pass(20_000); seen.push(said());
+      done(); pass(2_500); seen.push(said()); pass(3_000); seen.push(said());
+      check(seen.join('|') === '别的|||a,b', '它手上还有调用没回、回了还没歇够三秒：先不说；歇下来说，连着变几次只说一次；别的登记不用等', seen);
+      a.tell(); const now = said(); const c = bus.calling(1); a.tell(); b.tell(); b.drop(); c(); pass(10_000);
+      check([now, said()].join('|') === 'a|a', '手上没有调用的当场说；等着说的时候挂断了，就不说了', now);
+      for (let t = 0; t < 58; t += 2) { bus.calling(1)(); if (t === 0) a.tell(); pass(2_000); }
+      const busy = said(); bus.calling(1)(); pass(2_000);
+      check([busy, said()].join('|') === '|a', '一直不歇的，一分钟后照说', busy);
+      const full = Array.from({ length: 9 }, () => on(3, '满')), bad = bus.addMcpListStream(4, () => { throw new Error('断了'); }), had = bus.mcpListStreamCounts();
+      full[0].drop(); full[0].drop(); bad.tell(); a.drop(); other.drop();
+      check(full.filter(Boolean).length === 8 && full[8] === null && JSON.stringify([had, bus.mcpListStreamCounts()]) === '[{"sessions":4,"streams":11},{"sessions":1,"streams":7}]', '一个登记至多挂八条；写不进去的那条摘掉，摘两次也只摘一条', [had, bus.mcpListStreamCounts()]);
+    } finally { mock.timers.reset(); }
+  }
 
   console.log('二、申请');
   r = await tool(srv, A.token, 'access_request', { tools: ['dataset_list'], reason: 'x' });

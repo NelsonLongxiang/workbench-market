@@ -1201,6 +1201,9 @@ addColumnIfMissing('mcp_sessions', 'responsible_principal TEXT REFERENCES princi
 addColumnIfMissing('mcp_sessions', 'is_system INTEGER NOT NULL DEFAULT 0 CHECK (is_system IN (0, 1))');
 // 给人看的名字：name 只能用小写字母和数字，会话里、草稿上写「谁说的」用这一个。空着就写 name
 addColumnIfMissing('mcp_sessions', "display_name TEXT NOT NULL DEFAULT ''");
+// 上回它来挂通知流时，它的工具表是哪一张（指纹）、几时换成这一张的（毫秒）：上线换了工具，重新挂上的宿主听得到
+addColumnIfMissing('mcp_sessions', "tools_sha256 TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing('mcp_sessions', 'tools_since INTEGER NOT NULL DEFAULT 0');
 db.exec(`
 CREATE TABLE IF NOT EXISTS mcp_responsibility_proposals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
