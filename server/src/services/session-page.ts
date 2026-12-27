@@ -20,11 +20,14 @@ const TYPES = new Set<unknown>(['user/message', 'assistant/message', 'tool/resul
 const place = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= MAX_PLACE;
 const moment = (v: unknown): { time?: number } => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? { time: v } : {});
 const label = (v: unknown, max: number): string | null => (typeof v === 'string' && v !== '' ? v.slice(0, max) : null);
-/** 节点写明了是谁说的（0.8.29 起）：属主本人、业务同事、智能体。只留是哪一种和名字 */
+/** 节点写明了是谁说的（0.8.29 起）：属主本人、业务同事、智能体。只留是哪一种和名字。
+ *  属主批准过的智能体替他说的（0.8.33 起），via 是谁替他说；写了却读不出名字的给空的，免得当成他本人说的 */
 const SPEAKERS = new Set<unknown>(['owner', 'colleague', 'agent']);
-function speakerOf(raw: unknown): JsonObject {
+function speakerOf(raw: unknown): JsonObject | undefined {
   const name = object(raw) && SPEAKERS.has(raw.kind) ? label(raw.name, 64) : null;
-  return name ? { speaker: { kind: (raw as JsonObject).kind, name } } : {};
+  if (!name) return undefined;
+  const { kind, via } = raw as JsonObject;
+  return { kind, name, ...(via === undefined || via === null ? {} : { via: (object(via) && label(via.name, 64)) || '' }) };
 }
 
 /** 文字、它想的、一次调用照写，最多要了多长就多长；图、文件这些只留是哪一种 */
@@ -46,9 +49,11 @@ function eventOf(raw: JsonObject, chars: number): JsonObject | null {
   const blocks = Array.isArray(content) && content.length <= MAX_BLOCKS ? content.map((block) => blockOf(block, chars)) : [null];
   const call = raw.type === 'tool/result' ? label(message.toolCallId, 300) : undefined;
   if (call === null || blocks.includes(null)) return null;
-  const source = raw.type === 'user/message' && object(data.source) ? data.source : {}, from = label(source.kind, 64);
+  const source = raw.type === 'user/message' && object(data.source) ? data.source : {}, from = label(source.kind, 64), speaker = speakerOf(source.speaker);
+  // 替他说的，宿主在前面多写了一段（谁替他说的、哪些事还要他本人点头）：正文只留原话
+  if (speaker?.via !== undefined && blocks.length > 1 && blocks[0]!.type === 'text') speaker.note = String(blocks.shift()!.text).trim();
   return {
-    type: raw.type, seq: raw.seq, ...moment(raw.time), ...(from ? { from } : {}), ...speakerOf(source.speaker),
+    type: raw.type, seq: raw.seq, ...moment(raw.time), ...(from ? { from } : {}), ...(speaker ? { speaker } : {}),
     ...(call ? { call, ...(message.isError === true ? { failed: true } : {}) } : {}), content: blocks,
   };
 }

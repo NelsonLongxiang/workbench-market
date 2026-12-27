@@ -10,7 +10,8 @@ export interface GrantTool { name: string; category?: string; description?: stri
 export type Level = 'none' | 'read' | 'write' | 'all' | 'some';
 /** beside：只在「挑几个」里能点，不跟着挡位走（外接知识库只给到一张台的那种）；hint：别的服务自己写的说明，展开时才看 */
 export interface GrantItem { token: string; tool: string; says: string; category: string; beside?: boolean; hint?: string }
-export interface GrantRow { key: string; title: string; note: string; items: GrantItem[] }
+/** alone：要单独给，「全部一起」给的时候不带上它 */
+export interface GrantRow { key: string; title: string; note: string; items: GrantItem[]; alone?: true }
 /** app 自产台，sop 流程，other 别的（外部地址） */
 export type CardKind = 'app' | 'sop' | 'other';
 export interface GrantCardRef { id: number; name: string; kind: CardKind }
@@ -63,12 +64,12 @@ const place = (t: GrantTool): number => ORDER.get(t.name) ?? ORDER.size;
 /** 这里能给的：谁都能用的不用给，只凭代办委托的给不了，台上的工具在各台自己的「MCP 授权」里给 */
 export const givable = (tools: readonly GrantTool[]): GrantTool[] => tools.filter((t) => !t.always_allowed && !t.delegated_only && !t.bench_scoped);
 
-/** 给到所有台的那几行：市场自己的工具按用途一组一行，外接的一个上游一行，哪组都没收录的归到「别的」 */
-export function toolRows(tools: readonly GrantTool[]): GrantRow[] {
+/** 给到所有台的那几行：市场自己的工具按用途一组一行，外接的一个上游一行，哪组都没收录的归到「别的」。owner：来改的是不是属主本人；不是的，只有他给得出去的那一组不摆 */
+export function toolRows(tools: readonly GrantTool[], owner: boolean): GrantRow[] {
   const left = new Map(givable(tools).map((t) => [t.name, t])), rows: GrantRow[] = [];
   for (const g of TOOL_GROUPS) {
     const items = Object.keys(g.says).flatMap((name) => { const t = left.get(name); left.delete(name); return t ? [itemOf(t)] : []; });
-    if (items.length) rows.push({ key: g.key, title: g.title, note: g.note, items });
+    if (items.length && (owner || !g.byOwner)) rows.push({ key: g.key, title: g.title, note: g.note, items, ...(g.byOwner ? { alone: true } : {}) });
   }
   const other: GrantItem[] = [], up = new Map<string, GrantItem[]>();
   for (const t of left.values()) {
@@ -80,8 +81,8 @@ export function toolRows(tools: readonly GrantTool[]): GrantRow[] {
   return rows;
 }
 
-/** 「全部一起」那一行；管理类的不在这里一下给完，要一组一组给 */
-export const everyRow = (rows: readonly GrantRow[]): GrantRow => ({ key: 'every', title: '全部一起', note: '下面每一组都换成这一挡；登记、上架这类管理的，一组一组给', items: rows.flatMap((r) => r.items) });
+/** 「全部一起」那一行；管理类的、要单独给的不在这里一下给完，要一组一组给。换成「不给」是都收回 */
+export const everyRow = (rows: readonly GrantRow[]): GrantRow => ({ key: 'every', title: '全部一起', note: `下面每一组都换成这一挡；登记、上架这类管理的${rows.some((r) => r.alone) ? `，还有「${rows.find((r) => r.alone)!.title}」` : ''}，一组一组给`, items: rows.flatMap((r) => (r.alone ? r.items.map((x) => ({ ...x, beside: true })) : r.items)) });
 
 export const cardKind = (url: string): CardKind => (url.startsWith('/apps/') ? 'app' : url.startsWith('/sop/') ? 'sop' : 'other');
 /** 哪些工具对这种台有用，和服务端认目标的规矩一样（server/src/mcp-scope.ts 的 resolveScopedGrantSlug） */
@@ -101,13 +102,15 @@ export const cardsHeld = (held: readonly string[], cards: readonly GrantCardRef[
   return [...new Set(held.map((t) => parseGrantToken(t).wid).filter((w): w is number => w !== null && known.has(w)))];
 };
 
-/** 哪一行里都没有的：台删了、上游没连上、工具下线了，或者现在谁都能用、不用单独给了。留在名单里给人看，点掉才拿走 */
+/** 哪一行里都没有的：台删了、上游没连上、工具下线了，现在谁都能用、不用单独给了，或者只有属主本人给得出去、来改的不是他。留在名单里给人看，点掉才拿走 */
 export const strays = (held: readonly string[], rows: readonly GrantRow[]): string[] => {
   const known = new Set(rows.flatMap((r) => r.items.map((x) => x.token)));
   return held.filter((t) => !known.has(t));
 };
+const BY_OWNER = new Set(TOOL_GROUPS.flatMap((g) => (g.byOwner ? Object.keys(g.says) : [])));
 export const strayText = (token: string, tools: readonly GrantTool[], view?: readonly GrantViewItem[] | null): string => (tools.some((t) => t.name === token && t.always_allowed)
-  ? `${benchToolSays(token)}（${token}），现在谁都能用，不用单独给` : formatUnavailableGrantLabel(token, view));
+  ? `${benchToolSays(token)}（${token}），现在谁都能用，不用单独给`
+  : BY_OWNER.has(token) && tools.some((t) => t.name === token) ? `${benchToolSays(token)}（${token}），只有属主本人给得出去，你这里只能收回` : formatUnavailableGrantLabel(token, view));
 
 /** 比打开时多给了几个、收回几个；没动过就是空串 */
 export function changeText(before: readonly string[], now: readonly string[]): string {

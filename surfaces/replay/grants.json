@@ -294,7 +294,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "15578", "etag": "W/\"3cda-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "15579", "etag": "W/\"3cdb-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "blocks": [
                 { "key": "overview", "name": "全景" },
@@ -363,9 +363,9 @@
                     "area": { "read": "all", "write": "all", "decide": "some", "admin": "na" },
                     "team": { "read": "all", "write": "all", "decide": "all", "admin": "none" },
                     "access": { "read": "all", "write": "all", "decide": "na", "admin": "none" },
-                    "system": { "read": "all", "write": "all", "decide": "all", "admin": "none" }
+                    "system": { "read": "all", "write": "all", "decide": "some", "admin": "none" }
                   },
-                  "summary": { "see": "能看：全景（全部）、事项与对话（全部）、关注（全部）、工作台数据（全部）、经验库（全部）、领域（全部）、团队与 AI 员工（全部）、权限与角色（全部）、系统与节点（全部）", "do": "能做：事项与对话（全部）、工作台数据（全部）、领域（全部）、团队与 AI 员工（全部）、权限与角色（全部）、系统与节点（全部）；能管：全景（全部）", "decide": "能拍板：事项与对话（全部）、关注（全部）、工作台数据（全部）、经验库（全部）、领域（部分）、团队与 AI 员工（全部）、系统与节点（全部）", "cannot": "碰不到各节点的会话" }
+                  "summary": { "see": "能看：全景（全部）、事项与对话（全部）、关注（全部）、工作台数据（全部）、经验库（全部）、领域（全部）、团队与 AI 员工（全部）、权限与角色（全部）、系统与节点（全部）", "do": "能做：事项与对话（全部）、工作台数据（全部）、领域（全部）、团队与 AI 员工（全部）、权限与角色（全部）、系统与节点（全部）；能管：全景（全部）", "decide": "能拍板：事项与对话（全部）、关注（全部）、工作台数据（全部）、经验库（全部）、领域（部分）、团队与 AI 员工（全部）、系统与节点（部分）", "cannot": "碰不到各节点的会话" }
                 },
                 {
                   "id": "member",

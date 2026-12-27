@@ -235,6 +235,7 @@
       "POST /api/node-sessions/messages  -> node-session.write  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/drafts  -> node-session.draft-list  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/drafts  -> node-session.draft-decide  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "GET /api/node-sessions/says  -> node-session.says  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/pair  -> node-session.pair  admin  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/skills/:slug/install  -> skill.install  admin",
       "GET /api/skills/:slug/verify  -> skill.verify  read",
@@ -358,12 +359,12 @@
       "GET /api/mcp/responsibilities/mine  -> mcp.responsibility-list  read  （状态码不代表授权：登录本人确认其归属提议，不能代他人操作）",
       "POST /api/mcp/responsibilities/:id/confirm  -> mcp.responsibility-confirm  decide  （状态码不代表授权：登录本人确认其归属提议，不能代他人操作）",
       "DELETE /api/mcp/sessions/:id  -> mcp.session-revoke  admin",
-      "PUT /api/mcp/sessions/:id/grants  -> mcp.grants-update  admin",
+      "PUT /api/mcp/sessions/:id/grants  -> mcp.grants-update  admin；细分：mcp.grants-update-sessions  admin（新给出去的里有进会话的工具：只有登录着的属主本人给得出去）",
       "GET /api/mcp/tools  -> mcp.tools  admin",
       "GET /api/mcp/calls  -> mcp.calls  admin",
       "GET /api/mcp/failures  -> mcp.failures  admin",
       "GET /api/mcp/access-requests  -> mcp.access-requests  admin",
-      "POST /api/mcp/access-requests/:id/approve  -> mcp.access-approve  decide",
+      "POST /api/mcp/access-requests/:id/approve  -> mcp.access-approve  decide；细分：mcp.access-approve-sessions  decide（申请的里有进会话的工具：只有登录着的属主本人批得了）",
       "POST /api/mcp/access-requests/:id/reject  -> mcp.access-reject  decide",
       "POST /api/mcp-rest/capabilities/:target  -> mcp-rest.capability-call  write  （状态码不代表授权：按会话责任人和指定领域能力判定）",
       "POST /api/report-governance/proposals  -> report.governance-propose  decide  （状态码不代表授权：认会话和当前责任人，再以该人授予和操作的精确作用域交集判权）",
@@ -432,6 +433,9 @@
     "session_draft_list  read",
     "session_draft_put  write",
     "session_draft_withdraw  write",
+    "session_list  read",
+    "session_read  read",
+    "session_say  write",
     "skill_download  read",
     "skill_file_put  admin",
     "skill_install_plan  read",
@@ -853,6 +857,27 @@
           "owner"
         ],
         "why": "草稿用不用只有属主本人能定；发出去走的是「对会话说一句」那一条"
+      },
+      {
+        "action": "node-session.says",
+        "only": [
+          "owner"
+        ],
+        "why": "智能体用自己的名字对会话说过哪些话，只给属主本人看：话里是各处的业务内容"
+      },
+      {
+        "action": "mcp.grants-update-sessions",
+        "only": [
+          "owner"
+        ],
+        "why": "进会话的工具（看清单、读、说一句）只有登录着的属主本人给得出去：别的管理员、管理口令自己也看不了会话，不能先给出去再借它的令牌看"
+      },
+      {
+        "action": "mcp.access-approve-sessions",
+        "only": [
+          "owner"
+        ],
+        "why": "批准申请和直接给是同一条规矩：进会话的工具只有登录着的属主本人批得了"
       },
       {
         "action": "node-session.pair",

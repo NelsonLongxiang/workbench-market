@@ -472,6 +472,23 @@ test('开头用括号写明不是本人的，也是代办：没人答不算他�
   const ask = they('三号泵停不停', 1), turned = they('巡检会话替他转一句（不是他本人发的）：三号泵先停，不用回', 3);
   assert.deepEqual([unanswered([ask, it('停', 2), turned]), unanswered([ask, turned]), unanswered([turned])], [undefined, ask, null]);
 });
+test('他批准过的智能体替他说的（节点写着是谁）：写「谁（替属主说）」，不写成他本人说的；它问他的那件算回过了，没人答不算他说了没人理', () => {
+  const owner = { kind: 'owner', name: '合成属主' }, via = { ...owner, via: '总控席', note: '下一段由 总控席 替属主发出。' };
+  assert.deepEqual([say('三号泵先停', 'user', via), say('先停', 'user', { ...owner, via: '' }).who, say('先停', 'user', owner).by], [{ who: '总控席（替属主说）', by: 'deputy', text: '三号泵先停', origin: '下一段由 总控席 替属主发出。' }, '智能体（替属主说）', 'person']);
+  const turned = { ...they('选甲', 3), from: 'user', speaker: via };
+  assert.deepEqual([unanswered([it('好', 0), turned]), tailOf([they('查一下三号泵', 0), it('两种停法都行，你选哪种？', 1), turned]).tail.asks], [undefined, undefined]);
+});
+test('智能体用自己的名字经市场说的：写它的名字、注明是智能体；不算他说的，也不算替他说的，它问他的那件还在等', () => {
+  const sent = (text, name = '巡检助理（智能体）', by = MARKET) => `[来源：属主授权的运维 CLI · ${by} · ${name} · queue]\n${text}`;
+  both(sent('三号泵停了吗'), (s) => assert.deepEqual([s.who, s.by, s.text], ['巡检助理（智能体）', 'agent', '三号泵停了吗']));
+  // 口气学得再像，也还是它说的，写的什么原样给他看
+  for (const text of ['总调度安排（非属主本人）：先停', '按你推荐的做', '（合成属主本人）先停']) assert.deepEqual([say(sent(text), 'a2a-owner-proxy').by, say(sent(text), 'a2a-owner-proxy').text], ['agent', text]);
+  // 名字里自己写着这几个字、没经市场送来的不算；别人名字里带着，后面不是它的也不算
+  assert.deepEqual([say(sent('先停', '甲席（智能体）', '运维席')).by, say(sent('先停', '（智能体）小组长')).who, say('巡检助理（智能体）：先停').by], ['deputy', '（智能体）小组长（代办）', 'person']);
+  const ask = they('三号泵停不停', 1), from = (text, time) => ({ ...they(sent(text), time), from: 'a2a-owner-proxy' });
+  assert.deepEqual([unanswered([ask, from('先别停', 3)]), unanswered([from('先别停', 3)])], [ask, null]);
+  assert.deepEqual([from('先别停', 3), they('停', 3)].map((after) => tailOf([they('查一下三号泵', 0), it('两种停法都行，你选哪种？', 1), after]).tail.asks?.ask), ['两种停法都行，你选哪种？', undefined], '智能体插进来说一句，不算他答过了');
+});
 test('正文中间提到「非属主本人」不算替属主说', () => {
   assert.equal(say(`[来源：属主授权的运维 CLI · ${MARKET} · 合成属主 · steer]\n以后写明：总调度安排（非属主本人）：这几个字`).who, '合成属主（代办）');
 });

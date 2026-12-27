@@ -325,7 +325,8 @@ with sync_playwright() as p:
     def rest(path): return ctx.request.get(M + path, headers=admin).json()
     def stored(): return next(x['grants'] for x in rest('/api/mcp/sessions') if x['id'] == lv['id'])
     tools = rest('/api/mcp/tools'); sort = {t['name']: t['category'] for t in tools}
-    can = {t['name'] for t in tools if not (t.get('always_allowed') or t.get('delegated_only') or t.get('bench_scoped'))}
+    three = ['session_list', 'session_read', 'session_say'] # 进会话的：只有登录着的属主本人给得出去，管理口令来改的不摆
+    can = {t['name'] for t in tools if not (t.get('always_allowed') or t.get('delegated_only') or t.get('bench_scoped'))} - set(three)
     box, note = pg.locator('.ant-modal').filter(has_text='授权编辑：sess-levels'), pg.locator('.ant-message-notice')
     lines, diff, save = box.locator('[data-testid=grant-row]'), box.get_by_test_id('grant-diff'), box.get_by_test_id('grant-save')
     def edit(): pg.locator('[data-testid=mcp-grants-edit][data-name=sess-levels]').first.click(); lines.first.wait_for(); painted(pg)
@@ -347,12 +348,25 @@ with sync_playwright() as p:
     check('「全部一起」给到「能改」：没有一个管理类的，原来给过的管理类也收回；只给到那张台的不动', {sort[t] for t in now if '@' not in t} == {'read', 'write'} and 'sop_publish' not in now and [t for t in now if '@' in t] == [left[2]] and {t for t in now if '@' not in t} == {t for t in can if sort[t] != 'admin'}, now)
     edit(); [next(x for x in (box.get_by_test_id(f'grant-{k}-{l}') for l in ('all', 'write', 'read')) if x.count()).click() for k in rows_ if k != 'every' and not k.startswith('card-')]
     code = keep(); done('存好了'); now = stored()
-    check('每一组都给到头：服务端一个不拒，正好是能给一个会话的那些；台上的、不用给的、只凭委托的都没摆出来', code == 200 and {t for t in now if '@' not in t} == can and 20 < len(can) < len(tools) - 20, (code, sorted(can ^ {t for t in now if '@' not in t}), len(can), len(tools)))
+    check('每一组都给到头：服务端一个不拒，正好是管理口令能给一个会话的那些；台上的、不用给的、只凭委托的、进会话的都没摆出来', 'session' not in rows_ and code == 200 and {t for t in now if '@' not in t} == can and 20 < len(can) < len(tools) - 20, (code, sorted(can ^ {t for t in now if '@' not in t}), len(can), len(tools)))
     edit(); give('every', 'none'); box.get_by_test_id('grant-card-add').get_by_text('合成·再加的台').click(); at = level(f'card-{more}'); keep(); done('存好了'); now = stored()
     check('接着又存了几次：只留最近一次的「撤回」，免得点回更早的一份、把后来改的也冲掉', pg.get_by_test_id('undo-last').count() == 1, pg.get_by_test_id('undo-last').count())
     check('只给到一张台：每一个都带着这张台的编号，没有一个给成所有台；加上就是「只看」', at == 'read' and left[2] in now and len(now) > 1 and all(t.endswith(f'@{more}') and sort[t.split('@')[0]] == 'read' for t in now if t != left[2]), (at, now))
     pg.route('**/api/mcp/sessions/*/grants', lambda r: r.fulfill(status=409, json={'error': '合成：没存上'})); was = stored(); soft(lambda: expect(note).to_have_count(0, timeout=12000)); edit(); give('design', 'read'); keep(); soft(lambda: note.filter(has_text='保存失败：合成：没存上').first.wait_for())
     check('没存上：照服务端的话说，窗口留着、点过的留着，没有「撤回」；它能用的一个没变', [x.strip() for x in note.all_inner_texts()] == ['保存失败：合成：没存上'] and box.is_visible() and level('design') == 'read' and save.is_enabled() and stored() == was, (note.all_inner_texts(), stored(), level('design')))
     pg.unroute('**/api/mcp/sessions/*/grants'); give('design', 'none'); check('点回原来那一挡：又是「还没有改动」，不能存', diff.inner_text() == '还没有改动' and save.is_disabled(), diff.inner_text())
+    ctx.close()
+
+    print('九、进会话的工具：只有属主本人给得出去')
+    def dialog():
+        found = pg.locator('.ant-modal').filter(has_text='授权编辑：sess-levels')
+        return found, pg.locator('.ant-message-notice'), found.locator('[data-testid=grant-row]'), found.get_by_test_id('grant-diff'), found.get_by_test_id('grant-save')
+    ctx = ctx_for(cfg['session_owner']); pg = ctx.new_page(); pg.set_viewport_size({'width': 1366, 'height': 768}); pg.set_default_timeout(8000); box, note, lines, diff, save = dialog()
+    pg.goto(f'{M}/mcp-gateways'); edit(); first = level('session'); give('every', 'write'); together = level('session'); give('session', 'write'); code = keep(); done('存好了'); now = stored()
+    check('登录着的属主本人：「进会话」单独一行；「全部一起」给到「能改」不带上它，点了这一行才给，存得下', [first, together, code] == ['none', 'none', 200] and set(three) <= set(now) and len(now) > 15, (first, together, code, now))
+    ctx.close(); ctx = b.new_context(viewport={'width': 1366, 'height': 768}); pg = ctx.new_page(); pg.set_default_timeout(8000); box, note, lines, diff, save = dialog()
+    enter('/mcp-gateways'); edit(); strays_ = box.get_by_test_id('grant-strays').locator('[data-token]'); seen = strays_.all(); told = box.get_by_test_id('grant-strays').inner_text()
+    here = [x.get_attribute('data-token') for x in seen]; box.locator('[data-testid=grant-strays] [data-token=session_say]').click(); code = keep(); done('存好了'); now = stored()
+    check('管理口令来改：看得到它有这三个，写明只有属主本人给得出去；收回一个照样行，另外两个留着', set(three) <= set(here) and told.count('只有属主本人给得出去') == 3 and code == 200 and 'session_say' not in now and set(three[:2]) <= set(now), (here, told, code, now))
     ctx.close(); b.close()
 print(f'\nbench-mcp-ui-browser: {ok} 过 / {fail} 败'); sys.exit(1 if fail else 0)

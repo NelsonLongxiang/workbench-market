@@ -6,6 +6,7 @@
  *   POST /api/node-sessions/messages              说一句（steer 插进当前轮 / queue 排到下一轮；own 是本人在页面上亲手发的；draft 是照哪份草稿发的）或停当前轮（stop）
  *   GET  /api/node-sessions/drafts                智能体放给他的：拟好、等他发的话，请他办的事（services/session-drafts.ts）
  *   POST /api/node-sessions/drafts                点了请他办的事里的一个回答（pick，answer 是第几个，从 0 数），不用了（drop），或者点错了要回来（back）
+ *   GET  /api/node-sessions/says?before           智能体用自己的名字对会话说过的话（services/session-agents.ts），新的在前
  *   POST /api/node-sessions/pair                  给一个节点配一份单独的委托（use：voice 是属主本人的话），start 出配对码，节点上批准以后 poll 领
  * 只认请求里的登录凭据认出的本人：管理口令、本机命令行、个人令牌都不是人。是不是属主在服务里判，等过节点之后再判一次。
  * 写请求照旧先过写请求总门（属主本来就是管理员），不进它的放行单。
@@ -16,6 +17,7 @@ import { svc } from '../context.ts';
 import { HttpError } from '../errors.ts';
 import { requestPerson } from '../request-person.ts';
 import { isSessionId, type NodeSessionService } from '../services/node-sessions.ts';
+import type { SessionAgentService } from '../services/session-agents.ts';
 import type { SessionDraftService } from '../services/session-drafts.ts';
 import { ownWords, type OwnerVoiceService } from '../services/owner-voice.ts';
 import { MAX_PLACE } from '../services/session-page.ts';
@@ -87,6 +89,11 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
     }
     if (body.action !== 'drop' && body.action !== 'back') throw new HttpError(400, '未知草稿操作', { code: 'node_session_draft_action_invalid' });
     return 'ok' in no ? no : drafts().decide(id, body.action, person);
+  }));
+
+  app.get('/api/node-sessions/says', { action: 'node-session.says', kind: 'read', statusNotVerdict: JUDGED_HERE }, route(async (req, person) => {
+    const no = sessions().permit(person);
+    return 'ok' in no ? no : svc<SessionAgentService>('sessionAgents').said(page(req.query.before, 'before', 1, Number.MAX_SAFE_INTEGER)) as { ok: boolean };
   }));
 
   // 配的是谁就只认谁，所以只收登录着的本人，管理口令和本机命令行都不行

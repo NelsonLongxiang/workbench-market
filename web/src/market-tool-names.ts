@@ -1,7 +1,8 @@
 /** 市场自己的工具各是干什么的，按用途分成几组：「改授权」照这几组排，拍板卡、谁能做什么也照这里写人话。
  *  名单照 server/src/mcp-tools.ts 的 MCP_TOOLS（台上的那些在 bench-tool-names.ts），漏一个、多一个 scripts/grant-rows-unit.mjs 就红。
  *  每句话是「它能……」后面接的那半句，短到一行能排下几个。 */
-export interface ToolGroup { readonly key: string; readonly title: string; readonly note: string; readonly says: Readonly<Record<string, string>> }
+/** byOwner：只有登录着的属主本人给得出去（server/src/routes/mcp.ts 的 ownerMustGive），「全部一起」也不带上，要单独给 */
+export interface ToolGroup { readonly key: string; readonly title: string; readonly note: string; readonly says: Readonly<Record<string, string>>; readonly byOwner?: true }
 
 /** 给会话授的：一组一行 */
 export const TOOL_GROUPS: readonly ToolGroup[] = [
@@ -47,6 +48,11 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
     session_draft_list: '看拟的几句他发了没有',
     session_draft_put: '替属主拟一句，等他发',
     session_draft_withdraw: '收回自己拟的一句',
+  } },
+  { key: 'session', title: '进会话', note: '看各节点的会话、用它自己的名字对会话说一句。只有属主本人给得出去，「全部一起」不带它', byOwner: true, says: {
+    session_list: '看有哪些会话',
+    session_read: '读一个会话说了什么',
+    session_say: '用自己的名字说一句',
   } },
   { key: 'design', title: '设计规范', note: '页面该怎么做的那一份', says: {
     design_standard: '读设计规范',

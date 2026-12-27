@@ -6,6 +6,7 @@ import { HttpError } from '../errors.ts';
 import type { PrincipalService } from './principal.ts';
 import { sqlTime } from './a2a-replies.ts';
 import { EXPIRED_NOTE, requestDueBefore } from './request-ttl.ts';
+import { rosterSeatName } from './a2a-roster.ts';
 import { seatOfSubject, seatResponsiblePrincipal } from './seat-tokens.ts';
 import { notifyToolsChanged } from '../mcp-tool-list-bus.ts';
 
@@ -60,21 +61,26 @@ export class McpService extends Service {
   callInsertStmt() {
     return db.prepare('INSERT INTO mcp_calls (session_name, method, tool, ok, error, duration_ms, args_sha256, channel, seat, claimed_seat, token_ref, client_addr, client_info, transport_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   }
-  createSession(name: string, sha: string, principal: string | null, by: string) {
+  createSession(name: string, sha: string, principal: string | null, by: string, displayName = '') {
     return this.responsibilityTx(() => {
       if (principal !== null && !eligiblePerson(principal)) responsibilityError(422, 'mcp_responsible_invalid', '责任人必须是启用的站内个人主体');
       if (this.sessionByName(name)) responsibilityError(400, 'mcp_session_name_used', '会话名已存在: ' + name);
-      const row = db.prepare('INSERT INTO mcp_sessions (name, token_sha256, created_by, responsible_principal, is_system) VALUES (?, ?, ?, ?, ?) RETURNING id')
-        .get(name, sha, by, principal, Number(principal === null)) as { id: number };
+      const row = db.prepare('INSERT INTO mcp_sessions (name, token_sha256, created_by, responsible_principal, is_system, display_name) VALUES (?, ?, ?, ?, ?, ?) RETURNING id')
+        .get(name, sha, by, principal, Number(principal === null), displayName) as { id: number };
       return row.id;
     });
   }
   sessions() {
-    return db.prepare(`SELECT id, name, grants, revoked_at, last_used_at, created_at, responsible_principal,
+    return db.prepare(`SELECT id, name, display_name, grants, revoked_at, last_used_at, created_at, responsible_principal,
       CASE WHEN is_system = 1 THEN 'system'
         WHEN EXISTS (SELECT 1 FROM a2a_seat_subjects s WHERE s.session_id = mcp_sessions.id) THEN 'seat'
         WHEN responsible_principal IS NOT NULL THEN 'named' ELSE 'legacy' END AS responsibility_kind
       FROM mcp_sessions ORDER BY id DESC`).all();
+  }
+  /** 带着令牌来的是谁，写给人看的名字：席位照名册，登记时起了名字的照那个，都没有就是登记名 */
+  callerName({ id, name, seat = '' }: { id: number; name: string; seat?: string }): string {
+    const row = db.prepare('SELECT display_name FROM mcp_sessions WHERE id = ?').get(id) as { display_name: string } | undefined;
+    return rosterSeatName(seat) || row?.display_name || name;
   }
   sessionById(id: number) {
     return db.prepare('SELECT id, grants FROM mcp_sessions WHERE id = ?').get(id);  // #379：grants 用于识别会话已持有的旧授权

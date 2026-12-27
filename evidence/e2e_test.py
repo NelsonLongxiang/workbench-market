@@ -1129,8 +1129,10 @@ with sync_playwright() as p:
             _t7 = page.request.get(BASE + '/api/mcp/tools', headers=_ah7).json()
             _l7 = _t7 if isinstance(_t7, list) else (_t7.get('tools') or [])
             assert len(_l7) > 0, '/api/mcp/tools 为空'
-            # 能给一个会话的：不用给就能用的、只凭委托用的、要到台上给的都不在这里摆
-            _n7 = len([t for t in _l7 if not (t.get('always_allowed') or t.get('delegated_only') or t.get('bench_scoped'))])
+            # 能给一个会话的：不用给就能用的、只凭委托用的、要到台上给的都不在这里摆；进会话的三个只有登录着的属主本人给得出去，拿口令来的也不摆
+            _own7 = {'session_list', 'session_read', 'session_say'}
+            _n7 = len([t for t in _l7 if not (t.get('always_allowed') or t.get('delegated_only') or t.get('bench_scoped') or t.get('name') in _own7)])
+            assert _own7 <= {t.get('name') for t in _l7}, '目录里没有进会话的三个工具'
             # #375：页面接入全局管理身份——全局口令（顶栏钥匙写的就是它）在位时，不用页内口令框、不点载入就自动载入
             page.goto(BASE + '/mcp-gateways')
             page.wait_for_load_state('networkidle')
@@ -1153,7 +1155,10 @@ with sync_playwright() as p:
             _m7 = page.locator('.ant-modal-content').filter(has_text='授权编辑')
             _m7.wait_for(state='visible')
             _rows7 = _m7.locator('[data-testid=grant-row]:not([data-row=every])')
-            assert _rows7.count() > 0, '授权编辑器里一组工具都没有（#371 回归）'
+            # 先问清来的是不是属主本人，再把各组一起摆出来：等摆出来了再数
+            try: _rows7.first.wait_for(timeout=8000)
+            except Exception: raise AssertionError('授权编辑器里一组工具都没有（#371 回归）')
+            assert _m7.locator('[data-row=session]').count() == 0, '拿口令来的，授权编辑器里不该有「进会话」'
             # 每一组都换到它最大的那一挡：加起来正好是能给的那么多
             for _r7 in _rows7.all():
                 _k7 = _r7.get_attribute('data-row')

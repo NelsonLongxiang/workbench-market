@@ -12,7 +12,7 @@ export interface SessionBlock { type: string; text?: string; id?: string; name?:
  *  steps：只要两边说的话时，这句后面又调了几个工具（只给属主） */
 export interface SessionEvent {
   type: 'user/message' | 'assistant/message' | 'tool/result';
-  seq: number; time?: number; from?: string; speaker?: { kind: 'owner' | 'colleague' | 'agent'; name: string }; call?: string; failed?: boolean; steps?: number; content: SessionBlock[];
+  seq: number; time?: number; from?: string; speaker?: { kind: 'owner' | 'colleague' | 'agent'; name: string; via?: string; note?: string }; call?: string; failed?: boolean; steps?: number; content: SessionBlock[];
 }
 /** 从旧到新。next：还有更早的，从它往前读；voice：他从这里说的话，那台当他本人说的（true），还是当代办（false）。只给属主 */
 export interface SessionPage { events: SessionEvent[]; next?: number; voice?: boolean }

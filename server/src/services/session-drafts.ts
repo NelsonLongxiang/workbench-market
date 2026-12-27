@@ -18,8 +18,8 @@ import { HttpError } from '../errors.ts';
 import { SPA_PAGE_SEGMENTS } from '../extensions.ts';
 import { fail, type JsonObject } from './node-delegate.ts';
 import { isSessionId, type NodeSessionService } from './node-sessions.ts';
-import type { A2aPeerService } from './a2a-peers.ts';
-import { rosterSeatName } from './a2a-roster.ts';
+import type { A2aPeerService, PeerRow } from './a2a-peers.ts';
+import type { McpService } from './mcp.ts';
 
 const TEXT_MAX = 4000, DAY = 86_400_000, KEEP = 3 * DAY, BY_MAX = 30 * DAY;
 /** 一个智能体、所有智能体最多有这么多份在等 */
@@ -36,13 +36,19 @@ const refuse = (status: number, code: string, message: string): never => { throw
 /** 眼睛看不出来的：控制字符（换行、制表符除外）、格式类和别的不显示的（零宽、换方向、标签字符、变体选择符；表情用的那一个除外）、行分隔符、不成对的半个字 */
 const HIDDEN = /(?![\n\t\uFE0F])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\p{Cs}]/u;
 
-/** 智能体给的原话：该他看清楚的一个字不改，看不见的不收 */
-function draftText(v: unknown, name = 'text', max = TEXT_MAX): string {
-  if (typeof v !== 'string') return refuse(400, 'session_draft_text_invalid', `${name} 要是一段文字`);
+/** 智能体写的字：看得见的一个字不改，看不见的不收。code 是代号的前半截 */
+export function wordsFrom(v: unknown, name: string, max: number, code: string): string {
+  if (typeof v !== 'string') return refuse(400, `${code}_invalid`, `${name} 要是一段文字`);
   const text = v.replace(/\r\n?/g, '\n').replace(/\n(?:[ \t]*\n){2,}/g, '\n\n').trim(), chars = [...text], hidden = chars.findIndex((c) => HIDDEN.test(c));
-  if (!chars.length || chars.length > max) return refuse(400, 'session_draft_text_invalid', `${name} 要 1 到 ${max} 字，这段 ${chars.length} 字`);
-  if (hidden >= 0) return refuse(400, 'session_draft_text_hidden', `${name} 第 ${hidden + 1} 个字是看不见的字符（U+${chars[hidden].codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}），他看不到，不能放。去掉再放`);
+  if (!chars.length || chars.length > max) return refuse(400, `${code}_invalid`, `${name} 要 1 到 ${max} 字，这段 ${chars.length} 字`);
+  if (hidden >= 0) return refuse(400, `${code}_hidden`, `${name} 第 ${hidden + 1} 个字是看不见的字符（U+${chars[hidden].codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}），人看不到，不收。去掉再来`);
   return text;
+}
+const draftText = (v: unknown, name = 'text', max = TEXT_MAX): string => wordsFrom(v, name, max, 'session_draft_text');
+/** 智能体写的是哪个节点：会话页地址里 node= 后面的编号，或者它的主机:端口。停用了的不算 */
+export function nodeAt(peers: A2aPeerService, v: unknown): PeerRow | undefined {
+  const at = String(v ?? ''), node = peers.byId(at) ?? peers.byRoot(/^https?:/.test(at) ? at : `http://${at}`);
+  return node?.status === 'active' ? node : undefined;
 }
 /** 只有一行的：换行、连着的空格并成一个空格 */
 const oneLine = (v: unknown, name: string, max: number): string => draftText(typeof v === 'string' ? v.replace(/\s+/g, ' ') : v, name, max);
@@ -109,9 +115,8 @@ export class SessionDraftService extends Service {
   }
 
   private async put(args: JsonObject, by: Drafter, origin: string): Promise<JsonObject> {
-    const asked = todoOf(args, Date.now()), text = asked?.answers ? '' : draftText(args.text), at = String(args.node ?? ''), peers = this.ctx.get('a2aPeers') as A2aPeerService;
-    const node = peers.byId(at) ?? peers.byRoot(/^https?:/.test(at) ? at : `http://${at}`);
-    if (!node || node.status !== 'active') return refuse(404, 'session_draft_node_unknown', '没有登记这个节点：写会话页地址里 node= 后面的编号，或者它的地址（主机:端口）');
+    const asked = todoOf(args, Date.now()), text = asked?.answers ? '' : draftText(args.text), node = nodeAt(this.ctx.get('a2aPeers') as A2aPeerService, args.node);
+    if (!node) return refuse(404, 'session_draft_node_unknown', '没有登记这个节点：写会话页地址里 node= 后面的编号，或者它的地址（主机:端口）');
     const session = args.session;
     if (!isSessionId(session)) return refuse(400, 'session_draft_session_invalid', '会话编号写法不对：写全，会话页地址里 s= 后面的就是');
     const found = await (this.ctx.get('nodeSessions') as NodeSessionService).says(() => ({ principal: `mcp:${by.name}`, display_name: by.name }), node.id, session);
@@ -137,7 +142,7 @@ export class SessionDraftService extends Service {
     if (mine >= MINE_MAX || total >= ALL_MAX) return refuse(409, 'session_draft_too_many', mine >= MINE_MAX ? `你放的已经有 ${mine} 份在等他点，先收回用不着的` : '等他点的太多了，过些时候再放');
     const row = { ...ask, id: 'draft_' + randomBytes(12).toString('hex') };
     db.prepare('INSERT INTO session_drafts (id, node, session, text, todo, mcp_session, author, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(row.id, row.node, row.session, row.text, row.todo, by.id, rosterSeatName(by.seat ?? '') || by.name, now, row.expires_at);
+      .run(row.id, row.node, row.session, row.text, row.todo, by.id, (this.ctx.get('mcp') as McpService).callerName(by), now, row.expires_at);
     this.log('put', row, `mcp:${by.name}`);
     return row;
   }

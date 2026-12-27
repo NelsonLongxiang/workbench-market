@@ -364,6 +364,9 @@ const INTENTIONALLY_UNSCOPED_GLOBAL = new Set([
   'session_draft_list',  // the caller's own drafts for the market owner (node session, not workbench)
   'session_draft_put',
   'session_draft_withdraw',
+  'session_list',        // sessions of the registered nodes, given out by the market owner only (not workbench)
+  'session_read',
+  'session_say',
   'skill_download',      // skill registry (skill slug, not workbench)
   'skill_file_put',      // skill registry staging
   'skill_install_plan',  // skill registry
@@ -387,7 +390,7 @@ for (const t of MCP_TOOLS) {
 }
 ok(
   `every local MCP tool (${MCP_TOOLS.length}) belongs to exactly one scope bucket (scoped=${counts.scoped}, bench=${counts.bench}, exempt=${counts.exempt}, global=${counts.global}, delegated=${counts.delegated})`,
-  bucketIssues.length === 0 && counts.scoped === 19 && counts.bench === 25 && counts.exempt === 7 && counts.global === 13 && counts.delegated === 5,
+  bucketIssues.length === 0 && counts.scoped === 19 && counts.bench === 25 && counts.exempt === 7 && counts.global === 16 && counts.delegated === 5,
   bucketIssues.join('; '),
 );
 const forbiddenTargetParams = ['id', 'run_id', 'bench'];

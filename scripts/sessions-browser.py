@@ -851,6 +851,10 @@ def walk(p):
     for w, h in [(1366, 768), (1093, 614), (1920, 940)]:
         pg = page(cfg['owner'], w, h); pg.goto(M + '/sessions'); said(pg).first.wait_for()
         pg.add_style_tag(content='::-webkit-scrollbar { width: 15px; height: 15px }')  # Windows 上滚动条要占地方，苹果电脑上不占
+        if h == 768:
+            # 两段、六张都写满两行字：段标题、卡片、间隔加起来不超过清单的高度
+            tall = pg.evaluate("() => { const h = (s) => Math.max(...[...document.querySelectorAll(s)].map((e) => e.offsetHeight)); return [document.querySelector('.wm-ss-scroll').clientHeight, h('.wm-ss-scroll div.wm-ss-part'), h('.wm-state-card:not(:has(.wm-ss-do))'), parseFloat(getComputedStyle(document.querySelector('.wm-ss-scroll ul')).rowGap)] }")
+            check(f'{w}×{h}：清单一屏放得下六张完整的卡片', tall[2] > 60 and 2 * tall[1] + 6 * tall[2] + 4 * tall[3] <= tall[0], tall)
         ctl(row=['甲', 1, {'status': 'running'}]); row(pg, '巡检记录整理').click(); said(pg).first.wait_for(); machine(pg, near('甲')); pg.wait_for_timeout(500)
         line = pg.evaluate("() => { const [a, b, c] = ['[data-testid=sessions-machine]', '.wm-ss-find > a', '.wm-ss-find > :last-child'].map((s) => document.querySelector(s).getBoundingClientRect()); const name = document.querySelector('[data-testid=sessions-machine] .ant-select-selection-item'); return [b.left - a.right, b.top - a.top, c.top >= a.bottom, name.scrollWidth <= name.clientWidth, c.right - b.right] }")
         check(f'{w}×{h}：选了机器，「打开这台」和它同一行，机器名写得全，找会话的在下一行，都不出框', 0 < line[0] < 16 and abs(line[1]) < 1 and line[2] and line[3] and abs(line[4]) < 1, line)

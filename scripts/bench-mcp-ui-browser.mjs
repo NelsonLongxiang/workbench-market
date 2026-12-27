@@ -107,7 +107,7 @@ try {
   const wrote = db.prepare('UPDATE mcp_sessions SET grants = ? WHERE id = ?').run(JSON.stringify(levels.held), levels.id).changes; db.close();
   check(given.status === 200 && wrote === 1, '（准备）「改授权」用的会话：名单里有四样', [given.status, given.text, wrote]);
   const cfg = join(TMP, 'browser.json');
-  writeFileSync(cfg, JSON.stringify({ base, card: wb.json?.id, bench: 'field', ids, session_alpha: SESSIONS.alpha, session_beta: SESSIONS.beta, session_lister: SESSIONS.strasse, admin_token: ADMIN_TOKEN, mcp_token: token, levels }));
+  writeFileSync(cfg, JSON.stringify({ base, card: wb.json?.id, bench: 'field', ids, session_alpha: SESSIONS.alpha, session_beta: SESSIONS.beta, session_lister: SESSIONS.strasse, session_owner: SESSIONS.admin, admin_token: ADMIN_TOKEN, mcp_token: token, levels }));
   const py = spawn(pythonBin(), ['scripts/bench-mcp-ui-browser.py', cfg], { stdio: 'inherit' });
   const pyCode = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });
 
