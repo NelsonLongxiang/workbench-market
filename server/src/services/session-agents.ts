@@ -60,11 +60,13 @@ function fitting<T>(all: readonly T[]): T[] {
 }
 /** 清单上的一行，照会话页那一行收成智能体用得着的几样 */
 function lineOf(r: JsonObject): JsonObject {
-  const { said, machine, waiting } = r as { said?: { text: string; at?: number }; machine?: { id?: string; name?: string; seen_at?: number }; waiting?: { what: string }[] };
+  const { said, machine, waiting = [], permits } = r as { said?: { text: string; at?: number }; machine?: { id?: string; name?: string; seen_at?: number }; waiting?: { what: string }[]; permits?: unknown[] };
   const own = SESSION_ID.test(String(r.id)), can = r.can as string[];
+  // 动手前问的是什么命令、改哪几个文件，只有属主看得到；这里只写它在等
+  const waits = [...waiting.map((w) => noSecrets(w.what)), ...(permits ? [`等属主批它要做的 ${permits.length} 步`] : [])];
   return {
     id: r.id, name: noSecrets(String(r.name)), ...(own ? {} : { harness: r.harness, machine: machine?.name ?? machine?.id, reported_at: iso(machine?.seen_at) }),
-    state: r.state, why: r.why, failed: r.failed, goal: r.goal ?? undefined, queued: r.queued, ...(waiting ? { waiting: waiting.map((w) => noSecrets(w.what)) } : {}),
+    state: r.state, why: r.why, failed: r.failed, goal: r.goal ?? undefined, queued: r.queued, ...(waits.length ? { waiting: waits } : {}),
     ...(said ? { said: noSecrets([...said.text].slice(0, 120).join('')), said_at: iso(said.at) } : {}), at: iso(r.at),
     // 别的机器报来的，就算说得了话，那台也只收属主本人的
     ...(can.includes('read') ? {} : { read: false }), ...(own && can.includes('say') ? {} : { say: false }),

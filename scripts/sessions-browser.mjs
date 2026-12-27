@@ -46,7 +46,7 @@ const it = (text, time, { think, calls = [] } = {}) => ({ type: 'assistant/messa
 const back = (id, text, time, isError = false) => ({ type: 'tool/result', time, data: { message: { toolCallId: id, isError, content: [{ type: 'text', text }] } } });
 /** 位置往后越来越大、不连着，和真的记录一样 */
 const log = (rows) => rows.flat(2).map((e, i) => ({ ...e, seq: 100 + i * 7 }));
-const add = (all, e) => all.push({ ...e, seq: all.at(-1).seq + 7 });
+const add = (all, e) => all.push({ ...e, seq: (all.at(-1)?.seq ?? 93) + 7 });
 const old = Array.from({ length: 60 }, (_, i) => {
   const n = i + 1, at = ago(26 * HOUR - i * 20 * MIN);
   return [they(`${mark('巡检脚本', '', 'queue')}开始第 ${n} 轮巡检。`, at), it('', at + MIN, { calls: [[`old-${n}`, 'run_code', { description: `读第 ${n} 轮的点位读数`, code: 'return points.length' }]] }),
@@ -135,9 +135,10 @@ const chatId = '019b67d2-1071-70a6-b254-0123456789ab';
 let mac = null, onlyChats = false;
 /** 新版节点自己的会话也写明在哪台机器、什么状态、能办哪几样、最后说了什么；旧版这些都不写 */
 const rowsOf = (name) => (name === '乙' ? LISTS.乙 : [...LISTS[name], ...(mac === null ? [] : macRows(mac))].map((s) => {
-  if (!s.id.startsWith('session-')) return s;
+  // 从网页上开的，排着几句写在行上
+  if (!s.id.startsWith('session-')) return s.asksFirst === undefined ? s : { ...s, queued: held.get(s.id)?.length || undefined };
   const { status, ...row } = s, last = short(s.id).findLast((e) => e.type === 'assistant/message' && words(e));
-  return { ...row, harness: 'dsh', machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(status === 'running' ? { state: 'working' } : row.waiting?.length ? { state: 'stopped', why: 'dialog' } : { state: 'idle' }), can: row.can ?? ['read', 'say', ...(s.live ? ['stop'] : [])], said: { text: words(last), at: last.time }, ...tells.get(s.id) };
+  return { ...row, harness: 'dsh', machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(status === 'running' ? { state: 'working' } : row.waiting?.length ? { state: 'stopped', why: 'dialog' } : { state: 'idle' }), can: row.can ?? ['read', 'say', ...(s.live ? ['stop'] : [])], ...(last ? { said: { text: words(last), at: last.time } } : {}), ...tells.get(s.id) };
 }));
 /** 算有人在说话的来历；别的是宿主自己塞的提示 */
 const SPEAKS = new Set(['user', 'user-question-reply', 'a2a-owner-proxy', 'a2a-relay', 'peer', 'schedule']);
@@ -179,6 +180,11 @@ const doing = (id) => { const { state = 'idle', why } = lives.get(id) ?? rowsOf(
  *  windows：接下来几句那台怎么答，没有就是打进去了；gone 是打进去了，后来那个窗口把排着的扔了。打进去过的编号记着，同一句再送来不再打 */
 const browsers = new Map(), typed = new Map();
 let allow = null, windows = [];
+/** 没见过的浏览器，那台先弹个框问他；点过允许的回 null */
+const barred = ({ id }) => {
+  if (!browsers.has(id) && allow !== null) { browsers.set(id, allow); allow = null; }
+  return !browsers.has(id) ? [409, 'browser-asks', { confirm: 'HKMQ' }] : browsers.get(id) ? null : [403, 'browser-refused'];
+};
 function typeInto(row, { id, text, speaker, browser, request_id: ask }, now) {
   const no = (status, code, more) => [status, { ok: false, code, error: 'nothing was typed', ...more }];
   if (!speaker) return no(403, 'owner-voice-required');
@@ -186,21 +192,63 @@ function typeInto(row, { id, text, speaker, browser, request_id: ask }, now) {
   if (!/^[\w-]{32,64}$/.test(browser?.id ?? '') || !browser.name || browser.name.length > 80) return no(400, 'browser');
   if (!row.can.includes('say')) return no(409, 'window', { why: row.mute });
   if (typed.has(ask)) return [200, { ...typed.get(ask), replayed: true }];
-  if (!browsers.has(browser.id) && allow !== null) { browsers.set(browser.id, allow); allow = null; }
-  if (!browsers.has(browser.id)) return no(409, 'browser-asks', { confirm: 'HKMQ' });
-  if (!browsers.get(browser.id)) return no(403, 'browser-refused');
-  const how = windows.shift();
+  const why = barred(browser), how = why ? undefined : windows.shift();
+  if (why) return no(...why);
   if (how === 'silent') return no(504, 'machine-silent');
   if (how && how !== 'lost' && how !== 'gone') return no(409, 'window', { why: how });
-  // 打进窗口的，在它的记录里就是人说的一句
-  const busy = doing(id).state === 'working', told = { ok: true, id, delivered: busy ? 'queued' : 'steered', request_id: ask };
+  // 打进窗口的，在它的记录里就是人说的一句。从网页上开的没有窗口：记录里写明是他本人，每次一变那台马上就报，清单上写的和窗口读到的是一样的
+  const web = row.asksFirst !== undefined, line = they(text, now, web ? { kind: 'user', speaker } : 'user'), works = doing(id).state === 'working' || !!row.asks?.length, line_up = (web && held.get(id)) || [], busy = works || line_up.length > 0, told = { ok: true, id, delivered: busy ? 'queued' : 'steered', ...(busy && web ? { until: 'turn' } : {}), request_id: ask };
   // 它在忙的，这句先停在那个窗口里，手上这一步完了才进记录
-  if (how === 'gone') { /* 不会进记录 */ } else if (busy) held.set(id, [...held.get(id) ?? [], they(text, now, 'user')]); else add(short(id), they(text, now, 'user'));
-  lives.set(id, { state: 'working' }); typed.set(ask, told);
+  if (how === 'gone') { /* 不会进记录 */ } else if (busy) held.set(id, [...held.get(id) ?? [], line]); else add(short(id), line);
+  // 停下以后排着的，有人再说一句才接着看：先看排在最前的那句，刚说的排在后面
+  if (!works && line_up.length) { add(short(id), { ...line_up[0], time: now }); held.set(id, held.get(id).slice(1)); }
+  if (!web) lives.set(id, { state: 'working' }); else if (!row.asks?.length) Object.assign(row, { state: 'working', why: undefined, mtimeMs: now });
+  typed.set(ask, told);
+  return how === 'lost' ? (res) => res.destroy() : [200, told];
+}
+/** 从网页上开会话（0.8.34、0.8.35），规矩照真的节点：甲节点上能开在哪由 opening 给，没给就像旧版那样没有这个地址；一个编号开一个，再来答的是它开过的那一个。
+ *  misses：接下来几次怎么不成（[状态码, 代号, 另带的]；lost 是开成了、答复丢在半路，alone 是那台 DSH 开成了、没接进网络）；lag：开好了，过几毫秒清单才报出来 */
+let opening = null, misses = [], lag = 0;
+const opened = new Map(), made = [];
+/** 愿意让人从网页开的那台，一直在报 */
+const laptop = { id: 'd0d0d0d0d0d0', name: '合成 Mac' }, hear = () => { laptop.seenAt = new Date(Date.now() + ahead).toISOString(); };
+function openOne({ harness, workspace, machine, home, folder, session, asks_first: asksFirst = true, speaker, request_id: ask, browser }) {
+  const no = (status, code, more) => [status, { ok: false, code, error: 'nothing was opened', ...more }], now = Date.now() + ahead, near = harness === 'dsh';
+  const there = opening.machines.find((m) => m.machine.id === machine && m.home === home), why = near ? null : there ? barred(browser) : [404, 'unknown-machine'];
+  if (speaker?.kind !== 'owner') return no(403, 'owner-voice-required');
+  if (why) return no(...why);
+  if (opened.has(ask)) return [200, { ...opened.get(ask), replayed: true }];
+  const how = misses.shift();
+  if (Array.isArray(how)) return no(...how);
+  const space = opening.here?.workspaces.find((w) => w.id === workspace), shut = there?.closed?.find((s) => s.id === session), at = folder ?? shut?.folder;
+  if (near ? !space : session ? !shut : !there.folders.includes(folder)) return near ? no(400, 'workspace') : session ? no(404, 'unknown-session') : no(400, 'folder');
+  const id = session ?? (near ? dsh(60 + opened.size) : `${harness}:w${opened.size}`), told = { ok: true, id, request_id: ask, ...(near ? { workspace, joined: how !== 'alone' } : { machine: there.machine, folder: at, asksFirst }) };
+  opened.set(ask, told); hear();
+  TALKS[id] ??= shut ? log([they('上次说到哪了？', now - HOUR, 'user'), it('说到第三页，剩下两页还没核。', now - HOUR + MIN)]) : [];
+  const row = near ? { id, name: space.title, joined: true, live: true, archived: false, status: 'idle', mtimeMs: now }
+    : { id, name: shut?.name ?? at.split('/').pop(), harness: id.split(':')[0], machine: laptop, state: 'idle', can: ['read', 'say', 'stop'], folder: at, asksFirst, mtimeMs: now };
+  if (how !== 'alone') setTimeout(() => { LISTS.甲 = [...LISTS.甲.filter((s) => s.id !== id), row]; }, lag);
+  if (shut) there.closed = there.closed.filter((s) => s !== shut);
   return how === 'lost' ? (res) => res.destroy() : [200, told];
 }
 const answers = (name) => ({
-  '/__dsh_a2a/user/sessions': () => (down.has(name) ? [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }]
+  '/__dsh_a2a/user/session/open': ({ body, by }) => {
+    if (name !== '甲' || !opening) return (res) => { res.writeHead(404); res.end(); };
+    if (by !== 1) return [403, { ok: false, code: 'owner-voice-required', error: 'synthetic refusal' }];
+    if (!body) return [200, { ok: true, ...opening }];
+    made.push(body);
+    return openOne(body);
+  },
+  // 动手前问的那一步：选了一个，没有别的在等了就往下做
+  '/__dsh_a2a/user/session/answer': ({ body }) => {
+    const row = LISTS[name].find((s) => s.id === body.id), step = row?.asks?.find((a) => a.key === body.key), why = barred(body.browser) ?? (!step ? [409, 'gone'] : step.options.some((o) => o.key === body.option) ? misses.shift() : [400, 'option']);
+    made.push(body);
+    if (why) return [why[0], { ok: false, code: why[1], error: 'nothing was answered', ...why[2] }];
+    row.asks = row.asks.filter((a) => a !== step);
+    Object.assign(row, { mtimeMs: Date.now() + ahead, ...(row.asks.length ? {} : { state: 'working', why: undefined, waiting: [] }) });
+    return [200, { ok: true, id: body.id, key: body.key, option: body.option, taken: true, speaker: body.speaker, request_id: body.request_id }];
+  },
+  '/__dsh_a2a/user/sessions': () => (hear(), down.has(name) ? [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }]
     : [200, { ok: true, count: 0, truncated: false, sessions: rowsOf(name).filter((s) => !onlyChats || s.id.endsWith(chatId)), machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(name === '甲' && tells.size ? { outside: { total: unjoined.length, goals: unjoined } } : {}), ...(name === '甲' && clicks ? { clicks } : {}) }]),
   '/__dsh_a2a/user/session': ({ query }) => {
     if (down.has(name) || mute.has(query.id)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
@@ -228,13 +276,13 @@ const answers = (name) => ({
     if (body.mode === 'trigger' && row.status === 'running') return [409, { ok: false, code: 'busy', error: 'trigger requires an idle session' }];
     const said = own ? they(body.text, now, { kind: 'user', speaker: body.speaker }) : they(mark('WorkBench Market seat sessions', '合成属主', body.mode) + body.text, now);
     // 停在提问里的：说的话先排着，那次调用有了结果才进会话
-    if (all.at(-1).data.message?.content.some((b) => `${b.name} ${b.arguments}`.includes('ask_user_question'))) held.set(body.id, [...held.get(body.id) ?? [], said]);
+    if (all.at(-1)?.data.message?.content.some((b) => `${b.name} ${b.arguments}`.includes('ask_user_question'))) held.set(body.id, [...held.get(body.id) ?? [], said]);
     else { add(all, said); row.mtimeMs = now; }
     return [200, { ok: true, ...(own ? { speaker: body.speaker } : {}), ...(body.mode === 'trigger' ? { delivered: 'steered', woken: true } : { delivered: body.mode === 'steer' ? 'steered' : 'queued' }) }];
   },
   '/__dsh_a2a/user/session/stop': ({ body }) => {
-    const row = LISTS[name].find((s) => s.id === body.id), was = row.status === 'running';
-    Object.assign(row, { status: 'idle', mtimeMs: Date.now() + ahead });
+    const row = LISTS[name].find((s) => s.id === body.id), web = row.asksFirst !== undefined, was = row.status === 'running' || row.state === 'working';
+    Object.assign(row, web ? { state: 'idle', why: undefined, asks: undefined } : { status: 'idle' }, { mtimeMs: Date.now() + ahead });
     return [200, { stopped: was }];
   },
 });
@@ -244,7 +292,8 @@ nodes.甲.version = '0.8.30'; nodes.乙.version = '0.8.27';
 /** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
  *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）, outside: [[会话号, 名字, 目标], …] 它没入网的, clicks: 甲节点上等他点「允许」的几条（null 是那台还说不出来）, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）, away: 列不列别的机器报上来、内容要现取的那个（写成几样的，照着改它那一行）,
  *  live: [会话号, 这会儿在做什么] 比清单新的（空的照清单）, heard: 办公室那台刚报过, allow: 那台弹出的框，他点了允许没有, windows: [接下来几句往窗口里打，那台怎么答] 不能打的原因、silent 没应答、lost 打进去了答复没回来、gone 排着的后来没了,
- *  agent: [第几个智能体, 工具, 参数] }，会话号写整个的也行；回节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪）、智能体那一下的结果 */
+ *  opening: 甲节点上能从网页开在哪（照 GET …/user/session/open 的写法，null 是那台还是旧版）, misses: 接下来几次开会话、批一步怎么不成, lag: 开好了过几毫秒清单才报出来,
+ *  agent: [第几个智能体, 工具, 参数] }，会话号写整个的也行；回节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪）、智能体那一下的结果、收到过的开会话和批一步（made） */
 let agents = [];
 const numbered = (n) => (typeof n === 'number' ? dsh(n) : n);
 const ctl = createServer(async (req, res) => {
@@ -259,6 +308,9 @@ const ctl = createServer(async (req, res) => {
   if (ask.heard) office.seenAt = new Date(Date.now() + ahead).toISOString();
   if (ask.allow !== undefined) allow = ask.allow;
   if (ask.windows) windows = ask.windows;
+  if (ask.opening !== undefined) opening = ask.opening;
+  if (ask.misses) misses = ask.misses;
+  lag = ask.lag ?? lag;
   if (ask.say) {
     const [n, who, text, more, failed] = ask.say, id = numbered(n), time = Date.now() + ahead;
     if (!id.startsWith('session-')) { for (const e of held.get(id) ?? []) add(short(id), { ...e, time }); held.delete(id); }
@@ -308,7 +360,7 @@ const ctl = createServer(async (req, res) => {
   const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body, by: r.by })));
   res.setHeader('content-type', 'application/json');
   const reads = nodes.乙.requests.filter((r) => r.path.endsWith('/user/session')).map((r) => [Number(r.query.id.slice(-12)), r.query.steps === 'none']);
-  res.end(JSON.stringify({ got, reads, did: ask.agent && await agents[ask.agent[0]](...ask.agent.slice(1)) }));
+  res.end(JSON.stringify({ got, reads, made, did: ask.agent && await agents[ask.agent[0]](...ask.agent.slice(1)) }));
 });
 
 let code = 1, server, serverErr = '';

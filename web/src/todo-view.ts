@@ -14,8 +14,8 @@ export interface TodoAsk { title: string; advice?: string; why?: string; by?: nu
 /** 智能体放着等他的一份：拟好的一句话（text）、请他办的一件事（todo），或者两样都有 */
 export interface Placed extends Draft { readonly node: string; readonly todo?: TodoAsk }
 
-/** at：从几时等起；until：到几时为止 */
-export type Todo = { key: string; at: number; until?: number } & (
+/** at：从几时等起；until：到几时为止；from：排先后照哪一刻，没有就照 at */
+export type Todo = { key: string; at: number; until?: number; from?: number } & (
   /** 一个会话等着他的一件；一个会话有几件，就是几条 */
   | { kind: 'talk'; row: Row; need: Need }
   /** name、where：说给哪个会话听、在哪台机器，row：清单上的那一行；voice：那台认不认是他本人说的 */
@@ -23,8 +23,11 @@ export type Todo = { key: string; at: number; until?: number } & (
   | { kind: 'click'; click: Click; where: string; place: string; href: string }
   | { kind: 'decide'; item: AttentionItem });
 
-/** 有期限的在前、近的更前；都没有的，新来的在前：放了几天没理的不总压在最上面，收起来的也是它们 */
-export const inOrder = (all: readonly Todo[]): Todo[] => [...all].sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity) || b.at - a.at || (a.key < b.key ? -1 : 1));
+/** 有期限的在前、近的更前；都没有的，新来的在前：放了几天没理的不总压在最上面，收起来的也是它们。同一刻来的，一个会话的几件照它窗口里的次序 */
+export const inOrder = (all: readonly Todo[]): Todo[] => {
+  const whose = (t: Todo) => (t.kind === 'talk' ? `talk ${t.row.key}` : t.key), when = (t: Todo) => t.from ?? t.at;
+  return [...all].sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity) || when(b) - when(a) || (whose(a) === whose(b) ? 0 : whose(a) < whose(b) ? -1 : 1));
+};
 
 /** 一份请他办的事，说给哪个会话听、在哪台机器、那台认不认是他本人说的。会话不在清单上（归档了、那台没应答）的，不写名字 */
 export function entryOf(entry: Placed, lists: readonly NodeList[], rows: readonly Row[]): Extract<Todo, { kind: 'entry' }> {
@@ -36,7 +39,11 @@ export function sideTodos(lists: readonly NodeList[], rows: readonly Row[], plac
   const look = { marks: { ...marks, pins: [] }, now }, places = placesOf(lists);
   const waiting = parts(rows.map((r) => stillAsked(r, look)), look).find((g) => g.part === 'waiting')?.rows ?? [];
   return [
-    ...waiting.flatMap((row) => needsOf(row, now).filter((need) => need.kind !== 'todo').map((need): Todo => ({ kind: 'talk', key: `talk ${row.key} ${need.key}`, at: need.at, until: need.until, row, need }))),
+    ...waiting.flatMap((row) => {
+      // 等他批的几步先问的在前，和窗口里一样；排到哪，照最后问的那一步
+      const needs = needsOf(row, now).filter((need) => need.kind !== 'todo'), last = Math.max(...needs.filter((need) => need.kind === 'permit').map((need) => need.at));
+      return needs.map((need): Todo => ({ kind: 'talk', key: `talk ${row.key} ${need.key}`, at: need.at, until: need.until, ...(need.kind === 'permit' ? { from: last } : {}), row, need }));
+    }),
     ...placed.filter((d) => d.todo).map((d) => entryOf(d, lists, rows)),
     ...lists.flatMap(({ node, clicks }) => (clicks ?? []).flatMap((click): Todo[] => {
       // 去处只认那台自己的路径，拼在它登记的地址后面

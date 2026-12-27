@@ -1,7 +1,18 @@
 {
   "domain": "node-sessions",
   "what": "会话页（只给市场属主）。response 由 scripts/route-replay-test.mjs --record 写入，不手改。登录人、节点、会话都是合成的；越权、节点变更、对外断开这些在 scripts/node-sessions-test.mjs。",
-  "routes": ["GET /api/node-sessions", "GET /api/node-sessions/messages", "POST /api/node-sessions/messages", "GET /api/node-sessions/drafts", "POST /api/node-sessions/drafts", "GET /api/node-sessions/says", "POST /api/node-sessions/pair"],
+  "routes": [
+    "GET /api/node-sessions",
+    "GET /api/node-sessions/messages",
+    "POST /api/node-sessions/messages",
+    "GET /api/node-sessions/drafts",
+    "POST /api/node-sessions/drafts",
+    "GET /api/node-sessions/says",
+    "GET /api/node-sessions/open",
+    "POST /api/node-sessions/open",
+    "POST /api/node-sessions/permits",
+    "POST /api/node-sessions/pair"
+  ],
   "exempt": [{ "route": "GET /api/node-sessions/drafts", "class": "invalid", "why": "在等他发的草稿一次全给，不读请求里的任何东西", "shown_by": "owner/drafts" }],
   "scenarios": [
     {
@@ -91,7 +102,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "517", "etag": "W/\"205-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "1058", "etag": "W/\"422-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "sessions": [
@@ -106,6 +117,29 @@
                   "machine": { "id": "m-synthetic", "name": "合成电脑", "seen_at": 1893455970000 },
                   "mute": "off",
                   "said": { "text": "replay synthetic last words", "at": 1790000060000 },
+                  "at": 1790000060000
+                },
+                {
+                  "id": "claude-code:synthetic-new",
+                  "name": "合成新会话",
+                  "harness": "claude-code",
+                  "state": "stopped",
+                  "can": ["read", "say", "stop"],
+                  "here": false,
+                  "why": "dialog",
+                  "machine": { "id": "m-synthetic", "name": "合成电脑", "seen_at": 1893455970000 },
+                  "asks_first": true,
+                  "folder": "/synthetic/project",
+                  "permits": [
+                    {
+                      "key": "ask-synthetic",
+                      "at": 1790000060000,
+                      "kind": "execute",
+                      "title": "synthetic command",
+                      "command": "echo synthetic",
+                      "options": [{ "key": "once", "kind": "allow_once", "name": "Allow" }, { "key": "no", "kind": "reject_once", "name": "Reject" }]
+                    }
+                  ],
                   "at": 1790000060000
                 }
               ],
@@ -593,6 +627,381 @@
               "x-powered-by": "Express"
             },
             "body": { "ok": true, "delivered": "steered", "window": true, "replayed": false }
+          }
+        },
+        {
+          "id": "open-list-anonymous",
+          "route": "GET /api/node-sessions/open",
+          "class": "unauthorized",
+          "what": "没登录：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/open?node=peer_f6d0", "headers": { "x-forwarded-for": "192.0.2.99" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "open-list-staff",
+          "route": "GET /api/node-sessions/open",
+          "class": "unauthorized",
+          "what": "普通员工：403",
+          "request": { "method": "GET", "path": "/api/node-sessions/open?node=peer_f6d0", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "115", "etag": "W/\"73-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 403, "code": "node_session_owner_required", "error": "只有市场属主能看各节点的会话" }
+          }
+        },
+        {
+          "id": "open-list-admin-token",
+          "route": "GET /api/node-sessions/open",
+          "class": "unauthorized",
+          "what": "管理口令不是属主本人：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/open?node=peer_f6d0", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "open-list-bad-node",
+          "route": "GET /api/node-sessions/open",
+          "class": "invalid",
+          "what": "没说是哪个节点：400",
+          "request": { "method": "GET", "path": "/api/node-sessions/open", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "51", "etag": "W/\"33-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node 写法不对", "code": "node_invalid" }
+          }
+        },
+        {
+          "id": "open-list",
+          "route": "GET /api/node-sessions/open",
+          "class": "normal",
+          "what": "能开在哪：它自己的工作区，那台电脑放行的文件夹、最近关掉的",
+          "request": { "method": "GET", "path": "/api/node-sessions/open?node=peer_f6d0", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "484", "etag": "W/\"1e4-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "here": { "workspaces": [{ "id": "ws-synthetic", "title": "合成工作区", "path": "/synthetic/workspace", "preset": "lead" }], "presets": [{ "id": "lead", "name": "合成角色" }] },
+              "machines": [
+                {
+                  "machine": { "id": "m-synthetic", "name": "合成电脑", "seen_at": 1893455970000 },
+                  "home": "h-synthetic",
+                  "opens": ["claude-code", "antigravity"],
+                  "folders": ["/synthetic/project"],
+                  "closed": [{ "id": "claude-code:synthetic-closed", "name": "合成旧会话", "folder": "/synthetic/project", "at": 1789990000000 }]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "open-staff",
+          "route": "POST /api/node-sessions/open",
+          "class": "unauthorized",
+          "what": "普通员工：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/open",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001", "content-type": "application/json" },
+            "json": { "node": "peer_f6d0", "harness": "claude-code", "machine": "m-synthetic", "home": "h-synthetic", "folder": "/synthetic/project", "asks_first": true, "request_id": "replay-open", "own": true }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "open-not-by-hand",
+          "route": "POST /api/node-sessions/open",
+          "class": "unauthorized",
+          "what": "没标成本人亲手点的：403，什么都不开",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/open",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "harness": "claude-code", "machine": "m-synthetic", "home": "h-synthetic", "folder": "/synthetic/project", "asks_first": true, "request_id": "replay-open" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "95", "etag": "W/\"5f-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "开会话只认市场属主本人在页面上亲手点", "code": "owner_voice_by_hand" }
+          }
+        },
+        {
+          "id": "open-no-page",
+          "route": "POST /api/node-sessions/open",
+          "class": "unauthorized",
+          "what": "标着亲手点、却不是从市场页面来的：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/open",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "node": "peer_f6d0", "harness": "claude-code", "machine": "m-synthetic", "home": "h-synthetic", "folder": "/synthetic/project", "asks_first": true, "request_id": "replay-open", "own": true }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "86", "etag": "W/\"56-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "本人的话只能从市场页面上发", "code": "owner_voice_page_required" }
+          }
+        },
+        {
+          "id": "open-bad-folder",
+          "route": "POST /api/node-sessions/open",
+          "class": "invalid",
+          "what": "没说开在哪个文件夹：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/open",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "harness": "claude-code", "machine": "m-synthetic", "home": "h-synthetic", "asks_first": true, "request_id": "replay-open", "own": true }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "55", "etag": "W/\"37-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "folder 写法不对", "code": "folder_invalid" }
+          }
+        },
+        {
+          "id": "open-bad-asks",
+          "route": "POST /api/node-sessions/open",
+          "class": "invalid",
+          "what": "没说动手前问不问：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/open",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "harness": "claude-code", "machine": "m-synthetic", "home": "h-synthetic", "folder": "/synthetic/project", "request_id": "replay-open", "own": true }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "69", "etag": "W/\"45-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "asks_first 是 true 或 false", "code": "asks_first_invalid" }
+          }
+        },
+        {
+          "id": "open-asks",
+          "route": "POST /api/node-sessions/open",
+          "class": "invalid",
+          "what": "头一次从这个浏览器来：409，写着要对的短码",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] } },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/open",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "harness": "claude-code", "machine": "m-synthetic", "home": "h-synthetic", "folder": "/synthetic/project", "asks_first": false, "request_id": "replay-open-0", "own": true }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "96",
+              "etag": "W/\"60-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": { "ok": false, "status": 409, "code": "browser-asks", "error": "waiting for the owner", "confirm": "HKMQ" }
+          }
+        },
+        {
+          "id": "open",
+          "route": "POST /api/node-sessions/open",
+          "class": "normal",
+          "what": "在那台电脑上开一个",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] } },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/open",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "harness": "claude-code", "machine": "m-synthetic", "home": "h-synthetic", "folder": "/synthetic/project", "asks_first": true, "request_id": "replay-open", "own": true }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "44",
+              "etag": "W/\"2c-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": { "ok": true, "id": "claude-code:synthetic-new" }
+          }
+        },
+        {
+          "id": "open-host",
+          "route": "POST /api/node-sessions/open",
+          "class": "normal",
+          "what": "在节点自己的 DSH 上开一个：不用报是哪个浏览器",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/open",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "harness": "dsh", "workspace": "ws-synthetic", "preset": "lead", "request_id": "replay-open-dsh", "own": true }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "63", "etag": "W/\"3f-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "ok": true, "id": "session-55667788-0000-4000-8000-aabbccddeeff" }
+          }
+        },
+        {
+          "id": "open-closed",
+          "route": "POST /api/node-sessions/open",
+          "class": "normal",
+          "what": "把关掉的一个接着用：还是原来的编号",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] } },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/open",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "machine": "m-synthetic", "home": "h-synthetic", "asks_first": true, "request_id": "replay-open-again", "own": true, "session": "claude-code:synthetic-closed" }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "47",
+              "etag": "W/\"2f-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": { "ok": true, "id": "claude-code:synthetic-closed" }
+          }
+        },
+        {
+          "id": "permit-staff",
+          "route": "POST /api/node-sessions/permits",
+          "class": "unauthorized",
+          "what": "普通员工：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/permits",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001", "content-type": "application/json" },
+            "json": { "node": "peer_f6d0", "session": "claude-code:synthetic-new", "key": "ask-synthetic", "option": "once", "request_id": "replay-permit", "own": true }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "permit-not-by-hand",
+          "route": "POST /api/node-sessions/permits",
+          "class": "unauthorized",
+          "what": "没标成本人亲手点的：403，什么都不批",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/permits",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "claude-code:synthetic-new", "key": "ask-synthetic", "option": "once", "request_id": "replay-permit" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "107", "etag": "W/\"6b-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "批它要做的一步只认市场属主本人在页面上亲手点", "code": "owner_voice_by_hand" }
+          }
+        },
+        {
+          "id": "permit-bad-key",
+          "route": "POST /api/node-sessions/permits",
+          "class": "invalid",
+          "what": "没说答的是哪一步：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/permits",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "claude-code:synthetic-new", "option": "once", "request_id": "replay-permit", "own": true }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "49", "etag": "W/\"31-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "key 写法不对", "code": "key_invalid" }
+          }
+        },
+        {
+          "id": "permit-gone",
+          "route": "POST /api/node-sessions/permits",
+          "class": "invalid",
+          "what": "已经答过、或者不问了的：409",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] } },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/permits",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "claude-code:synthetic-new", "key": "ask-gone", "option": "once", "request_id": "replay-permit", "own": true }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "76",
+              "etag": "W/\"4c-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": { "ok": false, "status": 409, "code": "gone", "error": "this ask is no longer open" }
+          }
+        },
+        {
+          "id": "permit",
+          "route": "POST /api/node-sessions/permits",
+          "class": "normal",
+          "what": "批它动手前问的那一步",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] } },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/permits",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "claude-code:synthetic-new", "key": "ask-synthetic", "option": "once", "request_id": "replay-permit", "own": true }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "24",
+              "etag": "W/\"18-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": { "ok": true, "taken": true }
           }
         },
         {

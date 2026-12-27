@@ -42,6 +42,7 @@ import { NodeSessionService } from './services/node-sessions.ts';
 import { OwnerVoiceService } from './services/owner-voice.ts';
 import { SessionAgentService } from './services/session-agents.ts';
 import { SessionDraftService } from './services/session-drafts.ts';
+import { SessionOpenService } from './services/session-open.ts';
 import { SetupWizardService } from './services/setup-wizard.ts';
 import { RelationProposalService } from './services/relation-proposal.ts';
 import { KnowledgeService } from './services/knowledge.ts';
@@ -101,6 +102,7 @@ await Promise.all([
   OwnerVoiceService,
   SessionDraftService,
   SessionAgentService,
+  SessionOpenService,
   SetupWizardService,
   RelationProposalService,
   KnowledgeService,

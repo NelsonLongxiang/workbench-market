@@ -153,13 +153,13 @@ export abstract class NodeDelegateService extends Service {
     return secret && issued && issued.ok ? { delegate: issued.delegate, secret } : null;
   }
 
-  /** 对节点上的会话办一件 SDK 还没有的事：写法照它，同样的头、不跟着跳转、答复有上限；没收到答复、节点不接，也回同样的失败 */
-  protected async ask(node: PinnedPeer, secret: string, path: string, body: JsonObject, timeoutMs = READ_TIMEOUT_MS): Promise<UserResult<JsonObject>> {
+  /** 对节点上的会话办一件 SDK 还没有的事：写法照它，同样的头、不跟着跳转、答复有上限；没收到答复、节点不接，也回同样的失败。不带 body 是读 */
+  protected async ask(node: PinnedPeer, secret: string, path: string, body?: JsonObject, timeoutMs = READ_TIMEOUT_MS): Promise<UserResult<JsonObject>> {
     const refused = (status: number, { code, error, why, confirm }: JsonObject) => nodeFailure(
       { ...fail(status, typeof code === 'string' ? code : 'node-refused', typeof error === 'string' ? error : '节点没有接这个请求'), why, confirm }, secret);
     try {
       const reply = await boundedFetch(timeoutMs)(node.root_url + '/__dsh_a2a/user/session/' + path, {
-        method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json', 'x-dsh-owner-delegate': secret }, body: JSON.stringify(body),
+        cache: 'no-store', ...(body ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-owner-delegate': secret }, body: JSON.stringify(body) } : { headers: { 'x-dsh-owner-delegate': secret } }),
       });
       const fields: unknown = await reply.json().catch(() => null);
       return reply.ok && object(fields) && fields.ok === true ? { ...fields, ok: true } : refused(reply.status, object(fields) ? fields : {});

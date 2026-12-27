@@ -10,6 +10,7 @@
  * 0.8.32 起清单外面还有 clicks：这台上要属主本人点「允许」的配对。没有这一项是那台还说不出，不是没有。
  * 还没报 harness、state、can 的节点，按它现有的 live、status 推；没见过的 harness、state、why 原样交出去。
  * 别的电脑上开着的窗口（也是 0.8.32 起），那台肯代他打字的，can 里有 say；不肯的写着为什么（mute）。那里只认他本人亲手发的话。
+ * 从网页上开的会话（0.8.34 起，session-open.ts）不在窗口里：行上写着文件夹、动手前问不问（asks_first），正问着的几步在 permits 里，别处没有地方答。
  */
 import type { UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { vaultHasCredential } from '../vault-api.ts';
@@ -28,13 +29,13 @@ export const isSessionId = (v: unknown): v is string => typeof v === 'string' &&
 
 /** 节点一次最多给两百行，这里放宽到五百，再多的不收 */
 const MAX_ROWS = 500;
-const clip = (v: unknown, max: number): string | undefined => {
+export const clip = (v: unknown, max: number): string | undefined => {
   if (typeof v !== 'string' || !v.trim()) return undefined;
   const chars = [...v.trim()];
   return chars.length > max ? chars.slice(0, max).join('') + '…' : chars.join('');
 };
 /** 时刻：毫秒数，或者能认出来的时间写法 */
-const instant = (v: unknown): number | undefined => {
+export const instant = (v: unknown): number | undefined => {
   const ms = typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) : NaN;
   return ms > 0 && ms <= 8_640_000_000_000_000 ? ms : undefined;
 };
@@ -42,7 +43,7 @@ const webLink = (v: unknown): string | undefined => {
   if (typeof v !== 'string' || v.length > 2000) return undefined;
   try { return ['http:', 'https:'].includes(new URL(v).protocol) ? v : undefined; } catch { return undefined; }
 };
-const machineOf = (v: unknown): JsonObject | undefined => {
+export const machineOf = (v: unknown): JsonObject | undefined => {
   if (!object(v)) return undefined;
   const id = clip(v.id, 200), name = clip(v.name, 200), seenAt = instant(v.seenAt);
   return id || name ? { ...(id ? { id } : {}), ...(name ? { name } : {}), ...(seenAt ? { seen_at: seenAt } : {}) } : undefined;
@@ -70,6 +71,19 @@ const clicksOf = (v: unknown[]): JsonObject[] => v.slice(0, 50).flatMap((x) => {
   }];
 });
 
+/** 照原样还给节点的编号、路径：太长的、带控制字的不要，不截短 */
+export const exact = (v: unknown, max = 200): v is string => typeof v === 'string' && v.length > 0 && v.length <= max && !/\p{Cc}/u.test(v);
+/** 动手前问的几步：要跑的命令、要改的文件，和能选的回答。照着批的就是这些字，所以原样给；放不下截了的写明 */
+const permitsOf = (v: unknown): JsonObject[] => (Array.isArray(v) ? v.slice(0, 8) : []).flatMap((x) => {
+  if (!object(x) || !exact(x.key)) return [];
+  let cut = x.cut === true;
+  const whole = (text: unknown, max: number): string | undefined => { if (typeof text !== 'string') return undefined; cut ||= text.length > max; return text.slice(0, max); };
+  const command = whole(x.command, 4000), changes = (Array.isArray(x.changes) ? x.changes.slice(0, 10) : []).flatMap((c) => (object(c) && typeof c.path === 'string' && typeof c.after === 'string'
+    ? [{ path: whole(c.path, 1024), before: whole(c.before, 8000), after: whole(c.after, 8000), ...(c.cut === true ? { cut: true } : {}) }] : []));
+  const options = (Array.isArray(x.options) ? x.options.slice(0, 10) : []).flatMap((o) => (object(o) && exact(o.key) ? [{ key: o.key, kind: clip(o.kind, 40), name: clip(o.name, 100) }] : []));
+  return [{ key: x.key, at: instant(x.at), kind: clip(x.kind, 40), title: clip(x.title, 200), ...(command?.trim() ? { command } : {}), ...(changes.length ? { changes } : {}), ...(cut ? { cut } : {}), options }];
+});
+
 /** 页面上能对一个会话办的几样：翻看、说一句、停下这一轮 */
 const ABILITIES = ['read', 'say', 'stop'];
 /** 别的电脑上的窗口，为什么不能代他打字：那台没开、不在能代打的窗口里、会话已经结束 */
@@ -79,9 +93,10 @@ const MUTE = ['off', 'window', 'exited'];
 function rowOf(raw: unknown, tells = false): JsonObject | null {
   if (!object(raw) || typeof raw.id !== 'string' || !/^[\x21-\x7e]{1,300}$/.test(raw.id) || raw.archived === true) return null;
   // 节点自己的 DSH 会话，编号是这种写法。它在哪台机器，清单开头写了；0.8.28 起行里也写，不重复交出去
-  const own = SESSION_ID.test(raw.id), machine = own ? undefined : machineOf(raw.machine);
+  const own = SESSION_ID.test(raw.id), machine = own ? undefined : machineOf(raw.machine), permits = own ? [] : permitsOf(raw.asks);
   const waiting = Array.isArray(raw.waiting) ? raw.waiting.slice(0, 20).flatMap((x) => {
-    const what = object(x) ? clip(x.what, 500) : undefined;
+    // 动手前问的那几步，这里也有一行；页面照 permits 画，不重复列
+    const what = object(x) && !permits.some((p) => p.key === x.key) ? clip(x.what, 500) : undefined;
     return what ? [{ what, by: clip((x as JsonObject).by, 40), since: instant((x as JsonObject).since) }] : [];
   }) : [];
   const chat = indexedReport(raw.id);
@@ -101,6 +116,7 @@ function rowOf(raw: unknown, tells = false): JsonObject | null {
     can, here: own, why: clip(raw.why, 40), machine, ...(waiting.length ? { waiting } : {}),
     // 上一轮是怎么断的，只给代号；宿主的原话节点也不给
     ...(own ? { failed: object(raw.failed) ? clip(raw.failed.code, 64) : undefined, goal: goalOf(raw.goal) ?? (tells ? null : undefined) } : { mute: chat ? undefined : MUTE.find((x) => x === raw.mute) }),
+    ...(!own && typeof raw.asksFirst === 'boolean' ? { asks_first: raw.asksFirst, folder: clip(raw.folder, 1024) } : {}), ...(permits.length ? { permits } : {}),
     ...(said ? { said: { text: said, at: instant((raw.said as JsonObject).at) } } : {}),
     queued: Number.isSafeInteger(raw.queued) && (raw.queued as number) > 0 ? raw.queued : undefined,
     at: instant(raw.mtimeMs), url: webLink(raw.url),
@@ -139,7 +155,7 @@ export class NodeSessionService extends NodeDelegateService {
     return { principal, display_name: p.display_name ?? '' };
   }
 
-  private audit<T extends UserResult<JsonObject>>(by: string, node: string, action: string, session: string | null, result: T, own = false): T {
+  audit<T extends UserResult<JsonObject>>(by: string, node: string, action: string, session: string | null, result: T, own = false): T {
     console.log(JSON.stringify({ source: 'node-sessions', by, node, session, action, ...(own ? { own } : {}), status: result.ok ? 200 : result.status, at: new Date().toISOString() }));
     return result;
   }
@@ -162,8 +178,8 @@ export class NodeSessionService extends NodeDelegateService {
     return { ok: true, nodes };
   }
 
-  /** 人、节点、名片、委托都过了，给出一个能发请求的口子。who 每次现问：这个人此刻还许不许 */
-  private async open(who: () => Actor | UserFailure, peerId: string) {
+  /** 人、节点、名片都过了。who 每次现问：这个人此刻还许不许；still 是等过之后按现状再核一遍 */
+  async reach(who: () => Actor | UserFailure, peerId: string) {
     const may = who();
     if ('ok' in may) return may;
     const off = this.off();
@@ -173,15 +189,19 @@ export class NodeSessionService extends NodeDelegateService {
     if (!node) return this.missing();
     const card = await this.checkCard(node);
     if (!card) return this.nodeChanged();
-    const stored = await this.storedDelegate(node);
-    if (!stored) return this.vaultLocked();
     const still = () => {
       const now = who();
       return 'ok' in now ? now : this.current(node) ? undefined : this.nodeChanged();
     };
-    const gone = still();
-    if (gone) return gone;
-    return { peer: node, card, actor: may, secret: stored.secret, still, client: (options?: ReturnType<typeof clientOptions>) => this.clientFor(node, stored.delegate, may, options) };
+    return still() ?? { peer: node, card, actor: may, still };
+  }
+  /** 再加上看会话的那份委托，给出一个能发请求的口子 */
+  private async open(who: () => Actor | UserFailure, peerId: string) {
+    const at = await this.reach(who, peerId);
+    if ('ok' in at) return at;
+    const stored = await this.storedDelegate(at.peer);
+    if (!stored) return this.vaultLocked();
+    return at.still() ?? { ...at, secret: stored.secret, client: (options?: ReturnType<typeof clientOptions>) => this.clientFor(at.peer, stored.delegate, at.actor, options) };
   }
 
   /** 智能体要往一个会话里放草稿，先问：那台上有没有这个会话、在市场里能不能对它说话。只答这一句，清单不交出去；没接通、没应答是 unknown */
@@ -235,12 +255,14 @@ export class NodeSessionService extends NodeDelegateService {
     return this.audit(principal, peerId, 'list', null, await list());
   }
 
-  /** 打进别的电脑上开着的窗口：没有「先叫醒」「排队」之分。steered 是它开始做了，queued 是它在忙，话排在它自己那里 */
+  /** 打进别的电脑上开着的窗口：没有「先叫醒」「排队」之分。steered 是它开始做了，queued 是它在忙，话排在它自己那里；
+   *  until 是几时看得到：step 手上这一步做完，turn 这一轮做完。没说的（旧版程序，或者只排进了它的队）不带 */
   private async typeInto(client: Pick<SessionClient, 'prompt'>, session: string, text: string, requestId: string, secret: string): Promise<UserResult<JsonObject>> {
     const said = await client.prompt(session, { mode: 'steer', text, requestId });
     if (!said.ok) return nodeFailure(said, secret);
     if (said.delivered !== 'steered' && said.delivered !== 'queued') return fail(502, 'node_session_node_response', '节点返回了无效操作结果');
-    return { ok: true, delivered: said.delivered, window: true, replayed: said.replayed === true };
+    const until = said.delivered === 'queued' && ['step', 'turn'].includes(said.until as string) ? { until: said.until } : {};
+    return { ok: true, delivered: said.delivered, ...until, window: true, replayed: said.replayed === true };
   }
 
   /** 读一页、说一句、停当前轮。who 同上 */

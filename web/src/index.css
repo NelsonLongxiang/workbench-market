@@ -1008,7 +1008,7 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 /* 这一类是什么：蓝的读起来像「说完没看」，在橙卡上跟着卡走 */
 :is(.wm-todos, .wm-ss-todo) .wm-decision-head > .ant-tag:first-child { border-color: var(--wm-state); background: var(--wm-color-surface); color: var(--wm-state-ink); }
 .wm-todo-card > .wm-decision-lines { gap: 0; color: var(--wm-color-text-secondary); }
-.wm-todo-card > .wm-decision-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); }
+:is(.wm-todo-card, .wm-permit) > .wm-decision-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); }
 .wm-todo-options { margin: 0; padding-left: 1.6em; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); overflow-wrap: anywhere; }
 .wm-todo-options b { color: var(--wm-color-text); font-weight: var(--wm-font-weight-body-strong); }
 .wm-todo-options i { margin-left: var(--wm-space-2); color: var(--wm-color-primary); font-style: normal; }
@@ -1655,6 +1655,36 @@ button.wm-ss-row { cursor: pointer; }
 .wm-ss-chat .wm-chat-answer > * > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 960px; }
 .wm-ss-say { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-2) var(--wm-space-4) var(--wm-space-3); }
 .wm-ss-say > .ant-segmented { margin-left: auto; }
+/* 「开一个新会话」（components/OpenSession.tsx）：标题、底下的按钮一直在，中间自己滚 */
+.wm-ss-open { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--wm-space-3); padding: var(--wm-space-3) var(--wm-space-4); }
+.wm-ss-open h3 { margin: 0 0 var(--wm-space-1); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body-sm); font-weight: var(--wm-font-weight-body-strong); }
+.wm-ss-open p { margin: 0; }
+.wm-ss-open ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.wm-pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: var(--wm-space-2); }
+.wm-pick-grid.wide { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+/* 两行的：叫什么，在哪。长的折行，不截掉（同名的靠后半截分）；选上的右边一个勾，左边的字不挪 */
+.wm-pick.wm-pick-two { display: grid; align-content: start; min-width: 0; padding: 4px 26px 4px var(--wm-space-3); text-align: start; overflow-wrap: anywhere; }
+.wm-pick-two > b { font-weight: var(--wm-font-weight-body-strong); }
+.wm-pick-two > span:not(.anticon) { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+.wm-pick.wm-pick-two .anticon { left: auto; right: 9px; }
+.wm-open-role { min-width: 240px; }
+.wm-ss-phrases { display: flex; flex-wrap: wrap; gap: var(--wm-space-2); margin-bottom: var(--wm-space-2); }
+.wm-ss-foot { flex: none; display: grid; gap: var(--wm-space-2); padding: var(--wm-space-2) var(--wm-space-4) var(--wm-space-3); border-top: 1px solid var(--wm-color-border); }
+.wm-open-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); }
+/* 亲手点一下的事办到哪了；要去那台电脑上点「允许」的，和「等你」同一种橙色，要对的短码写大一点 */
+.wm-open-doing { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); padding: 0 var(--wm-space-3) var(--wm-space-2); }
+.wm-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-1) var(--wm-space-2); margin: 0; padding: var(--wm-space-1) var(--wm-space-3); border: 1px solid var(--wm-state); border-radius: var(--wm-radius-md); background: var(--wm-state-bg); color: var(--wm-state-ink); font-size: var(--wm-font-size-body-sm); }
+.wm-confirm > span { flex: 1 1 240px; }
+.wm-confirm b { font-size: var(--wm-font-size-subtitle); letter-spacing: 0.12em; }
+/* 等他批的一步（components/PermitCard.tsx）：标题和按钮一行，长的命令往下滚，按钮一直在；加减号写在字里，不只靠颜色 */
+.wm-ss-todo .wm-permit { grid-template-columns: minmax(0, 1fr) auto; padding-top: 0; }
+.wm-ss-todo .wm-permit > :is(.wm-decision-title, .wm-decision-actions) { position: sticky; top: 0; z-index: 1; grid-row: 1; align-self: stretch; margin-top: 0; padding: var(--wm-space-3) 0 var(--wm-space-2); background: var(--wm-state-bg); }
+.wm-ss-todo .wm-permit > .wm-decision-title { padding-top: calc(var(--wm-space-3) + 5px); }
+.wm-permit-say { overflow-wrap: anywhere; font-size: var(--wm-font-size-body-sm); }
+.wm-permit pre { margin: 0; padding: var(--wm-space-2) var(--wm-space-3); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-md); background: var(--wm-color-surface); color: var(--wm-color-text); font-size: var(--wm-font-size-body-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wm-permit pre > :is(del, ins) { display: block; text-decoration: none; }
+.wm-permit pre > del { color: var(--wm-color-danger-text); }
+.wm-permit pre > ins { color: var(--wm-color-success-text); }
 @media (max-width: 991px) { .wm-page.wm-ss { height: auto; } .wm-ss-two { grid-template-columns: minmax(0, 1fr); } .wm-ss-two > .wm-box { max-height: 80vh; } }
 
 /* ---------- 点理由（components/ReasonPick）：现成的排成一排，点一下选上，前面多一个勾；左右各留出勾的位置，选上时不挪窝 ---------- */

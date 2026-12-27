@@ -9,6 +9,13 @@ const key = createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506
 const delegate = 'dshod_synthetic-replay-delegate', voice = 'dshod_synthetic-replay-owner-voice';
 let scope;
 const session = 'session-11223344-0000-0000-0000-aabbccddeeff', typed = 'claude-code:synthetic-1';
+/** 从网页上开会话（0.8.34、0.8.35）：能开在哪；停下来等属主批的一步 */
+const desk = { id: 'm-synthetic', name: '合成电脑' }, closed = { id: 'claude-code:synthetic-closed', name: '合成旧会话', folder: '/synthetic/project', at: 1_789_990_000_000 };
+const places = {
+  here: { workspaces: [{ id: 'ws-synthetic', title: '合成工作区', path: '/synthetic/workspace', preset: 'lead' }], presets: [{ id: 'lead', name: '合成角色' }] },
+  machines: [{ machine: { ...desk, seenAt: 1_893_455_970_000 }, home: 'h-synthetic', opens: ['claude-code', 'antigravity'], folders: ['/synthetic/project'], closed: [closed] }],
+};
+const step = { key: 'ask-synthetic', at: 1_790_000_060_000, kind: 'execute', title: 'synthetic command', command: 'echo synthetic', options: [{ key: 'once', kind: 'allow_once', name: 'Allow' }, { key: 'no', kind: 'reject_once', name: 'Reject' }] };
 const fetchOriginal = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
@@ -39,11 +46,25 @@ globalThis.fetch = async (input, init) => {
   if (url.pathname === '/__dsh_a2a/user/session/prompt' && method === 'POST' && body.id === typed && given === voice && body.speaker?.kind === 'owner' && /^[\w-]{32,64}$/.test(body.browser?.id ?? '') && body.browser.name) {
     return body.text === '接着做' ? json({ ok: true, id: typed, delivered: 'steered', request_id: body.request_id }) : json({ ok: false, code: 'browser-asks', confirm: 'HKMQ', error: 'waiting for the owner' }, 409);
   }
+  // 开会话、批一步也只收属主本人那一份委托；别的电脑上的要写明是哪个浏览器
+  const byHim = given === voice && body.speaker?.kind === 'owner', browser = /^[\w-]{32,64}$/.test(body.browser?.id ?? '') && !!body.browser.name;
+  if (url.pathname === '/__dsh_a2a/user/session/open' && given === voice) {
+    if (method === 'GET') return json({ ok: true, ...places });
+    if (byHim && body.harness === 'dsh' && body.workspace === 'ws-synthetic') return json({ ok: true, id: 'session-55667788-0000-4000-8000-aabbccddeeff', workspace: body.workspace, request_id: body.request_id });
+    if (byHim && browser && body.machine === desk.id && (body.folder === '/synthetic/project' || body.session === closed.id)) {
+      return body.asks_first === false ? json({ ok: false, code: 'browser-asks', confirm: 'HKMQ', error: 'waiting for the owner' }, 409)
+        : json({ ok: true, id: body.session ?? 'claude-code:synthetic-new', harness: 'claude-code', machine: desk, folder: '/synthetic/project', asksFirst: true, speaker: body.speaker, request_id: body.request_id });
+    }
+  }
+  if (url.pathname === '/__dsh_a2a/user/session/answer' && byHim && browser) {
+    return body.key === step.key ? json({ ok: true, id: body.id, key: body.key, option: body.option, taken: true, speaker: body.speaker, request_id: body.request_id }) : json({ ok: false, code: 'gone', error: 'this ask is no longer open' }, 409);
+  }
   if (given !== delegate) return json({ code: 'scope', error: 'missing synthetic delegate' }, 403);
   if (url.pathname === '/__dsh_a2a/user/sessions' && method === 'GET' && ['fixture/11223344', null].includes(url.searchParams.get('team'))) {
     const own = { id: session, team: 'fixture/11223344', joined: true, live: true, archived: false }, machine = { id: 'm-synthetic', name: '合成电脑', seenAt: '2029-12-31T23:59:30Z' };
     const window = { id: typed, name: '合成窗口', harness: 'claude-code', machine, state: 'idle', can: ['read'], mute: 'off', said: { text: 'replay synthetic last words', at: 1_790_000_060_000 }, mtimeMs: 1_790_000_060_000 };
-    return json({ sessions: url.searchParams.get('team') ? [own] : [own, window], count: 1, truncated: false });
+    const held = { id: 'claude-code:synthetic-new', name: '合成新会话', harness: 'claude-code', machine, state: 'stopped', why: 'dialog', can: ['read', 'say', 'stop'], folder: '/synthetic/project', asksFirst: true, asks: [step], waiting: [{ what: 'execute: synthetic command', key: step.key }], mtimeMs: 1_790_000_060_000 };
+    return json({ sessions: url.searchParams.get('team') ? [own] : [own, window, held], count: 1, truncated: false });
   }
   if (url.pathname === '/__dsh_a2a/user/session' && method === 'GET' && url.searchParams.get('id') === session) {
     // 和 A2A-NET 0.8.28 起的节点一样，一件事一条；steps=none 只给说的话

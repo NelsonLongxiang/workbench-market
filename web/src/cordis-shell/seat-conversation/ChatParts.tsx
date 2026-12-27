@@ -75,19 +75,19 @@ export function Left({ node: { data }, useSession }: { node: { readonly data: Le
   return <p role="status" className="wm-chat-left" data-testid="seat-conversation-left">{data.ask && <span>「{data.ask}」</span>}这句还没有回答，那一轮停了</p>;
 }
 
-/** 输入框上面那一行：刚才那句的答复、没发成的原因、重读没成的原因（「请先刷新确认」这种话得留着），
+/** 输入框上面那一行：刚才那句的答复、停下以后还排着几句、没发成的原因、重读没成的原因（「请先刷新确认」这种话得留着），
  *  没收下的那几句，要他去那台电脑上点的「允许」，它停着的目标，和这台把从这里说的话当成谁说的。say：替人说一句现成的，和他自己打的一样算；giveUp：不等他点「允许」了；back：没收下的放回输入框 */
 export function SayLine({ useSession, say, giveUp, back }: { useSession: UseSession; say: (text: string) => Promise<unknown>; giveUp: () => void; back: (words: string) => void }) {
-  const receipt = useSession((s) => s.receipt);
+  const receipt = useSession((s) => s.receipt), parked = useSession((s) => s.parked);
   const unsent = useSession((s) => s.unsent);
   const missed = useSession((s) => s.missed);
-  const confirm = useSession((s) => s.confirm);
+  const confirm = useSession((s) => s.confirm), empty = useSession((s) => s.empty);
   const unread = useSession((s) => s.readError?.message);
   const long = useSession((s) => s.long);
   const voice = useSession((s) => s.voice), goal = useSession((s) => s.goal) && voice === true;
   const [saying, setSaying] = useState(false);
   const resume = async () => { setSaying(true); try { await say('/goal resume'); } finally { setSaying(false); } };
-  if (!receipt && !unsent && !missed && !unread && !long && !goal && confirm === null && voice !== false) return null;
+  if (!receipt && !parked && !unsent && !missed && !unread && !long && !goal && !empty && confirm === null && voice !== false) return null;
   return <div className="wm-chat-line">
     {unread && <p role="alert" data-testid="seat-conversation-error">{unread}</p>}
     {unsent && <p role="alert" data-testid="seat-conversation-send-error">{unsent}</p>}
@@ -95,7 +95,10 @@ export function SayLine({ useSession, say, giveUp, back }: { useSession: UseSess
       <button type="button" className="wm-chat-more" onClick={() => back(missed)}>放回输入框</button></p>}
     {confirm !== null && <p role="status" className="wm-state wm-chat-goal wm-chat-confirm" data-tone="waiting" data-testid="seat-conversation-confirm"><span>第一次从这个浏览器对它说话，要你点一下：那台电脑上弹出了一个框，{confirm ? <>短码是 <b>{confirm}</b> 就点「允许」</> : '点「允许」'}，这句自动送进去</span>
       <button type="button" className="wm-chat-more" onClick={giveUp}>不等了</button></p>}
-    {receipt && <p role="status" data-testid="seat-conversation-receipt">{receipt}</p>}
+    {/* 停下了，「手上这一轮完了就看到」就不对了 */}
+    {parked > 0 ? <p role="status" data-testid="seat-conversation-parked">停下了。排着的 {parked} 句它还没看，你再说一句，它按先后接着看。</p>
+      : receipt && <p role="status" data-testid="seat-conversation-receipt">{receipt}</p>}
+    {empty && <p role="status" data-testid="seat-conversation-empty">还没说过话。在下面说第一句。</p>}
     {long && <p role="status" data-testid="seat-conversation-long">这一轮较长，开头还没读到：往上翻到头，点「加载更早」</p>}
     {goal && <p role="status" className="wm-chat-goal" data-testid="seat-conversation-goal">它的目标还没做完，现在停着
       <button type="button" className="wm-chat-more" disabled={saying} onClick={() => { void resume(); }}>恢复目标</button></p>}
