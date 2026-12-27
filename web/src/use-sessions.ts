@@ -200,7 +200,7 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
   const clear = useRef(false);
   if (late || (!reading && !looking && !asking)) clear.current = true;
   /** 要他动手的几件；一台都没接通的，没有这张单子 */
-  const todos = useMemo(() => (lists?.some((l) => l.node.paired) ? sideTodos(lists, rows, placed?.list ?? [], marks) : undefined), [lists, rows, placed, marks]);
+  const todos = useMemo(() => (lists?.some((l) => l.node.paired) ? sideTodos(lists, rows, placed?.list ?? [], marks).filter((t) => !out.has(t.key)) : undefined), [lists, rows, placed, marks, out]);
   useEffect(() => { if (on && known && clear.current) tellSide(todos?.length); }, [on, known, todos, reading, looking, asking, late]);
   useEffect(() => { if (known && lists) carry.set(KEPT, { who: who.current, lists, drafts, found, read: read.current } satisfies Kept); }, [known, lists, drafts, found, who]);
   return { lists, problem, rows, drafts: placed, todos, me: who.current, marks, change, reading, looking, asking, clear: clear.current, note, noteChoice, again, draftsAgain: useCallback(() => void readDrafts(page.current.signal), [readDrafts]) };

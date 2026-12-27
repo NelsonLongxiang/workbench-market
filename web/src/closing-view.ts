@@ -36,8 +36,8 @@ const NONE = new RegExp([
   `不(?:算|是)(?:真正?的?|在)?${WANT}`, `不(?:会|再)[^。；，,]{0,8}(?:当成|当作|列进|列成|列入|算作)${WANT}`,
   `${WANT}${SOFT}${DO}的?(?:[一二两三四五六七八九十几\\d]*[件条项个])?(?:事情?|事项)?[：:]?\\s*${NIL}`,
 ].join('|'), 'g'), EMPTY = new RegExp(`^${NIL}`);
-/** 真在问人的问句：有你我、有得选、有「哪」「怎么」。没有的多半是把题目念一遍；「先问一句：」是它在问自己 */
-const ASKING = /你|您|我|属主|是否|要不要|还是|哪|能不能|可不可以|够不够|怎么|吗/;
+/** 真在问人的问句：有你我、有得选（「停不停」「要不要」）、有「哪」「谁」「怎么」。没有的多半是把题目念一遍；「先问一句：」是它在问自己 */
+const ASKING = /你|您|我|属主|是否|还是|哪|谁|几[点号]|多少|(?<!为)什么|怎么|吗|([\u4e00-\u9fff])不\1/;
 const ITSELF = /(?:先|自|反|多)问(?:自己|一句|一遍)?[：:]/;
 const asks = (sentence: string): boolean => (/[？?][)）」”』\s]*$/.test(sentence) ? ASKING.test(sentence) && !ITSELF.test(sentence) : !SETTLED.test(sentence) && WAITS.some((way) => way.test(sentence.replace(NONE, ''))));
 /** 写成小标题、单独一行的：「需要你定的两件事」「请属主定：」，后面的话隔得再远也算 */
@@ -58,20 +58,77 @@ function before(lines: readonly string[]): string {
   return all.length > 160 ? `${all.slice(0, 160)}…` : all;
 }
 
-/** 它在问的那句（小标题连着下面一行），没在问的没有；about：那句太短、单看不懂的，它前面说的是什么。
+/** 不用打字的回答：照它自己的建议办 */
+export const AS_ADVISED = '按你推荐的做';
+/** 它写明了回哪几个字就行：「同意就回「按推荐」」「要试，回一个「试」」「回「加」或者「不加」」。说的是以后、是别人该回的，举例怎么写的，不算 */
+const REPLY = /(?:^|[，,。；;：:、（(！!？?\n]|你|您|就|请|可以|直接|只用|只要|只需|清楚|想好|同意|还是)(?:的话[，,])?\s*(?:回复?|回我)(?:我|[一两]?[句声个字])*\s*[：:]?\s*[「“"]([^」”"\n]{1,16})[」”"]((?:\s?(?:或者?|还是|、|\/)?\s?[「“"][^」”"\n]{1,16}[」”"]){0,3})(?!这样|这种|之类|那样|的)/g;
+const MANY = '(?<!第 ?)(?:[二两三四五六七八九十]|(?<![\\d.])[2-9]|(?<!\\d)[1-9]\\d+) ?(?:件|条|项|处|张|份|样|题|问|个)';
+/** 等他的不止一件：一句「按你推荐的做」说不清答的是哪一件 */
+const SEVERAL = new RegExp(`${HIM}[^。；;\\n]{0,8}(?:定|点头|拍板|选|回|批|确认|办|做)[^。；;：:，,\\n]{0,6}?${MANY}|${MANY}(?:事情?|问题)?[^。；;，,\\n]{0,6}${HIM}|(?:等|待|要|请|需要)${HIM}[^。；;，,\\n]{0,6}${MANY}`);
+/** 它自己给了建议。只提一句「建议不变」「照上面的建议」的不算：建议写在别处，这里看不到。「建议：回一句谁保管」「建议你去点一下」也不算：要他写字、要他自己动手，一句照办答不上 */
+const ADVISED = /(?:^|[\s，,。；;：:！!？?（(、]|我(?:们)?的?|更|还是|先|所以)(?:建议|推荐|倾向)(?!不变|同上|都|收到|里|中|[：:，,\s]*(?:(?:先|直接|就)?(?:回[我一个复]|告诉|说一声|填|给我|发我|发来|提供)|(?:由|请|让)?(?:你|您|属主)(?!选|挑|同意|批|要|点头)))/;
+/** 问的是哪一个、怎么办：不是一句同意就能答的，建议要紧挨着写才答得上 */
+const WHICH = /哪|什么|怎么|谁|多少|几[个件条点天种]|为何|如何/;
+/** 明明白白在问他的：问句，「要你定：」「请你确认」。顺口带一句「你点头我再动」的，不当成另一件 */
+const PLAINLY = new RegExp(`[？?][)）」”』\\s]*$|(?:^|[\\s，,、：:（(])请${HIM}|(?:需要|要|等|待)${HIM}[^。；;，,]{0,8}[：:]`);
+const firm = (sentence: string): boolean => asks(bare(sentence)) && PLAINLY.test(bare(sentence));
+/** 一句管着上面几件的：「以上都同意就回「按推荐」」 */
+const ALL = /以上|上面[这那几两]|都(?:同意|可以|行|没问题|按|照)/;
+/** 能直接点的一个回答：text 是回哪几个字；says 是它写在哪一句里，连着前面那句，写明了好几样的要看清各答哪一件；or：写的是「回这个或者那个」，几个里只选一个。照它的建议办的没有 says */
+export interface Reply { readonly text: string; readonly says?: string; readonly or?: true }
+/** 写着回哪几个字的几处：在第几行、第几句 */
+const toldIn = (lines: readonly string[]): (Reply & { at: number; n: number })[] => lines.flatMap((line, at) => [...line.matchAll(REPLY)].flatMap(({ 0: found, 1: words, 2: more, index }) => {
+  const all = sentences(line), end = index + found.indexOf(words); let n = 0;
+  for (let till = all[0]?.length ?? 0; till < end && n < all.length - 1; till += all[++n].length);
+  const says = all.slice(Math.max(0, n - 1), n + 1).join('').trim() || line, or = /或|还是/.test(more.replace(/[「“"][^」”"]*[」”"]/g, ''));
+  return [words, ...[...more.matchAll(/[「“"]([^」”"]*)[」”"]/g)].map(([, other]) => other)].map((text) => ({ at, n, text: text.trim(), says: says.length > 120 ? `${says.slice(0, 120)}…` : says, ...(or ? { or: true as const } : {}) }));
+}));
+/** 能直接点的几个回答：它写明了回哪几个字的，照它写的；没写、可是旁边就写着它的建议的，给一句「按你推荐的做」。
+ *  同一段里还问着别的、没写怎么回的，一个都不给：点了这一句，它就算有人回过了，另一件不会再提。own：问的那句在第几行，连着的小标题、下面一行也算 */
+function repliesIn(lines: readonly string[], own: readonly number[], ask: string, him: (line: string) => boolean): Reply[] {
+  const told = toldIn(lines), several = lines.some((line) => SEVERAL.test(bare(line).replace(/（[^（）]*）|\([^()]*\)/g, '')));
+  const open = lines.flatMap((line, at) => (him(line) ? sentences(line).flatMap((s, n) => (firm(s) ? [{ at, n }] : [])) : []));
+  if (told.length) {
+    /** 一个回答管它同一行前面问的；自己那行没在问的，管上一行。「等你定：」这样的题头，问的就是下面那行。「以上都…」管前面所有的 */
+    const met = ({ at, n }: { at: number; n: number }) => told.some((t) => (t.at === at ? t.n >= n : t.at > at && ALL.test(t.says!)) || (t.at === at + 1 && !open.some((o) => o.at === t.at) && !(ITEM.test(lines[at]) && ITEM.test(lines[t.at]))))
+      || (/[：:]$/.test(lines[at]) && [...told, ...open].some((x) => x.at === at + 1));
+    // 两处写着回同样的字，说不清答的是哪一处；好几件只有一个回答的，不让他一下答了全部
+    const clear = new Set(told.map((t) => t.text)).size === told.length && told.length <= 4 && (told.length > 1 || !(several || ALL.test(told[0].says!)))
+      // 「回这个或者那个」只有自成一处才给：和别的几件摆在一起，就要另说清哪两个只能选一个
+      && (!told.some((t) => t.or) || told.every((t) => t.at === told[0].at && t.n === told[0].n));
+    return clear && open.every(met) ? told.map(({ at, n, ...one }) => one) : [];
+  }
+  const [from = 0] = own, near = lines.slice(WHICH.test(bare(ask)) ? from : Math.max(0, from - 8), from + 4);
+  return !several && near.some((line) => ADVISED.test(line)) && open.every(({ at }) => own.includes(at)) ? [{ text: AS_ADVISED }] : [];
+}
+
+/** 它自己记着等他定的一件，整段就是在问这一件：能直接点的几个回答 */
+export function repliesTo(what: string): Reply[] {
+  const lines = linesOf(what);
+  return repliesIn(lines, lines.map((_, at) => at), what, () => true);
+}
+
+/** 它在问的那句（小标题连着下面一行），没在问的没有；about：那句太短、单看不懂的，它前面说的是什么；replies：能直接点的几个回答，没有的不写。
  *  byAgent：这一轮是别的智能体叫它做的，话里的「你」是那个智能体，写明属主的才算 */
-export function askIn(text: string, byAgent = false): { ask: string; about?: string } | undefined {
+export function askIn(text: string, byAgent = false): { ask: string; about?: string; replies?: readonly Reply[] } | undefined {
   const lines = linesOf(text), him = (s: string) => !byAgent || s.includes('属主');
   // 题头连着下面一行；下面写着「无」的，是没有要他定的
   const from = (n: number, said: string) => (!/[：:]$|^.{0,24}[^。！!？?；;，,]$/.test(said) || !lines[n + 1] ? said : EMPTY.test(lines[n + 1]) ? '' : `${said.replace(/[：:]$/, '')}：${lines[n + 1]}`);
-  for (let n = lines.length - 1; n >= Math.max(0, lines.length - LAST); n--) {
-    const parts = sentences(lines[n]), first = parts.findIndex((s) => asks(bare(s)) && him(s));
-    const ask = first < 0 ? '' : from(n, parts.slice(first).join('').trim());
+  /** 小标题带着的下一行、问的那句上面的小标题，都是同一件 */
+  const ready = (n: number, ask: string, said: string) => {
+    const replies = repliesIn(lines, [n, ...(ask === said ? [] : [n + 1]), ...(/[：:]$/.test(lines[n - 1] ?? '') ? [n - 1] : [])], ask, him);
+    return replies.length ? { replies } : {};
+  };
+  // 先看最后几行；没有的，写明了回哪几个字就办的，隔得再远也算
+  const last = lines.map((_, n) => [n, sentences(lines[n]).findIndex((s) => asks(bare(s)) && him(s))]).slice(-LAST), told = toldIn(lines).filter(({ at }) => him(lines[at])).map(({ at, n }) => [at, n]);
+  for (const [n, first] of [...last.reverse(), ...told.reverse()]) {
+    const parts = sentences(lines[n]);
+    const said = parts.slice(first).join('').trim(), ask = first < 0 ? '' : from(n, said);
     if (!ask) continue;
     const about = (ask.match(/[\p{L}\p{N}]/gu) ?? []).length > SHORT ? '' : before([...lines.slice(0, n), parts.slice(0, first).join('').trim()].filter(Boolean));
-    return { ask, ...(about ? { about } : {}) };
+    return { ask, ...(about ? { about } : {}), ...ready(n, ask, said) };
   }
-  for (let n = lines.length - 1 - LAST; n >= 0; n--) if (TITLE.test(bare(lines[n]).replace(NONE, '')) && him(lines[n]) && from(n, lines[n])) return { ask: from(n, lines[n]) };
+  for (let n = lines.length - 1 - LAST; n >= 0; n--) if (TITLE.test(bare(lines[n]).replace(NONE, '')) && him(lines[n]) && from(n, lines[n])) return { ask: from(n, lines[n]), ...ready(n, from(n, lines[n]), lines[n]) };
   return undefined;
 }
 export const askOf = (text: string, byAgent = false): string | undefined => askIn(text, byAgent)?.ask;

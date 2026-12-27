@@ -22,7 +22,8 @@ export interface ConversationDataSource {
 /** 一个会话的读一页和办一件事，收成数据源 */
 export interface SessionChannel {
   readonly read: (ask: PageAsk, signal: AbortSignal) => Promise<SessionResult<SessionPage>>;
-  readonly act: (action: SeatAction, signal: AbortSignal, waits?: Waits) => Promise<SessionResult<string>>;
+  /** last：这一页要关了，照样送出去 */
+  readonly act: (action: SeatAction, signal: AbortSignal, waits?: Waits, last?: boolean) => Promise<SessionResult<string>>;
 }
 
 export const createSeatConversationDataSource = (target: SeatTarget): ConversationDataSource => conversationDataSource({

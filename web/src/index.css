@@ -1009,6 +1009,20 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 :is(.wm-todos, .wm-ss-todo) .wm-decision-head > .ant-tag:first-child { border-color: var(--wm-state); background: var(--wm-color-surface); color: var(--wm-state-ink); }
 .wm-todo-card > .wm-decision-lines { gap: 0; color: var(--wm-color-text-secondary); }
 :is(.wm-todo-card, .wm-permit) > .wm-decision-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); }
+/* 会话问他的，它说的整段：摊开在问的那句下面，按钮跟在它后面，看完正好点 */
+.wm-told { margin-top: var(--wm-space-2) !important; padding: var(--wm-space-2) var(--wm-space-3); border-radius: var(--wm-radius-md); background: var(--wm-color-surface); font-size: var(--wm-font-size-body-sm); line-height: 1.7; }
+.wm-told :is(h1, h2, h3, h4, h5, h6) { margin: var(--wm-space-2) 0 var(--wm-space-1); font-size: inherit; }
+.wm-told :is(p, ul, ol, pre, table, blockquote) { margin: 0 0 var(--wm-space-2); }
+.wm-told :is(ul, ol) { padding-left: 1.6em; }
+.wm-told li > :is(p, ul, ol) { margin: 0; }
+.wm-told > :first-child { margin-top: 0; }
+.wm-told > :last-child { margin-bottom: 0; }
+.wm-told p { white-space: pre-line; }
+.wm-told pre { padding: var(--wm-space-2); border-radius: var(--wm-radius-sm); background: var(--wm-color-page); white-space: pre-wrap; }
+.wm-told table { display: block; width: fit-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
+.wm-told :is(th, td) { padding: 2px var(--wm-space-2); border: 1px solid var(--wm-color-border); text-align: left; vertical-align: top; }
+:is(.wm-told, .wm-told + .wm-pick-grid) + .wm-decision-actions { margin-top: var(--wm-space-2) !important; justify-self: start; justify-content: flex-start; }
+.wm-told + .wm-pick-grid { margin-top: var(--wm-space-2) !important; }
 .wm-todo-options { margin: 0; padding-left: 1.6em; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); overflow-wrap: anywhere; }
 .wm-todo-options b { color: var(--wm-color-text); font-weight: var(--wm-font-weight-body-strong); }
 .wm-todo-options i { margin-left: var(--wm-space-2); color: var(--wm-color-primary); font-style: normal; }

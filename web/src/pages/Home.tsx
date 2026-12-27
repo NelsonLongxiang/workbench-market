@@ -18,7 +18,7 @@ import { adminActive, subscribeAdminToken } from '../admin-token';
 import { ATTENTION_CHANGED, attentionChanged, getAttention, getAuthMe, lastAttentionOkAt } from '../api';
 import { PARTIAL_ATTENTION_EMPTY, SEAT_ASKS_MORE, STALE_UNASSIGNED_SOP_DAYS, answerChoices, attentionReadState, groupCards, isMine, splitElsewhereStale, stuckTotal, type AttentionItem } from '../attention-view';
 import { greeting, decideLine, decideFailed, DECIDE_DOWN, DECIDE_DOWN_SHORT, DECIDE_SIGNED_OUT, type Talks } from '../home-view';
-import { parts, placesOf, stillAsked } from '../sessions-view';
+import { noteReplied, parts, placesOf, stillAsked, withSeen } from '../sessions-view';
 import { decideTodos, inOrder, todoLine } from '../todo-view';
 import { useSessions } from '../use-sessions';
 
@@ -75,7 +75,7 @@ export default function Home() {
   }, []);
 
   // 会话：钉住的在这里不另算一类，照样按在等他、说完了没看过分
-  const { lists, problem, rows, todos, marks, clear, draftsAgain } = useSessions(owner === true);
+  const { lists, problem, rows, todos, marks, change, clear, again, draftsAgain } = useSessions(owner === true);
   const look = { marks: { ...marks, pins: [] } }, news = parts(rows.map((r) => stillAsked(r, look)), look).find((g) => g.part === 'unread')?.rows ?? [];
   /** 接通了、这会儿没读到的机器；上次读到过的，上面摆的是那时候的 */
   const missed = (lists ?? []).filter((l) => l.node.paired && (l.problem || l.sessions === null));
@@ -136,7 +136,7 @@ export default function Home() {
         ? <div className="wm-home-box" data-testid="home-decide-loading"><Skeleton active paragraph={{ rows: 3 }} /></div>
         : idle ? <ContinueWith items={recent} />
         : <>
-          {hands && <><TodoList items={hands} admin={admin} again={draftsAgain} />{trouble && <div className="wm-todo-trouble">{trouble}</div>}</>}
+          {hands && <><TodoList items={hands} admin={admin} again={draftsAgain} onReplied={({ row, need }) => { change((m) => withSeen(m, noteReplied(row, need))); again(row.node); }} />{trouble && <div className="wm-todo-trouble">{trouble}</div>}</>}
           {decides && <>{!hands && <><div className="wm-sec-h">
             <h3>等你拍板</h3><span className="wm-sec-n" data-testid="home-decide-n">{attDown || attFailed ? '暂时取不到' : signedOut ? '—' : now.length}</span>
             <Link to="/attention" className="wm-sec-more">全部 →</Link>
