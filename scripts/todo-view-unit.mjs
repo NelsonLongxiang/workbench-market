@@ -1,12 +1,12 @@
 /**
- * 全景上的一张单子「要你动手」（web/src/todo-view.ts）：哪些上单子、怎么排、写什么话；别家会话写成一句话的选择题怎么拆（web/src/choice-view.ts 的 offeredIn）。
+ * 全景上的一张单子「要你动手」（web/src/todo-view.ts）：哪些上单子、怎么排、写什么话，哪些当场就能答、发出去的是哪几个字；别家会话写成一句话的选择题怎么拆（web/src/choice-view.ts 的 offeredIn）。
  * 例子都是现编的。
  *   node scripts/todo-view-unit.mjs
  */
 import assert from 'node:assert/strict';
 import { offeredIn } from '../web/src/choice-view.ts';
 import { allRows, askedIn, movedAt, needsOf, newMarks, partOf, parts, signOf, withDrafts, withTail } from '../web/src/sessions-view.ts';
-import { clickLines, clickTitle, decideTodos, dueText, inOrder, sideTodos, todoLine } from '../web/src/todo-view.ts';
+import { clickLines, clickTitle, decideTodos, dueText, inOrder, replyText, sideTodos, todoLine } from '../web/src/todo-view.ts';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -52,6 +52,16 @@ test('动手前等他批的几步：先问的在前，和它窗口里一样；�
   assert.deepEqual(all.map((t) => [t.need.ask, t.at]), [['留不留？', ago(0.5)], ['要跑一条命令，等你批：ls', ago(3)], ['要改文件，等你批：x.ts', ago(1)], ['选哪家？', ago(2)]], '写的还是各自从几时等起');
   const both = list(on([web('claude-code:w2'), web('claude-code:w1')]));
   assert.deepEqual(both.map((t) => [t.row.id, t.need.key]), [['claude-code:w1', 'permit b'], ['claude-code:w1', 'permit a'], ['claude-code:w2', 'permit b'], ['claude-code:w2', 'permit a']], '两个会话同一刻问的，各自的挨在一起');
+});
+test('写明了怎么回、旁边就有它的建议的，单子上当场就能答，连它说的整段一起给；进不去它的窗口、说不了话、那台不认他本人的，只写去哪', () => {
+  const ask = '两家都报了价，差 8%。\n建议选近的那家。\n选近的可以吗？', said = { said: { text: ask, at: ago(1) }, at: ago(1) }, asks = (more) => ({ waiting: [{ what: '两家报价差 8%，选哪家？建议选近的那家。', since: ago(3) }], ...more });
+  const mac = { harness: 'claude-code', machine: { id: 'm1', name: '合成 Mac', seen_at: NOW } }, tails = (lists) => allRows(lists).map((r) => withTail(r, undefined, marks, NOW));
+  const at = (more, voice = true) => { const lists = on([session('claude-code:1', { ...mac, ...more })], { node: node('peer_a', { voice }) }); return sideTodos(lists, tails(lists), [], marks, NOW).map(({ need }) => [need.kind, need.replies?.map((r) => r.text), need.whole]); };
+  const best = ['按你推荐的做'];
+  assert.deepEqual([at(said), at(asks())], [[['asks', best, ask]], [['asked', best, undefined]]], '它记着的那一件，写出来的就是全部');
+  assert.deepEqual([at(asks({ can: ['read'] })), at(asks({ why: 'dialog', state: 'stopped' })), at(asks(), false), at(asks({ failed: 'AUTH' }))], [[['asked', undefined, undefined]], [['asked', undefined, undefined], ['dialog', undefined, undefined]].reverse(), [['asked', undefined, undefined]], [['asked', undefined, undefined]]]);
+  const near = (voice) => { const lists = on([session('s1', asks())], { node: node('peer_a', { voice }) }); return sideTodos(lists, allRows(lists), [], marks, NOW)[0]; };
+  assert.deepEqual([near(false), near(true)].map((t) => [t.need.replies?.length, t.voice]), [[1, false], [1, true]], '节点自己的会话，不认他本人的那台照样说得了，写明当代办');
 });
 test('钉在「会话」页最上面的，在等他就照样上单子', () => {
   const lists = on([session('s1', waits('选哪家？', 3))]), pinned = { ...marks, pins: [allRows(lists)[0].key] };
@@ -121,6 +131,14 @@ test('等他点「允许」的：名字当普通文字，短码摆在旁边；�
   assert.deepEqual(clickLines({ ...one, scope: ['*'], days: undefined })[1], '它要的权限：没有限定，大多数事都能替你做');
   assert.deepEqual([clickTitle({ kind: 'host', name: '合成机器' }), clickLines({ kind: 'host' })], ['「合成机器」想和这台配对', ['到那台的页面上先核对指纹，对得上才点「允许」']]);
   assert.deepEqual([clickTitle({ kind: 'later' }), clickLines({ kind: 'later' })], ['「有一个程序」在等你点「允许」', []]);
+});
+
+test('点了现成的回答，发出去的写明答的是哪一件：它写着回哪几个字的，引那一句；照它建议办的，引它问的；几件一起答的一行一件', () => {
+  const need = { ask: '12月25日前 · 三号泵停不停？', alone: '三号泵停不停？' }, stop = { text: '今晚停', says: '1. 三号泵今晚停两小时。同意就回「今晚停」' }, later = { text: '周五做', says: '2. 四号泵的保养往后挪到周五，班组和备件都排好了，不影响夜班，也不影响白班。同意就回「周五做」' };
+  assert.equal(replyText(need, [{ text: '按你推荐的做' }]), '「三号泵停不停？」：按你推荐的做', '写在那一条上的期限不算它问的话');
+  assert.equal(replyText({ ask: '**停**三号，还是「四号」？' }, [{ text: '按你推荐的做' }]), '「停三号，还是『四号』？」：按你推荐的做');
+  assert.equal(replyText(need, [stop]), '「1. 三号泵今晚停两小时。同意就回『今晚停』」：今晚停', '只点了其中一件，也不写成答的是另一件');
+  assert.equal(replyText(need, [stop, later]), `「1. 三号泵今晚停两小时。同意就回『今晚停』」：今晚停\n「${later.says.slice(0, 40)}…」：周五做`);
 });
 
 console.log('四、别家的会话把选择题写成一句话');

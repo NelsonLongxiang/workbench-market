@@ -5,13 +5,13 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, Button, Input, Select, Skeleton } from 'antd';
-import { CheckOutlined } from '@ant-design/icons';
 import { openDraft, type OpenDraft } from '../open-draft';
 import { requestId, type SessionResult } from '../seat-session';
 import { asksFirst, getOffer, newIn, openSession, OPENERS, pathParts, shutIn, spotsIn, startSession, takeUp, type Offer, type Shut } from '../session-open';
 import { addPhrase, inPlace, placesOf, siteOf, type NodeList, type Row } from '../sessions-view';
 import { unseenIn } from '../unseen';
 import { Doing, useByHand } from './ByHand';
+import Pick from './Pick';
 import RelTime from './RelTime';
 import SessionOrigin, { HarnessLabel } from './SessionOrigin';
 
@@ -24,9 +24,6 @@ const PATIENCE = 3_000;
 const FEW = 8;
 const few = <T extends object>(all: readonly T[], open: boolean, on?: T): T[] => all.filter((x, i) => open || i < FEW || x === on);
 
-/** 点一下选上的一样，两行：叫什么，在哪、什么意思 */
-const Pick = ({ on, name, more, title, off, onPick, testId }: { on: boolean; name: ReactNode; more: string; title?: string; off: boolean; onPick: () => void; testId: string }) =>
-  <button type="button" className="wm-pick wm-pick-two" aria-pressed={on} title={title} disabled={off} onClick={onPick} data-testid={testId}>{on && <CheckOutlined />}<b>{name}</b><span>{more}</span></button>;
 const Part = ({ title, children }: { title: string; children: ReactNode }) => <section aria-label={title}><h3>{title}</h3>{children}</section>;
 
 export default function OpenSession({ lists, me, onOpened, onBack }: { lists: readonly NodeList[]; me: string; onOpened: (to: Landing) => void; onBack: () => void }) {

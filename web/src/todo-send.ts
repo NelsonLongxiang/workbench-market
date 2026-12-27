@@ -1,15 +1,18 @@
 /**
  * 在单子上点了一个回答、点了「不用」以后怎么办，全景和「会话」页用同一份。
  * 点了回答不马上发：先从单子上拿走，写明要发的是哪一句，留几秒「撤回」。换到别的页照样发；关掉、刷新这一页，或者接着又点了一件，就马上发，不让它悄悄没了。
- * 发的是服务端存着的那一句，这里只说点的是第几个；是不是他亲手点的，点下去那一刻就认定。
+ * 请他办的事，发的是服务端存着的那一句，这里只说点的是第几个；会话问他的，发的就是写给他看的那一句。是不是他亲手点的，点下去那一刻就认定。
  */
 import type { MessageInstance } from 'antd/es/message/interface';
-import { decideDraft, pickAnswer } from './node-session';
+import type { Reply } from './closing-view';
+import { decideDraft, pickAnswer, sessionChannel } from './node-session';
 import { byHand } from './seat-session';
-import type { Todo } from './todo-view';
+import { fromWeb } from './sessions-view';
+import { replyText, type Todo } from './todo-view';
 import { doneWithUndo, UNDO_KEY } from './undo-message';
 
 type Entry = Extract<Todo, { kind: 'entry' }>;
+type Talk = Extract<Todo, { kind: 'talk' }>;
 
 /** 留这么久给他撤回 */
 const HOLD = 5_000;
@@ -28,28 +31,44 @@ let clicked = 0;
 const flush = (last = false) => { const now = held; held = null; if (now) { window.clearTimeout(now.timer); now.send(last); } };
 if (typeof window !== 'undefined') window.addEventListener('pagehide', () => flush(true));
 
-/** 点了第几个回答。again：办完了，清单该再读一遍 */
-export function answer({ entry, name, voice }: Entry, n: number, message: MessageInstance, again: () => void): void {
-  if (Date.now() - clicked < TWICE) return;
-  clicked = Date.now();
-  const hand = byHand(voice), to = name ? `「${name}」` : '它', { text } = entry.todo!.answers![n];
+/** 先从单子上拿走、写明要发的是哪一句（say），留几秒撤回，再真的发。send 回 false 是没发成，放回单子上 */
+function hold(key: string, say: string, message: MessageInstance, send: (last: boolean) => Promise<boolean>): void {
   flush();
-  take(entry.id, true);
-  const send = async (last = false) => {
-    message.destroy(UNDO_KEY);
+  take(key, true);
+  const go = async (last = false) => { message.destroy(UNDO_KEY); if (!await send(last)) take(key, false); };
+  const mine = held = { send: (last?: boolean) => { void go(last); }, timer: window.setTimeout(() => { if (held === mine) flush(); }, HOLD) };
+  doneWithUndo(message, say, () => { if (held === mine) { window.clearTimeout(mine.timer); held = null; take(key, false); } });
+}
+/** 双击的第二下不算 */
+const twice = (): boolean => { const now = Date.now(); if (now - clicked < TWICE) return true; clicked = now; return false; };
+
+/** 请他办的事，点了第几个回答。again：办完了，清单该再读一遍 */
+export function answer({ entry, name, voice }: Entry, n: number, message: MessageInstance, again: () => void): void {
+  if (twice()) return;
+  const hand = byHand(voice), to = name ? `「${name}」` : '它', { text } = entry.todo!.answers![n];
+  hold(entry.id, `这就发给${to}：${text}`, message, async (last) => {
     const r = await pickAnswer(entry.id, n, hand, last);
     if (r.ok) void (r.data === 'kept' ? message.info(`记下了。${to}在这里说不了话，放这件事的智能体会来看你点了哪个。`, 8) : message.success(`已经发给${to}。`));
-    else { if (!r.gone) take(entry.id, false); void message.warning(r.text, 8); }
+    else void message.warning(r.text, 8);
     again();
-  };
-  const mine = held = { send: (last?: boolean) => { void send(last); }, timer: window.setTimeout(() => { if (held === mine) flush(); }, HOLD) };
-  doneWithUndo(message, `这就发给${to}：${text}`, () => { if (held === mine) { window.clearTimeout(mine.timer); held = null; take(entry.id, false); } });
+    return r.ok || !!r.gone;
+  });
+}
+
+/** 会话问他的，点了现成的回答：答的是哪一件写在那句话里，发进那个会话。done：送到了，记下这一件回过了 */
+export function reply({ key, row, need, voice }: Talk, picked: readonly Reply[], message: MessageInstance, done: () => void): void {
+  if (twice()) return;
+  const hand = byHand(voice), text = replyText(need, picked);
+  hold(key, `这就发给「${row.name}」：${text}`, message, async (last) => {
+    const r = await sessionChannel(row.node, row.id, fromWeb(row)).act({ action: 'steer', text, ...hand }, new AbortController().signal, undefined, last);
+    if (r.ok) { void message.success(`已经发给「${row.name}」。`); done(); } else void message.warning(r.text, 8);
+    return r.ok;
+  });
 }
 
 /** 这件事不用办了：马上收起来，还能要回来 */
 export async function letDrop({ entry }: Entry, message: MessageInstance, again: () => void): Promise<void> {
-  if (Date.now() - clicked < TWICE) return;
-  clicked = Date.now();
+  if (twice()) return;
   take(entry.id, true);
   const r = await decideDraft(entry.id, 'drop');
   if (!r.ok) { if (!r.gone) take(entry.id, false); void message.warning(r.text, 8); again(); return; }

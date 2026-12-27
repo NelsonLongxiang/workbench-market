@@ -29,7 +29,7 @@ interface Node {
 const CJK = '\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Hangul}\\p{scx=Bopomofo}', cjk = new RegExp(`[${CJK}]`, 'u');
 const isCjk = (code: number | null) => code !== null && code >= 0 && cjk.test(String.fromCodePoint(code));
 /** 两个以上的星号，一头是标点、另一头紧挨着中文的，开头、收尾都算数。别的照 GitHub 写法 */
-const strong: typeof attention = {
+export const strong: typeof attention = {
   ...attention,
   tokenize(effects, ok) {
     const { previous } = this, before = classifyCharacter(previous), marks = this.parser.constructs.attentionMarkers.null!;

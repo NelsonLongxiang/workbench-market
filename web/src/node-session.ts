@@ -166,11 +166,11 @@ export function sessionChannel(node: string, session: string, web = false): Sess
       }
       return page;
     },
-    async act(action, signal, waits) {
+    async act(action, signal, waits, closing = false) {
       const text = action.action === 'stop' ? '' : action.text, key = JSON.stringify([text, 'own' in action]), last = doubts.get(place);
       const again = text && last?.key === key && Date.now() - last.at < SAME_FOR ? last : undefined, id = again?.id ?? requestId();
       if (again && action.action !== 'stop') action = { ...action, action: again.how };
-      const { r, asked, lost } = await insist(() => call(MESSAGES, signal, { node, session, ...action, request_id: id }), signal, waits, (x) => inWindow && lostIn(x));
+      const { r, asked, lost } = await insist(() => call(MESSAGES, signal, { node, session, ...action, request_id: id }, closing), signal, waits, (x) => inWindow && lostIn(x));
       // 草稿刚被收走：多半就是没收到答复的那一次送到了
       const taken = lost > 0 && r.body?.code === 'session_draft_gone';
       if (action.action !== 'stop' && (lostIn(r) || taken)) doubts.set(place, { key, how: action.action, id, text: text.trim().slice(0, 200), at: again?.at ?? Date.now(), after: again?.after ?? newest });

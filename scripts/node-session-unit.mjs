@@ -14,17 +14,17 @@ async function test(name, fn) {
 }
 mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-12-24T12:00:00+08:00') });
 
-/** 市场那一头收到的（POST 的内容、GET 的地址），和接下来依次怎么答：[状态, 内容]；'断' 是没收到答复，'等' 是等人叫它答；读的可以照地址答（函数）。答完了的照最后一样答 */
-let sent = [], queries = [], replies = [], held = [];
+/** 市场那一头收到的（POST 的内容、GET 的地址；left：页面关掉也照样送完的是哪几次），和接下来依次怎么答：[状态, 内容]；'断' 是没收到答复，'等' 是等人叫它答；读的可以照地址答（函数）。答完了的照最后一样答 */
+let sent = [], left = [], queries = [], replies = [], held = [];
 globalThis.fetch = async (url, init = {}) => {
   if (init.method !== 'POST') { const q = new URL(url, 'http://market.example').searchParams, [status, body] = typeof replies[0] === 'function' ? replies[0](q) : replies[0]; queries.push(q); return Response.json(body, { status }); }
-  sent.push(JSON.parse(init.body));
+  sent.push(JSON.parse(init.body)); left.push(!!init.keepalive);
   const how = replies.length > 1 ? replies.shift() : replies[0];
   if (how === '断') throw new TypeError('fetch failed');
   if (how === '等') return new Promise((go) => held.push((status, body) => go(Response.json(body, { status }))));
   return Response.json(how[1], { status: how[0] });
 };
-const start = (...how) => { sent = []; queries = []; held = []; replies = how; };
+const start = (...how) => { sent = []; left = []; queries = []; held = []; replies = how; };
 /** 让排着的都做完，再把钟拨过去 */
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
 const later = async (ms) => { await settle(); mock.timers.tick(ms); await settle(); };
@@ -104,6 +104,12 @@ await test('在会话里见到那一句了，再说一样的就是另一句；�
   await read(he(5, '接着做'), he(7, '[来源：合成]\n接着做')); replies = [WOKE];
   await done(chat.act(say('接着做'), live()));
   assert.deepEqual([ids()[0] === ids()[1], ids()[1] === ids()[2]], [true, false]);
+});
+await test('这一页要关了才发的那一句：交给浏览器送完，不跟着页面一起断；平常说的不用', async () => {
+  start(WOKE);
+  const chat = sessionChannel('peer_a', fresh(DSH));
+  await done(chat.act(say('先停三号'), live())); await done(chat.act(say('再停四号'), live(), undefined, true));
+  assert.deepEqual([sent.map((x) => x.text), left], [['先停三号', '再停四号'], [false, true]]);
 });
 await test('停这一轮不记：没收到答复也不当成一句话', async () => {
   const id = fresh(DSH); start('断');
