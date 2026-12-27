@@ -78,6 +78,9 @@ for (const m of srcText.matchAll(/\{\s*id:\s*'([^']+)'[^}]*?suites:\s*\[([^\]]+)
 }
 ok(`--list 变体数（${realIds.length}）与源码解析数一致且不少于 200`, realIds.length >= 200 && realIds.length === realMutants.length, `${realIds.length} vs ${realMutants.length}`);
 
+const kept = spawnSync(process.execPath, [join(HERE, 'identity-seam-mutation.mjs'), '--check'], { encoding: 'utf8' });
+ok('每个变体要找的那一句都还在，恰好一处', kept.status === 0, kept.stdout.trim());
+
 for (const total of [1, 2, 4, 6]) {
   const seen = new Set();
   const counts = [];
