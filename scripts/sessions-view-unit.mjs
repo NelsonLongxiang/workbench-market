@@ -3,10 +3,11 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, answered, askedAt, askText, AT_DIALOG, badgeOf, beside, choosing, clockOf, countText, draftText, elsewhere, ENDLESS, firstUp, goalLine, goalOpen, goOf, harnessText, inlineOnly, inPlace, lastSaid, letGo, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noteAsleep, offerText, outsideRows, parseMarks, partOf, parts, PHRASES, placesOf, plain, siteOf, SOON, spoken, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, toneOf, unanswered, unread, withChoice, withDrafts, withGoal, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, answered, askedAt, askText, AT_DIALOG, badgeOf, beside, choosing, clockOf, countText, draftText, elsewhere, ENDLESS, firstUp, goalLine, goalOpen, goOf, harnessText, inlineOnly, inPlace, lastSaid, letGo, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noteAsleep, offerText, outsideRows, parseMarks, partOf, parts, PHRASES, pickedSession, placesOf, plain, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, toneOf, unanswered, unread, withChoice, withDrafts, withGoal, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
 import { notWoken } from '../web/src/seat-session.ts';
+import { reportCommands, reportStatus } from '../web/src/session-report.ts';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -171,6 +172,98 @@ test('停了、断了三天的，也归进三天没动的那一段：照旧写�
   assert.deepEqual([of({ state: 'working', why: undefined, at: ago(61) }), of({ at: ago(61), waiting: [{ what: '留哪一版？' }] })], [['working', 'working', '在干活｜2 天没有新记录', '1 个在干活'], ['waiting', 'broken', '停了｜1 件等你定｜出错', '1 个在等你，1 个停了']]);
   const [quiet] = allRows([{ node: node('peer_a'), asked: NOW, sessions: [session('claude-code:1', { harness: 'claude-code', state: 'working', at: ago(61), machine: { id: 'm1', name: '机器一', seen_at: ago(61) } })] }]);
   assert.deepEqual([partOf(quiet, look), badgeOf(quiet, look).text], ['old', '断了'], '那台三天没报过的，连着它上面的会话');
+});
+test('外部会话须点开才读正文，未读、在等人和缺少上报时刻也不自动打开或后台翻页', () => {
+  const marks = newMarks(NOW);
+  for (const harness of ['codex', 'pi-web']) {
+    for (const machine of [{ id: 'remote', seen_at: NOW }, { id: 'remote' }]) {
+      const [chat] = listOf(session(harness + ':t', { harness, machine, can: ['read'], said: { text: '已核对', at: ago(1) } }));
+      assert.equal(first([chat], marks), undefined);
+      for (const heard of [false, true]) assert.ok(muteText(chat, heard).endsWith(`在这里只能看。要说话，去 ${chat.where} 的 ${harnessText(harness)} 里说。`));
+      assert.equal(first([{ ...chat, state: 'stopped', why: 'dialog', dialog: true }], marks), undefined);
+      assert.deepEqual([worthLook(chat, marks, NOW), worthAsk({ ...chat, state: 'working' }, undefined, NOW), worthScan(chat, marks, NOW)], [false, false, false]);
+      const [dsh] = listOf(session('kept', { said: { text: '核对完成', at: ago(2) } }));
+      assert.equal(first([chat, dsh], marks)?.id, 'kept');
+    }
+  }
+});
+test('外部会话的链接同时认节点和机器，迁走、同号或旧书签含糊时不能打开另一台的正文', () => {
+  const id = 'codex:same', chat = (idOfMachine) => session(id, { harness: 'codex', machine: { id: idOfMachine } });
+  const many = allRows([{ node: node('first'), sessions: [chat('one'), chat('two')] }, { node: node('second'), sessions: [chat('three')] }]);
+  assert.deepEqual(sessionParams(many[1]), { node: 'first', s: id, machine: 'two' });
+  assert.equal(pickedSession(many, 'first', id, 'two'), many[1]);
+  assert.equal(pickedSession(many, 'second', id), many[2]);
+  for (const [at, machine] of [['first', 'three'], ['first', 'gone'], ['gone', 'three'], ['first', ''], ['', '']]) {
+    assert.equal(pickedSession(many, at, id, machine), undefined);
+  }
+  const [dsh] = listOf(session('local'));
+  assert.deepEqual(sessionParams(dsh), { node: 'peer_a', s: 'local' });
+  assert.equal(pickedSession([dsh], 'old', 'local'), dsh);
+});
+test('只为已配对的节点生成命令，默认源码版，只拿上报权限，来源从已知选项中取', () => {
+  const list = { node: node('n', 'node.example:1234'), sessions: [] };
+  assert.deepEqual(reportCommands(list, ['pi-web', 'codex', 'codex', 'unknown'], false), {
+    option: '--sources "codex,pi-web"', dropsDefault: true,
+    pair: 'node cli/a2a.mjs user pair --home "http://node.example:1234" --scope session.report',
+    report: 'node cli/a2a.mjs user report --home "http://node.example:1234" --sources "codex,pi-web" --interval 30',
+  });
+  assert.equal(reportCommands(list, ['claude-code', 'antigravity', 'pi-web'], true).report,
+    'a2a-net user report --home "http://node.example:1234" --sources "claude-code,antigravity,pi-web" --interval 30');
+  const original = reportCommands(list, ['claude-code', 'antigravity'], true);
+  assert.equal(original.option, '');
+  assert.equal(original.report, 'a2a-net user report --home "http://node.example:1234" --interval 30');
+  const full = reportCommands(list, ['codex', 'pi-web', 'antigravity', 'claude-code']);
+  assert.equal(full.option, '--sources "claude-code,antigravity,codex,pi-web"');
+  assert.equal(full.dropsDefault, false);
+  for (const selected of [[], [';echo x'], ['CODEx'], ['agy']]) assert.equal(reportCommands(list, selected, false), undefined);
+  for (const changes of [{ node: { ...list.node, paired: false } }, { problem: '未配对' }]) assert.equal(reportCommands({ ...list, ...changes }, ['codex'], false), undefined);
+});
+test('终端命令只收普通节点地址，拒绝凭据、参数、转义、重定向字符和路径跳转', () => {
+  const pair = (url) => reportCommands({ node: { ...node('n'), url }, sessions: [] }, ['codex'], false)?.pair;
+  for (const url of ['https://node.example/mount/sub/', 'http://[::1]:12480', 'https://192.0.2.3:1234']) {
+    assert.equal(pair(url), 'node cli/a2a.mjs user pair --home "' + url.replace(/\/$/, '') + '" --scope session.report');
+  }
+  for (const u of ['file:///tmp', 'http://host:99999', 'http://name:token@host', 'http://node@host', 'http://host?x', 'http://host#foo',
+    'http://host/%22', 'http://host/../a', 'http://host/"', 'http://host/;a', 'http://host/$(echo)', 'http://host/`name`',
+    'http://host/\na', 'http://host\r\n', 'http://host/zz & start', 'http://host/|x', 'http://host/!var!']) assert.equal(pair(u), undefined, u);
+});
+test('按节点、来源和上报时间区分未配对、暂时读不到、清单不全和没有上报', () => {
+  const list = { node: node('n'), asked: NOW, sessions: [] }, state = (change) => reportStatus({ ...list, ...change }, 'codex').text;
+  assert.equal(state({ node: { ...list.node, paired: false }, problem: '缺配对' }), '市场尚未配对');
+  assert.equal(state({ sessions: null }), '正在读取清单');
+  assert.equal(state({ sessions: [session('pi-web:s', { harness: 'pi-web' })] }), '暂未收到会话');
+  assert.equal(state({ truncated: true }), '清单不完整');
+  const one = (seen_at, can = ['read']) => session('codex:x', { harness: 'codex', machine: { seen_at }, can });
+  assert.equal(state({ sessions: [one(NOW)], problem: '节点没应答' }), '节点清单读取失败');
+  assert.equal(state({ sessions: [one(NOW - 300_000)] }), '1 个会话 · 最近没有上报');
+  assert.equal(state({ sessions: [{ ...one(NOW), state: 'lost' }] }), '1 个会话 · 最近没有上报');
+  assert.equal(state({ sessions: [one(NOW, [])] }), '1 个会话 · 仅有清单');
+  const sends = one(NOW, ['read', 'say']);
+  const messages = (voice) => state({ node: { ...list.node, voice }, sessions: [sends, one(NOW), { ...sends, why: 'dialog' }] });
+  assert.equal(messages(true), '3 个会话 · 可读 3 · 可发 1');
+  assert.equal(messages(false), '3 个会话 · 3 个可读详情');
+  assert.equal(muteText(sends, false), '这个节点尚未授权市场以你的身份发送消息。');
+  assert.deepEqual(reportStatus({ ...list, sessions: [one(ago(1)), one(NOW), one(NOW - 1000, [])] }, 'codex'), { text: '3 个会话 · 1 个可读详情', last: NOW });
+});
+test('Codex 和 Pi Web 明确中断、出错或用完额度时，最后一句进展不算办完；等人或原来的 DSH 沿用原判法', () => {
+  const ended = (harness, why, state = 'stopped') => standingOf(listOf(session('s', { harness, can: ['read'], state, why }))[0]).aborted;
+  for (const h of ['codex', 'pi-web']) {
+    for (const why of ['interrupted', 'error', 'limit']) assert.equal(ended(h, why), true);
+    assert.equal(ended(h, 'dialog'), undefined);
+    assert.equal(ended(h, 'interrupted', 'working'), undefined);
+  }
+  assert.equal(ended('dsh', 'error'), undefined);
+});
+test('已在使用的 Claude Code 和 agy 沿用节点能力、等人优先级与原有链接，汇总使用同一套状态', () => {
+  for (const harness of ['claude-code', 'antigravity']) {
+    const raw = session(harness + ':prod', { harness, machine: { id: 'mac', seen_at: NOW }, can: ['read', 'say'], waiting: [{ what: '请决定' }] });
+    const [r] = listOf(raw);
+    assert.equal(first([r], SEEN), r);
+    assert.equal(homeGo(r), '去回话');
+    assert.deepEqual(sessionParams(r), { node: 'peer_a', s: r.id });
+    assert.equal(reportStatus({ node: node('n'), sessions: [raw], asked: NOW }, harness).text, '1 个会话 · 1 个可读详情');
+    if (harness === 'antigravity') assert.deepEqual(ids([r], { ...look, find: 'agy' }), [['waiting', r.id]]);
+  }
 });
 const broke = (code, more = {}) => session('s', { state: 'stopped', why: 'error', failed: code, ...more });
 test('上一轮怎么断的，照 DSH 的代号写成一句话；它自己也没认出来的只写出错，没见过的把代号带上；停了不是因为出错的照旧', () => {

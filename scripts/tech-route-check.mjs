@@ -62,7 +62,7 @@ function openRepo(root) {
 function readmeTreePaths(readme) {
   const at = readme.indexOf('## 目录');
   if (at < 0) return [];
-  const block = /```\n([\s\S]*?)```/.exec(readme.slice(at));
+  const block = /```\r?\n([\s\S]*?)```/.exec(readme.slice(at));
   if (!block) return [];
   const out = [];
   let dir = null;
@@ -79,7 +79,7 @@ function readmeTreePaths(readme) {
 function readmeTreeShorthand(readme) {
   const at = readme.indexOf('## 目录');
   if (at < 0) return [];
-  const block = /```\n([\s\S]*?)```/.exec(readme.slice(at));
+  const block = /```\r?\n([\s\S]*?)```/.exec(readme.slice(at));
   if (!block) return [];
   const out = [];
   for (const line of block[1].split('\n')) {
@@ -504,6 +504,7 @@ const RULES = [
     cases: [
       { label: '第 13 篇历史登记不替代 README', files: { 'server/src/services/access.ts': '', 'docs/productization/13-database-plan.md': '| #1125 | `server/src/services/access.ts` | 注入库读写。 |\n' }, expect: 1 },
       { label: '「目录」块里目录行的「·」简写清单算提到', files: { 'server/src/services/app.ts': '', 'server/src/services/app-data.ts': '', 'README.md': '## 目录\n\n```\nserver/src/services/  app·app-data（域服务）\n```\n' }, expect: 0 },
+      { label: 'Windows 换行下目录行的简写仍算提到', files: { 'server/src/services/app.ts': '', 'server/src/services/app-data.ts': '', 'README.md': '## 目录\r\n\r\n```\r\nserver/src/services/  app·app-data（域服务）\r\n```\r\n' }, expect: 0 },
       { label: '简写清单里没有的照算', files: { 'server/src/services/app.ts': '', 'server/src/services/cookie.ts': '', 'README.md': '## 目录\n\n```\nserver/src/services/  app·sop（域服务）\n```\n' }, expect: 1 },
       { label: '简写只认「目录」块里的目录行，正文里的「·」不算', files: { 'server/src/services/app.ts': '', 'README.md': '说明：server/src/services/  app·sop\n' }, expect: 1 },
       { label: '子目录自带 README 写了文件名、根 README 提到子目录，算提到', files: { 'server/src/vault/crypto.ts': '', 'server/src/vault/README.md': '| `crypto.ts` | 无 |\n', 'README.md': '目录：vault/（见其 README）\n' }, expect: 0 },
@@ -525,6 +526,9 @@ const RULES = [
       clean: { 'README.md': '见 `scripts/a.mjs`、`scripts/b.json`、`web/src/C.tsx`。\n## 目录\n\n```\nserver/src/      （一个文件一行）\n  foo.ts（说明）\n  bar.ts  说明\n  vault/（子目录）\n```\n', 'scripts/a.mjs': '', 'scripts/b.json': '{}', 'web/src/C.tsx': '', 'server/src/foo.ts': '', 'server/src/bar.ts': '', 'server/src/vault/x.ts': '' },
       dirty: { 'README.md': '见 `scripts/gone.mjs`。\n## 目录\n\n```\nserver/src/routes/    路由（一个文件一行）：\n  gone.ts（说明）\n```\n' }, expect: 2,
     },
+    cases: [
+      { label: 'Windows 换行下也能发现目录块里的失效路径', files: { 'README.md': '## 目录\r\n\r\n```\r\nserver/src/routes/    路由\r\n  gone.ts（说明）\r\n```\r\n' }, expect: 1 },
+    ],
   },
   {
     // 文档按 PM-OA 项目模板组织（docs/README.md）：「构建前检查站内链接与锚点，坏链会使构建失败」。归档按 docs/archive/README.md 原文不改，不核

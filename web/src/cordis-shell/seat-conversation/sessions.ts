@@ -92,7 +92,7 @@ const PAGE = 100, RECENT = 20;
 const FIRST: PageAsk = { limit: 40, chars: 2000 }, FILL = 3;
 
 /** 页面从别处知道的：它在不在干活、停没停（在等人的不算停）、歇没歇着（rests，对它说过的都该在记录里了）；at 是它的记录最后动过的时刻（它那台机器的钟），asked 是几时去问的（这个浏览器的钟） */
-export interface Standing { readonly running: boolean; readonly stopped: boolean; readonly rests?: boolean; readonly at?: number; readonly asked: number; readonly goal?: boolean }
+export interface Standing { readonly running: boolean; readonly stopped: boolean; readonly rests?: boolean; readonly aborted?: true; readonly at?: number; readonly asked: number; readonly goal?: boolean }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /** 同一件事，两次要的长短不一样：短的那份正好是长的那份的开头，也算一样 */
@@ -299,7 +299,9 @@ export function createSeatSessions<Scope>(options: {
     if (!last || !standing || standing.running) return;
     const seen = last.time !== undefined && standing.at !== undefined ? standing.at >= last.time : standing.asked >= freshAt;
     const soon = !halted && last.type === 'user/message' && Date.now() - (last.time ?? 0) < SOON;
-    if (seen && (answered(last) || (standing.stopped && asked > told && !soon))) ends.set(last.seq, endOf(last));
+    if (!seen) return;
+    if (standing.stopped && standing.aborted) ends.set(last.seq, 'aborted');
+    else if (answered(last) || (standing.stopped && asked > told && !soon)) ends.set(last.seq, endOf(last));
   };
 
   /** 重读最新的。和手上的接得上就只把多出来的接在后面，翻出来的旧内容和看到哪一段都不动；接不上才整窗重来。

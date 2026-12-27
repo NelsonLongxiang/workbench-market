@@ -2,6 +2,7 @@
  * 「会话」页的判断都在这里，页面只管画：清单怎么分、怎么排、怎么找，窗口里一句话是谁说的。
  * 清单一行的样子由服务端给（server/src/services/node-sessions.ts 的 rowOf）；没见过的状态、原因、harness 原样写出来。
  */
+import { indexedReport, REPORT_SOURCES } from '../../server/src/session-sources.ts';
 import { besidesTask, nextOf, taskIn, type Task } from '../../server/src/task-lines.ts';
 import { waited } from './attention-view.ts';
 import { findText, findWords, hasWords } from './bench-blocks/blocks-view.ts';
@@ -16,6 +17,8 @@ export interface SessionRow {
   id: string; name: string; harness: string; state: string;
   /** 在这里能对它办的：翻看（read）、说一句（say）、停下这一轮（stop） */
   can: readonly string[];
+  /** 节点只按编号取正文，跨机器重号时只能展示摘要。 */
+  ambiguous?: boolean;
   why?: string;
   /** 别的电脑上开着的窗口，为什么不能从这里对它说：那台没开（off）、不在能代打的窗口里（window）、已经结束（exited） */
   mute?: string;
@@ -98,8 +101,18 @@ export const withDrafts = (rows: readonly Row[], drafts: readonly Held[]): Row[]
   return held.length ? { ...r, held } : r;
 });
 
-const HARNESS: Record<string, string> = { dsh: 'DSH', 'claude-code': 'Claude Code', antigravity: 'Antigravity', codex: 'Codex', 'pi-web': 'Pi Web' };
-export const harnessText = (h: string): string => HARNESS[h] ?? h;
+export const harnessText = (h: string): string => h === 'dsh' ? 'DSH' : REPORT_SOURCES.find((s) => s.id === h)?.name ?? h;
+/** 通过客户端索引发现的会话始终按需取页。是否能发送另看每条的 say 权限。 */
+export const reportedChat = (r: Pick<SessionRow, 'id' | 'harness'>): boolean => indexedReport(r.id, r.harness);
+/** 在全景、会话和书签里都指向原来那台机器。 */
+export const sessionParams = (r: Row) => ({ node: r.node, s: r.id, ...(reportedChat(r) && r.machine?.id ? { machine: r.machine.id } : {}) });
+/** 旧书签没记机器时，只打开能唯一确定的外部会话。原来的 DSH 会话仍可跟随节点迁移。 */
+export function pickedSession(rows: Row[], node: string, id: string, machine = ''): Row | undefined {
+  const matches = rows.filter((r) => r.id === id);
+  if (!matches.some(reportedChat)) return matches.find((r) => r.node === node) ?? matches[0];
+  const exact = matches.filter((r) => (!node || r.node === node) && (!machine || r.machine?.id === machine));
+  return exact.length === 1 ? exact[0] : undefined;
+}
 
 // —— 看到哪儿了、钉了哪几个：每个人记在自己的浏览器里，只有会话的编号和时刻 ——
 
@@ -142,10 +155,11 @@ export const askedAt = ({ left, asks, choice, dialog, at }: Row): number => Math
 export const movedAt = (r: Pick<Row, 'state' | 'said' | 'at' | 'left' | 'asks'>): number | undefined => (r.state === 'idle' ? r.left?.at ?? r.asks?.at ?? r.said?.at ?? r.at : r.at ?? r.said?.at);
 /** 窗口要知道的：它在不在干活、停没停、清单是几时的。停在一道题上等他答的不算停；断了联系的不知道停没停，也不替它说「已停止」。
  *  goal：它停着的目标，一条命令（/goal resume）就接着转；那台说不出来的不写，窗口照记录认。asleep：从这里叫不醒它，命令也送不到 */
-export const standingOf = (r: Row, asleep = false): { running: boolean; stopped: boolean; rests: boolean; at?: number; asked: number; goal?: boolean } => ({
+export const standingOf = (r: Row, asleep = false): { running: boolean; stopped: boolean; rests: boolean; aborted?: true; at?: number; asked: number; goal?: boolean } => ({
   running: r.state === 'working' && !unheard(r), stopped: (r.state === 'idle' || r.state === 'stopped') && !needsOf(r).some((n) => n.stops), at: r.at, asked: r.asked,
   // 歇着：没停在弹窗上，那台队里也没有排着的话。对它说过的都该在记录里了
   rests: (r.state === 'idle' || (r.state === 'stopped' && r.why !== 'dialog')) && !unheard(r) && !r.queued,
+  ...(reportedChat(r) && r.state === 'stopped' && ['interrupted', 'error', 'limit'].includes(r.why ?? '') ? { aborted: true } : {}),
   ...(asleep || helpless(r) || far(r) ? { goal: false } : r.goal === undefined ? {} : { goal: r.goal?.why === 'paused' || r.goal?.why === 'disarmed' }),
 });
 /** 这一轮停下了。记着有事等他的也算：那是另一回事 */
@@ -155,11 +169,11 @@ const lasts = ({ at }: { at?: number }, wrong: boolean | undefined, now: number)
 /** 说完了你还没看：停下了，最后一句是你上次看过以后说的 */
 export const unread = (r: Row, m: Marks, now = Date.now()): boolean => resting(r) && (r.said?.at ?? 0) > seenTo(m, r.key) && lasts(r.said!, r.wrong, now);
 /** 别的机器报上来的：内容要从那台现取，线路可能很慢（家里、办公室的一台电脑，上行常常一秒只有几万字节）。清单带着它整段的最后一句和在等什么，就照这些看，点开了才去取 */
-export const far = ({ machine }: Pick<Row, 'machine'>): boolean => !!machine?.seen_at;
+export const far = (r: Row): boolean => !!r.machine?.seen_at || reportedChat(r);
 /** 在这里回不了它：不许说话的；停在它自己窗口的一道题上的，打字进不去，要去那个窗口里点 */
 export const elsewhere = (r: Row): boolean => !r.can.includes('say') || (far(r) && (r.why === 'dialog' || !!r.waiting?.some((w) => offeredIn(w.what))));
 /** 这一件就是它此刻停在那里问的，不答它动不了。DSH 的会话停着，说的就是它问的那句；别的电脑上开着的窗口，说的是它自己记着的几件，写了选项的才是停在它窗口里的那一题 */
-const blocks = (r: Pick<Row, 'machine' | 'can' | 'why'>, { what }: { what: string }): boolean => !!offeredIn(what) || (r.why === 'dialog' && !(far(r) && !r.can.includes('stop')));
+const blocks = (r: Row, { what }: { what: string }): boolean => !!offeredIn(what) || (r.why === 'dialog' && !(far(r) && !r.can.includes('stop')));
 /** 窗口刚从那台读到它在做什么。heard：几时读的（这个浏览器的钟）；at：它最近一件事的时刻 */
 export interface Live { key: string; state: string; why?: string; heard: number; at?: number }
 /** 别的电脑一分钟才往上报一次：窗口读到的比清单新，先照窗口的，等它再报上来。不停在弹窗上了，原来等他点的那一题也就过去了；它记着等他定的几件还在等 */
@@ -170,6 +184,7 @@ const MUTE: Record<string, string> = { off: '那台电脑上还没打开「替�
 const WINDOWED = new Set(['dsh', 'claude-code', 'antigravity']);
 /** 只能看的，写明为什么、去哪说。heard：那台认不认他从这里说的话 */
 export function muteText(r: Row, heard: boolean): string {
+  if (reportedChat(r) && r.can.includes('say') && !heard) return '这个节点尚未授权市场以你的身份发送消息。';
   const name = harnessText(r.harness), own = WINDOWED.has(r.harness), why = MUTE[r.mute ?? ''] ?? (heard ? own ? '这个会话' : `${name} 的会话` : '那台现在不认你从这里说的话，');
   return `${why}在这里只能看。${r.mute === 'exited' ? '' : `要说话，去${own ? '它自己的窗口' : ` ${r.where} 的 ${name} `}里说。`}`;
 }
@@ -405,7 +420,7 @@ const stuck = (r: Row): boolean => r.goal?.state === 'stopped' && r.goal.why !==
 /** 在干活的，记录这么久没动过就要写出来：可能在跑一件长的，也可能卡住了，和正常干活的要看得出区别 */
 const STILL = 5 * 60_000;
 /** 别的机器报来的：读这份清单时，那台已经这么久没报过，它这会儿在做什么说不准。给最后一次报是几时。节点要过十五分钟才写断了 */
-const unheard = ({ machine, asked }: Pick<Row, 'machine' | 'asked'>): number | undefined => (machine?.seen_at && asked && asked - machine.seen_at >= STILL ? machine.seen_at : undefined);
+export const unheard = ({ machine, asked }: Pick<NodeList, 'machine' | 'asked'>): number | undefined => (machine?.seen_at && asked && asked - machine.seen_at >= STILL ? machine.seen_at : undefined);
 /** 多久没有新记录；停在一道题上的不算，回过话了、等它读到的也不算。写一段长回答、跑一条很久的命令时都不添记录，所以只说没有新记录，不说卡住了 */
 const still = (r: Row, now: number): string =>
   (r.state === 'working' && r.at && now - r.at >= STILL && !(r.choice && !r.choice.over) && !halted(r, now) ? `${waited(new Date(r.at).toISOString(), now)}没有新记录` : '');
@@ -473,7 +488,7 @@ const urgent = (a: Row, b: Row, now: number): number => {
 export function parts(rows: readonly Row[], look: Look): { part: Part; title: string; rows: Row[] }[] {
   const words = findWords(look.find ?? ''), pins = look.marks.pins, now = look.now ?? Date.now(), just = now - STILL;
   const moved = (part: Part, r: Row): number => Math.min(movedAt(r) ?? 0, part === 'working' ? just : Infinity);
-  const hit = words.length ? rows.filter((r) => hasWords(findText([r.name, r.where, r.place, harnessText(r.harness), ...(r.waiting ?? []).map((w) => w.what), ...(r.held ?? []).flatMap((d) => [d.by, d.todo?.title ?? '']), r.choice ? choiceText(r.choice) : '', r.left?.ask ?? '', r.asks?.ask ?? '', r.said?.text ?? '']), words)) : rows;
+  const hit = words.length ? rows.filter((r) => hasWords(findText([r.name, r.where, r.place, harnessText(r.harness), r.harness === 'antigravity' ? 'agy' : '', ...(r.waiting ?? []).map((w) => w.what), ...(r.held ?? []).flatMap((d) => [d.by, d.todo?.title ?? '']), r.choice ? choiceText(r.choice) : '', r.left?.ask ?? '', r.asks?.ask ?? '', r.said?.text ?? '']), words)) : rows;
   const order = (part: Part) => (a: Row, b: Row): number => (part === 'pinned' ? pins.indexOf(a.key) - pins.indexOf(b.key)
     : part === 'waiting' ? urgent(a, b, now) : moved(part, b) - moved(part, a) || (part === 'working' ? a.name.localeCompare(b.name, 'zh') : 0));
   return PARTS.flatMap(([part, title]) => {
@@ -484,7 +499,7 @@ export function parts(rows: readonly Row[], look: Look): { part: Part; title: st
 
 /** 没选过时先打开哪个：等你的里头最急的，在这里回不了的往后排；没有就最近说完、你还没看的 */
 export function firstUp(rows: readonly Row[], marks: Marks, now?: number): Row | undefined {
-  const up = parts(rows, { marks: { ...marks, pins: [] }, now }).find((g) => g.part === 'waiting' || g.part === 'unread');
+  const up = parts(rows.filter((r) => !reportedChat(r)), { marks: { ...marks, pins: [] }, now }).find((g) => g.part === 'waiting' || g.part === 'unread');
   return up?.rows.find((r) => (up.part === 'waiting' ? !elsewhere(r) : r.can.includes('read'))) ?? up?.rows[0];
 }
 

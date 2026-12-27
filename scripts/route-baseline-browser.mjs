@@ -868,6 +868,8 @@ export async function auditRuntimeAppRoutes(
       bundle: true,
       format: 'cjs',
       platform: 'node',
+      // 这里直接编译真实页面，PNG 和 Vite 中一样导出为可用的 URL。
+      loader: { '.png': 'dataurl' },
       jsx: 'automatic',
       outfile,
       define: { 'import.meta.hot': 'undefined', 'import.meta.env': '{}' },
