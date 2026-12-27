@@ -73,7 +73,7 @@ function useLooks(rows: Row[], marks: Marks, reading: boolean, picked: string, r
   const noteChoice = useCallback((r: Row, choice?: Choice | null) => setFound((all) => putChoice(all, r, choice)), []);
   /** 窗口开着、已经说过的那个：它读得更勤，不用另外去看，看到的也不拿来盖掉它说的 */
   const told = (all: Found, r: Row) => r.key === latest.current.picked && all[r.key]?.upTo !== undefined;
-  const stops = (r: Row) => worthLook(r) && found[r.key]?.at !== r.at, asks = (r: Row) => !told(found, r) && worthAsk(r, found[r.key]);
+  const stops = (r: Row) => worthLook(r, marks) && found[r.key]?.at !== r.at, asks = (r: Row) => !told(found, r) && worthAsk(r, found[r.key]);
   const latest = useRef({ rows, marks, reading, picked, stops, asks });
   latest.current = { rows, marks, reading, picked, stops, asks };
   /** 该看的看一遍，一起摆上去：清单只挪一次，不一个个往上冒 */
@@ -93,7 +93,7 @@ function useLooks(rows: Row[], marks: Marks, reading: boolean, picked: string, r
     if (!signal.aborted && got.length) setFound((all) => got.reduce((now, add) => add(now), all));
   };
   useRepeat((signal) => sweep(signal, 'stops', async (r) => {
-    const answer = await getTail(r.node, r.id, signal);
+    const answer = await getTail(r.node, r.id, signal, seenTo(latest.current.marks, r.key));
     return answer.ok ? (all) => put(all, r, answer.data) : null;
   }), 1_000, rows.some(stops));
   // 在干活的，停住了才看，几时停住只有钟知道，所以一直转着
@@ -127,7 +127,7 @@ function useLooks(rows: Row[], marks: Marks, reading: boolean, picked: string, r
   const shown = useRef(new Map<string, Row>());
   const now = useMemo(() => rows.map((r) => {
     const was = shown.current.get(r.key), saw = found[r.key], chose = saw?.choice && !saw.choice.over && saw.upTo !== r.at && !told(found, r);
-    return was && ((worthLook(r) && saw?.at !== r.at) || chose) && !saw?.again ? was : withChoice(withTail(r, saw, marks), saw, marks);
+    return was && ((worthLook(r, marks) && saw?.at !== r.at) || chose) && !saw?.again ? was : withChoice(withTail(r, saw, marks), saw, marks);
   }), [rows, found, marks, picked]);
   useEffect(() => { shown.current = new Map(now.map((r) => [r.key, r])); }, [now]);
   return { rows: now, looking, asking, note, noteChoice, found, setFound };

@@ -1,10 +1,10 @@
 /**
- * 一个会话收尾说的几句是哪一种（web/src/closing-view.ts）：在等人回话、问的是哪一句；定时的例行回报、这次没有变化。
+ * 一个会话收尾说的几句是哪一种（web/src/closing-view.ts）：在等人回话、问的是哪一句；没有要他看的，是哪一种；说没说出了事。
  * 例句都是现编的，每一条规矩配一句该认的、一句差一点不该认的。
  *   node scripts/closing-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { askIn, askOf, calmOf } from '../web/src/closing-view.ts';
+import { askIn, askOf, quietOf, troubled } from '../web/src/closing-view.ts';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -71,28 +71,56 @@ test('问句太短、单看不懂的，带上它前面说的：最近的一行�
 });
 test('什么都没写的、只有记号的，不算', () => silent('', '\n\n---\n', '？', '五台都排好了。'));
 
-console.log('二、是不是例行回报');
-test('定时叫起来的、写明这次没有变化的才是；人和智能体叫的不是', () => {
-  const same = ['核过三张表，没有变化。', '本次无变更', '三张表无新增', '没有新的进展', '改了 0 行，0 处变更', '和昨天比，变化 0 条', '两份文件未到齐', '三张表都未到', '两边全同'];
-  assert.deepEqual(same.map((t) => calmOf(t, true)), same.map(() => true));
-  assert.deepEqual(same.map((t) => calmOf(t, false)), same.map(() => false));
-  const more = ['三张表都排好了。', '核过三张表，10 行改动', '新增 3 条', '第 2.0 项改动已写进表里', '有变化：多了三行'];
-  assert.deepEqual(more.map((t) => calmOf(t, true)), more.map(() => false));
+console.log('二、有没有要他看的');
+const all = (texts, by, want, far) => assert.deepEqual(texts.map((t) => [t, quietOf(t, by, far)]), texts.map((t) => [t, want]));
+test('定时叫起来的、写明这次没有变化的，没有要他看的；人叫的、没见到是谁叫的，照旧摆出来', () => {
+  const same = ['核过三张表，没有变化。', '本次无变更', '三张表无新增', '没有新的进展', '改了 0 行，0 处变更', '和昨天比，变化 0 条', '两份文件未到齐', '三张表都未到', '两边全同',
+    '三仓核完，总差一分未变', '读数成功，和昨天比差为 0', '差额：0 元', '核过了，写入行数 0，保持原状', '0 改，全对', '没有新差异，无新快照', '占比 0.09%，未超 1%，静默', '两边一样，无需重复写入', '三处都保持原状', '三处核完，0 改'];
+  all(same, 'plan', 'same');
+  all(same, 'person', undefined);
+  all(same, undefined, undefined);
+  const more = ['三张表都排好了。', '核过三张表，10 行改动', '新增 3 条', '第 2.0 项改动已写进表里', '有变化：多了三行', '和昨天比差 0.3 元', '和昨天比差 0.5 件', '写入 10 行', '三张表不全对，补了两行'];
+  all(more, 'plan', undefined);
 });
 test('出了错、没取到的不收起来；写明没有异常的不算出错；在问他的不收起来', () => {
-  const bad = ['没有变化，但是甲表没取到。', '无变更。乙表读取失败', '没有变化，登录过期了', '没有新增，两张表对不上'];
-  assert.deepEqual(bad.map((t) => calmOf(t, true)), bad.map(() => false));
-  assert.deepEqual(['未见异常，没有变化。', '没有报错，无新增。', '未发现冲突；没有变化'].map((t) => calmOf(t, true)), [true, true, true]);
-  assert.equal(calmOf('没有变化。要不要改成每周核一次？', true), false);
+  const bad = ['没有变化，但是甲表没取到。', '无变更。乙表读取失败', '没有变化，登录过期了', '没有新增，两张表对不上',
+    '没有变化，登录失效了', '日更跳过，写入 0 行', '脚本 ok=false，没有变化', '没有变化：写入被守卫拦下', '没有变化，当天有一个缺口', '没有变化，节点返回 502', '没有变化 ⚠ 甲表三天没来',
+    '没有变化，没有处理的异常还有两条', '没有变化，无法连接异常的那台'];
+  all(bad, 'plan', undefined);
+  all(['未见异常，没有变化。', '没有报错，无新增。', '未发现冲突；没有变化', '没有变化，无状态冲突，0 报错', '没有变化，异常回退也核过', '没有变化，一共 502 行', '没有变化，一共 1,502 件', '没有变化，累计 1,502。'], 'plan', 'same');
+  all(['没有变化。要不要改成每周核一次？'], 'plan', undefined);
 });
 test('看的是开头几句：后面贴着的长清单里提到失败的不算，变化写在很后面的也不算例行', () => {
   const long = '三号泵温度七十一度，'.repeat(45);
-  assert.deepEqual([calmOf(`没有变化。\n${long}\n往年失败过两次`, true), calmOf(`${long}\n没有变化。`, true)], [true, false]);
+  assert.deepEqual([quietOf(`没有变化。\n${long}\n往年失败过两次`, 'plan'), quietOf(`${long}\n没有变化。`, 'plan')], ['same', undefined]);
 });
 
 test('只回了一个记号、一个字没写的：不管谁叫的，都是没有新的要说', () => {
-  assert.deepEqual(['·', '。', ' — \n\n…', '✓'].flatMap((t) => [calmOf(t, true), calmOf(t, false)]), Array(8).fill(true));
-  assert.deepEqual(['好', '1', 'ok', '', ' \n'].map((t) => calmOf(t, false)), Array(5).fill(false), '空的不算：那一次只写了四行「当前任务」，四行另外摆着');
+  for (const by of ['plan', 'person', 'agent', undefined]) all(['·', '。', ' — \n\n…', '✓'], by, 'ack');
+  // 空的不算：那一次只写了四行「当前任务」，四行另外摆着
+  all(['好', '1', 'ok', '', ' \n'], 'person', undefined);
+});
+test('别的智能体、替他说话的智能体叫它做的：结果归叫它的那个管，出了错也一样；写明要属主定的还是在等他', () => {
+  for (const by of ['agent', 'deputy']) {
+    all(['五台泵的周期排好了，表在这里。', '甲表没取到，登录过期。', '要不要现在发给你？'], by, 'relay');
+    all(['停机要属主定：三号泵停不停？'], by, undefined);
+  }
+  all(['五台泵的周期排好了，表在这里。'], 'person', undefined);
+});
+test('只应了一声、别的什么都没说的，没有要他看的；带着别的话、出了错的、在问他的都不算', () => {
+  all(['收到。', '好的', '明白，知道了。', '收到，走查正常。', '核对无误，可以收掉。', '**收到**'], 'person', 'ack');
+  all(['收到，三号泵明早八点停。', '收到，节点报错。', '收到，要不要现在发？', '核对无误，另外四号泵也在涨。', '到此为止，剩下两台没排。'], 'person', undefined);
+});
+test('别的电脑报来的说不出是谁叫的：开头自己写着在一轮一轮查、这次没有变化的才算', () => {
+  all(['第 3 次巡检：没有新增提交。', 'Round 12 日核完成，0 处改动'], undefined, 'same', true);
+  all(['第 3 次巡检：没有新增提交。'], undefined, undefined);
+  all(['按你说的核完了，没有变化。', '核完了，没有变化。\n下一次巡检明早八点。', '第 3 次巡检：节点返回 502，没有新增。', '第 3 次巡检：多了两个提交。'], undefined, undefined, true);
+});
+test('说的就是出了事：头两行里写着的才算，后面顺带提到的不算；数目、名目里碰巧有那几个字的不算', () => {
+  const says = (texts, want) => assert.deepEqual(texts.map((t) => [t, troubled(t)]), texts.map((t) => [t, want]));
+  says(['甲表没取到。', '三台排好了。\n四号泵的温度没取到。', '采集部分成功，只写了三行', '复验做完了。\n还不能上线', '来源停在 12 月 17 日', '三道检查过了两道，一道没过', '节点返回 401', '登录已过期', '写入被拦下'], true);
+  says(['三台排好了。\n图也传了。\n去年失败过两次。', '没有异常。', '一共 401 行，都核过了', '异常处理也写好了', '还没过期', '没过多久就好了', '一共 1,502 件', '累计 1,502。', '三台都排好了。', ''], false);
+  assert.equal(troubled(`${'三号泵温度七十一度，'.repeat(30)}没取到`), false, '一行很长的只看开头');
 });
 
 console.log(`\nclosing-view-unit: ${passed} 过 / ${failed} 败`);

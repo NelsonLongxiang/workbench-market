@@ -5,7 +5,7 @@
  * 别的电脑上开着的 Claude Code、Antigravity 窗口也能说：那台的程序替他打进去。头一次从这个浏览器说，要他去那台上点一次「允许」，页面上写着要对的短码。
  * 只用鼠标就能办完：常用的话点一下填好、再点发出；排队还是插话、停下，都是看得见的按钮（#1720）。
  * 智能体替他拟好的话放在那个会话的输入框里（cordis-shell/seat-conversation/drafts.ts），等他点「发出」；请他办的事摆在窗口最上面，点一个回答就办了。清单上都归在「等你」。
- * 停下来的会话，去里面看一眼它收尾在说什么：在等他回话的归在「等你」，定时的例行回报、写明没有变化的收成一行，别的是「说完了你还没看」。
+ * 停下来的会话，去里面看一眼它收尾在说什么：在等他回话的归在「等你」，没有要他看的（定时说一声没有变化的、回别的智能体的、只应了一声的）收成一行，别的是「说完了你还没看」。
  * 会话停下来让他选一个的：排在「等你」最前，写着还剩几分钟；题目和选项摆在输入框上面，点一个写进输入框。过了时间没人选的，留到他看过。
  * 怎么分、怎么排、一句话是谁说的，判断在 web/src/sessions-view.ts；是不是属主、能不能读能不能说，每次由服务端判。
  */
@@ -25,7 +25,7 @@ import { createDesk, keptIn } from '../cordis-shell/seat-conversation/drafts';
 import { choiceText, nameOf, type Choice } from '../choice-view';
 import { decideDraft, sessionChannel } from '../node-session';
 import { newerIn, type Doing, type SessionEvent, type SessionResult } from '../seat-session';
-import { aboutOf, addPhrase, askedAt, askLine, AT_DIALOG, askedIn, badgeOf, beside, choosing, elsewhere, ENDLESS, far, firstUp, goalLine, harnessText, letGo, MORE_ROUNDS, movedAt, muteText, nextRead, noteAsleep, offerText, outsideRows, partOf, parts, PHRASES, placesOf, plain, resting, seenTo, siteOf, standingOf, stillAsked, stillAsleep, swapPhrase,
+import { aboutOf, addPhrase, askedAt, askLine, AT_DIALOG, askedIn, badgeOf, beside, choosing, elsewhere, ENDLESS, far, firstUp, goalLine, harnessText, letGo, MORE_ROUNDS, movedAt, muteText, nextRead, noteAsleep, offerText, outsideRows, partOf, parts, PHRASES, placesOf, plain, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
   tailOf, tally, taskText, taskWords, toneOf, unread, withGoal, withPin, withSeen, wordsFor, type Badge, type Live, type Look, type Marks, type NodeList, type Part, type Row, type TaskSaid } from '../sessions-view';
 import type { Todo } from '../todo-view';
 import { doneWithUndo } from '../undo-message';
@@ -62,7 +62,7 @@ export default function Sessions() {
   const open = useRef({ key: '', stay: false, from: 0 });
   if (now && open.current.key !== now.key) open.current = { key: now.key, stay: unread(now, marks), from: seenTo(marks, now.key) };
   else if (now && !resting(now)) open.current.stay = false;
-  const look: Look = { marks, open: { ...open.current } }, rows = listed.map((r) => stillAsked(r, look)), row = now && stillAsked(now, look);
+  const look: Look = { marks, open: { ...open.current } }, still = (r: Row) => stillTold(stillAsked(r, look), look), rows = listed.map(still), row = now && still(now);
   const list = useRef<HTMLElement>(null), [sift, setSift] = useState(ALL);
   /** 刚才记成看过了、不用管了的，还能撤回 */
   const [undo, setUndo] = useState<{ text: string; seen: Marks['seen'] } | null>(null);
@@ -153,9 +153,9 @@ function List({ lists, rows, look, sift, onSift, reading, clear, picked, onPick,
       </li>;
     })}</ul>;
     const seen = <Button type="link" size="small" onClick={() => onAllSeen(mine)} data-testid="sessions-all-seen">都看过了</Button>;
-    // 例行回报、三天没动的收成一行；在找、或者开着的就在里面时摊开
+    // 没有要他看的、三天没动的收成一行；在找、或者开着的就在里面时摊开
     return part === 'old' || part === 'routine' ? <details key={part} open={!!find.trim() || !!where || mine.some((r) => r.key === picked)} data-testid={`sessions-${part}`}>
-      <summary className="wm-ss-part">{name}</summary>{part === 'routine' && <div className="wm-ss-part">定时的回报，写明这次没有变化。{seen}</div>}{list}</details>
+      <summary className="wm-ss-part">{name}</summary>{part === 'routine' && <div className="wm-ss-part">定时说一声没有变化的、回别的智能体的，没有要你看的。{seen}</div>}{list}</details>
       : <div key={part} data-testid={`sessions-${part}`}>
         <div className="wm-ss-part">{name}{part === 'unread' && mine.length > 1 && seen}</div>{list}
       </div>;

@@ -8,7 +8,7 @@
   · 在干活的：排在后面还是现在插话，是看得见的两个按钮；停下这一轮也是，点了先问；
   · 清单按 等你、说完了你还没看、停了、断了、在干活、空着、三天没动的 分，按机器筛、按名字找；没接通、没应答的节点各说一句，别的照列；
   · 机器名写短（地址末段，一台上有几个节点的带端口），鼠标放上去看全名；
-  · 说完了、最后几句在问他的也进「等你」，写着问的哪句；它写了「建议改成」的，清单上就能点「就按这个」「改」，点了只放进输入框；定时的例行回报、写明没有变化的收成一行；
+  · 说完了、最后几句在问他的也进「等你」，写着问的哪句；它写了「建议改成」的，清单上就能点「就按这个」「改」，点了只放进输入框；没有要他看的（定时说一声没有变化的、回别的智能体的）收成一行，出过事的不会被后面一遍遍的例行回报盖住；
   · 它停下来让他选的排在「等你」最前，写着还剩几分钟，进来先开它；题目和选项摆在输入框上面，点一个写进输入框，他看过再发；没人答、它自己往下做了的，留到他看过；
   · 头一次打开：各台的清单、每个停下来的停在哪都看清了再一起摆，不在手底下换位置；哪台慢，最多等两秒半；
   · 说完了你还没看：一个接一个点着看，看完的走开；宿主插的提示不算它说话；刷新还记着，又说了再回来；「都看过了」能撤回；
@@ -663,7 +663,7 @@ def walk(p):
     check('只能看的会话：四行照样看得到，没有「改」；都放得下的，没有「看全」', top_lines()[1] == ['做到哪', '五台'] and len(top_lines()) == 4 and has('fold') and not has('edit') and not has('full') and pg.get_by_test_id('session-mute').count() == 1, top_lines())
     check('这一段也没有脚本错误', not pg.errors, pg.errors); pg.context.close(); ctl(row=['甲', 44, {'can': None}]); ctl(bench=False); ctl(row=['甲', 40, {'waiting': ask}])
 
-    # —— 它说完了，最后几句在问他：进「等你」，写着问的哪句；定时的例行回报收成一行 ——
+    # —— 它说完了，最后几句在问他：进「等你」，写着问的哪句；没有要他看的收成一行 ——
     def later(ms): ctl(ahead=later.base + ms); pg.clock.fast_forward(ms - later.was); later.was = ms   # 页面和节点的钟一起走到开头以后这么久
     later.base, later.was = -600_000, 0   # 从十分钟以前走起：走完了也不超过此刻，后面几段接着用这几个会话
     ctl(ahead=later.base, bench=True, row=['甲', 40, {'waiting': []}]); pg = page(cfg['owner'], clock=later.base / 1000); box, out = pg.locator('[data-composer-input]'), pg.locator('[data-composer-card] button:visible'); did = len(reached())
@@ -700,16 +700,27 @@ def walk(p):
     ctl(row=['甲', 44, {'can': ['read']}], say=[44, 'it', TASK + '\n建议改成：三台下周一一起发。' + BODY]); look_again()
     check('只能看的会话：看得到它在等什么，没有按钮', until(pg, lambda: waits() == ['润滑周期表'] and pg.get_by_test_id('session-row-do').count() == 0) and lines_of('润滑周期表')[-1] == '建议改成：三台下周一一起发。', [parts(pg), lines_of('润滑周期表')])
     ctl(row=['甲', 44, {'can': None}]); ctl(say=[44, 'they', '好。', 'user']); ctl(say=[44, 'it', '改好了。'])
-    # 定时的例行回报
+    # 没有要他看的：定时说一声没有变化的，回别的智能体的
+    nightly = lambda text: (ctl(say=[102, 'they', '[SCHEDULE REMINDER] schedule_id: s-9 occurrence_at: 2026-12-24T14:00:00Z reminder_prompt_json: "每晚：发能耗日报。"', 'schedule']), ctl(say=[102, 'it', text])); same = '日报发了，和昨晚比没有变化。'
     row(pg, '能耗日报').click(); until(pg, lambda: opened(pg, '能耗日报') and said(pg).count() > 0); row(pg, '工单归档').click()   # 上一次的回报先看过：没看过的，例行回报不盖住它
-    ctl(say=[102, 'they', '[SCHEDULE REMINDER] schedule_id: s-9 occurrence_at: 2026-12-24T14:00:00Z reminder_prompt_json: "每晚：发能耗日报。"', 'schedule']); ctl(say=[102, 'it', '日报发了，和昨晚比没有变化。']); look_again(); routine = pg.get_by_test_id('sessions-routine')
-    check('定时叫起来的、写明没有变化的：收成一行「例行回报」，不混在「说完了你还没看」里，页头也不数', until(pg, lambda: in_part(pg, 'routine') == ['能耗日报']) and ['例行回报', 1] in parts(pg) and not row(pg, '能耗日报').is_visible() and '能耗日报' not in fresh() and '例行回报' not in top(pg), [parts(pg), top(pg)])
+    nightly(same); look_again(); routine = pg.get_by_test_id('sessions-routine')
+    check('定时叫起来的、写明没有变化的：收成一行，不混在「说完了你还没看」里，页头也不数', until(pg, lambda: in_part(pg, 'routine') == ['能耗日报']) and ['例行的、智能体之间的', 1] in parts(pg) and not row(pg, '能耗日报').is_visible() and '能耗日报' not in fresh() and '例行' not in top(pg), [parts(pg), top(pg)])
     routine.locator('summary').click()
     check('点一下摊开，看得到它说了什么', row(pg, '能耗日报').is_visible() and '没有变化' in row(pg, '能耗日报').inner_text(), routine.inner_text())
     routine.get_by_test_id('sessions-all-seen').click(); let = until(pg, lambda: routine.count() == 0) and '能耗日报' in in_part(pg, 'idle'); undo.get_by_role('button').click()
     check('「都看过了」一下收走，能撤回', let and until(pg, lambda: in_part(pg, 'routine') == ['能耗日报']), [let, parts(pg)])
-    ctl(say=[102, 'they', '[SCHEDULE REMINDER] schedule_id: s-9 occurrence_at: 2026-12-25T14:00:00Z reminder_prompt_json: "每晚：发能耗日报。"', 'schedule']); ctl(say=[102, 'it', '日报没发成，表没取到。']); look_again()
+    nightly('日报没发成，表没取到。'); look_again()
     check('定时的说出了事：照旧在「说完了你还没看」里', until(pg, lambda: '能耗日报' in fresh()) and routine.count() == 0, parts(pg))
+    for _ in range(12): nightly(same)
+    dug = []; pg.on('request', lambda r: dug.append(r.url) if 'limit=100' in r.url and 'steps=none' in r.url else None); pg.reload(); said(pg).first.wait_for()
+    check('后面又说了十几遍没有变化，重新打开这一页：出过的那件事还在「说完了你还没看」里，写的也是它', until(pg, lambda: '能耗日报' in fresh() and lines_of('能耗日报')[-1] == '日报没发成，表没取到。') and len(dug) == 1, [parts(pg), lines_of('能耗日报'), dug])
+    row(pg, '能耗日报').click(); until(pg, lambda: opened(pg, '能耗日报') and said(pg).count() > 0); pg.wait_for_timeout(600); stays = ['能耗日报' in fresh(), lines_of('能耗日报')[-1], routine.count()]; row(pg, '供应商名录整理').click(); until(pg, lambda: opened(pg, '供应商名录整理') and said(pg).count() > 0)
+    check('点开它：留在原处，写的还是出过的那件事，不当场挪进收着的那一行；点了下一个才归进空着', stays == [True, '日报没发成，表没取到。', 0] and until(pg, lambda: '能耗日报' in in_part(pg, 'idle')), [stays, parts(pg)])
+    row(pg, '工单归档').click(); nightly(same)
+    ctl(say=[104, 'they', '[A2A direct] (task direct-5) 已验证来源 仓库组 from "仓库助理" (routed to 巡检队) sent:\n\n上半年的到货单要一份。', 'a2a-relay']); ctl(say=[104, 'it', '到货单发过去了，少的两行补上了。']); look_again()
+    check('别的智能体叫它做的，做完了归那个智能体管：也收进那一行，签上写「智能体之间」；出过的那件事他看过了，又说一遍没有变化的收进去，也不用再往前翻', until(pg, lambda: sorted(in_part(pg, 'routine')) == ['供应商名录整理', '能耗日报']) and not {'供应商名录整理', '能耗日报'} & set(fresh()) and len(dug) == 1, [parts(pg), dug])
+    routine.locator('summary').click()
+    check('摊开看得到各是哪一种', [lines_of(name)[0] for name in ('供应商名录整理', '能耗日报')] == ['智能体之间', '没有变化'], routine.inner_text())
     check('这一段也没有脚本错误', not pg.errors, pg.errors); pg.context.close(); ctl(ahead=0, bench=False); ctl(row=['甲', 40, {'waiting': ask}])
 
     # —— 它停下来让他选：排在「等你」最前，点一个写进输入框 ——
@@ -820,6 +831,7 @@ def walk(p):
     check('看过的回到全景就不再列，也不用等', name not in [r[0] for r in home(pg, 'unread')] and len(home(pg)) == len(up) and int(re.search(r'(\d+) 个会话说完了', line(pg) + '0 个会话说完了')[1]) == counts[1] - 1, [name, home(pg, 'unread'), line(pg)])
     pg.wait_for_timeout(2100); whose = hold(pg, '**/api/auth/me'); pg.locator('nav[aria-label="工作"] .wm-nav-item', has_text='会话').click(); pg.wait_for_timeout(700); early = pg.get_by_test_id('session-row').count(); whose()
     check('到会话页先问到了有哪几台、后问清是谁：各台的清单还没回，照样先摆上一页读到的', early == 0 and until(pg, lambda: pg.get_by_test_id('session-row').count() > len(up), 3000), [early, pg.get_by_test_id('session-row').count()]); held(); pg.go_back(); land(pg)
+    for k in range(110, 116): ctl(say=[k, 'it', '补充一句：结果在台上。'])   # 说完超过一天的不再摆出来，要多几个刚说完的
     pg.evaluate("() => { const m = JSON.parse(localStorage.getItem('wm.sessions')), top = new URLSearchParams(document.querySelector('[data-testid=home-talk]').getAttribute('href').split('?')[1]); localStorage.setItem('wm.sessions', JSON.stringify({ ...m, since: Date.now() - 59 * 3600000, pins: [`${top.get('node')} ${top.get('s')}`] })) }"); pg.reload(); land(pg); more = pg.get_by_test_id('home-more-unread'); n = int(re.search(r'(\d+) 个会话说完了', line(pg))[1])
     check('钉在「会话」页最上面的，在等他就照样在单子上；说完了没看的只列最近五个，还有几个写明，点了到「会话」', [r[0] for r in home(pg)] == [r[0] for r in up] and len(home(pg, 'unread')) == 5 and more.inner_text() == f'还有 {n - 5} 个，到「会话」看全部 →' and more.get_attribute('href') == '/sessions', [home(pg), n, more.all_inner_texts()])
     ctl(row=['甲', 'claude-code:c1', {'waiting': [{'what': '第 1 题：第七条按哪一版改？ 选项：1. 旧版：少改两处；2. 新版（推荐）：和附件对得上。去它在 Mac 上的窗口里点。', 'since': (time.time() - 600) * 1000}]}]); pg.reload(); land(pg); offered = next((r for r in home(pg) if r[0] == '合同模板校对'), []); ctl(row=['甲', 'claude-code:c1', {'waiting': []}])

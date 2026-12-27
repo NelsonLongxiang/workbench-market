@@ -1,5 +1,5 @@
 /**
- * 一个会话停下来，它收尾说的那几句是哪一种：在等人回话（问的是哪一句），还是定时的例行说一声、这次没有变化。
+ * 一个会话停下来，它收尾说的那几句是哪一种：在等人回话（问的是哪一句），还是没有要他看的（回别的智能体的、定时说一声没有变化的、只应了一声的）。
  * 两样都不是，或者说不准，就是「出了成果」，照旧摆出来，不会漏掉。会话清单和全景都用这一处。
  * 节点说得出它在等什么的（清单里的 waiting），以节点的为准。
  */
@@ -66,12 +66,39 @@ export function askIn(text: string, byAgent = false): { ask: string; about?: str
 }
 export const askOf = (text: string, byAgent = false): string | undefined => askIn(text, byAgent)?.ask;
 
-const SAME = /无(?:任何|新)?(?:变化|变更|变动|改动|进展|更新|新增|差异)|没有(?:任何|新的?)?(?:变化|变更|变动|改动|更新|新增|进展)|(?:^|[^\d.])0 ?(?:行|组|条|处|项|张|件|个)(?:改动|变化|变更|更新|新增)|(?:改动|变化|变更|更新|新增) ?0 ?(?:行|组|条|处|项|张|件|个)|未到齐|(?:仍|都|均|全部)未到|全同/;
-const WRONG = /失败|报错|出错|异常|超时|告警|卡在|卡住|没拿到|没取到|未取[得到]|连不上|冲突|中断|被拒|过期|对不上|不一致|落后/;
-/** 定时的例行回报，写明这次没有变化。开头几句里有出错、没取到的不算；byPlan：这一轮是定时叫起来的。
- *  只回了一个「·」这样的记号、一个字没写的，不管谁叫的，都是没有新的要说 */
-export function calmOf(text: string, byPlan: boolean): boolean {
-  if (text.trim() && !/[\p{L}\p{N}]/u.test(text)) return true;
-  const head = linesOf(text).join('\n').slice(0, 400).replace(/(?:无|没有|未见|未发现)(?:任何)?(?:异常|冲突|失败|报错)/g, '');
-  return byPlan && SAME.test(head) && !WRONG.test(head) && !askOf(text);
+const UNIT = '(?:行|组|条|处|项|张|件|个)', CHANGES = '改动|变化|变更|更新|新增|差异';
+/** 写明这次没有变化。零后面还有小数的不是零 */
+const SAME = new RegExp([
+  `无(?:任何|新)?(?:${CHANGES}|变动|修改|进展|快照)`, `没有(?:任何|新的?)?(?:${CHANGES}|变动|修改|进展)`,
+  `(?:^|[^\\d.])0 ?${UNIT}?(?:${CHANGES}|差|改)`, `(?:${CHANGES}|差额?|写入(?:行数)?)(?:为|是|[=＝：:])? ?0(?!\\.?\\d) ?${UNIT}?`,
+  '未到齐', '(?:仍|都|均|全部)未到', '全同', '(?<!不)全对', '一分未变', '保持原状', '无需(?:重复)?写入', '未超[^。\\n]{0,8}静默',
+].join('|'));
+/** 出了事。有一样就当他该知道，宁可多摆一张 */
+const WRONG = /失败|报错|出错|异常|超时|告警|卡在|卡住|没拿到|没取到|未取[得到]|不完整|缺项|部分成功|(?:未|没)(?:全|通)?过(?!期|多久|几)|还不能|停在|[采取找]不到|连不上|冲突|中断|被拒|拦[截下住了]|被[^。\n]{0,4}拦|过期|失效|对不上|不一致|不满足|不合规|不可用|落后|阻塞|缺口|未齐|未生成|跳过|停[写更项]|丢了|漏了|负数|赔偿|高水位|ok ?[=:] ?false|(?<![\w.,+])(?:40[13]|50[0234])(?![\w.,+]*\w| ?(?:行|组|条|处|项|张|件|个|款|元|家|单))|⚠/;
+/** 说的不是出了事的几个字，先去掉再找：写明没有的，和「异常回退」这样的名目。只认这几种写法，中间夹着别的字的（「没有处理的异常」「无法连接异常的那台」）是真的出了事 */
+const FINE = /异常(?:回退|处理|捕获|值)|[没未不]过期|(?:无|没有|未见|未发现|零)(?:任何|新的?)?(?:状态|数据|写入|主键)?(?:异常|冲突|失败|报错|告警|缺口|缺陷)|(?:^|[^\d.])0 ?(?:行|组|条|处|项|张|件|个|次)?(?:异常|冲突|失败|报错|告警|缺口)/g;
+/** 开头那几句。结论都写在最前面 */
+const headOf = (text: string, lines?: number): string => linesOf(text).slice(0, lines).join('\n').slice(0, lines ? 240 : 400).replace(FINE, '');
+/** 说的就是出了事：头两行里写着。后面顺带提到的不算 */
+export const troubled = (text: string): boolean => WRONG.test(headOf(text, 2));
+
+/** 没有要他看的几种收尾：回别的智能体的、定时说一声没有变化的、只应了一声的 */
+export type Quiet = 'relay' | 'same' | 'ack';
+/** 只应了一声，别的什么都没说 */
+const ACK = /^(?:(?:收到|已收到|好的|明白|了解|知道了)[，。！!. ]*)*(?:(?:走查|核对|检查|复核)?(?:正常|无误|没问题)[，。！!. ]*)?(?:可以收掉|到此为止)?[。！!.]*$/;
+/** 自己写着在一轮一轮地查 */
+const ROUNDS = /Round ?\d|巡检|日核|日更|守卫|自检|点检/i;
+/** 没有要他看的是哪一种；有的、说不准的都没有，照旧摆出来。在问他的、开头写着出了事的都不算；别的智能体叫它做的，结果归叫它的那个管，问到属主才算。
+ *  by：这一轮是谁叫它做的，这一段里没见到的不写。far：别的电脑报来的，只有它最后一句，说不出是谁叫的，要开头自己写着在巡检才算 */
+export function quietOf(text: string, by?: 'person' | 'deputy' | 'agent' | 'plan', far = false): Quiet | undefined {
+  if (!text.trim()) return undefined;
+  // 只回了一个「·」这样的记号、一个字没写的，不管谁叫的，都是没有新的要说
+  if (!/[\p{L}\p{N}]/u.test(text)) return 'ack';
+  const relay = by === 'agent' || by === 'deputy';
+  if (askOf(text, relay)) return undefined;
+  if (relay) return 'relay';
+  const head = headOf(text), lines = linesOf(text), all = lines.join(' ');
+  if (WRONG.test(head)) return undefined;
+  if (all.length <= 24 && ACK.test(all)) return 'ack';
+  return (by === 'plan' || (far && ROUNDS.test(lines[0].slice(0, 40)))) && SAME.test(head) ? 'same' : undefined;
 }
