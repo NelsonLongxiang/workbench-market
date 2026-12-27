@@ -13,7 +13,7 @@ import { byHand, newerIn, requestId as anyId, type PageAsk, type SessionBlock, t
 import { answered, goalOpen, saidIn, SOON, taskOf, unanswered, wordsIn, type Plan, type TaskSaid } from '../../sessions-view.ts';
 import type { Shelf, Unseen } from '../../unseen.ts';
 import type { ConversationDataSource, ConversationPage, Waits } from '../conversation-datasource.ts';
-import { endOf, eventDrawer, LEFT, opened, SeatEventSource, SEQ_SPAN, type End } from './events.ts';
+import { drawFrom, endOf, eventDrawer, LEFT, opened, SeatEventSource, SEQ_SPAN, type End } from './events.ts';
 
 export interface Observable<T> {
   getSnapshot(): T;
@@ -94,6 +94,8 @@ const nextFrame = (run: () => void): void => { if (typeof requestAnimationFrame 
 const PAGE = 100, RECENT = 20;
 /** 线路慢的那台：头一页少要一点，先看得到。每段话只有开头的，随后把最后几句取全 */
 const FIRST: PageAsk = { limit: 40, chars: 2000 }, FILL = 3;
+/** 画着的超过 MOST 件，又没人在看前面的，末尾留 KEEP 件就够，更早的收起来；为了从一轮的开头画起，最多留到 WHOLE 件 */
+const MOST = 600, KEEP = 200, WHOLE = 1000;
 
 /** 页面从别处知道的：它在不在干活、停没停（在等人的不算停）、歇没歇着（rests，对它说过的都该在记录里了）；at 是它的记录最后动过的时刻（它那台机器的钟），asked 是几时去问的（这个浏览器的钟），queued 是那台说它那里还排着几句 */
 export interface Standing { readonly running: boolean; readonly stopped: boolean; readonly rests?: boolean; readonly aborted?: true; readonly at?: number; readonly asked: number; readonly goal?: boolean; readonly queued?: number }
@@ -139,6 +141,8 @@ export function createSeatSessions<Scope>(options: {
   slow?: boolean;
   /** 说出去了、还没看到的几句记在哪：重新打开时拿出来接着等 */
   shelf?: Shelf;
+  /** 停在最新一句上、好一会儿没人碰过的时候，说得出哪一件离眼前够远，从它起往前收起来看不出来；这会儿不该收的回 null。不给就都画着 */
+  above?: () => ((e: SessionEvent) => boolean) | null;
 }) {
   const { sessionId, datasource, scope } = options;
   const abort = new AbortController();
@@ -147,6 +151,10 @@ export function createSeatSessions<Scope>(options: {
   let held: readonly SessionEvent[] = [];
   /** 还有更早的，从它往前读。节点自己的写法，原样还给它 */
   let next: number | undefined;
+  /** 从这一件画起；更早的手上有，收起来了 */
+  let since = -Infinity;
+  /** 收起来几件 */
+  const tucked = () => Math.max(0, held.findIndex((e) => e.seq >= since)), older = () => next !== undefined || tucked() > 0;
   /** 停在哪一件的那一轮已经完了 */
   const ends = new Map<number, End>();
   /** 第几件是刚发出去的哪一句：同一件不能认两次 */
@@ -165,8 +173,8 @@ export function createSeatSessions<Scope>(options: {
   let generation = 0;
   /** 整窗换掉一次加一：换之前去要的更早一页，回来了也不接 */
   let epoch = 0;
-  /** 读回来了、消息列表还没让接的更早一页 */
-  let ready: SessionPage | null = null;
+  /** 消息列表还没让接的更早一页：刚读回来的，或者手上收起来的（'tucked'） */
+  let ready: SessionPage | 'tucked' | null = null;
   let disposed = false;
   /** 答复写的是哪一句；那句出现了，答复就收掉。照这句办了的（decision）不会出现，留到下一次发 */
   let receiptFor: string | null = null;
@@ -218,20 +226,28 @@ export function createSeatSessions<Scope>(options: {
     return still && (halted || (heldUp && Date.now() - heldUp >= 10_000)) ? [...waiting.values()].filter((said) => said.known && !said.missed && said.placement !== 'transcript').length : 0;
   };
   const draw = () => {
-    const entries = drawEvents(held, { more: next !== undefined, ends, sentAs }), end = entries.at(-2)?.event;
+    const entries = drawEvents(held, { more: next !== undefined, ends, sentAs, since }), end = entries.at(-2)?.event;
     const left = standing?.stopped && end?.type === LEFT ? end.seq : null;
-    const was = snapshot.getSnapshot(), long = was.long && next !== undefined && !opened(held), goal = !!standing?.stopped && (standing.goal ?? goalOpen(held)), parked = parkedNow();
+    const was = snapshot.getSnapshot(), at = tucked(), long = (was.long || (at > 0 && held[at].type === 'assistant/message' && !standing?.running)) && older() && !opened(held, next !== undefined, since), goal = !!standing?.stopped && (standing.goal ?? goalOpen(held)), parked = parkedNow();
     if (was.left !== left || was.long !== long || was.goal !== goal || was.parked !== parked) patch({ left, long, goal, parked });
     const task = options.onTask && taskOf(held);
     if (task?.seq !== wrote?.seq || task?.offer !== wrote?.offer) options.onTask?.(wrote = task);
     const choice = options.onChoice && choiceIn(held);
     if (choice !== undefined && (chose === undefined || choice?.seq !== chose?.seq || choice?.over !== chose?.over)) options.onChoice?.(chose = choice);
-    eventSource.show(entries, next !== undefined);
+    eventSource.show(entries, older());
+  };
+  /** 开着的窗口里它一直在干活，画着的越积越多：没人在看前面的，就先收起来，往上翻再画出来 */
+  const shed = () => {
+    if (held.length - tucked() <= MOST || ready || snapshot.getSnapshot().loadingOlder) return;
+    const above = options.above?.(), from = above ? drawFrom(held, { more: next !== undefined, ends }, KEEP, WHOLE, above) : -Infinity;
+    if (from <= since) return;
+    since = from;
+    patch({ historyWasPartial: true });
   };
   /** 手上的都不要了，换成这一页：之后读到的都算新的 */
   const restart = (page: SessionPage, renewed = false) => {
     epoch++;
-    held = page.events; next = page.next; ready = null;
+    held = page.events; next = page.next; ready = null; since = -Infinity;
     ends.clear(); sentAs.clear(); unclaimed.clear();
     for (const said of waiting.values()) {
       // 那边的记录换过，说的时候记到哪一件就不算数了：只看换上来的这一页
@@ -350,12 +366,13 @@ export function createSeatSessions<Scope>(options: {
     settle();
     giveBack(began);
     finish();
+    shed();
     draw();
     retire();
     void lookBack();
     const none = !held.length && next === undefined;
     // 重读成功＝人已经能核对上一次到底发没发出去，那句提示收掉
-    patch({ openState: 'open', openError: null, readError: null, voice, ...(quiet ? {} : { unsent: null }), hasMore: next !== undefined, blank: none && !standing, empty: none && !!standing && !waiting.size });
+    patch({ openState: 'open', openError: null, readError: null, voice, ...(quiet ? {} : { unsent: null }), hasMore: older(), blank: none && !standing, empty: none && !!standing && !waiting.size });
     if (!fresh && options.slow) void fill();
   }
 
@@ -369,11 +386,16 @@ export function createSeatSessions<Scope>(options: {
     draw();
   }
 
-  /** defer：消息列表要自己挑时候接，读回来先放着，等它调 consumeOlder */
+  /** defer：消息列表要自己挑时候接，读回来先放着，等它调 consumeOlder。手上收起来的先画，不用去问节点 */
   async function loadOlder(defer = false): Promise<void> {
     if (!defer) consumeOlder();
-    if (disposed || ready || next === undefined || snapshot.getSnapshot().loadingOlder) return;
-    const mine = epoch;
+    if (disposed || ready || !older() || snapshot.getSnapshot().loadingOlder) return;
+    const mine = epoch, got = (page: typeof ready) => {
+      ready = page;
+      patch({ loadingOlder: false, historyLoadStatus: 'pendingConsumption' });
+      if (!defer) consumeOlder();
+    };
+    if (tucked()) { got('tucked'); return; }
     patch({ loadingOlder: true, historyLoadStatus: 'loading' });
     const page = await read({ before: next, limit: options.slow ? FIRST.limit : PAGE }, held[0]?.seq);
     if (disposed || mine !== epoch) return;
@@ -385,17 +407,17 @@ export function createSeatSessions<Scope>(options: {
       patch({ loadingOlder: false, historyLoadStatus: 'error' });
       return;
     }
-    ready = page;
-    patch({ loadingOlder: false, historyLoadStatus: 'pendingConsumption' });
-    if (!defer) consumeOlder();
+    got(page);
   }
 
   /** 把放着的那一页接到最前面。没有放着的回 false */
   function consumeOlder(): boolean {
     if (disposed || !ready) return false;
-    held = [...ready.events, ...held]; next = ready.next; ready = null;
+    if (ready === 'tucked') { const shown = held.length - tucked(); since = drawFrom(held, { more: next !== undefined, ends }, shown + PAGE, shown + WHOLE); }
+    else { held = [...ready.events, ...held]; next = ready.next; }
+    ready = null;
     draw();
-    patch({ historyLoadStatus: 'idle', hasMore: next !== undefined });
+    patch({ historyLoadStatus: 'idle', hasMore: older() });
     return true;
   }
 
@@ -494,10 +516,11 @@ export function createSeatSessions<Scope>(options: {
     loadOlder: (how?: { readonly deferConsumption?: boolean }) => loadOlder(how?.deferConsumption),
     consumeOlder,
     async loadThrough(seq: number): Promise<void> {
-      while (!disposed && next !== undefined && held.length && held[0].seq * SEQ_SPAN > seq) {
-        const before = held[0].seq;
+      const top = () => held[tucked()]?.seq ?? -1;
+      while (!disposed && older() && top() * SEQ_SPAN > seq) {
+        const before = top();
         await loadOlder();
-        if (held[0]?.seq === before) return;
+        if (top() === before) return;
       }
     },
     readAttachment: async () => unsupported('读附件'),

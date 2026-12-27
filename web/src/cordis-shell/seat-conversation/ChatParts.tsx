@@ -99,7 +99,7 @@ export function SayLine({ useSession, say, giveUp, back }: { useSession: UseSess
     {parked > 0 ? <p role="status" data-testid="seat-conversation-parked">停下了。排着的 {parked} 句它还没看，你再说一句，它按先后接着看。</p>
       : receipt && <p role="status" data-testid="seat-conversation-receipt">{receipt}</p>}
     {empty && <p role="status" data-testid="seat-conversation-empty">还没说过话。在下面说第一句。</p>}
-    {long && <p role="status" data-testid="seat-conversation-long">这一轮较长，开头还没读到：往上翻到头，点「加载更早」</p>}
+    {long && <p role="status" data-testid="seat-conversation-long">这一轮较长，开头没摆出来：往上翻到头，点「加载更早」</p>}
     {goal && <p role="status" className="wm-chat-goal" data-testid="seat-conversation-goal">它的目标还没做完，现在停着
       <button type="button" className="wm-chat-more" disabled={saying} onClick={() => { void resume(); }}>恢复目标</button></p>}
     {voice === false && <p className="wm-chat-proxy" data-testid="seat-conversation-proxy">{AS_PROXY}</p>}
