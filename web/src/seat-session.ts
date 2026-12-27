@@ -21,7 +21,8 @@ export interface Doing { state: string; why?: string }
 export interface PageAsk { before?: number; after?: number; limit?: number; chars?: number; said?: boolean }
 /** unheard：那台不认他本人的话了，这句没发出去，再发就是代办；gone：照着发的那份草稿刚被收回、发过了，这句也没发出去；asleep：没叫醒它，从那台的 DSH 打开可能把整台拖停；answered：送到了，那台答的是这条命令现在办不了 */
 export type SessionProblem = { ok: false; text: string; unavailable: boolean; unheard?: true; gone?: true; asleep?: true; answered?: true };
-export type SessionResult<T> = { ok: true; data: T; decision?: boolean } | SessionProblem;
+/** decision：照这句办了，它不进会话；queued：打进了它的窗口，它在忙，话排在它自己那里 */
+export type SessionResult<T> = { ok: true; data: T; decision?: boolean; queued?: boolean } | SessionProblem;
 /** 发之前就写在输入框旁边的：节点太旧，或者还没给市场配「属主本人的话」那份委托 */
 export const AS_PROXY_SHORT = '这台会当成代办的话';
 export const AS_PROXY = '这台现在会把你的话当成代办。要算你本人说的，到它自己的 DSH 里说。';
@@ -169,7 +170,7 @@ export function actionResult(action: SeatAction, body: Record<string, unknown>, 
     return typeof body.stopped !== 'boolean' ? null : { ok: true, data: body.stopped ? '已停止当前轮，队列保留。' : '当前没有可停止的轮次。' };
   }
   // 别的电脑上开着的窗口：那台的程序替他打进去的
-  if (body.window === true) return body.delivered === 'steered' ? { ok: true, data: '打进它的窗口了，它开始做了。' } : body.delivered === 'queued' ? { ok: true, data: '打进它的窗口了。它在忙，手上这一步完了就看到。' } : null;
+  if (body.window === true) return body.delivered === 'steered' ? { ok: true, data: '打进它的窗口了，它开始做了。' } : body.delivered === 'queued' ? { ok: true, data: '打进它的窗口了。它在忙，手上这一步完了就看到。', queued: true } : null;
   // 本人说的「/goal …」：那台当场办了，不进会话
   if (body.delivered === 'command') {
     const text = goalText(body.done === true, String(body.result ?? ''));

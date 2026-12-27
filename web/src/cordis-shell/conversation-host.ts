@@ -32,6 +32,7 @@ import { createSeatSessions, type Observable, type SeatSnapshot, type Standing }
 import type { Choice } from '../choice-view.ts';
 import type { SeatTarget } from '../seat-session.ts';
 import type { Plan, TaskSaid } from '../sessions-view.ts';
+import type { Shelf } from '../unseen.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- 上游插件之间的服务类型不引进来（api 类包会带进 DSH 运行时） */
 type Plugin = { name: string; inject?: any; apply: (ctx: any) => unknown };
@@ -57,6 +58,8 @@ export interface ConversationOptions {
   readonly onChoose?: Choose;
   /** 去那台的线路很慢：打开时只读一页，更早的由人往前翻，平常只要新的 */
   readonly slow?: boolean;
+  /** 说出去了、还没在会话里看到的几句记在哪。只有「会话」页有 */
+  readonly shelf?: Shelf;
 }
 
 export interface MountedConversation {
@@ -152,7 +155,7 @@ function Frame(props: { renderSlot: (name: string, p: object, o: { entryKey: str
 export const mountSeatConversation = (container: HTMLElement, target: SeatTarget): Promise<MountedConversation> =>
   mountConversation(container, { id: target.seat_id, name: '席位', datasource: createSeatConversationDataSource(target) });
 
-export async function mountConversation(container: HTMLElement, { id, name, datasource, standing, confirmStop, plan, desk, onTask, onChoice, onChoose, slow }: ConversationOptions): Promise<MountedConversation> {
+export async function mountConversation(container: HTMLElement, { id, name, datasource, standing, confirmStop, plan, desk, onTask, onChoice, onChoose, slow, shelf }: ConversationOptions): Promise<MountedConversation> {
   const renderer = await loadDshUiRenderer();
   const locale = await plugin('@deepseek-ai/dsh-client-locale', () => import('@deepseek-ai/dsh-client-locale/client' as string));
   const uiSession = await plugin('@deepseek-ai/dsh-client-ui-session', () => import('@deepseek-ai/dsh-client-ui-session/client' as string));
@@ -203,7 +206,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
       name: 'wm.seat.services',
       apply(ctx: any) {
         for (const [name, value] of Object.entries(standIns(enter, openFile))) ctx.provide(name, value);
-        seat = createSeatSessions<unknown>({ sessionId: id, datasource, scope: ctx, sendMode, confirmStop, plan, onTask, onChoice, slow });
+        seat = createSeatSessions<unknown>({ sessionId: id, datasource, scope: ctx, sendMode, confirmStop, plan, onTask, onChoice, slow, shelf });
         if (standing) seat.setStanding(standing);
         ctx.provide('sessions', seat.sessions);
       },
@@ -246,7 +249,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
         put('conversation.user.text.node', { key: 'text' }, LongText);
         put('conversation.chat.assistant-actions', { id: 'wm.untimed', order: 0 }, Untimed);
         const say = (text: string) => seat!.binding.session.prompt([{ type: 'text', text }], 'queue');
-        put('conversation.input.dock', { id: 'wm.say', order: 10, inject: () => ({ say, giveUp: () => seat!.giveUp() }) }, SayLine);
+        put('conversation.input.dock', { id: 'wm.say', order: 10, inject: () => ({ say, giveUp: () => seat!.giveUp(), back: (words: string) => { edit((draft) => (draft.trim() ? `${draft.trimEnd()}\n${words}` : words)); seat!.forget(); } }) }, SayLine);
         if (desk) put('conversation.input.dock', { id: 'wm.draft', order: 11, inject: () => ({ desk }) }, DraftLine);
         if (onChoose) put('conversation.input.dock', { id: 'wm.choice', order: 9, inject: () => ({ choose: onChoose }) }, ChoiceLine);
         put('conversation.chat.node', { key: QUIET_ROW.kind }, () => null);
@@ -259,13 +262,14 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     throw e;
   }
   const refresh = (quiet?: boolean) => seat!.refresh(quiet);
+  const input = root.get('conversation').input.for(seat!.binding.ctx);
+  const read = (): string => input.state.getSnapshot().draft, write = (text: string) => input.setDraft(text), focus = () => input.focus();
+  const edit = (change: (draft: string) => string) => { write(change(read())); focus(); };
   const stop = async () => {
     const r = await seat!.binding.session.cancel();
     return r.ok ? { ok: true, text: r.value.text } : { ok: false, text: r.error.message };
   };
   await refresh();
-  const input = root.get('conversation').input.for(seat!.binding.ctx);
-  const read = (): string => input.state.getSnapshot().draft, write = (text: string) => input.setDraft(text), focus = () => input.focus();
   if (!disposed) desk?.open({
     read, focus, typing: () => typing, subscribe: (on) => input.state.subscribe(on),
     // 放进去的话他还没看过：长的从头一行开始露。对话组件写完会把末尾的光标滚进来，等它滚完这一帧再滚回去
@@ -274,7 +278,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
   return {
     refresh, stop, dispose,
     setSendMode: (mode) => enter.set({ value: { busyEnter: mode } }),
-    edit: (change) => { write(change(read())); focus(); },
+    edit,
     setStanding: (now) => seat!.setStanding(now),
     setChoice: (choice) => seat!.setChoice(choice),
     state: seat!.binding.session,

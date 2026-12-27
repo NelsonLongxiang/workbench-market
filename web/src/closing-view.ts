@@ -26,12 +26,20 @@ const WAITS = [
   new RegExp(`${HIM}(?:先)?(?:确认|点头|同意|批准|拍板|回复?)\\s*(?:「」)?\\s*(?:之?前|之?后|以后|了)?[，,]?\\s*我?(?:再|才|就|不)`),
   /(?:^|[\s，,、：:])(?:回|回复|说)\s*「」\s*(?:之?后)?[，,]?\s*我?(?:再|才|就)/,
 ];
-/** 不是在等：不用你、你现在不用做什么、按你确认的、上次请你的、打不开再告诉我 */
-const SETTLED = new RegExp(`(?:不|无|没|未|别)(?:再|需要?|用|必|替|劳|等|要|须)*${HIM}|${HIM}(?:现在|目前|暂时|眼下|这次|这边|先|都|就)*(?:不用|无需|不必|不需要)再?(?:做|管|动|操作|处理|回)|(?:按|照|经|据|因为|已|替)${HIM}|(?:上次|之前|此前|已经|刚才)请|(?:如|若|万一|要是|有问题|不对|打不开|不行)[^。；]*(?:告诉|说一声)`);
+/** 不是在等：你现在不用做什么、按你确认的、上次请你的、打不开再告诉我 */
+const SETTLED = new RegExp(`${HIM}(?:现在|目前|暂时|眼下|这次|这边|先|都|就)*(?:不用|无需|不必|不需要)再?(?:做|管|动|操作|处理|回)|(?:按|照|经|据|因为|已|替)${HIM}|(?:上次|之前|此前|已经|刚才)请|(?:如|若|万一|要是|有问题|不对|打不开|不行)[^。；]*(?:告诉|说一声)`);
+/** 说的正是不用他：「不用你定」「无需等待属主决定」「现在没有要你定的事」「没有别的等你拍板」「等你定的：无」。这几个字先去掉再看，同一句里另有在问他的照样认得出 */
+const WANT = `(?:需要|需|须|等|待|由|要|让)${HIM}`, NIL = '(?:这会儿|现在|目前|眼下|暂时|仍|都|还|已经?)*(?:没有|[暂尚]?无|0 ?[件条项个])(?:了|呢)?(?=$|[\\s。！!；;，,、（(])';
+const NONE = new RegExp([
+  `(?:不|无|没|未|别)(?:再|需|用|必|替|劳|等|待|要|须)*${HIM}`,
+  `(?:没有?|无)(?:什么|任何|别的|其[他它余]的?|另外|新增?的?|更多|剩下?的?|[一哪几]?[件条项个]|事情?|东西|人|会话|卡片?|真正?|卡在|停在|正?在|是|还){0,5}${WANT}`,
+  `不(?:算|是)(?:真正?的?|在)?${WANT}`, `不(?:会|再)[^。；，,]{0,8}(?:当成|当作|列进|列成|列入|算作)${WANT}`,
+  `${WANT}${SOFT}${DO}的?(?:[一二两三四五六七八九十几\\d]*[件条项个])?(?:事情?|事项)?[：:]?\\s*${NIL}`,
+].join('|'), 'g'), EMPTY = new RegExp(`^${NIL}`);
 /** 真在问人的问句：有你我、有得选、有「哪」「怎么」。没有的多半是把题目念一遍；「先问一句：」是它在问自己 */
 const ASKING = /你|您|我|属主|是否|要不要|还是|哪|能不能|可不可以|够不够|怎么|吗/;
 const ITSELF = /(?:先|自|反|多)问(?:自己|一句|一遍)?[：:]/;
-const asks = (sentence: string): boolean => (/[？?][)）」”』\s]*$/.test(sentence) ? ASKING.test(sentence) && !ITSELF.test(sentence) : !SETTLED.test(sentence) && WAITS.some((way) => way.test(sentence)));
+const asks = (sentence: string): boolean => (/[？?][)）」”』\s]*$/.test(sentence) ? ASKING.test(sentence) && !ITSELF.test(sentence) : !SETTLED.test(sentence) && WAITS.some((way) => way.test(sentence.replace(NONE, ''))));
 /** 写成小标题、单独一行的：「需要你定的两件事」「请属主定：」，后面的话隔得再远也算 */
 const TITLE = new RegExp(`^(?:\\d+[.、]\\s*)?(?:还|仍|现在)?(?:需要|等|待|请)(?:${HIM}|本人)${SOFT}(?:一句|${DO})`);
 
@@ -54,25 +62,29 @@ function before(lines: readonly string[]): string {
  *  byAgent：这一轮是别的智能体叫它做的，话里的「你」是那个智能体，写明属主的才算 */
 export function askIn(text: string, byAgent = false): { ask: string; about?: string } | undefined {
   const lines = linesOf(text), him = (s: string) => !byAgent || s.includes('属主');
-  const from = (n: number, said: string) => (/[：:]$|^.{0,24}[^。！!？?；;，,]$/.test(said) && lines[n + 1] ? `${said.replace(/[：:]$/, '')}：${lines[n + 1]}` : said);
+  // 题头连着下面一行；下面写着「无」的，是没有要他定的
+  const from = (n: number, said: string) => (!/[：:]$|^.{0,24}[^。！!？?；;，,]$/.test(said) || !lines[n + 1] ? said : EMPTY.test(lines[n + 1]) ? '' : `${said.replace(/[：:]$/, '')}：${lines[n + 1]}`);
   for (let n = lines.length - 1; n >= Math.max(0, lines.length - LAST); n--) {
     const parts = sentences(lines[n]), first = parts.findIndex((s) => asks(bare(s)) && him(s));
-    if (first < 0) continue;
-    const ask = from(n, parts.slice(first).join('').trim()), about = (ask.match(/[\p{L}\p{N}]/gu) ?? []).length > SHORT ? '' : before([...lines.slice(0, n), parts.slice(0, first).join('').trim()].filter(Boolean));
+    const ask = first < 0 ? '' : from(n, parts.slice(first).join('').trim());
+    if (!ask) continue;
+    const about = (ask.match(/[\p{L}\p{N}]/gu) ?? []).length > SHORT ? '' : before([...lines.slice(0, n), parts.slice(0, first).join('').trim()].filter(Boolean));
     return { ask, ...(about ? { about } : {}) };
   }
-  for (let n = lines.length - 1 - LAST; n >= 0; n--) if (TITLE.test(bare(lines[n])) && him(lines[n])) return { ask: from(n, lines[n]) };
+  for (let n = lines.length - 1 - LAST; n >= 0; n--) if (TITLE.test(bare(lines[n]).replace(NONE, '')) && him(lines[n]) && from(n, lines[n])) return { ask: from(n, lines[n]) };
   return undefined;
 }
 export const askOf = (text: string, byAgent = false): string | undefined => askIn(text, byAgent)?.ask;
 
-const UNIT = '(?:行|组|条|处|项|张|件|个)', CHANGES = '改动|变化|变更|更新|新增|差异';
+const UNIT = '(?:行|组|条|处|项|张|件|个)', SOME = `[1-9][\\d,]* ?${UNIT}`, WRITES = '更新|写入|写进|改动|变更|修正|刷新|重写', CHANGES = '改动|变化|变更|更新|新增|差异';
 /** 写明这次没有变化。零后面还有小数的不是零 */
 const SAME = new RegExp([
   `无(?:任何|新)?(?:${CHANGES}|变动|修改|进展|快照)`, `没有(?:任何|新的?)?(?:${CHANGES}|变动|修改|进展)`,
   `(?:^|[^\\d.])0 ?${UNIT}?(?:${CHANGES}|差|改)`, `(?:${CHANGES}|差额?|写入(?:行数)?)(?:为|是|[=＝：:])? ?0(?!\\.?\\d) ?${UNIT}?`,
   '未到齐', '(?:仍|都|均|全部)未到', '全同', '(?<!不)全对', '一分未变', '保持原状', '无需(?:重复)?写入', '未超[^。\\n]{0,8}静默',
 ].join('|'));
+/** 写着改了几行、写进几行的，变了：只说「没有新增」，原有的那些可能改过 */
+const WROTE = new RegExp(`(?:${WRITES}|改了|upsert)[^\\d。；\\n]{0,8}${SOME}|(?<![\\d.,-])${SOME}[^\\d。；\\n]{0,16}(?:${WRITES})`, 'i');
 /** 出了事。有一样就当他该知道，宁可多摆一张 */
 const WRONG = /失败|报错|出错|异常|超时|告警|卡在|卡住|没拿到|没取到|未取[得到]|不完整|缺项|部分成功|(?:未|没)(?:全|通)?过(?!期|多久|几)|还不能|停在|[采取找]不到|连不上|冲突|中断|被拒|拦[截下住了]|被[^。\n]{0,4}拦|过期|失效|对不上|不一致|不满足|不合规|不可用|落后|阻塞|缺口|未齐|未生成|跳过|停[写更项]|丢了|漏了|负数|赔偿|高水位|ok ?[=:] ?false|(?<![\w.,+])(?:40[13]|50[0234])(?![\w.,+]*\w| ?(?:行|组|条|处|项|张|件|个|款|元|家|单))|⚠/;
 /** 说的不是出了事的几个字，先去掉再找：写明没有的，和「异常回退」这样的名目。只认这几种写法，中间夹着别的字的（「没有处理的异常」「无法连接异常的那台」）是真的出了事 */
@@ -100,5 +112,5 @@ export function quietOf(text: string, by?: 'person' | 'deputy' | 'agent' | 'plan
   const head = headOf(text), lines = linesOf(text), all = lines.join(' ');
   if (WRONG.test(head)) return undefined;
   if (all.length <= 24 && ACK.test(all)) return 'ack';
-  return (by === 'plan' || (far && ROUNDS.test(lines[0].slice(0, 40)))) && SAME.test(head) ? 'same' : undefined;
+  return (by === 'plan' || (far && ROUNDS.test(lines[0].slice(0, 40)))) && SAME.test(head) && !WROTE.test(head) ? 'same' : undefined;
 }

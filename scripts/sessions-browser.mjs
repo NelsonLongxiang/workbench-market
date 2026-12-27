@@ -173,7 +173,7 @@ let clicks;
 const lives = new Map();
 const doing = (id) => { const { state = 'idle', why } = lives.get(id) ?? rowsOf('甲').find((s) => s.id === id) ?? {}; return { state, ...(why ? { why } : {}) }; };
 /** 别的电脑上开着的窗口：那台的程序替他打进去。没见过的浏览器先弹个框问他（allow：他点了允许、不允许，没点是 null）；
- *  windows：接下来几句那台怎么答，没有就是打进去了。打进去过的编号记着，同一句再送来不再打 */
+ *  windows：接下来几句那台怎么答，没有就是打进去了；gone 是打进去了，后来那个窗口把排着的扔了。打进去过的编号记着，同一句再送来不再打 */
 const browsers = new Map(), typed = new Map();
 let allow = null, windows = [];
 function typeInto(row, { id, text, speaker, browser, request_id: ask }, now) {
@@ -188,11 +188,11 @@ function typeInto(row, { id, text, speaker, browser, request_id: ask }, now) {
   if (!browsers.get(browser.id)) return no(403, 'browser-refused');
   const how = windows.shift();
   if (how === 'silent') return no(504, 'machine-silent');
-  if (how && how !== 'lost') return no(409, 'window', { why: how });
+  if (how && how !== 'lost' && how !== 'gone') return no(409, 'window', { why: how });
   // 打进窗口的，在它的记录里就是人说的一句
   const busy = doing(id).state === 'working', told = { ok: true, id, delivered: busy ? 'queued' : 'steered', request_id: ask };
   // 它在忙的，这句先停在那个窗口里，手上这一步完了才进记录
-  if (busy) held.set(id, [...held.get(id) ?? [], they(text, now, 'user')]); else add(short(id), they(text, now, 'user'));
+  if (how === 'gone') { /* 不会进记录 */ } else if (busy) held.set(id, [...held.get(id) ?? [], they(text, now, 'user')]); else add(short(id), they(text, now, 'user'));
   lives.set(id, { state: 'working' }); typed.set(ask, told);
   return how === 'lost' ? (res) => res.destroy() : [200, told];
 }
@@ -240,7 +240,7 @@ nodes.甲.version = '0.8.30'; nodes.乙.version = '0.8.27';
 
 /** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
  *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）, outside: [[会话号, 名字, 目标], …] 它没入网的, clicks: 甲节点上等他点「允许」的几条（null 是那台还说不出来）, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）, away: 列不列别的机器报上来、内容要现取的那个（写成几样的，照着改它那一行）,
- *  live: [会话号, 这会儿在做什么] 比清单新的（空的照清单）, heard: 办公室那台刚报过, allow: 那台弹出的框，他点了允许没有, windows: [接下来几句往窗口里打，那台怎么答] 不能打的原因、silent 没应答、lost 打进去了答复没回来,
+ *  live: [会话号, 这会儿在做什么] 比清单新的（空的照清单）, heard: 办公室那台刚报过, allow: 那台弹出的框，他点了允许没有, windows: [接下来几句往窗口里打，那台怎么答] 不能打的原因、silent 没应答、lost 打进去了答复没回来、gone 排着的后来没了,
  *  agent: [第几个智能体, 工具, 参数] }，会话号写整个的也行；回节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪）、智能体那一下的结果 */
 let agents = [];
 const numbered = (n) => (typeof n === 'number' ? dsh(n) : n);
