@@ -49,11 +49,11 @@ export const Config = defineConfig((env) => {
   return { life: { idleMs: idleDays * DAY_MS, maxMs: maxDays * DAY_MS }, warnings, legacyOnly: false };
 });
 
-const secure = (req: express.Request): boolean => req.secure || String(req.headers['x-forwarded-proto'] ?? '').split(',')[0].trim() === 'https';
+export const overHttps = (req: express.Request): boolean => req.secure || String(req.headers['x-forwarded-proto'] ?? '').split(',')[0].trim() === 'https';
 
 /** 发、续 wm_session 用同一套属性：持久（Max-Age）、HttpOnly、SameSite=Lax、Path=/，https 时带 Secure，不带 Domain */
 export function setSessionCookie(req: express.Request, res: express.Response, token: string, expiresAt: number, now = Date.now()): void {
-  res.cookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'lax', path: '/', secure: secure(req), maxAge: Math.max(0, expiresAt - now) });
+  res.cookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'lax', path: '/', secure: overHttps(req), maxAge: Math.max(0, expiresAt - now) });
 }
 
 /** 浏览器标着是从别的站点（cross-site、same-site）发来的：不续。没有这个头（命令行、老浏览器）和 same-origin、none 照常 */

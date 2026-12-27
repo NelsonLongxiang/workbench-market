@@ -3,7 +3,7 @@ import { choiceIn } from './asked-view.ts';
 import type { Choice } from './choice-view.ts';
 import { actionResult, call, notWoken, ownProblem, pageOf, pageQuery, requestId, type PageAsk, type SessionEvent, type SessionPage, type SessionProblem, type SessionResult } from './seat-session.ts';
 import type { SessionChannel } from './cordis-shell/conversation-datasource.ts';
-import { tailOf, type NodeList, type NodeRow, type SessionRow, type Tail } from './sessions-view.ts';
+import { tailOf, wordsIn, type NodeList, type NodeRow, type SessionRow, type Tail } from './sessions-view.ts';
 import type { Placed } from './todo-view.ts';
 
 const LIST = '/api/node-sessions', MESSAGES = '/api/node-sessions/messages', DRAFTS = '/api/node-sessions/drafts';
@@ -16,7 +16,22 @@ const REFUSED: Record<string, string> = {
   'machine-silent': '那台机器没应答，稍后会再试。',
   archived: '这个会话归档了，不再接话。',
   'not-joined': '这个会话没有接入组网，不能从这里说话。',
+  'browser-refused': '这个浏览器在那台电脑上被点了「不允许」，这句没有送过去。十分钟后可以再试一次。',
+  command: '「/」「!」开头的是命令，要去它自己的窗口里打，这句没有送过去。',
 };
+/** 没打进别的电脑上的窗口，那台说的是为什么。除了最后一样，一个字都没打 */
+const NOT_TYPED: Record<string, string> = {
+  off: '那台电脑上没开「替你打字」，这句没有送过去。',
+  window: '它不在能代打的窗口里，这句没有送过去。要说话，去它自己的窗口里说。',
+  exited: '它已经结束了，这句没有送过去。',
+  dialog: '那个窗口弹着一道题，要先去那里答它。这句没有送过去。',
+  draft: '那个窗口里有你打了一半没发的字，先去发掉或删掉。这句没有送过去。',
+  view: '那个窗口停在别的画面，看不到输入框。这句没有送过去。',
+  closed: '那个会话已经不在它的窗口里了，这句没有送过去。',
+  access: '那台电脑还没允许这个程序控制「终端」，这句没有送过去。',
+  unsent: '看不出它收下了：可能还停在它的输入框里，也可能没打进去。去那个窗口看一眼。',
+};
+const UNSURE = '没收到结果，不知道送到没有。先看看会话里有没有这句话；没有就再点一次，同一句不会送两遍。';
 /** unavailable：不许看了、会话没了，已经显示的也要清掉 */
 function problem(status: number, body: Record<string, unknown> | null, writing = false): SessionProblem {
   const code = String(body?.code ?? body?.error ?? '');
@@ -24,13 +39,17 @@ function problem(status: number, body: Record<string, unknown> | null, writing =
   const own = ownProblem(body ?? undefined);
   if (own) return own;
   if (code === 'session_draft_gone') return { ...said(String(body?.error)), gone: true };
-  if (status === 0) return said(writing ? '没收到结果，不知道发出去没有。先看看会话里有没有这句话。' : '连不上市场，稍后会再试。');
+  if (status === 0) return said(writing ? UNSURE : '连不上市场，稍后会再试。');
   if (code === 'node_session_login_required') return said('登录过期了，重新登录后再看。', true);
   if (code === 'node_session_owner_required') return said('只有市场属主能看各节点的会话。', true);
   if (code === 'outbound_off') return said('这个实例对外断开了，读不到节点。', true);
   if (code === 'node_session_node_changed') return said('这个节点现在连不上，稍后会再试。');
   if (/^node_session_(vault_unavailable|pairing_[a-z_]+|node_version)$/.test(code)) return said('市场还没和这个节点接通，要管理员配对。');
   if (/^owner-delegate/.test(code)) return said('市场在这个节点上的委托失效了，要管理员重新配对。');
+  // 首页上点的没有地方等：写明去点哪个框，点完再来
+  if (code === 'browser-asks') return said(`第一次从这个浏览器对它说话，这句没有送过去。去那台电脑上点「允许」（短码 ${String(body?.confirm ?? '看那边的框')}），再点一次。`);
+  if (code === 'window') return said(NOT_TYPED[String(body?.why)] ?? '没有打进它的窗口，去那边看一眼。');
+  if (writing && (code === 'machine-silent' || code === 'node-unavailable')) return said(UNSURE);
   if (REFUSED[code]) return said(REFUSED[code]);
   if (status === 404) return said('节点上找不到这个会话了。', true);
   const chinese = [body?.message, body?.error].find((t) => typeof t === 'string' && /[^\x00-\x7f]/.test(t)) as string | undefined;
@@ -86,15 +105,55 @@ export async function getChoice(node: string, session: string, signal: AbortSign
   return { ok: true, data: undefined };
 }
 
-/** 读一页、说一句、停当前轮 */
-export const sessionChannel = (node: string, session: string): SessionChannel => ({
-  read: (ask, signal) => read(node, session, ask, signal),
-  async act(action, signal) {
-    const r = await call(MESSAGES, signal, { node, session, ...action, request_id: requestId() });
-    if (r.status !== 200 || r.body?.ok !== true) return notWoken(action, r.body) ?? problem(r.status, r.body, true);
-    return actionResult(action, r.body, '已叫醒它，正在处理这句话。') ?? { ok: false, text: '节点没说清结果。先看看会话里有没有这句话。', unavailable: false };
-  },
-});
+/** 几毫秒再问一次他在那台电脑上点「允许」没有、最多等多久（那边的框五分钟没人点就收起来了）；没应答的送几次；一个编号那台记多久 */
+const ASK_EVERY = 3_000, ASK_FOR = 5 * 60_000, TRIES = 3, SAME_FOR = 9 * 60_000;
+const pause = (ms: number, stop: AbortSignal) => new Promise<void>((go) => { if (stop.aborted) return go(); const t = setTimeout(go, ms); stop.addEventListener('abort', () => { clearTimeout(t); go(); }, { once: true }); });
+/** 没收到答复：可能送到了，也可能没有。别的答复都是明说的 */
+const lostIn = ({ status }: { status: number }): boolean => status === 0 || status === 502 || status === 504;
+/** 不知道送到没有的那一句，一个会话记最近一句。他再发同一句还用这个编号、照头一次的送法（它这会儿闲了、忙了都不换），那台认得出是同一句，不会送两遍；
+ *  在会话里见到它了就不用记了。换个会话再回来也认得 */
+const doubts = new Map<string, { key: string; how: 'steer' | 'queue'; id: string; text: string; at: number; after: number }>();
+/** 读一页、说一句、停当前轮。别的电脑上开着的窗口，话由那台的程序打进去：没应答的自己再送几次；头一次从这个浏览器说，要等他去那台电脑上点「允许」（waits） */
+export function sessionChannel(node: string, session: string): SessionChannel {
+  const place = `${node} ${session}`, inWindow = !session.startsWith('session-');
+  let newest = -1;
+  return {
+    async read(ask, signal) {
+      const page = await read(node, session, ask, signal), doubt = doubts.get(place);
+      for (const e of page.ok ? page.data.events : []) {
+        if (doubt && e.seq > doubt.after && e.type === 'user/message' && wordsIn(e).includes(doubt.text)) doubts.delete(place);
+        newest = Math.max(newest, e.seq);
+      }
+      return page;
+    },
+    async act(action, signal, waits) {
+      const text = action.action === 'stop' ? '' : action.text, key = JSON.stringify([text, 'own' in action]), last = doubts.get(place);
+      const again = text && last?.key === key && Date.now() - last.at < SAME_FOR ? last : undefined, id = again?.id ?? requestId(), until = Date.now() + ASK_FOR;
+      if (again && action.action !== 'stop') action = { ...action, action: again.how };
+      const quit = waits ? AbortSignal.any([signal, waits.stop]) : signal;
+      let r: Awaited<ReturnType<typeof call>>, lost = 0, asked = false;
+      for (;;) {
+        r = await call(MESSAGES, signal, { node, session, ...action, request_id: id });
+        if (waits && r.body?.code === 'browser-asks') {
+          waits.confirm(String(r.body.confirm ?? '')); asked = true; lost = 0;
+          if (Date.now() > until) break;
+          // 等他去点的几分钟里线路断一下很常见，多送几次
+        } else if (!inWindow || !lostIn(r) || ++lost >= (asked ? 3 * TRIES : TRIES)) break;
+        await pause(ASK_EVERY, quit);
+        if (quit.aborted) break;
+      }
+      waits?.confirm(null);
+      // 草稿刚被收走：多半就是没收到答复的那一次送到了
+      const taken = lost > 0 && r.body?.code === 'session_draft_gone';
+      if (action.action !== 'stop' && (lostIn(r) || taken)) doubts.set(place, { key, how: action.action, id, text: text.trim().slice(0, 200), at: again?.at ?? Date.now(), after: again?.after ?? newest });
+      else if (last?.id === id) doubts.delete(place);
+      if (asked && r.body?.code === 'browser-asks') return { ok: false, text: `${waits!.stop.aborted ? '没有再等，' : '五分钟没有等到你在那台电脑上点「允许」，'}这句没有送过去，字还在。`, unavailable: false };
+      if (taken) return { ok: false, text: UNSURE, unavailable: false, gone: true };
+      if (r.status !== 200 || r.body?.ok !== true) return notWoken(action, r.body) ?? problem(r.status, r.body, true);
+      return actionResult(action, r.body, '已叫醒它，正在处理这句话。') ?? { ok: false, text: '节点没说清结果。先看看会话里有没有这句话。', unavailable: false };
+    },
+  };
+}
 
 /** 智能体替他拟好、等他发的几句，和请他办的事，先放的在前。谁放的后面都接着汉字写：名字以字母、数字结尾的隔开一格 */
 export async function getDrafts(signal: AbortSignal): Promise<SessionResult<Placed[]>> {

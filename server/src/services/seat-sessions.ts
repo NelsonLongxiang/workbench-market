@@ -18,8 +18,9 @@ export const SESSION_ID = /^session-[0-9a-f][0-9a-f-]{7,63}$/i;
  * 先叫醒再说（#1107 12-20 现场体验）：节点的 steer 只插进正在跑的那一轮，queue 只排到下一轮；席位闲着时两种都不会让它开新的一轮，
  * 本人说的话就一直挂着。节点的 trigger 在席位空闲时把这句话送进去并叫醒它（同一个 session.prompt 权限）。
  * 所以发话先试 trigger；节点说「正在忙」「确认不了是否空闲」或不认识 trigger（旧节点）时，退回本人选的 steer / queue，和以前一样。
+ * 说「这个编号用过，内容不一样」的也退回：上一次就是它正忙、按选的方式送的，只是答复没收到。照那种方式再送一次，它认得出是同一句，不会送两遍。
  */
-const TRIGGER_FALLBACK = new Set(['busy', 'no-idle-signal', 'mode']);
+const TRIGGER_FALLBACK = new Set(['busy', 'no-idle-signal', 'mode', 'request-id-conflict']);
 /**
  * 先问再做（#1107，属主 12-21 选 A：助理要动手时在对话里问本人，本人回「同意」再做）。
  * 只加在「本人对自己的助理」说的话前面（席位分给他、标了助理）；负责人、属主对席位说话照旧不加。
@@ -36,7 +37,7 @@ export type SessionClient = Pick<SdkClient, 'read' | 'stop'> & { prompt: Prompt 
 /** SDK 的类型只写了 steer / queue；trigger 走同一条路由、同一个 session.prompt 权限，节点按 mode 分 */
 export const sessionClient = ({ read, stop, prompt }: SdkClient): SessionClient => ({ read, stop, prompt: prompt as unknown as Prompt });
 /** 这件事该用什么样的客户端：各等多久、读的时候要不要过程 */
-export const clientOptions = (op: SessionOperation) => (op.kind === 'read' ? { timeoutMs: PAGE_TIMEOUT_MS, said: op.said } : op.kind === 'stop' ? {} : { timeoutMs: PROMPT_TIMEOUT_MS });
+export const clientOptions = (op: SessionOperation) => (op.kind === 'read' ? { timeoutMs: PAGE_TIMEOUT_MS, said: op.said, after: op.page.after } : op.kind === 'stop' ? {} : { timeoutMs: PROMPT_TIMEOUT_MS });
 
 /**
  * 对一个已经认准的会话做一件事：读一页、说一句、停当前轮。席位会话（本人、负责人）和属主的会话页（node-sessions.ts）共用这一处。

@@ -7,7 +7,7 @@ function json(res, status, value) { res.writeHead(status, { 'content-type': 'app
 
 /**
  * scope：配对时答应给的动作；能给几份不同的，写成几组（[[…], […]]），一份一个令牌（node.tokens），要的不在里面就不给。
- * answers：{ 路径: async ({ query, body, node, by }) => [状态码, 答复] }，by 是用第几份委托来的。
+ * answers：{ 路径: async ({ query, body, node, by, headers }) => [状态码, 答复] }，by 是用第几份委托来的；要自己写头、一段一段给字节的，回一个 (res) => …。
  * node.pairs：配对的答复另改成什么样（(答复) => 答复），试答得不对的。
  * node.version：名片上写的版本，不给就不写。
  * 收到的每个请求记在 node.requests 里（取名片另计在 node.cards），配对之外的请求没带对委托一律 403。
@@ -39,7 +39,9 @@ export function fakeDshNode(name, scope, answers) {
     }
     if (by < 0) return json(res, 403, { ok: false, code: 'owner-delegate-scope', error: '合成节点拒绝 ' + node.token });
     const answer = answers[url.pathname];
-    return answer ? json(res, ...await answer({ query, body, node, by })) : json(res, 404, { ok: false, error: 'fixture route not found' });
+    if (!answer) return json(res, 404, { ok: false, error: 'fixture route not found' });
+    const told = await answer({ query, body, node, by, headers: req.headers });
+    return typeof told === 'function' ? told(res) : json(res, ...told);
   });
   return node;
 }

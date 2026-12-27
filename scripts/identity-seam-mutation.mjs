@@ -15,6 +15,7 @@
  *   node scripts/identity-seam-mutation.mjs --shard k/N [--skip-baseline]  确定性均衡分片（#1532）：精确划分全量变体不重不漏；
  *                            --skip-baseline 仅允许在 k > 1 时使用（由 1 号分片承担基线验证）
  *   node scripts/identity-seam-mutation.mjs --list      只列出变体
+ *   node scripts/identity-seam-mutation.mjs --check     只核每个变体要找的那一句还在不在，不跑（一秒内；改了那些文件先跑它）
  *
  * 跑哪些（#1532 裁定）：PR 按路径选、main 全量。判定强度不变——被选中的每个变体照旧必须变红。
  */
@@ -26,7 +27,7 @@ import { readChangedFiles, selectMutantsForChanges } from './lib/identity-mutati
 import { assignShard, estimateBaselineHeadroom, orderMutantsByWeight, orderSuitesByWeight, parseShardSpec } from './lib/identity-mutation-shard.mjs';
 
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
-  console.log('Usage: node scripts/identity-seam-mutation.mjs [--jobs 1|2] [--only id[,id]] [--select-from <changed-files>] [--shard k/N [--skip-baseline]] [--list]\n--select-from <file>  Pick mutants by changed paths (#1532): PR selects by path, main runs all.\n                     Unclassifiable, shared-layer or unreadable input runs ALL mutants.\n--shard k/N          Run balanced shard k of N (1 <= k <= N); shards partition selected mutants with zero drops.\n--skip-baseline      Skip unchanged-copy baseline (only valid with --shard k/N where k > 1).\n--help, -h  Show usage only; never create copies or run suites.');
+  console.log('Usage: node scripts/identity-seam-mutation.mjs [--jobs 1|2] [--only id[,id]] [--select-from <changed-files>] [--shard k/N [--skip-baseline]] [--list] [--check]\n--select-from <file>  Pick mutants by changed paths (#1532): PR selects by path, main runs all.\n                     Unclassifiable, shared-layer or unreadable input runs ALL mutants.\n--shard k/N          Run balanced shard k of N (1 <= k <= N); shards partition selected mutants with zero drops.\n--skip-baseline      Skip unchanged-copy baseline (only valid with --shard k/N where k > 1).\n--help, -h  Show usage only; never create copies or run suites.');
   process.exit(0);
 }
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -261,7 +262,7 @@ const MUTANTS = [
   { id: 'renew-extends-old', what: '续期：升级前的旧会话（没有上限）按新上限续长', file: 'server/src/services/login-session.ts', suites: ['session-persistence-test.mjs'],
     find: '    const cap = Number(row.cap ?? row.expiresAt);', replace: '    const cap = Number(row.cap ?? (now + life.maxMs));' },
   { id: 'session-cookie-not-persistent', what: '会话 cookie 不带 Max-Age（关了浏览器就掉）', file: 'server/src/session-policy.ts', suites: ['session-persistence-test.mjs'],
-    find: ", secure: secure(req), maxAge: Math.max(0, expiresAt - now) });", replace: ", secure: secure(req) });" },
+    find: ", secure: overHttps(req), maxAge: Math.max(0, expiresAt - now) });", replace: ", secure: overHttps(req) });" },
   { id: 'renew-on-pages', what: '续期：页面和静态文件的应答也带 Set-Cookie', file: 'server/src/session-policy.ts', suites: ['session-persistence-test.mjs'],
     find: "      if (req.path.startsWith('/api/') && !fromElsewhere(req)) {", replace: '      if (!fromElsewhere(req)) {' },
   { id: 'ttl-min-ignored', what: '旧变量 WM_SESSION_TTL_MIN 单独设时不起作用（按缺省 30 天）', file: 'server/src/session-policy.ts', suites: ['session-persistence-test.mjs'],
@@ -575,6 +576,13 @@ if (process.argv.includes('--list')) {
   await new Promise((done) => process.stdout.write(MUTANTS.map((m) => `${m.id}\t${m.file}\t${m.what}\n`).join(''), done));
   process.exit(0);
 }
+/** 那个文件里要找的那一句恰好一处；不是的写明是哪个变体 */
+const stale = (m, text) => { const hits = text.split(m.find).length - 1; return hits === 1 ? '' : `变体 ${m.id} 过期了：${m.file} 里要找的那一句出现了 ${hits} 次（应为 1）`; };
+if (process.argv.includes('--check')) {
+  const lost = MUTANTS.map((m) => stale(m, readFileSync(join(ROOT, m.file), 'utf8'))).filter(Boolean);
+  console.log(lost.join('\n') || `${MUTANTS.length} 个变体要找的那一句都在`);
+  process.exit(lost.length ? 1 : 0);
+}
 const onlyArg = process.argv.indexOf('--only');
 const ONLY = onlyArg >= 0 ? String(process.argv[onlyArg + 1] ?? '').split(',').filter(Boolean) : null;
 if (ONLY) {
@@ -636,8 +644,8 @@ function plant(name, mutant) {
   if (mutant) {
     const file = join(tree, mutant.file);
     const text = readFileSync(file, 'utf8');
-    const hits = text.split(mutant.find).length - 1;
-    if (hits !== 1) throw new Error(`变体 ${mutant.id} 过期了：${mutant.file} 里要找的那一句出现了 ${hits} 次（应为 1）`);
+    const lost = stale(mutant, text);
+    if (lost) throw new Error(lost);
     writeFileSync(file, text.replace(mutant.find, () => mutant.replace));
   }
   return tree;

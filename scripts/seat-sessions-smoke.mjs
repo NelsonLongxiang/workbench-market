@@ -116,7 +116,7 @@ const peer = createServer(async (req, res) => {
   if (url.pathname === '/__dsh_a2a/user/session' && url.searchParams.get('id') === session) {
     whileAnswering?.();
     const events = tellsAll ? everything.map((e) => ({ ...e, steps: 2 })) : [spoke(0, 'user', line), ...(url.searchParams.has('before') ? [] : assignmentExchange)];
-    return json(res, 200, { ok: true, id: session, format: url.searchParams.get('format'), events, secret: token });
+    return json(res, 200, { ok: true, id: session, format: url.searchParams.get('format'), events, now: { state: 'working', since: 1 }, secret: token });
   }
   if (url.pathname === '/__dsh_a2a/user/session/prompt' && body?.id === session) {
     if (drop) { req.socket.destroy(); return; }
@@ -439,7 +439,7 @@ try {
       assert.equal(requests[before+1].query.steps, 'none');
       assert.equal(JSON.parse(requests[before+1].headers['x-dsh-on-behalf-of']).id, 'user:alpha');
     });
-    await check('节点不理会「只要两边说的话」、把过程也给了，每句还写着后面做了几步：本人和负责人拿到的仍只有两边说的话，几步也不给', async () => {
+    await check('节点不理会「只要两边说的话」、把过程也给了，每句还写着后面做了几步、这会儿在做什么：本人和负责人拿到的仍只有两边说的话，几步、在做什么都不给', async () => {
       tellsAll = true;
       try {
         for (const viewer of [SESSIONS.alpha, SESSIONS.beta]) {

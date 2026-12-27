@@ -8,7 +8,8 @@
 import type { UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { fail, object, type JsonObject } from './node-delegate.ts';
 
-export interface PageAsked { readonly before?: number; readonly limit?: number; readonly chars?: number }
+/** after：手上最新的是哪一件，只要它之后的；不和 before 一起用 */
+export interface PageAsked { readonly before?: number; readonly after?: number; readonly limit?: number; readonly chars?: number }
 
 /** 位置最大到这里：页面把一件事拆成几样画，每样再占一个编号，拆完还得是准确的整数 */
 export const MAX_PLACE = 2 ** 43 - 1;
@@ -73,7 +74,7 @@ function older({ from, to, entries }: JsonObject, before = Infinity): JsonObject
 }
 
 /** said：只要两边说的话。节点该照办，多给了也不交出去：看得到席位会话的不止属主。
- *  steps：节点只给说的话时，会写上每一句后面又调了几个工具；这个数也只给属主 */
+ *  steps：节点只给说的话时，会写上每一句后面又调了几个工具；这个数、它此刻在不在干活，也只给属主 */
 export function sessionPage(answer: JsonObject, { before, chars = 500 }: PageAsked, { said = false, steps = false } = {}): UserResult<JsonObject> {
   const refused = fail(502, 'seat_session_node_response', '节点返回了无效会话页');
   const old = 'entries' in answer, page = old ? older(answer, before) : answer;
@@ -98,5 +99,7 @@ export function sessionPage(answer: JsonObject, { before, chars = 500 }: PageAsk
   const first = (page.events[0] as JsonObject | undefined)?.seq as number | undefined, { next } = page;
   // 往前翻一定要越翻越早：不然页面会一直要同一页
   if (next !== undefined && (!place(next) || next > (first ?? (before ?? Infinity) - 1))) return refused;
-  return { ok: true, events, ...(next === undefined ? {} : { next }) };
+  // anew：手上那一件节点的记录里没有了，记录是重新开始的，手上的都不作数。now：读这一页的时候它在做什么（0.8.30 起，只有最新一页有）
+  const state = steps && object(answer.now) ? label(answer.now.state, 40) : null, why = state && label((answer.now as JsonObject).why, 40);
+  return { ok: true, events, ...(next === undefined ? {} : { next }), ...(answer.anew === true ? { anew: true } : {}), ...(state ? { now: { state, ...(why ? { why } : {}) } } : {}) };
 }

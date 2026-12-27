@@ -10,7 +10,7 @@ import { carry, loginNow } from './api';
 import type { Choice } from './choice-view';
 import { getChoice, getDrafts, getNodes, getSessions, getTail } from './node-session';
 import type { SessionProblem } from './seat-session';
-import { allRows, MARKS_KEY, marksText, near, newMarks, parseMarks, seenTo, withChoice, withDrafts, withTail, worthAsk, worthLook, worthScan, type Looked, type Marks, type NodeList, type NodeRow, type Row, type Tail } from './sessions-view';
+import { allRows, MARKS_KEY, marksText, near, newMarks, parseMarks, seenTo, withChoice, withDrafts, withLive, withTail, worthAsk, worthLook, worthScan, type Live, type Looked, type Marks, type NodeList, type NodeRow, type Row, type Tail } from './sessions-view';
 import { takenOut } from './todo-send';
 import { sideTodos, type Placed } from './todo-view';
 import { useRepeat } from './use-repeat';
@@ -133,8 +133,8 @@ function useLooks(rows: Row[], marks: Marks, reading: boolean, picked: string, r
   return { rows: now, looking, asking, note, noteChoice, found, setFound };
 }
 
-/** on：该不该读，不是市场属主的一条请求都不发；pickOf：哪一个正在窗口里开着 */
-export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined = () => undefined) {
+/** on：该不该读，不是市场属主的一条请求都不发；pickOf：哪一个正在窗口里开着；live：窗口刚读到它在做什么 */
+export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined = () => undefined, live?: Live) {
   const [lists, setLists] = useState<NodeList[] | null>(null);
   const [problem, setProblem] = useState<SessionProblem | null>(null);
   /** 等他发的草稿，各台机器的一起问；没读成就留着上次的，一次都没读成过的 asked 是 0 */
@@ -183,7 +183,7 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
 
   // 看没看过是按人记的：还没问清是谁，先不列，免得把看过的当没看过、替人开错一个
   const reading = !problem && (!known || lists === null || (lists.length > 0 && !drafts) || lists.some((l) => l.sessions === null && !l.problem));
-  const all = useMemo(() => (known ? allRows(lists ?? []) : []), [known, lists]);
+  const all = useMemo(() => (known ? allRows(lists ?? []).map((r) => withLive(r, live)) : []), [known, lists, live]);
   const { rows: looked, looking, asking, note, noteChoice, found, setFound } = useLooks(all, marks, reading, pickOf(all)?.key ?? '', read);
   /** 点了回答的、不用了的，先从单子上拿走 */
   const out = useSyncExternalStore(takenOut.subscribe, takenOut.get), placed = useMemo(() => drafts && { ...drafts, list: drafts.list.filter((d) => !out.has(d.id)) }, [drafts, out]);

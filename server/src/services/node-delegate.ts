@@ -74,25 +74,30 @@ const boundedFetch = (timeoutMs: number): typeof fetch => async (input, init) =>
 
 /**
  * 读会话时请节点一件事一条地给（format=events，A2A-NET 0.8.28 起；said：只要两边说的话）。更早的不认，照旧只给说的话，请它留着换行（lines=keep）。
- * 用的 SDK 还没有这几个选项，加在它拼好的地址上。
+ * after：手上最新的是哪一件，只要它之后的（0.8.32 起；更早的不认，照旧给整页）。用的 SDK 还没有这几个选项，加在它拼好的地址上。
  */
-const asEvents = (send: typeof fetch, said: boolean): typeof fetch => (input, init) => {
+const asEvents = (send: typeof fetch, said: boolean, after?: number): typeof fetch => (input, init) => {
   const url = new URL(String(input));
   if (init?.method === 'GET' && url.pathname.endsWith('/user/session')) {
-    for (const [name, value] of Object.entries({ format: 'events', lines: 'keep', ...(said ? { steps: 'none' } : {}) })) url.searchParams.set(name, value);
+    for (const [name, value] of Object.entries({ format: 'events', lines: 'keep', ...(said ? { steps: 'none' } : {}), ...(after === undefined ? {} : { after: String(after) }) })) url.searchParams.set(name, value);
   }
   return send(url, init);
 };
 
 /** 睡着的会话没叫醒，那台说的是为什么（A2A-NET 0.8.30 起；更早的不说）：只递认得的几种，页面照着写成人话（web/src/seat-session.ts 的 notWoken） */
 const NOT_WOKEN = ['memory', 'excluded', 'loading', 'reset', 'failed'];
-type Refusal = UserFailure & { why?: unknown };
+/** 话没打进别的电脑上开着的窗口（0.8.32 起），那台说的是为什么。页面照着写成人话（web/src/node-session.ts 的 NOT_TYPED） */
+const NOT_TYPED = ['off', 'window', 'exited', 'dialog', 'draft', 'view', 'closed', 'access', 'unsent'];
+const REASONS = new Map<string, readonly string[]>([['not-live', NOT_WOKEN], ['window', NOT_TYPED]]);
+type Refusal = UserFailure & { why?: unknown; confirm?: unknown };
 
 export function nodeFailure(result: Refusal, token?: string): UserFailure {
   const validStatus = Number.isInteger(result.status) && result.status >= 400 && result.status < 600;
   const sanitize = (text: string) => (token ? text.replaceAll(token, '[redacted]') : text).slice(0, 512);
-  const why = result.code === 'not-live' && NOT_WOKEN.find((x) => x === result.why);
-  return { ...fail(validStatus ? result.status : 502, sanitize(result.code), sanitize(result.error)), ...(why ? { why } : {}) };
+  const why = REASONS.get(result.code)?.find((x) => x === result.why);
+  // 那台的屏幕上正问着让不让这个浏览器说话：框里写着这四个字，页面上也写，他对得上才点「允许」
+  const confirm = result.code === 'browser-asks' && typeof result.confirm === 'string' && /^[A-Z0-9]{4}$/.test(result.confirm) ? { confirm: result.confirm } : {};
+  return { ...fail(validStatus ? result.status : 502, sanitize(result.code), sanitize(result.error)), ...(why ? { why } : {}), ...confirm };
 }
 
 export abstract class NodeDelegateService extends Service {
@@ -149,8 +154,8 @@ export abstract class NodeDelegateService extends Service {
 
   /** 对节点上的会话办一件 SDK 还没有的事：写法照它，同样的头、不跟着跳转、答复有上限；没收到答复、节点不接，也回同样的失败 */
   protected async ask(node: PinnedPeer, secret: string, path: string, body: JsonObject, timeoutMs = READ_TIMEOUT_MS): Promise<UserResult<JsonObject>> {
-    const refused = (status: number, { code, error, why }: JsonObject) => nodeFailure(
-      { ...fail(status, typeof code === 'string' ? code : 'node-refused', typeof error === 'string' ? error : '节点没有接这个请求'), why }, secret);
+    const refused = (status: number, { code, error, why, confirm }: JsonObject) => nodeFailure(
+      { ...fail(status, typeof code === 'string' ? code : 'node-refused', typeof error === 'string' ? error : '节点没有接这个请求'), why, confirm }, secret);
     try {
       const reply = await boundedFetch(timeoutMs)(node.root_url + '/__dsh_a2a/user/session/' + path, {
         method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json', 'x-dsh-owner-delegate': secret }, body: JSON.stringify(body),
@@ -162,8 +167,8 @@ export abstract class NodeDelegateService extends Service {
 
   /** 节点客户端。代办人只用于节点留痕，不参与授权。SDK 回失败时只留代号和说法，没叫醒的原因（why）从节点的答复里另外取 */
   protected clientFor(node: PinnedPeer, delegate: NonNullable<Awaited<ReturnType<NodeDelegateService['storedDelegate']>>>['delegate'],
-    actor: { principal: string; display_name: string }, { timeoutMs = READ_TIMEOUT_MS, said = false }: { timeoutMs?: number; said?: boolean } = {}) {
-    const send = asEvents(boundedFetch(timeoutMs), said);
+    actor: { principal: string; display_name: string }, { timeoutMs = READ_TIMEOUT_MS, said = false, after }: { timeoutMs?: number; said?: boolean; after?: number } = {}) {
+    const send = asEvents(boundedFetch(timeoutMs), said, after);
     let why: unknown;
     const client = createUserClient({
       baseUrl: node.root_url, delegate, onBehalfOf: nameTag(actor),
