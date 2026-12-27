@@ -112,7 +112,7 @@ const LISTS = {
     { id: dsh(40), name: '点检排班', joined: true, live: true, archived: false, status: 'idle', waiting: [{ what: '班次怎么排：每人连上三天，还是隔天轮？', since: ago(170 * MIN) }], mtimeMs: ago(170 * MIN) },
     { id: dsh(41), name: '夜班交接记录', joined: true, live: false, archived: false, mtimeMs: ago(9 * HOUR) },
     { id: dsh(42), name: '备件领用登记', joined: true, live: true, archived: false, status: 'idle', mtimeMs: ago(26 * HOUR) },
-    { id: 'claude-code:c2', name: '采购比价', harness: 'claude-code', machine: office, state: 'working', can: [], waiting: [{ what: '两家报价差 8%：选便宜的，还是选交期短 6 天的？', since: ago(25 * MIN) }], said: { text: '两家都能做，差在交期。', at: ago(25 * MIN) }, mtimeMs: ago(25 * MIN), url: 'https://chat.synthetic.invalid/s/c2' },
+    { id: 'claude-code:c2', name: '采购比价', harness: 'claude-code', machine: office, state: 'working', can: [], waiting: [{ what: '两家报价差 8%：选便宜的，还是选交期短 6 天的？', since: ago(25 * MIN) }], said: { text: '两家都能做，差在交期。', at: ago(25 * MIN) }, mtimeMs: ago(MIN), url: 'https://chat.synthetic.invalid/s/c2' },
     { ...same, can: ['read'] },
     { id: 'codex:x1', name: '接口文档补全', harness: 'codex', machine: office, state: 'lost', can: [], said: { text: '还差三个接口的出参说明。', at: ago(4 * HOUR) }, mtimeMs: ago(4 * HOUR) },
   ],
@@ -134,7 +134,7 @@ let mac = null;
 const rowsOf = (name) => (name === '乙' ? LISTS.乙 : [...LISTS[name], ...(mac === null ? [] : macRows(mac))].map((s) => {
   if (!s.id.startsWith('session-')) return s;
   const { status, ...row } = s, last = short(s.id).findLast((e) => e.type === 'assistant/message' && words(e));
-  return { ...row, harness: 'dsh', machine: { id: 'node-' + name, name: `合成车间${name}` }, state: status === 'running' ? 'working' : 'idle', can: row.can ?? ['read', 'say', ...(s.live ? ['stop'] : [])], said: { text: words(last), at: last.time }, ...tells.get(s.id) };
+  return { ...row, harness: 'dsh', machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(status === 'running' ? { state: 'working' } : row.waiting?.length ? { state: 'stopped', why: 'dialog' } : { state: 'idle' }), can: row.can ?? ['read', 'say', ...(s.live ? ['stop'] : [])], said: { text: words(last), at: last.time }, ...tells.get(s.id) };
 }));
 /** 算有人在说话的来历；别的是宿主自己塞的提示 */
 const SPEAKS = new Set(['user', 'user-question-reply', 'a2a-owner-proxy', 'a2a-relay', 'peer', 'schedule']);

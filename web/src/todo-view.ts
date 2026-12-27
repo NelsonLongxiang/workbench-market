@@ -1,13 +1,13 @@
 /**
  * 全景上的一张单子「要你动手」，只给市场属主：凡是等他本人的都在这一张上——会话在等的、智能体请他办的、等他点「允许」的配对、等他拍板的。
- * 有期限的按期限，没有的按等了多久、久的在前；办完自己消失。这里只管判断：哪些上单子、怎么排、写什么话，画在 components/TodoList.tsx。
+ * 有期限的按期限，没有的新来的在前；办完自己消失。这里只管判断：哪些上单子、怎么排、写什么话，画在 components/TodoList.tsx。
  * 件数只有一个：全景的那一句、单子的标题、侧栏的角标，都数这里给出来的。不碰 React，scripts/todo-view-unit.mjs 直接测。
  */
 import { splitElsewhereStale, groupCards, isMine, waitingSince, type AttentionItem } from './attention-view.ts';
 import { leftText } from './choice-view.ts';
 import type { Draft } from './cordis-shell/seat-conversation/drafts.ts';
 import type { Talks } from './home-view.ts';
-import { choosing, clockOf, parts, placesOf, sinceOf, stillAsked, untilOf, type Click, type Marks, type NodeList, type Row } from './sessions-view.ts';
+import { clockOf, needsOf, parts, placesOf, stillAsked, type Click, type Marks, type Need, type NodeList, type Row } from './sessions-view.ts';
 
 /** 智能体请他办的一件事（server/src/services/session-drafts.ts 核过长短、看不见的字、去处）。by：几点前；answers：能点的回答，按钮写 label，点了发 text */
 export interface TodoAsk { title: string; advice?: string; why?: string; by?: number; link?: string; steps?: string[]; answers?: { label: string; text: string }[] }
@@ -16,26 +16,27 @@ export interface Placed extends Draft { readonly node: string; readonly todo?: T
 
 /** at：从几时等起；until：到几时为止 */
 export type Todo = { key: string; at: number; until?: number } & (
-  | { kind: 'talk'; row: Row }
-  /** name、where：说给哪个会话听、在哪台机器；voice：那台认不认是他本人说的 */
-  | { kind: 'entry'; entry: Placed; name: string; where: string; voice?: boolean }
+  /** 一个会话等着他的一件；一个会话有几件，就是几条 */
+  | { kind: 'talk'; row: Row; need: Need }
+  /** name、where：说给哪个会话听、在哪台机器，row：清单上的那一行；voice：那台认不认是他本人说的 */
+  | { kind: 'entry'; entry: Placed; row?: Row; name: string; where: string; voice?: boolean }
   | { kind: 'click'; click: Click; where: string; place: string; href: string }
   | { kind: 'decide'; item: AttentionItem });
 
-/** 有期限的在前、近的更前；都没有的，等得久的在前 */
-export const inOrder = (all: readonly Todo[]): Todo[] => [...all].sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity) || a.at - b.at || (a.key < b.key ? -1 : 1));
+/** 有期限的在前、近的更前；都没有的，新来的在前：放了几天没理的不总压在最上面，收起来的也是它们 */
+export const inOrder = (all: readonly Todo[]): Todo[] => [...all].sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity) || b.at - a.at || (a.key < b.key ? -1 : 1));
 
 /** 一份请他办的事，说给哪个会话听、在哪台机器、那台认不认是他本人说的。会话不在清单上（归档了、那台没应答）的，不写名字 */
 export function entryOf(entry: Placed, lists: readonly NodeList[], rows: readonly Row[]): Extract<Todo, { kind: 'entry' }> {
   const row = rows.find((r) => r.id === entry.session && r.node === entry.node) ?? rows.find((r) => r.id === entry.session);
-  return { kind: 'entry', key: `entry ${entry.id}`, at: entry.at, until: entry.todo?.by, entry, name: row?.name ?? '', where: row?.where ?? placesOf(lists).get(entry.node)?.where ?? '', voice: lists.find((l) => l.node.id === entry.node)?.node.voice };
+  return { kind: 'entry', key: `entry ${entry.id}`, at: entry.at, until: entry.todo?.by, entry, row, name: row?.name ?? '', where: row?.where ?? placesOf(lists).get(entry.node)?.where ?? '', voice: lists.find((l) => l.node.id === entry.node)?.node.voice };
 }
-/** 不归「关注」管的几样：会话在等的、智能体请他办的、等他点「允许」的。同一个会话既有请他办的事、又只是看着像在等他的，写那件事就够了 */
+/** 不归「关注」管的几样：会话在等的、智能体请他办的、等他点「允许」的。一件一条，几件就是几条（sessions-view.ts 的 needsOf） */
 export function sideTodos(lists: readonly NodeList[], rows: readonly Row[], placed: readonly Placed[], marks: Marks, now = Date.now()): Todo[] {
   const look = { marks: { ...marks, pins: [] }, now }, places = placesOf(lists);
   const waiting = parts(rows.map((r) => stillAsked(r, look)), look).find((g) => g.part === 'waiting')?.rows ?? [];
   return [
-    ...waiting.filter((r) => !r.todo || r.waiting?.length || choosing(r) || r.draft).map((row): Todo => ({ kind: 'talk', key: `talk ${row.key}`, at: sinceOf(row), until: untilOf(row), row })),
+    ...waiting.flatMap((row) => needsOf(row, now).filter((need) => need.kind !== 'todo').map((need): Todo => ({ kind: 'talk', key: `talk ${row.key} ${need.key}`, at: need.at, until: need.until, row, need }))),
     ...placed.filter((d) => d.todo).map((d) => entryOf(d, lists, rows)),
     ...lists.flatMap(({ node, clicks }) => (clicks ?? []).flatMap((click): Todo[] => {
       // 去处只认那台自己的路径，拼在它登记的地址后面

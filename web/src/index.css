@@ -975,7 +975,7 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-talk:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: -3px; }
 .wm-talk-who { display: flex; align-items: baseline; gap: var(--wm-space-2); min-width: 0; }
 .wm-talk-who b, .wm-talk-said { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wm-talk-who > span, .wm-talk-at { flex: none; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); white-space: nowrap; }
+.wm-talk-who > span:not(.wm-ss-sign), .wm-talk-at { flex: none; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); white-space: nowrap; }
 .wm-talk-said { color: var(--wm-color-text-secondary); }
 .wm-talk-said.ask { color: var(--wm-color-text); }
 .wm-talk :is(.wm-go-btn, .wm-talk-go) { justify-self: end; box-sizing: border-box; min-width: 100%; height: 32px; padding: 0 var(--wm-space-2); }
@@ -1011,8 +1011,10 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-todo-options i { margin-left: var(--wm-space-2); color: var(--wm-color-primary); font-style: normal; }
 .wm-todo-options span { margin-left: var(--wm-space-2); }
 .wm-todo-trouble { margin-top: var(--wm-space-3); }
-/* 会话窗口最上面，智能体请他办的事 */
+/* 会话窗口最上面，等他的几件，一件一张 */
 .wm-ss-todo { flex: none; max-height: 40vh; overflow: auto; border-bottom: 1px solid var(--wm-state); background: var(--wm-state-bg); }
+.wm-ss-todo > .wm-decision + .wm-decision { border-top: 1px solid var(--wm-color-border); }
+.wm-ss-todo .wm-decision-title .ant-typography { margin-left: var(--wm-space-1); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-body); }
 .wm-home-sum { margin: var(--wm-space-1) 0 var(--wm-space-6) !important; }
 .wm-home-box { border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-lg); padding: var(--wm-space-6); background: var(--wm-color-surface); }
 .wm-sec-h { display: flex; align-items: center; gap: var(--wm-space-2); margin: var(--wm-space-8) 0 var(--wm-space-3); }
@@ -1514,6 +1516,10 @@ button.wm-chat-option:hover { background: var(--wm-color-row-hover); }
 .wm-ss-sign { flex: none; display: inline-flex; align-items: center; gap: var(--wm-space-1); padding: 1px 7px; border-radius: var(--wm-radius-sm); background: var(--wm-state); color: var(--wm-color-on-primary); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-body-strong); white-space: nowrap; }
 .wm-ss-sign[data-tone=plain] { background: var(--wm-color-neutral-bg); color: var(--wm-color-neutral); }
 .wm-ss-sign > i { width: 6px; height: 6px; border-radius: var(--wm-radius-full); background: currentColor; animation: wm-ss-breathe 1.8s ease-in-out infinite; }
+/* 几件等他定：浅底、描边的小标，和实色的状态签分得开；窗口标题上的点了收起、展开 */
+.wm-ss-n { flex: none; display: inline-flex; align-items: center; gap: var(--wm-space-1); margin-right: var(--wm-space-2); padding: 0 7px; border: 1px solid var(--wm-state); border-radius: var(--wm-radius-full); background: var(--wm-state-bg); color: var(--wm-state-ink); font: inherit; font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-body-strong); line-height: 18px; white-space: nowrap; }
+button.wm-ss-n { min-height: 32px; margin: -5px 0; padding: 0 var(--wm-space-3); cursor: pointer; }
+button.wm-ss-n:hover { box-shadow: inset 0 0 0 1px var(--wm-state); }
 @keyframes wm-ss-breathe { 50% { transform: scale(0.6); opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .wm-ss-sign > i { animation: none; } }
 .wm-ss > .wm-page-body { flex: 1; display: flex; flex-direction: column; gap: var(--wm-space-2); min-height: 0; padding-bottom: var(--wm-space-3); }
