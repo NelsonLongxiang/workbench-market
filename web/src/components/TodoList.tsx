@@ -3,7 +3,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { App, Button } from 'antd';
-import { aboutOf, choosing, homeGo, homeLine, optionsOf, toneOf, type Row } from '../sessions-view';
+import { goOf, signOf, toneOf } from '../sessions-view';
 import { nameOf, type Option } from '../choice-view';
 import { findNav } from '../nav';
 import { pageLink } from '../page-paths';
@@ -13,6 +13,7 @@ import { answer, letDrop } from '../todo-send';
 import { clickLines, clickTitle, dueText, type Todo } from '../todo-view';
 import DecisionCard from './DecisionCard';
 import RelTime from './RelTime';
+import Sign from './Sign';
 
 /** 先摆这么多件，其余的点一下在原处展开 */
 const SHOWN = 8;
@@ -24,14 +25,14 @@ export const Options = ({ options }: { options: readonly Option[] }) => <ol clas
   return <li key={i}><b>{name}</b>{best && <i>它推荐</i>}{o.description && <span>{o.description}</span>}</li>;
 })}</ol>;
 
-/** 一个会话在等他：整行都能点，直接到那个会话 */
-function Talk({ row, until, at, lead }: { row: Row; until?: number; at: number; lead: boolean }) {
-  const { options, rest } = optionsOf(row), about = aboutOf(row);
+/** 一个会话等着他的一件：整行都能点，直接到那个会话。名字前面写它自己此刻怎样 */
+function Talk({ row, need, until, at, lead }: Extract<Todo, { kind: 'talk' }> & { lead: boolean }) {
+  const { ask, alone, about, options, rest } = need;
   return <Link to={`/sessions?${new URLSearchParams({ node: row.node, s: row.id })}`} className="wm-talk" data-testid="home-talk">
-    <span className="wm-talk-who" title={`${row.name} · ${row.place}`}><b>{row.name}</b><span>{row.where}</span></span>
-    <span className="wm-talk-said ask">{homeLine(row)}</span>
-    <span className="wm-talk-at">{until && !choosing(row)?.over ? dueText(until) : ago(at)}</span>
-    <span className={lead ? 'wm-go-btn' : 'wm-talk-go'}>{homeGo(row)}</span>
+    <span className="wm-talk-who" title={`${row.name} · ${row.place}`}><Sign {...signOf(row)} /><b>{row.name}</b><span>{row.where}</span></span>
+    <span className="wm-talk-said ask">{alone ?? ask}</span>
+    <span className="wm-talk-at">{until ? dueText(until) : ago(at)}</span>
+    <span className={lead ? 'wm-go-btn' : 'wm-talk-go'}>{goOf(row, need)}</span>
     {about && <span className="wm-talk-more wm-talk-about">{about}</span>}
     {(options.length > 0 || rest) && <span className="wm-talk-more">{options.length > 0 && <Options options={options} />}{rest}</span>}
   </Link>;
@@ -47,12 +48,12 @@ const Card = ({ head, when, title, children, acts }: { head: ReactNode; when: Re
 
 /** 智能体请他办的一件事。inside：已经在那个会话的窗口里了，不再写是哪个会话 */
 export function Entry({ todo, lead = false, inside = false, again }: { todo: Extract<Todo, { kind: 'entry' }>; lead?: boolean; inside?: boolean; again: () => void }) {
-  const { message } = App.useApp(), navigate = useNavigate(), { entry, name, where, voice, until, at } = todo, ask = entry.todo!, { answers } = ask;
+  const { message } = App.useApp(), navigate = useNavigate(), { entry, row, name, where, voice, until, at } = todo, ask = entry.todo!, { answers } = ask;
   const page = pageLink(ask.link), out = page ? null : safeLink(ask.link), go = page ? `去「${findNav(page.split(/[?#]/)[0])?.page.name ?? '那一页'}」` : out ? `打开 ${out.host}` : '';
   const there = `/sessions?${new URLSearchParams({ node: entry.node, s: entry.session })}`;
   /** 有去处的，先去那里办；没有的，第一个回答就是最该点的 */
   const first = (on: boolean) => (lead && on ? 'primary' : 'default');
-  return <Card head={<>{!inside && name && <b title={name}>{name}</b>}<span>{[inside ? '' : where, `${entry.by.trimEnd()} 放的`].filter(Boolean).join(' · ')}</span></>} when={until ? dueText(until) : ago(at)} title={ask.title}
+  return <Card head={<>{!inside && row && <Sign {...signOf(row)} />}{!inside && name && <b title={name}>{name}</b>}<span>{[inside ? '' : where, `${entry.by.trimEnd()} 放的`].filter(Boolean).join(' · ')}</span></>} when={until ? dueText(until) : ago(at)} title={ask.title}
     acts={<>
       {page ? <Button type={first(true)} href={page} onClick={(e) => { e.preventDefault(); navigate(page); }} data-testid="todo-go">{go}</Button>
         : out && <Button type={first(true)} href={out.href} target="_blank" rel="noopener noreferrer" title={out.href} data-testid="todo-go">{go}</Button>}
@@ -86,7 +87,7 @@ export default function TodoList({ items, admin, again }: { items: readonly Todo
   return <section aria-label="要你动手" data-testid="home-todo">
     <div className="wm-sec-h"><h3>要你动手</h3><span className="wm-sec-n" data-testid="home-todo-n">{items.length}</span></div>
     <ul className="wm-talks wm-todos" onMouseEnter={() => setOver(order.map((x) => x.key))} onMouseLeave={() => setOver(null)}>{shown.map((x, i) => <li key={x.key} className="wm-state wm-state-card" data-tone={toneOf('waiting')} data-testid="home-todo-item" data-kind={x.kind}>
-      {x.kind === 'talk' ? <Talk row={x.row} until={x.until} at={x.at} lead={i === 0} /> : x.kind === 'entry' ? <Entry todo={x} lead={i === 0} again={again} />
+      {x.kind === 'talk' ? <Talk {...x} lead={i === 0} /> : x.kind === 'entry' ? <Entry todo={x} lead={i === 0} again={again} />
         : x.kind === 'click' ? <Ask {...x} lead={i === 0} /> : <DecisionCard item={x.item} admin={admin} onDone={() => undefined} lead={i === 0} />}
     </li>)}</ul>
     {shown.length < items.length && <Button type="link" className="wm-more-link" onClick={() => setAll(true)} data-testid="home-todo-more">再看 {items.length - shown.length} 件</Button>}

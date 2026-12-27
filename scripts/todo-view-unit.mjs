@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { offeredIn } from '../web/src/choice-view.ts';
-import { allRows, askedIn, askLine, movedAt, newMarks, optionsOf, partOf, parts, sinceOf, untilOf, withDrafts, withTail } from '../web/src/sessions-view.ts';
+import { allRows, askedIn, movedAt, needsOf, newMarks, partOf, parts, signOf, withDrafts, withTail } from '../web/src/sessions-view.ts';
 import { clickLines, clickTitle, decideTodos, dueText, inOrder, sideTodos, todoLine } from '../web/src/todo-view.ts';
 
 let passed = 0, failed = 0;
@@ -21,30 +21,38 @@ const waits = (what, hours, more = {}) => ({ waiting: [{ what, since: ago(hours)
 const entry = (id, session, more = {}, todo = {}) => ({ id, node: 'peer_a', session, by: '合成智能体', text: '', at: ago(1), todo: { title: `办${id}`, ...todo }, ...more });
 /** 一张清单上的几样排好以后，各是哪一件 */
 const list = (lists, placed = [], m = marks) => { const rows = withDrafts(allRows(lists), placed); return inOrder(sideTodos(lists, rows, placed, m, NOW)); };
-const keys = (all) => all.map((t) => t.key.replace('peer_a ', ''));
+/** 会话的写明是它等着他的哪一种 */
+const keys = (all) => all.map((t) => (t.kind === 'talk' ? `talk ${t.row.id} ${t.need.kind}` : t.key.replace('peer_a ', '')));
 const on = (sessions, more = {}) => [{ node: node('peer_a'), sessions, ...more }];
 
 console.log('一、哪些上单子');
 test('在等他的会话、智能体请他办的、等他点「允许」的都在一张上；说完了没看的、空着的、停了的不上', () => {
   const click = { id: 'p1', kind: 'terminal', name: '合成程序', since: ago(0.1), until: later(0.1), link: '/__x/?pairing=p1' };
   const all = list(on([session('s1', waits('选哪家？', 3)), session('s2', { said: { text: '做完了。', at: ago(1) } }), session('s3'), session('s4', { state: 'stopped', why: 'error' })], { clicks: [click] }), [entry('d1', 's3')]);
-  assert.deepEqual(all.map((t) => t.kind), ['click', 'talk', 'entry']);
-  assert.deepEqual(keys(all), ['click p1', 'talk s1', 'entry d1']);
+  assert.deepEqual(all.map((t) => t.kind), ['click', 'entry', 'talk']);
+  assert.deepEqual(keys(all), ['click p1', 'entry d1', 'talk s1 asked']);
 });
 test('同一个会话：请他办的事已经写着了，就不为它再列一行会话；会话自己还问着别的，两样都列', () => {
   assert.deepEqual(keys(list(on([session('s1')]), [entry('d1', 's1')])), ['entry d1']);
-  assert.deepEqual(keys(list(on([session('s1', waits('选哪家？', 3))]), [entry('d1', 's1')])), ['talk s1', 'entry d1']);
+  assert.deepEqual(keys(list(on([session('s1', waits('选哪家？', 3))]), [entry('d1', 's1')])), ['entry d1', 'talk s1 asked']);
   const draft = { id: 'd2', node: 'peer_a', session: 's1', by: '合成智能体', text: '接着做', at: ago(2) };
-  assert.deepEqual(keys(list(on([session('s1')]), [entry('d1', 's1'), draft])), ['talk s1', 'entry d1'], '替他拟好的话也等着发');
+  assert.deepEqual(keys(list(on([session('s1')]), [entry('d1', 's1'), draft])), ['entry d1', 'talk s1 draft'], '替他拟好的话也等着发');
+});
+test('一个会话有几件等着他，就是几条，各写各的、各算各的件数；每一条都看得出那个会话此刻在不在动', () => {
+  const two = { waiting: [{ what: '留不留旧表？', since: ago(3) }, { what: '日报几点发？', since: ago(5), by: '2026-12-25' }] };
+  const all = list(on([session('s1', { ...two, state: 'working', at: NOW }), session('s2')]), [entry('d1', 's1'), entry('d2', 's2')]);
+  assert.deepEqual(all.map((t) => [t.kind, t.need?.ask ?? t.entry.todo.title, signOf(t.row, NOW).text, t.at]), [['talk', '12月25日前 · 日报几点发？', '在干活', ago(5)], ['entry', '办d1', '在干活', ago(1)], ['entry', '办d2', '空着', ago(1)], ['talk', '留不留旧表？', '在干活', ago(3)]]);
+  assert.equal(new Set(all.map((t) => t.key)).size, 4);
+  assert.deepEqual(all.map((t) => t.until), [new Date(2026, 11, 26).getTime() - 1, undefined, undefined, undefined], '只写了哪天的，算到那天结束');
 });
 test('钉在「会话」页最上面的，在等他就照样上单子', () => {
   const lists = on([session('s1', waits('选哪家？', 3))]), pinned = { ...marks, pins: [allRows(lists)[0].key] };
   assert.deepEqual(parts(allRows(lists), { marks: pinned, now: NOW }).map((g) => g.part), ['pinned']);
-  assert.deepEqual(keys(list(lists, [], pinned)), ['talk s1']);
+  assert.deepEqual(keys(list(lists, [], pinned)), ['talk s1 asked']);
 });
 test('会话不在清单上（归档了、那台没应答）的，请他办的事照列：写在哪台，不写名字；那台认不认他本人的话照节点说的', () => {
   const lists = [{ node: node('peer_a', { address: '192.0.2.65:80', voice: false }), sessions: null, problem: '没应答' }], [one] = list(lists, [entry('d1', 'gone')]);
-  assert.deepEqual([one.name, one.where, one.voice], ['', '.65', false]);
+  assert.deepEqual([one.name, one.where, one.voice, one.row], ['', '.65', false, undefined]);
   const [found] = list(on([session('s1')]), [entry('d1', 's1')]);
   assert.deepEqual([found.name, found.voice], ['会话s1', true]);
 });
@@ -66,16 +74,20 @@ test('「关注」里：等他拍板的、他要到别处办的上单子；别�
 });
 
 console.log('二、怎么排');
-test('有期限的在前，近的更前；都没有期限的，等得久的在前；几种混在一起也这么排', () => {
+test('有期限的在前，近的更前；都没有期限的，新来的在前；几种混在一起也这么排', () => {
   const lists = on([session('s1', waits('甲？', 2)), session('s2', waits('乙？', 9)), session('s3', { ...waits('丙？', 1), waiting: [{ what: '丙？', since: ago(1), by: new Date(later(3)).toISOString() }] })], { clicks: [{ id: 'p1', kind: 'host', name: '合成机器', since: ago(4), link: '/x' }] });
-  assert.deepEqual(keys(list(lists, [entry('d1', 'sx', { at: ago(5) }), entry('d2', 'sx', { at: ago(6) }, { by: later(1) })])), ['entry d2', 'talk s3', 'talk s2', 'entry d1', 'click p1', 'talk s1']);
+  assert.deepEqual(keys(list(lists, [entry('d1', 'sx', { at: ago(5) }), entry('d2', 'sx', { at: ago(6) }, { by: later(1) })])), ['entry d2', 'talk s3 asked', 'talk s1 asked', 'click p1', 'entry d1', 'talk s2 asked']);
+});
+test('同一个会话先后挂了几件：一件一条，都露出来；后挂的在前，有期限的更前，哪怕是早挂的；会话清单上只写得下一件的，写的就是最前面那件', () => {
+  const three = [{ what: '旧表留不留？', since: ago(30) }, { what: '泵停不停？', since: ago(0.2) }, { what: '月报几号交？', since: ago(50), by: new Date(later(40)).toISOString() }], lists = on([session('s1', { waiting: three })]);
+  assert.deepEqual(list(lists).map((t) => t.need.alone ?? t.need.ask), ['月报几号交？', '泵停不停？', '旧表留不留？']);
+  assert.deepEqual(needsOf(allRows(on([session('s1', { waiting: three.slice(0, 2) })]))[0], NOW).map((n) => n.ask), ['泵停不停？', '旧表留不留？']);
 });
 test('停下来让人选、还没过时的，按它等到几时排；会话从几时等起、到几时为止', () => {
   const choice = { seq: 5, at: ago(0.1), until: later(0.2), questions: [{ question: '停哪台？', options: [{ label: '三号' }] }] };
-  const [r] = allRows(on([session('s1')])), asks = { ...r, choice };
-  assert.deepEqual([untilOf(asks), sinceOf(asks)], [later(0.2), ago(0.1)]);
-  assert.deepEqual([untilOf({ ...asks, choice: { ...choice, over: ago(0) } }), untilOf(r)], [undefined, undefined]);
-  assert.equal(untilOf({ ...r, waiting: [{ what: '甲？', since: ago(1), by: '下周' }] }), undefined, '期限认不出是几时的，不当有期限');
+  const [r] = allRows(on([session('s1')])), at = (more) => needsOf({ ...r, ...more }, NOW).map((n) => [n.until, n.at]);
+  assert.deepEqual([at({ choice }), at({ choice: { ...choice, over: ago(0) } }), at({})], [[[later(0.2), ago(0.1)]], [[undefined, ago(0)]], []]);
+  assert.deepEqual(at({ waiting: [{ what: '甲？', since: ago(1), by: '下周' }] }), [[undefined, ago(1)]], '期限认不出是几时的，不当有期限');
 });
 test('会话页「等你」那一组：请他办的事有期限的，照它的期限排', () => {
   const lists = on([session('s1', waits('甲？', 1)), session('s2')]), rows = withDrafts(allRows(lists), [entry('d1', 's2', { at: ago(20) }, { by: later(2) })]);
@@ -118,26 +130,26 @@ test('太长被截断的：截在哪算哪，前面的照列，不说去哪答',
   assert.deepEqual(offeredIn('换哪台？ 选项：1. 二号；2…').options, [{ label: '二号；2…' }], '截在编号上的那一截，跟在前一样后面');
 });
 test('清单和单子上只写题目，几样选项另列；期限照写', () => {
-  const [r] = allRows(on([session('s1', waits(ASKED, 1))]));
-  assert.equal(askLine(r), '第 1 题：先换哪一台？（可多选）');
-  assert.deepEqual([optionsOf(r).options.length, optionsOf(r).rest], [3, '去它在合成 Mac 上的窗口里点']);
+  const [r] = allRows(on([session('s1', waits(ASKED, 1))])), first = (row) => { const [{ ask, options, rest }] = needsOf(row, NOW); return [ask, options.length, rest]; };
+  assert.deepEqual(first(r), ['第 1 题：先换哪一台？（可多选）', 3, '去它在合成 Mac 上的窗口里点']);
   assert.equal(askedIn({ what: ASKED, by: '周五下班' }).text, '周五下班前 · 第 1 题：先换哪一台？（可多选）');
-  assert.deepEqual(optionsOf(allRows(on([session('s1')]))[0]), { options: [], rest: '' });
   const choice = { seq: 5, at: ago(0.1), questions: [{ question: '甲？', options: [{ label: '一' }] }, { question: '乙？', options: [{ label: '二' }] }] };
-  assert.deepEqual(optionsOf({ ...r, choice }), { options: [{ label: '一' }], rest: '一共 2 题' }, 'DSH 的题目先列第一题，写明一共几题');
+  assert.deepEqual([first({ ...r, choice }), needsOf({ ...r, choice }, NOW).length], [['甲？', 1, '一共 2 题'], 1], 'DSH 的题目先列第一题，写明一共几题；节点说它停在这里问人的，是同一件');
 });
 
 console.log('五、「会话」页的清单上');
 test('有事请他办的归在「等你」，写的是做什么、几时放的；只能看的会话也一样，草稿不提', () => {
   const only = session('s1', { can: ['read'] }), draft = { id: 'd2', node: 'peer_a', session: 's1', by: '合成智能体', text: '接着做', at: ago(2) };
   const [r] = withDrafts(allRows(on([only])), [draft, entry('d1', 's1', { at: ago(4) }), entry('d3', 's1')]);
-  assert.deepEqual([partOf(r, look), askLine(r), movedAt(r), r.draft, r.todo], ['waiting', '办d1', ago(4), undefined, { title: '办d1', at: ago(4), by: undefined }]);
+  assert.deepEqual([partOf(r, look), movedAt(r), needsOf(r, NOW).map((n) => [n.ask, n.at])], ['waiting', ago(30), [['办d3', ago(1)], ['办d1', ago(4)]]], '会话自己几时动过照旧写，不跟着放的那件变');
+  const [s] = withDrafts(allRows(on([session('s1')])), [draft, entry('d1', 's1', { text: '先量三号。' })]);
+  assert.deepEqual(needsOf(s, NOW).map((n) => n.kind), ['todo', 'draft'], '请他办的事顺带拟了一句的，是一件');
 });
-test('它自己还问着别的：清单上写它问的那句，时刻也是那句的', () => {
+test('它自己还问着别的：先写后挂的那一件；它最后那句只是像在问的，写请他办的那件，不数成两件', () => {
   const [r] = withDrafts(allRows(on([session('s1', { ...waits('选哪家？', 3), said: { text: '两家都报了。', at: ago(3) } })])), [entry('d1', 's1', { at: ago(1) })]);
-  assert.deepEqual([askLine(r), movedAt(r)], ['选哪家？', ago(3)]);
+  assert.deepEqual([needsOf(r, NOW).map((n) => n.ask), movedAt(r)], [['办d1', '选哪家？'], ago(3)]);
   const read = withTail(withDrafts(allRows(on([session('s2', { said: { text: '停三号，还是四号？', at: ago(6) }, at: ago(6) })])), [entry('d1', 's2', { at: ago(1) })])[0], undefined, marks, NOW);
-  assert.deepEqual([partOf(read, look), askLine(read), movedAt(read)], ['waiting', '办d1', ago(1)], '只是像在问的，写请他办的那件');
+  assert.deepEqual([partOf(read, look), needsOf(read, NOW).map((n) => n.ask), movedAt(read)], ['waiting', ['办d1'], ago(6)]);
 });
 
 console.log(`\ntodo-view-unit: ${passed} 过 / ${failed} 败`);

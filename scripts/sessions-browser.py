@@ -2,7 +2,7 @@
 """「会话」页（/sessions，只给市场属主）浏览器回归；由 scripts/sessions-browser.mjs 起合成实例和三个假节点（甲是新版，读得到每一步；乙是旧版，只有两边说的话）后调用，参数为配置 JSON 路径。
 只用鼠标走完主要的事（属主 2026-12-24 的 OA 产品设计规范）：
   · 从首页点进来，第一个等你的已经打开；点一句常用的话、点发出，节点真的收到——三下；
-  · 全景上只有一张单子「要你动手」：会话在等的、智能体请他办的、等他点「允许」的、等他拍板的，有期限的在前、等得久的在前；每件写清做什么、建议哪样、为什么、几点前，能当场办的当场办，办完走开；总结句、单子、角标是一个数；
+  · 全景上只有一张单子「要你动手」：会话在等的、智能体请他办的、等他点「允许」的、等他拍板的，有期限的在前、其余新来的在前；每件写清做什么、建议哪样、为什么、几点前，能当场办的当场办，办完走开；总结句、单子、角标是一个数；
   · 智能体请他办的事：点了回答先走开、留几秒撤回，再当他本人的话发进那个会话；没发成的回来写明为什么；说不了话的会话，点了哪个记着，智能体来看；
   · 在后台看各个会话最多四条在路上，切到别的标签页就不等了：他点开的不会被挤在后面；
   · 在干活的：排在后面还是现在插话，是看得见的两个按钮；停下这一轮也是，点了先问；
@@ -20,6 +20,7 @@
   · 空着、没有目标的会话，一下就能叫它自己一直做：整段话放进输入框，他看过再发；那台不认他本人的话，就请他到那边说，话能复制；
   · 目标走到哪、上一轮怎么断的，清单和窗口都写明；停着的目标，一声就接着转的给「恢复目标」，轮数用完的给「再加 20 轮」，它说做不下去的先答它；没入网、目标没做完的收成一行，点了去那台的 DSH；
   · 停在它自己窗口弹窗上的，全景和清单都算「等你」，写明到哪台、找哪个窗口；只报状态的写明在这里只看得到状态；五分钟没报的归「断了」；
+  · 状态签只说它自己此刻在做什么：在干活、也有事等他定的，签是绿的「在干活」，几件另写一个橙色小标，点了看是哪几件；真停下来等他答的，签上才写「停着等你」；
   · 别的机器报上来的（线路可能很慢）：清单照它带来的最后一句分，不在后台挨个去取；点开只取一页，取来以前、那台没应答时，先看得到它最后说的；往后只要新的几件；
   · 别的电脑上开着的窗口：那台开了「替你打字」的，在这里说一句就打进它的窗口，算他本人说的；头一次从这个浏览器说，写着短码，他去那台点了「允许」自己送进去；打不进去的写明为什么，字还在；没收到答复的用同一个编号再送，不送两遍；
   · 叫不醒的会话（多半是那台内存装不下）：输入框上面写明白，写的字还在；要去那台的 DSH 打开它，先问一句，由他定；它又跑起来就不再问；
@@ -112,7 +113,7 @@ def walk(p):
     check('图标画得出来', pg.evaluate("() => { const u = [...document.querySelectorAll('.wm-ss-chat svg use')]; return u.length > 1 && u.every((e) => document.querySelector(e.getAttribute('href'))?.childElementCount) }"))
     check('说完了、在等你定的：写着这一轮已完成', turns(pg) == ['已完成', '已完成'], turns(pg))
     top = lambda pg: '，'.join(' '.join(t.split()) for t in pg.locator('[data-testid=sessions-many] > button').all_inner_texts())
-    check('页头几张小卡说清现在有什么', until(pg, lambda: top(pg) == '2 个在等你，3 个说完了你还没看，1 个停了，1 个断了，1 个在干活'), top(pg))
+    check('页头几张小卡说清现在有什么', until(pg, lambda: top(pg) == '2 个在等你，3 个说完了你还没看，1 个停了，1 个断了，2 个在干活'), top(pg))
     say = pg.get_by_test_id('session-phrases')
     tap(say.get_by_role('button', name='按你推荐的做'), '按你推荐的做')
     box = pg.locator('[data-composer-input]')
@@ -138,10 +139,12 @@ def walk(p):
     # 状态的颜色：清单上的卡片、页头的小卡、窗口的标题栏是同一套；签上都写着字，颜色不是唯一的说法
     paint = lambda pg, what: pg.evaluate("(q) => [...document.querySelectorAll(q)].map((e) => [e.dataset.tone, getComputedStyle(e).backgroundColor])", what)
     cards = paint(pg, '.wm-ss-scroll .wm-state-card'); by_tone = {t: sorted({c for x, c in cards if x == t}) for t in ('waiting', 'unread', 'broken', 'working', 'plain')}; chips = pg.locator('[data-testid=sessions-many] > button')
-    check('颜色：等你的、说完没看的、停了断了的、在干活的、空着的各一种底色；页头几张小卡和清单上同一套，写着各有几个', all(len(v) == 1 for v in by_tone.values()) and len({v[0] for v in by_tone.values()}) == 5 and all(by_tone[t] == [c] for t, c in paint(pg, '[data-testid=sessions-many] > button')) and chips.all_inner_texts() == ['2 个在等你', '3 个说完了你还没看', '1 个停了', '1 个断了', '1 个在干活'], [by_tone, chips.all_inner_texts()])
+    check('颜色：等你的、说完没看的、停了断了的、在干活的、空着的各一种底色；页头几张小卡和清单上同一套，写着各有几个', all(len(v) == 1 for v in by_tone.values()) and len({v[0] for v in by_tone.values()}) == 5 and all(by_tone[t] == [c] for t, c in paint(pg, '[data-testid=sessions-many] > button')) and chips.all_inner_texts() == ['2 个在等你', '3 个说完了你还没看', '1 个停了', '1 个断了', '2 个在干活'], [by_tone, chips.all_inner_texts()])
+    asks = lambda pg, name: [row(pg, name).get_by_test_id('session-n').all_inner_texts(), row(pg, name).locator('.wm-ss-ask').inner_text()]
+    check('在干活、也有一件等他定的：签和卡片都是在干活的，几件另写在问的那句前面，还排在「等你」里；停在提问里的，签上写停着等你，只有这一件就不另数', [card_says(pg, '采购比价'), asks(pg, '采购比价')] == [['在干活'], [['1 件等你定'], '1 件等你定两家报价差 8%：选便宜的，还是选交期短 6 天的？']] and [card_says(pg, '点检排班'), asks(pg, '点检排班')] == [['停着等你'], [[], '班次怎么排：每人连上三天，还是隔天轮？']] and in_part(pg, 'waiting') == ['采购比价', '点检排班'], [card_says(pg, x) + asks(pg, x) for x in ('采购比价', '点检排班')])
     check('窗口的标题栏跟着打开的那个会话的颜色；选中的那张卡只加粗边，底色不变', paint(pg, '.wm-ss-head') == [['waiting', by_tone['waiting'][0]]] and pg.evaluate("() => { const e = document.querySelector('.wm-state-card:has([aria-current=true])'); return [e.dataset.tone, getComputedStyle(e).backgroundColor, getComputedStyle(e).boxShadow.includes('2px')] }") == ['waiting', by_tone['waiting'][0], True], paint(pg, '.wm-ss-head'))
     dot = lambda: row(pg, '巡检记录整理').locator('.wm-ss-sign > i').evaluate('(e) => getComputedStyle(e).animationName'); moving = dot(); pg.emulate_media(reduced_motion='reduce'); still = dot(); pg.emulate_media(reduced_motion='no-preference')
-    check('在干活的签上有一个一亮一暗的点，别的没有；电脑设了少动效的就不动', [moving, still] == ['wm-ss-breathe', 'none'] and pg.locator('.wm-ss-scroll .wm-ss-sign > i').count() == 1, [moving, still, pg.locator('.wm-ss-scroll .wm-ss-sign > i').count()])
+    check('在干活的签上有一个一亮一暗的点，别的没有；电脑设了少动效的就不动', [moving, still] == ['wm-ss-breathe', 'none'] and pg.locator('.wm-ss-scroll .wm-ss-sign > i').count() == 2, [moving, still, pg.locator('.wm-ss-scroll .wm-ss-sign > i').count()])
     at_top = lambda part: pg.evaluate("(q) => { const box = document.querySelector('.wm-ss-scroll'), e = document.querySelector(q); return !!e && (Math.abs(e.getBoundingClientRect().top - box.getBoundingClientRect().top) < 24 || (box.scrollHeight - box.clientHeight - box.scrollTop < 2 && e.getBoundingClientRect().top < box.getBoundingClientRect().bottom - 60)) }", part)
     seen_at = []
     for chip, to in (('个断了', 'lost'), ('个在等你', 'waiting'), ('个在干活', 'working')): chips.filter(has_text=chip).click(); seen_at.append(until(pg, lambda: at_top(f'[data-testid=sessions-{to}]'), 2000))
@@ -167,6 +170,8 @@ def walk(p):
     check('选了一台机器，旁边就有「打开这台」，新标签页开它的 DSH；没选时没有', was == [] and [a[:3] for a in go(pg, '打开这台')] == [[cfg['sites']['甲'], '_blank', 'noopener noreferrer']], [was, go(pg, '打开这台')])
     machine(pg, '合成办公室电脑')
     check('那台机器上只有别家的会话：没有「打开这台」', go(pg, '打开这台') == [] and '采购比价' in pg.get_by_test_id('session-row').first.inner_text(), go(pg, '打开这台'))
+    machine(pg, 'Codex'); shown = [pg.locator('.wm-ss-name > b').all_inner_texts(), pg.locator('[data-testid=sessions-machine] .ant-select-selection-item').inner_text(), go(pg, '打开这台')]; pg.get_by_test_id('sessions-machine').click(); pg.wait_for_timeout(400); kinds = pg.locator('.ant-select-dropdown:visible .ant-select-item-group').all_inner_texts(); pg.keyboard.press('Escape')
+    check('同一个下拉里也能按哪一家筛：只剩那一家的，换成机器、换成哪一家都是点一下', shown == [['接口文档补全'], 'Codex', []] and kinds == ['哪台机器', '哪一家'], [shown, kinds])
     pg.get_by_test_id('sessions-machine').hover(); pg.locator('[data-testid=sessions-machine] .ant-select-clear').click()
     pg.get_by_test_id('sessions-find').fill('比价')
     check('按名字找', pg.get_by_test_id('session-row').count() == 1 and '采购比价' in row(pg, '采购比价').inner_text())
@@ -489,17 +494,17 @@ def walk(p):
 
     # —— 停在它自己窗口的弹窗上：算「等你」，写明到哪台、找哪个窗口；只报状态的写明；好几分钟没报的归「断了」 ——
     ctl(mac=20_000); pg = page(cfg['owner']); pg.goto(M + '/'); land(pg); DIALOG = '排班提醒整理'; mine = pg.get_by_test_id('home-talk').filter(has=pg.locator('b', has_text=DIALOG))
-    check('停在它自己窗口弹窗上的：全景上就在「要你动手」那张单子里，写明要到哪台上去点', [t.split('\n')[:3] for t in pg.get_by_test_id('home-todo').get_by_test_id('home-talk').all_inner_texts() if DIALOG in t] == [[DIALOG, '合成 Mac', '它的窗口里有一题等你选，到那台上去点']], pg.get_by_test_id('home-talk').all_inner_texts())
+    check('停在它自己窗口弹窗上的：全景上就在「要你动手」那张单子里，写明要到哪台上去点', [t.split('\n')[:4] for t in pg.get_by_test_id('home-todo').get_by_test_id('home-talk').all_inner_texts() if DIALOG in t] == [['停着等你', DIALOG, '合成 Mac', '它的窗口里有一题等你选，到那台上去点']], pg.get_by_test_id('home-talk').all_inner_texts())
     mine.click(); told, state, gone = pg.get_by_test_id('session-waiting'), pg.get_by_test_id('session-state'), pg.get_by_test_id('session-let-go'); told.wait_for(); small, pale = pg.evaluate(SMALL, '[data-testid=session-window]'), pale_in_both(pg, '[data-testid=session-window]')
-    check('点过去：写明到哪台上、找叫什么的哪家窗口，答完自己消失；在这里只看得到状态，不画点不了的按钮；点得中、两种配色都看得清', opened(pg, DIALOG) and told.inner_text().split('\n') == ['它的窗口里有一题等你选，到那台上去点', f'到 合成 Mac 上，找叫「{DIALOG}」的 Claude Code 窗口，在里面答。答完，这一条自己消失。'] and state.inner_text() == '合成 Mac · Claude Code' and bar_says(pg) == ['等你'] and pg.get_by_test_id('session-said').inner_text() == '这是 Claude Code 的会话，在这里只看得到它的状态。要跟它说话，去它自己的窗口里说。' and pg.locator('.wm-ss-acts .ant-btn').all_inner_texts() == ['钉在最上面', '不用管了'] and small == [] and pale == [], [told.all_inner_texts(), state.inner_text(), pg.get_by_test_id('session-said').all_inner_texts(), small, pale])
+    check('点过去：写明到哪台上、找叫什么的哪家窗口，答完自己消失；在这里只看得到状态，不画点不了的按钮；点得中、两种配色都看得清', opened(pg, DIALOG) and told.inner_text().split('\n') == ['它的窗口里有一题等你选，到那台上去点 3 小时前', f'到 合成 Mac 上，找叫「{DIALOG}」的 Claude Code 窗口，在里面答。答完，这一条自己消失。'] and state.inner_text() == '合成 Mac · Claude Code' and bar_says(pg) == ['停着等你'] and pg.get_by_test_id('session-n').count() == 0 and pg.get_by_test_id('session-said').inner_text() == '这是 Claude Code 的会话，在这里只看得到它的状态。要跟它说话，去它自己的窗口里说。' and pg.locator('.wm-ss-acts .ant-btn').all_inner_texts() == ['钉在最上面', '不用管了'] and small == [] and pale == [], [told.all_inner_texts(), state.inner_text(), pg.get_by_test_id('session-said').all_inner_texts(), small, pale])
     held = DIALOG in in_part(pg, 'waiting') and '图纸归档' in in_part(pg, 'working'); gone.click(); let = until(pg, lambda: DIALOG in in_part(pg, 'stopped') and DIALOG not in in_part(pg, 'waiting')); pg.get_by_test_id('sessions-undo').get_by_role('button').click()
     check('清单上在「等你」里；「不用管了」拿走，点错了能撤回', held and let and until(pg, lambda: DIALOG in in_part(pg, 'waiting')), parts(pg))
     ctl(mac=490_000); pg.reload(); until(pg, lambda: pg.get_by_test_id('session-row').count() > 5); quiet = lambda name: card_says(pg, name)
-    check('那台八分钟没报：在干活的归「断了」，写明几分钟没报；在等他的还在「等你」，也写明', until(pg, lambda: '图纸归档' in in_part(pg, 'lost')) and '图纸归档' not in in_part(pg, 'working') and quiet('图纸归档') == ['断了', '这台 8 分钟没报了'] and DIALOG in in_part(pg, 'waiting') and quiet(DIALOG) == ['等你', '这台 8 分钟没报了'] and not pg.errors, [parts(pg), quiet('图纸归档'), quiet(DIALOG), pg.errors])
+    check('那台八分钟没报：在干活的归「断了」，写明几分钟没报；停在那里等他的，此刻怎样也说不准了，签上一样写断了，还排在「等你」里，写着一件等他定', until(pg, lambda: '图纸归档' in in_part(pg, 'lost')) and '图纸归档' not in in_part(pg, 'working') and quiet('图纸归档') == ['断了', '这台 8 分钟没报了'] and DIALOG in in_part(pg, 'waiting') and quiet(DIALOG) == ['断了', '这台 8 分钟没报了'] and asks(pg, DIALOG) == [['1 件等你定'], '1 件等你定它的窗口里有一题等你选，到那台上去点'] and not pg.errors, [parts(pg), quiet('图纸归档'), quiet(DIALOG), asks(pg, DIALOG), pg.errors])
     pg.context.close(); ctl(mac=None)
 
     # —— 别的机器报上来的：清单不去取，点开只取一页，取来以前先看得到它最后说的 ——
-    ctl(away=True); AWAY, WORDS = '装配图校对', '60 张都核完了，第 4 张的孔距和总图差 2 毫米。\n\n先按总图改，还是先问供方？'
+    ctl(away=True, heard=True); AWAY, WORDS = '装配图校对', '60 张都核完了，第 4 张的孔距和总图差 2 毫米。\n\n先按总图改，还是先问供方？'
     pg = page(cfg['owner'], clock=True); took, silent, first = [], [], pg.get_by_test_id('session-first')
     pg.on('request', lambda r: '/messages?' in r.url and re.search('session=(claude|antigravity|codex)', r.url) and took.append(re.sub('.*%3Ac4&', '', r.url)))
     pg.route(re.compile(r'/messages\?.*%3Ac4&'), lambda r: r.fulfill(status=504, content_type='application/json', body='{"ok":false,"code":"machine-silent"}') if silent else r.fallback())
@@ -507,7 +512,7 @@ def walk(p):
     for _ in range(3): pg.clock.fast_forward(6_000); pg.wait_for_timeout(700)
     check('清单照它带来的最后一句，看得出它在等他回话，写着问的那句；过了十几秒，别的机器上的一个都没去取', AWAY in in_part(pg, 'waiting') and row(pg, AWAY).locator('.wm-ss-ask').inner_text().startswith('先按总图改，还是先问供方？') and took == [], [parts(pg), took])
     release = hold(pg, '**/api/node-sessions/messages?*', lambda r: '%3Ac4&' in r.request.url); row(pg, AWAY).click(); first.wait_for()
-    check('点开，还在取：先看得到它最后说的整段话，写明正在取', first.inner_text().split('\n', 1)[1].strip() == WORDS and '线路慢的话要几秒' in pg.get_by_test_id('conversation-loading').inner_text(), pg.get_by_test_id('session-window').inner_text())
+    check('点开，还在取：先看得到它最后说的整段话，写明正在取，也写着在这里只能看', first.inner_text().split('\n', 1)[1].strip() == WORDS and '线路慢的话要几秒' in pg.get_by_test_id('conversation-loading').inner_text() and pg.get_by_test_id('session-mute').inner_text() == '这个会话在这里只能看。要说话，去它自己的窗口里说。', pg.get_by_test_id('session-window').inner_text())
     release(); said(pg).first.wait_for(); until(pg, lambda: first.count() == 0); pg.wait_for_timeout(1_500); once = list(took)
     check('取来了就换成过程；只取一页，先要少一点，问的那句在更早的地方，也不自己往前连着取；往前翻的按钮在', once == ['limit=40&chars=2000'] and first.count() == 0 and said(pg).last.inner_text().startswith('60 张都核完了') and pg.locator('[data-chat-history] button').count() == 1, [once, pg.get_by_test_id('session-window').inner_text()[:300]])
     for _ in range(3): pg.clock.fast_forward(16_000); pg.wait_for_timeout(500)
@@ -581,7 +586,7 @@ def walk(p):
     box.fill('/clear'); out.click(); command = until(pg, lambda: unsent.all_inner_texts() == ['「/」「!」开头的是命令，要去它自己的窗口里打，这句没有送过去。']); box.fill(FOUR); n = len(into()); by_script(pg, '[data-composer-card] button:not([disabled])')
     check('命令不替他打；页面脚本点的「发出」不送，写明要他本人亲手点', command and until(pg, lambda: unsent.all_inner_texts() == ['别的电脑上开着的窗口只认市场属主本人亲手点：这句没有送过去。']) and len(into()) == n and left_in() == FOUR and not pg.errors, [command, unsent.all_inner_texts(), words()[n:], left_in(), pg.errors])
     listed_as(state='stopped', why='dialog'); ctl(live=[FAR, {'state': 'stopped', 'why': 'dialog'}]); pg.clock.fast_forward(31_000)
-    check('停在它自己窗口弹窗上的，能说话也答不了那一题：照旧写明到哪台上去点', until(pg, lambda: pg.get_by_test_id('session-waiting').count() == 1) and pg.get_by_test_id('session-waiting').inner_text().split('\n')[1] == f'到 合成办公室电脑 上，找叫「{AWAY}」的 Claude Code 窗口，在里面答。答完，这一条自己消失。' and bar_says(pg) == ['等你'], [pg.get_by_test_id('session-waiting').all_inner_texts(), bar_says(pg)])
+    check('停在它自己窗口弹窗上的，能说话也答不了那一题：照旧写明到哪台上去点', until(pg, lambda: pg.get_by_test_id('session-waiting').count() == 1) and pg.get_by_test_id('session-waiting').inner_text().split('\n')[1] == f'到 合成办公室电脑 上，找叫「{AWAY}」的 Claude Code 窗口，在里面答。答完，这一条自己消失。' and bar_says(pg) == ['停着等你'], [pg.get_by_test_id('session-waiting').all_inner_texts(), bar_says(pg)])
     pg.context.close(); ctl(row=['甲', FAR, {'state': 'idle', 'why': None}], live=[FAR, {'state': 'idle'}], heard=True)
     # 换一个浏览器（没有那块 cookie）：要重新点一次；矮窗口里那一行和输入框都看得见
     pg = page(cfg['owner'], 1093, 614, clock=True); box, out = pg.locator('[data-composer-input]'), pg.locator('[data-composer-card] button:visible'); line, unsent = part('confirm'), part('send-error'); pg.goto(M + '/sessions?s=' + urllib.request.quote(FAR)); said(pg).first.wait_for(); until(pg, lambda: out.count() == 1)
@@ -593,6 +598,43 @@ def walk(p):
     ctl(voice=False); out.click(); mute = pg.get_by_test_id('session-mute'); shut = until(pg, lambda: mute.count() == 1 and out.count() == 0) and mute.inner_text(); ctl(voice=True); pg.reload(); until(pg, lambda: out.count() == 1)
     check('那台不认他从这里说的话了：输入框收起，写明去哪说；重新认了又能说，没送成的那句还在', shut == '那台现在不认你从这里说的话，在这里只能看。要说话，去它自己的窗口里说。' and until(pg, lambda: left_in() == FOUR) and mute.count() == 0 and says(FOUR) == 0, [shut, out.count(), left_in(), mute.all_inner_texts()])
     pg.context.close(); ctl(away=False, live=[FAR, None])
+
+    # —— 在干活，也有事等他定：签写它在做什么，几件另写一个小标；清单上照旧排在「等你」里 ——
+    BOTH, FOURTH, NINE = '装配图校对', '第 4 张的孔距和总图对不上，按总图改，还是先问供方？建议按总图改。', '九张图今晚就发给班组，还是等第 4 张改完一起发？'; soonest = time.gmtime(time.time() + 56 * 3600); due = f'{soonest.tm_mon}月{soonest.tm_mday}日'
+    held_two = [{'what': FOURTH, 'since': (time.time() - 1500) * 1000}, {'what': NINE, 'since': (time.time() - 600) * 1000, 'by': time.strftime('%Y-%m-%d', soonest)}]
+    def stands_as(state='working', why=None, **more): ctl(ahead=pg.evaluate('Date.now()') - round(time.time() * 1000), away={'can': ['read', 'say'], 'state': state, **({'why': why} if why else {}), 'mtimeMs': pg.evaluate('Date.now()'), **more}, live=['claude-code:c4', {'state': state, **({'why': why} if why else {})}], heard=True); ctl(ahead=0)
+    pg = page(cfg['owner'], clock=True); stands_as(waiting=held_two); pg.goto(M + '/'); land(pg); hers = pg.get_by_test_id('home-talk').filter(has=pg.locator('b', has_text=BOTH)); tone = lambda e: [e.get_attribute('data-tone'), e.evaluate('(x) => getComputedStyle(x).backgroundColor')]; summed = lambda: [int(re.search(r'有 (\d+) 件要你动手', pg.get_by_test_id('home-summary').inner_text())[1]), int(pg.get_by_test_id('home-todo-n').inner_text())]
+    check('全景：一个会话有两件，就是两条，各写各的；都写着它在干活，绿签；有期限的在前，期限只写一遍，只写了哪天的算到那天结束', [t.split('\n') for t in hers.all_inner_texts()] == [['在干活', BOTH, '合成办公室电脑', NINE, f'{due} 23:59 前', '去回话'], ['在干活', BOTH, '合成办公室电脑', FOURTH, '25 分钟前', '去回话']] and {e.get_attribute('data-tone') for e in hers.locator('.wm-ss-sign').all()} == {'working'} and summed() == [pg.get_by_test_id('home-todo-item').count()] * 2, [hers.all_inner_texts(), summed()])
+    hers.first.click(); until(pg, lambda: opened(pg, BOTH) if pg.locator('.wm-ss-head h2').count() else False); said(pg).first.wait_for(); many, strip = pg.locator('.wm-ss-head').get_by_test_id('session-n'), pg.get_by_test_id('session-todo'); held_up = lambda: [t.split('\n')[0] for t in strip.get_by_test_id('session-waiting').all_inner_texts()]
+    check('点过去：标题栏是绿的，签写在干活，旁边写着 2 件等你定；两件一张一张摆在下面；清单上那一张也是绿的，还在「等你」里，页头两样都数上它', bar_says(pg) == card_says(pg, BOTH) == ['在干活'] and many.inner_text() == '2 件等你定' and held_up() == [f'{due}前 · {NINE} 10 分钟前', f'{FOURTH} 25 分钟前'] and [tone(pg.locator('.wm-ss-head')), tone(row(pg, BOTH).locator('..'))] == [['working', by_tone['working'][0]]] * 2 and BOTH in in_part(pg, 'waiting') and asks(pg, BOTH) == [['2 件等你定'], f'2 件等你定{due}前 · {NINE}'] and [e.get_attribute('data-tone') for e in pg.get_by_test_id('session-n').all()] == ['waiting'] * pg.get_by_test_id('session-n').count(), [bar_says(pg), card_says(pg, BOTH), many.all_inner_texts(), held_up(), parts(pg), asks(pg, BOTH), [e.get_attribute('data-tone') for e in pg.get_by_test_id('session-n').all()]])
+    small, pale = pg.evaluate(SMALL, '.wm-main'), pale_in_both(pg, '.wm-main'); many.click(); folded = [strip.is_visible(), many.get_attribute('aria-expanded'), many.inner_text()]; many.click()
+    check('点「2 件等你定」收起来，再点又摊开；点得中，两种配色都看得清', folded == [False, 'false', '2 件等你定'] and strip.is_visible() and many.get_attribute('aria-expanded') == 'true' and small == [] and pale == [], [folded, small[:6], pale[:6]])
+    # 窗口读到它又动了一步，比清单新：记着等他定的那两件不能跟着没了
+    ctl(ahead=pg.evaluate('Date.now()') + 2_000 - round(time.time() * 1000), say=['claude-code:c4', 'it', '第 5 张也对上了。']); ctl(ahead=0); left_it = pg.evaluate("(name) => { window.__gone = 0; new MutationObserver(() => { window.__gone += ![...document.querySelectorAll('[data-testid=sessions-waiting] [data-testid=session-row] b')].some((e) => e.textContent === name) }).observe(document.querySelector('.wm-ss-scroll'), { childList: true, subtree: true, characterData: true }) }", BOTH); pg.clock.fast_forward(6_000)
+    check('窗口先读到它又动了：那两件还在，那一行没有离开过「等你」', until(pg, lambda: '第 5 张也对上了。' in said(pg).last.inner_text()) and many.all_inner_texts() == ['2 件等你定'] and len(held_up()) == 2 and pg.evaluate('window.__gone') == 0 and bar_says(pg) == ['在干活'], [said(pg).last.inner_text(), many.all_inner_texts(), pg.evaluate('window.__gone'), bar_says(pg)])
+    SEVENTH = '第 7 张的公差按哪一版？'; which = lambda: [next((x for x in (NINE, FOURTH, SEVENTH) if x in t), t) for t in held_up()]; stands_as(waiting=[*held_two, {'what': SEVENTH, 'since': pg.evaluate('Date.now()') - 60_000}]); pg.clock.fast_forward(31_000); laid = until(pg, lambda: many.all_inner_texts() == ['3 件等你定']) and which()
+    pg.goto(M + '/'); land(pg); on_home = [t.split('\n')[3] for t in hers.all_inner_texts()]; hers.first.click(); said(pg).first.wait_for()
+    check('开着的时候又挂来一件：接在最下面，摆出来的不挪；全景上三件都露着，有期限的在前、其余新挂的在前，重新打开也这么排', laid == [NINE, FOURTH, SEVENTH] and on_home == [NINE, SEVENTH, FOURTH] and until(pg, lambda: which() == [NINE, SEVENTH, FOURTH]), [laid, on_home, held_up()])
+    stands_as(waiting=held_two[:1]); pg.clock.fast_forward(31_000); one = until(pg, lambda: many.all_inner_texts() == ['1 件等你定']) and held_up(); stands_as(waiting=[]); pg.clock.fast_forward(31_000)
+    check('定了一件，写 1 件；都定了，小标和那几张收起，回到「在干活」，签一直没变', len(one) == 1 and one[0].startswith(FOURTH) and until(pg, lambda: many.count() == strip.count() == 0 and BOTH in in_part(pg, 'working')) and BOTH not in in_part(pg, 'waiting') and bar_says(pg) == ['在干活'], [one, many.all_inner_texts(), parts(pg), bar_says(pg)])
+    stands_as('stopped', 'dialog', waiting=[{'what': '第 1 题：第 4 张按哪一版改？ 选项：1. 总图（推荐）：孔距不动；2. 供方的图：要重下料。去它在 Mac 上的窗口里点。', 'since': pg.evaluate('Date.now()') - 60_000}]); pg.clock.fast_forward(31_000)
+    check('它停在一道题上：签换成橙的「停着等你」，只有这一件就不另数，题目和选项摆在下面', until(pg, lambda: bar_says(pg) == ['停着等你']) and tone(pg.locator('.wm-ss-head')) == ['waiting', by_tone['waiting'][0]] and many.count() == 0 and strip.inner_text().split('\n')[0].startswith('第 1 题：第 4 张按哪一版改？') and strip.get_by_test_id('todo-options').locator('li').count() == 2 and card_says(pg, BOTH) == ['停着等你'] and not pg.errors, [bar_says(pg), many.all_inner_texts(), strip.all_inner_texts(), card_says(pg, BOTH), pg.errors])
+    pg.context.close()
+    # 名字很长、三件等他的，笔记本屏幕也摆得下
+    LENGTHY = '八张装配图和总图逐张核对，孔距、倒角、公差都对一遍，对不上的列出来'
+    for w, h in [(1366, 768), (1093, 614)]:
+        pg = page(cfg['owner'], w, h); stands_as(name=LENGTHY, waiting=[*held_two, {'what': '第 7 张的公差按哪一版？', 'since': (time.time() - 300) * 1000}]); pg.goto(M + '/sessions?s=' + urllib.request.quote('claude-code:c4')); said(pg).first.wait_for(); pg.wait_for_timeout(300); bar, room = title_row(pg), pg.evaluate("() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); return [Math.round(r('[data-composer-seat]').top - r('.wm-ss-chat').top), r('[data-testid=session-phrases]').bottom <= innerHeight, Math.round(r('.wm-ss-head [data-testid=session-n]').height)] }"); small, pale = pg.evaluate(SMALL, '[data-testid=session-window]'), pale_in_both(pg, '[data-testid=session-window]')
+        check(f'{w}×{h}：名字很长、又有三件等他的：标题还是一行，小标写全，按钮在右边；三件自己滚，对话至少还露着三行，输入框和常用的话都看得见', bar['full'] == LENGTHY and (bar['cut'] or w > 1093) and bar['name'] >= 100 and bar['acts'] and bar['high'] <= 62 and room[0] >= 60 and room[1:] == [True, 32] and pg.locator('.wm-ss-head').get_by_test_id('session-n').inner_text() == '3 件等你定' and small == [] and pale == [], [bar, room, small[:6], pale[:6]]); pg.context.close()
+    # 别家报上来、只能看的：停了好些天的不占红的；中断的算歇着；点开就写着去哪台的哪一个里说
+    pg = page(cfg['owner'], clock=True); LEDGER = '量具台账整理'; stands_as('stopped', 'error', name=LEDGER, harness='pi-web', can=['read'], mtimeMs=(time.time() - 56 * 86400) * 1000, said={'text': '第 3 号卡尺的校准日期没找到。', 'at': (time.time() - 56 * 86400) * 1000}); pg.goto(M + '/sessions?s=' + urllib.request.quote(cfg['talk'])); said(pg).first.wait_for(); until(pg, lambda: LEDGER in in_part(pg, 'old'))
+    faint = [in_part(pg, 'old').count(LEDGER), in_part(pg, 'stopped').count(LEDGER), row(pg, LEDGER).locator('..').get_attribute('data-tone'), re.search(r'(\d+) 个停了', top(pg))[1]]
+    pg.get_by_test_id('sessions-old').locator('summary').click(); faint += [card_says(pg, LEDGER), row(pg, LEDGER).locator('.wm-ss-quiet').inner_text()]
+    check('停了 56 天的在「三天没动的」里，照旧写停了、为什么，不上红，页头也不数它', faint == [1, 0, 'plain', '1', ['停了', '出错'], '出错 · 合成办公室电脑 · Pi Web'], [faint, top(pg)])
+    release = hold(pg, '**/api/node-sessions/messages?*', lambda r: '%3Ac4&' in r.request.url); row(pg, LEDGER).click(); pg.get_by_test_id('conversation-loading').wait_for(); note = [pg.get_by_test_id('session-mute').inner_text(), pg.locator('[data-composer-card]:visible').count(), pg.get_by_test_id('session-phrases').count()]; release(); said(pg).first.wait_for()
+    check('点开还在取，就写着在这里只能看、去哪台的哪一个里说；没有输入框，也没有常用的话，取来了还是这样', note == ['Pi Web 的会话在这里只能看。要说话，去 合成办公室电脑 的 Pi Web 里说。', 0, 0] and [pg.get_by_test_id('session-mute').inner_text(), pg.locator('[data-composer-card]:visible').count(), pg.get_by_test_id('session-phrases').count()] == note, [note, pg.get_by_test_id('session-mute').all_inner_texts()])
+    stands_as('stopped', 'interrupted', name=LEDGER, harness='codex', can=['read']); pg.clock.fast_forward(31_000)
+    check('一轮中断了的，算歇着：在「空着」里，写明上一轮中断了，不上红', until(pg, lambda: LEDGER in in_part(pg, 'idle')) and card_says(pg, LEDGER) == ['空着', '上一轮中断了'] and row(pg, LEDGER).locator('..').get_attribute('data-tone') == 'plain' and not pg.errors, [parts(pg), pg.errors])
+    pg.context.close(); ctl(away=False, live=['claude-code:c4', None])
 
     # —— 智能体替他拟好的话：放在输入框里，他看过、点一次「发出」才算数 ——
     ctl(bench=True, row=['甲', 40, {'waiting': []}])
@@ -606,11 +648,11 @@ def walk(p):
     row_of = lambda: row(pg, '润滑周期表').inner_text().split('\n')[-1]; line = lambda: [x for x in draft.inner_text().split('\n') if x] if draft.count() else []
     def tick(): pg.clock.fast_forward(16_000); pg.wait_for_timeout(400)   # 草稿 15 秒问一次
     pg.goto(M + '/sessions')
-    check('有草稿等他发的会话进「等你」，进来先开它；输入框空着就已经放好，写明是谁拟的；节点一句都没收到', until(pg, lambda: inbox() == FIRST) and opened(pg, '润滑周期表') and line() == ['synthetic-planner 替你拟的，可以改', '不用'] and in_part(pg, 'waiting') == ['润滑周期表'] and row_of() == 'synthetic-planner 替你拟了一句，等你发' and '1 个在等你' in top(pg) and reached() == [], [inbox(), line(), parts(pg), top(pg)])
+    check('有草稿等他发的会话进「等你」，进来先开它；输入框空着就已经放好，写明是谁拟的；节点一句都没收到', until(pg, lambda: inbox() == FIRST) and opened(pg, '润滑周期表') and line() == ['synthetic-planner 替你拟的，可以改', '不用'] and in_part(pg, 'waiting') == ['润滑周期表'] and row_of() == '1 件等你定synthetic-planner 替你拟了一句，等你发' and bar_says(pg) == ['空着'] and '1 个在等你' in top(pg) and reached() == [], [inbox(), line(), parts(pg), top(pg)])
     out.click()
     check('点一次「发出」：一字不差，按他本人说的送到；智能体查得到发了、没改过、算他本人说的；那一行收起，清单上也不再等他', until(pg, lambda: reached() == [[FIRST, 1]]) and until(pg, lambda: inbox() == '' and draft.count() == 0 and in_part(pg, 'waiting') == []) and [[d['state'], d['changed'], d['own']] for d in agent(0, 'list')['drafts'][:1]] == [['sent', False, True]] and who_last(pg).inner_text() == me + '（本人）', [reached(), inbox(), line(), parts(pg)])
     ctl(say=[44, 'it', '发给班组了。']); put('先发早班。'); put('夜班的也发一份。', 1); tick()
-    check('开着的时候又来两份：框里空着，放进先来的那份，写明还有几份', until(pg, lambda: inbox() == '先发早班。') and line() == ['synthetic-planner 替你拟的，可以改', '不用', '还有 1 份'], [inbox(), line()])
+    check('开着的时候又来两份：框里空着，放进先来的那份，写明还有几份；是两件，最上面一件一张', until(pg, lambda: inbox() == '先发早班。') and line() == ['synthetic-planner 替你拟的，可以改', '不用', '还有 1 份'] and [t.split('\n')[1:] for t in pg.get_by_test_id('session-todo').get_by_test_id('session-waiting').all_inner_texts()] == [['拟好的话放在下面的输入框里，看过再点「发出」。']] * 2, [inbox(), line(), pg.get_by_test_id('session-todo').all_inner_texts()])
     out.dblclick(); pg.wait_for_timeout(1200)
     check('双击「发出」：只发出这一份，下一份摆在旁边等他点，不自己跳进框里', reached()[1:] == [['先发早班。', 1]] and inbox() == '' and line() == ['synthetic-keeper 替你拟了一句：夜班的也发一份。', '放进输入框', '不用'] and fate(1) == ['waiting'], [reached(), inbox(), line()])
     draft.get_by_role('button', name='放进输入框').click(); placed = inbox(); box.press_sequentially('早上八点前。'); draft.get_by_role('button', name='不用').click(); undone = pg.get_by_test_id('undo-last'); undone.wait_for()
@@ -702,11 +744,11 @@ def walk(p):
     was = seen(104); look_again(); again = until(pg, lambda: seen(104) > was); pg.wait_for_timeout(500)
     check('他还没回，别的智能体插进来说了一句、它答了：那句照旧在等他，那一行不先跳走再跳回来', again and pg.evaluate('window.__left') == 0 and waits() == ['供应商名录整理'] and lines_of('供应商名录整理')[-1].startswith('要不要先从名录里拿掉？'), [parts(pg), lines_of('供应商名录整理')])
     row(pg, '供应商名录整理').click(); state, gone, undo = lambda: bar_says(pg), pg.get_by_test_id('session-let-go'), pg.get_by_test_id('sessions-undo')
-    check('点开看：标题上也写着等你，看过了还在「等你」里', until(pg, lambda: opened(pg, '供应商名录整理') and state() == ['等你'] and gone.count() == 1) and waits() == ['供应商名录整理'], [state(), waits()])
+    check('点开看：标题上写着停着等你，看过了还在「等你」里', until(pg, lambda: opened(pg, '供应商名录整理') and state() == ['停着等你'] and gone.count() == 1) and waits() == ['供应商名录整理'], [state(), waits()])
     gone.click(); let = until(pg, lambda: waits() == [] and undo.count() == 1); undo.get_by_role('button').click()
     check('「不用管了」从「等你」里拿走，点错了能撤回', let and until(pg, lambda: waits() == ['供应商名录整理']) and undo.count() == 0, [let, parts(pg)])
     box.fill('先留着。'); out.click(); until(pg, lambda: '先留着。' in said(pg).last.inner_text())
-    check('他回了一句：不再算在等他', until(pg, lambda: waits() == []) and state()[0] != '等你', [parts(pg), state()])
+    check('他回了一句：不再算在等他', until(pg, lambda: waits() == []) and state()[0] != '停着等你', [parts(pg), state()])
     ctl(say=[104, 'it', '好，都留着。'])
     # 它写了「建议改成」：清单上就能点，点了只放进输入框
     row(pg, '工单归档').click(); until(pg, lambda: opened(pg, '工单归档') and said(pg).count() > 0)
@@ -772,7 +814,7 @@ def walk(p):
     # 他在看别的：它又问了一次，没等到，自己往下做了
     row(pg, '点检排班').click(); until(pg, lambda: opened(pg, '点检排班')); choose('q2', SETS, ms=60_000); later(644_000); asked = until(pg, lambda: waits()[:1] == [NIGHT]) and lines_of(NIGHT)[-2:]
     later(672_000); missed('q2'); ctl(say=[41, 'it', '没等到答复，先按推荐的领一套。']); ctl(row=['甲', 41, {'status': 'idle'}]); later(704_000)
-    check('没人答、它自己往下做了：做完了也还在「等你」里，写明没人答和问的哪一句', asked == ['还剩不到 1 分钟 · ' + near('甲'), '先领几套轴承？'] and until(pg, lambda: NIGHT in waits() and lines_of(NIGHT)[-2:] == ['没人答，它已经自己往下做了 · ' + near('甲'), '先领几套轴承？']) and opened(pg, '点检排班'), [asked, waits(), lines_of(NIGHT)])
+    check('没人答、它自己往下做了：做完了也还在「等你」里，写明没人答和问的哪一句', asked == ['还剩不到 1 分钟 · ' + near('甲'), '先领几套轴承？'] and until(pg, lambda: NIGHT in waits() and lines_of(NIGHT)[-2:] == ['没人答，它已经自己往下做了 · ' + near('甲'), '1 件等你定先领几套轴承？'] and card_says(pg, NIGHT)[0] == '空着') and opened(pg, '点检排班'), [asked, waits(), lines_of(NIGHT)])
     row(pg, NIGHT).click(); until(pg, lambda: opened(pg, NIGHT) and card.count() == 1); shown, kept = card.inner_text().split('\n')[0], NIGHT in waits(); option('两套').click(); late = inbox(); wipe(pg); row(pg, '点检排班').click(); until(pg, lambda: opened(pg, '点检排班'))
     check('点开看：题目还在，点一个照样写进输入框，发过去就是改；看过、换到别的，才从「等你」里走', shown == '没人答，它已经自己往下做了。要改，点一个发给它' and kept and late == '你问的「轴承」，我选：两套' and until(pg, lambda: NIGHT not in waits()), [shown, kept, late, waits()])
     # 页面没开着的时候问过、过了时间：最近二十件里已经没有那一次
@@ -790,7 +832,7 @@ def walk(p):
     ctl(say=[41, 'back', 'q5', '[{"id":"q","selected":["停"]}]']); choose('q6', code='const a = await tools.ask_user_question({questions: list.map((x) => ({question: x}))});'); later(1_048_000)
     check('题目是拼出来的，读不出来：写它给这一步起的名字，指去它自己的 DSH', until(pg, lambda: card.count() == 1 and '问停机窗口' in card.inner_text()) and '选项在这里读不出来，点右上角「在 DSH 打开」去选' in card.inner_text() and card.locator('.wm-chat-option').count() == 0 and lines_of(NIGHT)[-1] == '问停机窗口', [card.all_inner_texts(), lines_of(NIGHT)])
     ctl(say=[41, 'back', 'q6', '[]']); ctl(row=['甲', 41, {'can': ['read']}]); choose('q7', WHEN); later(1_080_000); banner = pg.get_by_test_id('session-choice')
-    check('只能看的会话：题目和选项写在窗口最上面，没有能点的', until(pg, lambda: banner.count() == 1) and banner.inner_text().split('\n') == ['三号泵的振动连涨三天，哪个时段停下来检查？', '今晚 20:00 / 明早 6:00 / 先不停'] and card.count() == 0 and NIGHT in waits(), [banner.all_inner_texts(), card.count(), waits()])
+    check('只能看的会话：题目和选项写在窗口最上面，没有能点的', until(pg, lambda: banner.count() == 1) and [re.sub(r' \S+$', '', x) if i == 0 else x for i, x in enumerate(banner.inner_text().split('\n'))] == ['三号泵的振动连涨三天，哪个时段停下来检查？', '今晚 20:00 / 明早 6:00 / 先不停'] and card.count() == 0 and NIGHT in waits(), [banner.all_inner_texts(), card.count(), waits()])
     check('这一段也没有脚本错误', not pg.errors, pg.errors); pg.context.close(); ctl(row=['甲', 41, {'can': None}]); ctl(say=[41, 'back', 'q7', '[]']); ctl(say=[41, 'they', '好。', 'user']); ctl(say=[41, 'it', '停机单写好了。']); ctl(ahead=0, row=['甲', 41, {'status': 'idle'}])
 
     # —— 问了一句，它没答完就停了：和办完的分得开 ——
@@ -802,9 +844,9 @@ def walk(p):
     ctl(ahead=50, say=[42, 'they', '领了几套轴承？', 'user']); ctl(say=[42, 'it', '我先翻一下领用单。', {'calls': [['n1', 'read', {'file_path': '/备件/领用单.csv'}]]}]); ctl(ahead=2000, say=[42, 'back', 'n1', '2 套']); ctl(ahead=3000, say=[105, 'they', '说明书翻到第几章了？', 'user'])
     pg = page(cfg['owner'], clock=True); pg.goto(M + '/sessions'); said(pg).first.wait_for(); waits = lambda: in_part(pg, 'waiting'); early = waits()
     later(64_000); inlist = lambda name: row(pg, name).inner_text().split('\n')
-    check('问了、没答完就停了的：头一分钟先不提，过了还没动静就进「等你」，写着问的是哪句；页头也数上', early == [] and until(pg, lambda: waits() == ['说明书翻译', '备件领用登记']) and '2 个在等你' in top(pg) and inlist('说明书翻译')[-2:] == ['停了，还没回答 · ' + near('乙'), '问的是：说明书翻到第几章了？'] and inlist('备件领用登记')[-1] == '问的是：领了几套轴承？', [early, waits(), top(pg), inlist('说明书翻译')])
+    check('问了、没答完就停了的：头一分钟先不提，过了还没动静就进「等你」，写着问的是哪句；页头也数上', early == [] and until(pg, lambda: waits() == ['说明书翻译', '备件领用登记']) and '2 个在等你' in top(pg) and inlist('说明书翻译')[-2:] == ['没答完就停了 · ' + near('乙'), '问的是：说明书翻到第几章了？'] and card_says(pg, '说明书翻译')[0] == '停着等你' and inlist('备件领用登记')[-1] == '问的是：领了几套轴承？', [early, waits(), top(pg), inlist('说明书翻译')])
     pg.goto(M + '/sessions'); said(pg).first.wait_for(); state, gone, undo = pg.get_by_test_id('session-state'), pg.get_by_test_id('session-let-go'), pg.get_by_test_id('sessions-undo')
-    check('进来先开它：问的那句下面写着没答，标题上也写', opened(pg, '说明书翻译') and until(pg, lambda: left(pg) == ['这句还没有回答，那一轮停了']) and state.inner_text() == '停了，还没回答 · ' + near('乙') and pg.evaluate(TINT), [left(pg), state.inner_text(), pg.evaluate(TINT)])
+    check('进来先开它：问的那句下面写着没答，标题上也写', opened(pg, '说明书翻译') and until(pg, lambda: left(pg) == ['这句还没有回答，那一轮停了']) and state.inner_text() == '没答完就停了 · ' + near('乙') and pg.evaluate(TINT), [left(pg), state.inner_text(), pg.evaluate(TINT)])
     pg.evaluate("() => document.querySelectorAll('[data-chat-flow-kind=user]').forEach((e) => { e.old = 1 })")
     pg.get_by_test_id('session-phrases').get_by_role('button', name='接着做').click(); pg.locator('[data-composer-card] button:visible').click()
     check('再说一句：那一行收起，画着的不重画，也不再算在等你', until(pg, lambda: '接着做' in said(pg).last.inner_text() and left(pg) == [] and waits() == ['备件领用登记']) and pg.evaluate("() => [...document.querySelectorAll('[data-chat-flow-kind=user]')].map((e) => !!e.old)") == [True, True, False], [left(pg), waits(), said(pg).last.inner_text()])
@@ -830,7 +872,7 @@ def walk(p):
     check('它在干活时有人插了一句：正往上看着的不被拉到最下面，给一个「回到最新」', until(pg, lambda: '第 7 件先放一放' in said(pg).last.inner_text(), 14000) and abs(top() - was) < 3 and pg.get_by_role('button', name='回到最新').is_visible(), [was, top()])
     # 别的机器报来的清单会慢一拍：它停了，清单上的时刻还是旧的（不会比清单自己写着的最后那句还旧）。窗口为这个多读一次就够，不来回催
     asks = []; pg.on('request', lambda r: '/api/node-sessions' in r.url and asks.append(r.url)); state = pg.get_by_test_id('session-state')
-    ctl(row=['甲', 41, {'status': 'idle', 'mtimeMs': (time.time() - 600) * 1000}]); rests = until(pg, lambda: '停了，还没回答' in state.inner_text(), 9000); n = len(asks); pg.wait_for_timeout(3000)
+    ctl(row=['甲', 41, {'status': 'idle', 'mtimeMs': (time.time() - 600) * 1000}]); rests = until(pg, lambda: '没答完就停了' in state.inner_text(), 9000); n = len(asks); pg.wait_for_timeout(3000)
     check('清单上的时刻比窗口里最后一件旧：窗口和清单不来回催着重读', rests and len(asks) - n <= 4, [rests, len(asks) - n])
     pg.context.close(); ctl(say=[41, 'it', '这一批都核完了。'], row=['甲', 41, {'status': 'idle'}])
     pg = page(cfg['owner']); pg.goto(M + '/sessions'); row(pg, '夜班交接记录').click()
@@ -840,13 +882,14 @@ def walk(p):
     check('再长的，往前补五段还没见到问它的那句：写明在哪里看；翻到了那一行就收起', was == '已完成' and until(pg, lambda: long.count() == 0 and re.match(r'已完成，用时 \d+分', (turns(pg) or [''])[-1])), [was, turns(pg)[-2:], long.all_inner_texts()])
     pg.context.close()
 
-    # —— 全景只有一张单子「要你动手」：等他本人的都在上面，有期限的在前、等得久的在前；说完了他还没看的会话在下面，点一下就到；读不到的写明，不说「没有」 ——
-    home = lambda pg, part='todo': [t.split('\n') for t in (pg.get_by_test_id('home-todo-item') if part == 'todo' else pg.get_by_test_id('home-talks-unread').get_by_test_id('home-talk')).all_inner_texts()]; heads = lambda pg: pg.locator('.wm-home .wm-sec-h h3').all_inner_texts(); line = lambda pg: pg.get_by_test_id('home-summary').inner_text()
+    # —— 全景只有一张单子「要你动手」：等他本人的都在上面，有期限的在前、其余新来的在前；说完了他还没看的会话在下面，点一下就到；读不到的写明，不说「没有」 ——
+    home = lambda pg, part='todo': (pg.get_by_test_id('home-todo-item') if part == 'todo' else pg.get_by_test_id('home-talks-unread').get_by_test_id('home-talk')).evaluate_all("(all) => all.map((e) => e.innerText.split('\\n').slice(e.querySelector('.wm-ss-sign') ? 1 : 0))"); signs = lambda pg: {e.locator('b').first.inner_text(): e.locator('.wm-ss-sign').inner_text() for e in pg.get_by_test_id('home-todo-item').filter(has=pg.locator('.wm-ss-sign')).all()}; heads = lambda pg: pg.locator('.wm-home .wm-sec-h h3').all_inner_texts(); line = lambda pg: pg.get_by_test_id('home-summary').inner_text()
     badge, waits = lambda pg: pg.get_by_test_id('nav-pending').inner_text(), lambda r: (lambda m: int(m[1]) * {'分钟': 1, '小时': 60, '天': 1440}[m[2]] if m else 0)(re.match(r'(\d+) (分钟|小时|天)前', r[3]))
     ctl(ahead=-20_000); choose('h1', WHEN); ctl(ahead=0, row=['甲', 'claude-code:c2', {'waiting': [{'what': '两家报价差 8%，选哪家？', 'since': (time.time() - 1480) * 1000}]}]); pg = page(cfg['owner']); going = []; pg.on('request', lambda r: '/node-sessions/messages' in r.url and going.append(r.url)); held = hold(pg, reads); pg.goto(M + '/'); pg.get_by_test_id('home-decide-loading').wait_for(); pg.wait_for_timeout(900); early = [pg.get_by_test_id('home-summary').get_attribute('aria-busy'), line(pg), pg.get_by_test_id('home-talk').count()]; behind = len(going); held(); land(pg); up, news = home(pg), home(pg, 'unread'); marked = marks()['seen']
     check('还没看清谁在等他：只有骨架，不先说有几个、也不说「没有」', early == ['true', '', 0], early)
     check('在后台看各个会话，一次最多四条在路上：浏览器对一个地址只开六条，他点开的、别的页还走得动', behind == 4 and len(going) > 4, [behind, len(going)])
-    check('有期限的最前，写还剩几分钟，下面摆着是哪几样、它推荐哪一样；别的等得久的在前。每件写清哪个会话、在哪台、问的哪句、点了办什么；整张单子只有一个主按钮', up[0][:5] == [NIGHT, near('甲'), '三号泵的振动连涨三天，哪个时段停下来检查？', '还剩 9 分钟', '去选'] and up[0][5].startswith('今晚 20:00') and '它推荐' in up[0][5] and ['采购比价', '合成办公室电脑', '两家报价差 8%，选哪家？', '去看'] in [r[:3] + r[4:5] for r in up if r[3].endswith(' 分钟前')] and len(up) > 2 and [waits(r) for r in up[1:]] == sorted([waits(r) for r in up[1:]], reverse=True) and pg.locator('.wm-home .wm-go-btn').all_inner_texts() == ['去选'] and heads(pg)[:2] == ['要你动手', '说完了你还没看的会话'], [up, heads(pg)])
+    check('有期限的最前，写还剩几分钟，下面摆着是哪几样、它推荐哪一样；别的新来的在前。每件写清哪个会话、在哪台、问的哪句、点了办什么；整张单子只有一个主按钮', up[0][:5] == [NIGHT, near('甲'), '三号泵的振动连涨三天，哪个时段停下来检查？', '还剩 9 分钟', '去选'] and up[0][5].startswith('今晚 20:00') and '它推荐' in up[0][5] and ['采购比价', '合成办公室电脑', '两家报价差 8%，选哪家？', '去看'] in [r[:3] + r[4:5] for r in up if r[3].endswith(' 分钟前')] and len(up) > 2 and [waits(r) for r in up[1:]] == sorted(waits(r) for r in up[1:]) and pg.locator('.wm-home .wm-go-btn').all_inner_texts() == ['去选'] and heads(pg)[:2] == ['要你动手', '说完了你还没看的会话'], [up, heads(pg)])
+    check('每条写着那个会话此刻怎样，和会话页上的签一样；说完了没看的那一块不写', [signs(pg).get(x) for x in (NIGHT, '点检排班')] == ['停着等你'] * 2 and signs(pg)['采购比价'] in ('在干活', '断了') and pg.get_by_test_id('home-talks-unread').locator('.wm-ss-sign').count() == 0, signs(pg))
     check('有几件只有一个数：总结句、单子标题、侧栏的角标都一样；没有要拍板的，就不另摆那一块', re.fullmatch(rf'有 {len(up)} 件要你动手。另有 \d+ 个会话说完了你还没看。', line(pg)) is not None and pg.get_by_test_id('home-todo-n').inner_text() == str(len(up)) and until(pg, lambda: badge(pg) == str(len(up))) and '等你拍板' not in heads(pg), [heads(pg), line(pg), badge(pg)])
     counts = [len(up), int(re.search(r'(\d+) 个会话', line(pg))[1])]; held = hold(pg, '**/api/node-sessions?node=*'); name = news[0][0]; pg.get_by_test_id('home-talk').filter(has=pg.locator('b', has_text=re.compile(f'^{name}$'))).click()
     check('点一下就到那个会话：清单先摆上全景读到的，不用再等一遍；只在全景上列出来的不算看过', until(pg, lambda: pg.locator('.wm-ss-head h2').count() == 1 and opened(pg, name) and row(pg, name).count() == 1 and said(pg).count() > 0, 3000) and marked == {}, [name, marked, pg.locator('.wm-ss-head h2').all_inner_texts()])
@@ -863,7 +906,7 @@ def walk(p):
     todo = [{'source': 'mcp-access', 'source_id': str(i), 'category': 'grant', 'title': f'MCP 会话 合成会话{i} 申请工具：list_rows', 'waiting_for': f'mcp:合成会话{i}', 'since': '2026-11-12T00:00:00Z', 'answers': ['approve', 'reject'], 'object': '', 'phase': '', 'link': f'/mcp-gateways?access_request={i}', 'mine': True} for i in (9001, 9002)]
     attention = lambda items, status=200: (pg.unroute(re.compile(r'/api/attention$')), pg.route(re.compile(r'/api/attention$'), lambda r: r.fulfill(status=status, content_type='application/json', body=json.dumps({'items': items, 'counts': {'total': len(items)}, 'sources': {}})))); kinds = lambda pg: [e.get_attribute('data-kind') for e in pg.get_by_test_id('home-todo-item').all()]
     attention(todo); pg.reload(); land(pg); order = [heads(pg), kinds(pg)]
-    check('等他拍板的也在这一张上，照等了多久排；能当场点的还在原处点；主按钮还是只有最先要办的那一个', order == [['要你动手', '说完了你还没看的会话', *order[0][2:]], ['talk', 'decide', 'decide', *['talk'] * (len(up) - 1)]] and line(pg).startswith(f'有 {len(up) + 2} 件要你动手。') and badge(pg) == str(len(up) + 2) and pg.get_by_test_id('decision-card').count() == 2 and pg.locator('.wm-home').locator('.wm-go-btn, .ant-btn-primary').count() == 1, [order, line(pg), badge(pg)])
+    check('等他拍板的也在这一张上，一样排：放了一个多月的在最后；能当场点的还在原处点；主按钮还是只有最先要办的那一个', order == [['要你动手', '说完了你还没看的会话', *order[0][2:]], [*['talk'] * len(up), 'decide', 'decide']] and line(pg).startswith(f'有 {len(up) + 2} 件要你动手。') and badge(pg) == str(len(up) + 2) and pg.get_by_test_id('decision-card').count() == 2 and pg.locator('.wm-home').locator('.wm-go-btn, .ant-btn-primary').count() == 1, [order, line(pg), badge(pg)])
     hue = pg.evaluate("() => { const ink = (e) => { const i = document.createElement('i'); i.style.color = getComputedStyle(e).getPropertyValue('--wm-state-ink'); e.append(i); const c = getComputedStyle(i).color; i.remove(); return c }; return [...document.querySelectorAll('[data-testid=home-todo-item], [data-testid=home-talks-unread] li')].map((e) => [e.dataset.tone, getComputedStyle(e).backgroundColor, [...e.querySelectorAll('.wm-decision-head > .ant-tag:first-child')].every((t) => getComputedStyle(t).color === ink(e))]) }")
     check('全景上要他动手的都是橙卡，说完了没看的是蓝卡，和会话页一个颜色；橙卡上写着是哪一类的签也是橙的，不和蓝卡混', sorted({(t, c) for t, c, same in hue}) == sorted((t, by_tone[t][0]) for t in ('waiting', 'unread')) and all(same for *_, same in hue) and pg.locator('.wm-todos .wm-decision-head > .ant-tag').count() == 2, hue)
     attention([{**todo[0], 'source_id': str(9001 + i), 'since': f'2026-11-{10 + i}T00:00:00Z'} for i in range(9)]); pg.reload(); land(pg); early = [len(home(pg)), pg.get_by_test_id('home-todo-more').inner_text()]; pg.get_by_test_id('home-todo-more').click()
@@ -892,13 +935,13 @@ def walk(p):
     def fate_of(who=0): d = agent(who, 'list')['drafts'][0]; return [d.get(k) for k in ('state', 'picked', 'delivered', 'own')]
     heard = lambda: [[g['body']['text'], g['by'], g['body']['id'][-3:]] for g in ctl()['got'] if g['path'].endswith('/prompt')]
     def since(was): was = was[:]; return [h for h in heard() if h not in was or was.remove(h)]   # 收到的按节点分开列着，新来的不一定在最后
-    card_of = lambda title: pg.get_by_test_id('home-todo-item').filter(has=pg.locator('.wm-decision-title', has_text=title)); says = lambda title: [x for x in card_of(title).inner_text().split('\n') if x]; press = lambda title, name: card_of(title).get_by_role('button', name=name, exact=True).click()
+    card_of = lambda title: pg.get_by_test_id('home-todo-item').filter(has=pg.locator('.wm-decision-title', has_text=title)); says = lambda title: [x for x in card_of(title).inner_text().split('\n') if x][card_of(title).locator('.wm-ss-sign').count():]; press = lambda title, name: card_of(title).get_by_role('button', name=name, exact=True).click()
     asks_now = lambda: pg.locator('[data-testid=home-todo-item]:is([data-kind=entry], [data-kind=click]) .wm-decision-title').all_inner_texts(); toasts = lambda: ' '.join(pg.locator('.ant-message-notice').all_inner_texts()); total = lambda: [int(re.search(r'有 (\d+) 件要你动手', line(pg))[1]), int(pg.get_by_test_id('home-todo-n').inner_text()), int(badge(pg))]
     STOP, KEYS, ALLOW = '给二号泵停机选个时段', '把备件柜的钥匙还回值班室', '「<b>合成</b>整理程序」（短码 K7QX-2M9D）想替你在这台上办事'
     ctl(clicks=[dict(id='p-0', kind='terminal', name='过了点的', since=ms(-700), until=ms(-1), link='/__dsh_a2a_nexus/?pairing=p-0'), dict(id='p-1', kind='terminal', name='<b>合成</b>整理程序', code='K7QX-2M9D', scope=['session.list', 'session.read'], days=90, since=ms(-120), until=ms(480), link='/__dsh_a2a_nexus/?pairing=p-1')])
     ask_him(1, 42, KEYS, why='夜班要领密封圈', steps=['到二楼值班室', '找值班的人登记一下', '钥匙挂回 3 号钩']); ask_him(0, 41, STOP, advice='今晚 23:00 到明早 5:00', why='<i>备件</i>到了，白天停一次要赔半天产量', by=iso(5 * 3600), answers=[{'label': '今晚停', 'text': '同意今晚 23:00 停机，按你的单子办'}, {'label': '改周末', 'text': '改到周六早上停，先盯着温度'}])
     pg = page(cfg['owner'], clock=True); pg.goto(M + '/'); land(pg); until(pg, lambda: len(asks_now()) == 3); was = total(); told_him = says(STOP)
-    check('智能体请他办的事：哪个会话、在哪台、谁放的、几点前、做什么、建议哪样、为什么，后面就是能点的回答；几步的写成几行；写的都当普通文字显示', told_him[:2] + told_him[3:] == [NIGHT, near('甲') + ' · synthetic-planner 放的', STOP, '建议：今晚 23:00 到明早 5:00', '为什么：<i>备件</i>到了，白天停一次要赔半天产量', '今晚停', '改周末', '不用'] and re.fullmatch(r'(今天|明天) \d\d:\d\d 前', told_him[2]) is not None and says(KEYS)[4:] == ['建议：就按这个办', '为什么：夜班要领密封圈', '到二楼值班室', '找值班的人登记一下', '钥匙挂回 3 号钩', '办好了', '不用'], [told_him, says(KEYS)])
+    check('智能体请他办的事：哪个会话、此刻怎样、在哪台、谁放的、几点前、做什么、建议哪样、为什么，后面就是能点的回答；几步的写成几行；写的都当普通文字显示', card_of(STOP).locator('.wm-ss-sign').all_inner_texts() == ['空着'] and told_him[:2] + told_him[3:] == [NIGHT, near('甲') + ' · synthetic-planner 放的', STOP, '建议：今晚 23:00 到明早 5:00', '为什么：<i>备件</i>到了，白天停一次要赔半天产量', '今晚停', '改周末', '不用'] and re.fullmatch(r'(今天|明天) \d\d:\d\d 前', told_him[2]) is not None and says(KEYS)[4:] == ['建议：就按这个办', '为什么：夜班要领密封圈', '到二楼值班室', '找值班的人登记一下', '钥匙挂回 3 号钩', '办好了', '不用'], [told_him, says(KEYS)])
     check('有程序等他点「允许」的也在单子上：在哪台、谁、短码、要什么权限、管多久；名字是对方自己报的，只当文字；过了点的不列。有期限的都在前', says(ALLOW)[:2] + says(ALLOW)[3:] == [near('甲'), '要你点一次「允许」', ALLOW, '短码和它自己那边显示的一样，才点「允许」', '它要的权限：看会话清单、看会话内容，管 90 天', '去点「允许」'] and '分钟' in says(ALLOW)[2] and asks_now() == [ALLOW, STOP, KEYS] and [e.get_attribute('data-kind') for e in pg.get_by_test_id('home-todo-item').all()][:2] == ['click', 'entry'] and len(set(was)) == 1, [says(ALLOW), asks_now(), was])
     with pg.context.expect_page() as tab: card_of(ALLOW).get_by_role('link', name='去点「允许」').click()
     check('「去点「允许」」开在新标签页，直接到那台自己的那一行；这一页不动，也不替他点', until(pg, lambda: outside == [cfg['sites']['甲'] + '/__dsh_a2a_nexus/?pairing=p-1']) and pg.url == M + '/' and card_of(ALLOW).count() == 1, [outside, pg.url]); tab.value.close(); outside.clear()
@@ -927,7 +970,7 @@ def walk(p):
     # 鼠标停在单子上：新来的先接在最后，手上正要点的不跳走
     pg.locator('.wm-todos').hover(); ask_him(0, 42, '马上要定的一件', by=iso(240), answers=[{'label': '定了', 'text': '马上定'}]); tick(); until(pg, lambda: '马上要定的一件' in asks_now()); under = [asks_now()[-1], pg.get_by_test_id('home-todo-item').last.locator('.wm-decision-title').all_inner_texts()]; pg.mouse.move(4, 4)
     check('鼠标停在单子上时谁都不挪位置，新来的接在最后；移开了再照期限排', under == ['马上要定的一件', ['马上要定的一件']] and until(pg, lambda: asks_now()[0] == '马上要定的一件'), [under, asks_now()]); press('马上要定的一件', '不用'); until(pg, lambda: '马上要定的一件' not in asks_now()); pg.wait_for_timeout(700)
-    ask_him(1, 42, '给新来的席位开权限', link='/access'); ask_him(1, 40, '看一眼新的点检表，行就发出去', link='https://docs.synthetic.invalid/plan', text='点检表我看过了，就按这个发。'); tick(); until(pg, lambda: len(asks_now()) == 4)
+    ctl(row=['甲', 40, {'waiting': []}]); ask_him(1, 42, '给新来的席位开权限', link='/access'); ask_him(1, 40, '看一眼新的点检表，行就发出去', link='https://docs.synthetic.invalid/plan', text='点检表我看过了，就按这个发。'); tick(); until(pg, lambda: len(asks_now()) == 4)
     with pg.context.expect_page() as tab: card_of('看一眼新的点检表').get_by_role('link', name='打开 docs.synthetic.invalid').click()
     until(pg, lambda: outside != []); far = [outside[:], pg.url]; tab.value.close(); outside.clear(); inner = says('给新来的席位开权限')[-3:]; card_of('给新来的席位开权限').get_by_role('link', name='去「谁能做什么」').click(); stood = until(pg, lambda: pg.url == M + '/access'); pg.go_back(); land(pg)
     check('写了去处的：外面的网址写明是哪个网站，开在新标签页；市场自己的页面写页面名，就在这一页打开', far == [['https://docs.synthetic.invalid/plan'], M + '/'] and inner == ['去「谁能做什么」', '办好了', '不用'] and stood, [far, inner, stood])
@@ -935,7 +978,7 @@ def walk(p):
     check('附了一句话的：「去看那句话」到那个会话，事情写在窗口最上面，那句话已经在输入框里', there[0] == 'synthetic-keeper 放的' and there[2:] == ['看一眼新的点检表，行就发出去', '建议：就按这个办', '拟好的话放在下面的输入框里，看过再点「发出」。', '打开 docs.synthetic.invalid'] and pg.locator('[data-composer-input]').inner_text().strip('\n\u200b') == '点检表我看过了，就按这个发。' and row(pg, '点检排班').count() == 1, there)
     pg.locator('[data-composer-card] button:not([disabled])').last.click(); check('他点了「发出」，这件事就办完了，窗口上面也收起', until(pg, lambda: [h[:2] for h in since(n)][-1:] == [['点检表我看过了，就按这个发。', 1]]) and until(pg, lambda: top_card.count() == 0), [since(n), top_card.all_inner_texts()]); ctl(say=[40, 'it', '发出去了。'], row=['甲', 40, {'status': 'idle'}])
     ask_him(0, 40, '下周的班次要不要一起排', answers=[{'label': '一起排', 'text': '下周的一起排'}]); tick(); top_card.wait_for(); n = heard(); top_card.get_by_role('button', name='一起排').click(); pg.clock.fast_forward(5_100)
-    check('在会话窗口里也能直接点回答，和全景上一样', until(pg, lambda: [h[:2] for h in since(n)][-1:] == [['下周的一起排', 1]]) and until(pg, lambda: top_card.count() == 0) and fate_of() == ['sent', '一起排', True, True], [since(n), fate_of()]); ctl(say=[40, 'it', '一起排好了。'], row=['甲', 40, {'status': 'idle'}])
+    check('在会话窗口里也能直接点回答，和全景上一样', until(pg, lambda: [h[:2] for h in since(n)][-1:] == [['下周的一起排', 1]]) and until(pg, lambda: top_card.count() == 0) and fate_of() == ['sent', '一起排', True, True], [since(n), fate_of()]); ctl(say=[40, 'it', '一起排好了。'], row=['甲', 40, {'status': 'idle', 'waiting': ask}])
     ctl(clicks=[]); pg.goto(M + '/'); land(pg); note = lambda: [t for t in pg.locator('.wm-home').inner_text().split('\n') if '这里还看不到' in t]; some = [ALLOW in asks_now(), note()]; ctl(clicks=None); pg.clock.fast_forward(31_000); until(pg, lambda: note() != some[1])
     check('他在那台点过了，这一条就走开；哪台还说不出有没有人在等「允许」，写明是哪台，不当成没有', some == [False, [near('乙') + ' 上有没有程序在等你点「允许」，这里还看不到，要等那边升级。']] and note() == ['有没有程序在等你点「允许」，这里还看不到，要等那边升级。'] and not pg.errors, [some, note(), pg.errors])
     for who in (0, 1): [agent(who, 'withdraw', draft=d['id']) for d in agent(who, 'list')['drafts'] if d['state'] == 'waiting']
