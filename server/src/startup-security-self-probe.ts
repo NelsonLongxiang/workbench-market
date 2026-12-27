@@ -223,6 +223,9 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
       { id: 'market.node-sessions.owner-voice-anonymous', target: m, surface: 'market', method: 'POST', path: '/api/node-sessions/messages', body: '{"node":"peer_0","session":"selfprobe:1","action":"queue","text":"selfprobe","request_id":"selfprobe","own":true}', origin: true, headers: REMOTE_ANON, status: loginGate === 'enforce' ? 401 : 403 },
       { id: 'market.node-sessions.drafts-anonymous', target: m, surface: 'market', method: 'GET', path: '/api/node-sessions/drafts', headers: REMOTE_ANON, status: 401 },
       { id: 'market.node-sessions.says-anonymous', target: m, surface: 'market', method: 'GET', path: '/api/node-sessions/says', headers: REMOTE_ANON, status: 401 },
+      // 开会话、批它要做的一步：开出来的会话能在别的电脑上改文件、跑命令，远程匿名来的到不了节点
+      { id: 'market.node-sessions.open-anonymous', target: m, surface: 'market', method: 'POST', path: '/api/node-sessions/open', body: '{"node":"peer_0","harness":"dsh","workspace":"selfprobe","request_id":"selfprobe","own":true}', origin: true, headers: REMOTE_ANON, status: loginGate === 'enforce' ? 401 : 403 },
+      { id: 'market.node-sessions.permit-anonymous', target: m, surface: 'market', method: 'POST', path: '/api/node-sessions/permits', body: '{"node":"peer_0","session":"selfprobe:1","key":"selfprobe","option":"selfprobe","request_id":"selfprobe","own":true}', origin: true, headers: REMOTE_ANON, status: loginGate === 'enforce' ? 401 : 403 },
       { id: 'market.teams.conversation-decision-anonymous', target: m, surface: 'market', method: 'POST', path: '/api/teams/seat-session', body: JSON.stringify({ action: 'queue', text: '/验收 wi_self_probe', request_id: 'self-probe' }), origin: true, headers: REMOTE_ANON, status: 401 },
       // 台数据：远程匿名不带台令牌读不到任何台的数据（守卫先于查台，台不存在也是 403；登录门开着时登录门先拦 401）。
       // WM_APP_DATA_READ=warn 是上线过渡，读照旧放行，这一行不跑

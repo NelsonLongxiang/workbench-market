@@ -169,8 +169,8 @@ export function actionResult(action: SeatAction, body: Record<string, unknown>, 
   if (action.action === 'stop') {
     return typeof body.stopped !== 'boolean' ? null : { ok: true, data: body.stopped ? '已停止当前轮，队列保留。' : '当前没有可停止的轮次。' };
   }
-  // 别的电脑上开着的窗口：那台的程序替他打进去的
-  if (body.window === true) return body.delivered === 'steered' ? { ok: true, data: '打进它的窗口了，它开始做了。' } : body.delivered === 'queued' ? { ok: true, data: '打进它的窗口了。它在忙，手上这一步完了就看到。', queued: true } : null;
+  // 别的电脑上的：那台的程序替他打进窗口，或者送进从网页上开的会话
+  if (body.window === true) return body.delivered === 'steered' ? { ok: true, data: '送到了，它开始做了。' } : body.delivered === 'queued' ? { ok: true, data: '送到了。它在忙，手上这一步完了就看到。', queued: true } : null;
   // 本人说的「/goal …」：那台当场办了，不进会话
   if (body.delivered === 'command') {
     const text = goalText(body.done === true, String(body.result ?? ''));

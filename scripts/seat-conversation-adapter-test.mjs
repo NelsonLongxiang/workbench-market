@@ -979,18 +979,18 @@ await test('走开的工夫它做了一大段：回头只找说过的话，收�
 await test('回头找的时候那台没应答：先不列，也不丢，下一次读的时候再找', async () => inBrowser(async (mem) => {
   let s = await open({ slow: true, shelf: shelf() });
   s.datasource.size = 4;
-  await s.seat.refresh();
+  await s.seat.refresh(); s.stands(true);
   await say(s, '先核三号仓');
   s.datasource.log = [...LOG, ...Array.from({ length: 12 }, (_, i) => answer(TOTAL + i, `做到第 ${i} 步`))];
   await s.close();
   const again = await open({ slow: true, shelf: shelf() }), { readPage } = again.datasource;
   Object.assign(again.datasource, { log: s.datasource.log, size: 4 });
   again.datasource.readPage = async (ask) => (ask.said ? { events: [], problem: { text: '没应答', unavailable: false } } : readPage(ask));
-  await again.seat.refresh(); await frame();
-  assert.deepEqual([sentOf(again), mem.size], [[], 1]);
+  await again.seat.refresh(); await again.seat.binding.session.cancel(); await frame();
+  assert.deepEqual([sentOf(again), again.snap().parked, mem.size], [[], 0, 1], '停下了也不说有几句排着');
   again.datasource.readPage = readPage;
   await again.seat.refresh(true); await frame();
-  assert.deepEqual(sentOf(again), ['transcript:先核三号仓']);
+  assert.deepEqual([sentOf(again), again.snap().parked], [['queued:先核三号仓'], 1]);
   await again.close();
 }));
 await test('它歇下来好一会儿了、记录里还是没有：不再写着排队，写明可能没收下；后来又有了的收掉，再说一句的不再提', async () => inBrowser(async (mem) => {
@@ -1006,8 +1006,9 @@ await test('它歇下来好一会儿了、记录里还是没有：不再写着�
     rests(true); await later(40_000); rests(false); await later(1_000);
     rests(true); await later(30_000); rests(true); await later(29_000);
     assert.deepEqual(now(), [['queued:先核三号仓'], null], '刚歇下来，下一轮可能就接着看它；又忙过的重新数');
+    await s.seat.binding.session.cancel(); assert.equal(s.snap().parked, 1);
     rests(true); await later(1_000);
-    assert.deepEqual(now(), [[], '先核三号仓']);
+    assert.deepEqual([now(), s.snap().parked], [[[], '先核三号仓'], 0]);
     arrive(s, '先核三号仓'); await later(5_000);
     assert.deepEqual([now(), mem.size], [[[], null], 0]);
     // 一直歇着的：说了两分钟才算
@@ -1024,6 +1025,39 @@ await test('它歇下来好一会儿了、记录里还是没有：不再写着�
     await s.close();
   } finally { mock.timers.reset(); }
 }));
+await test('停下以后排着的它先不看，要等人再说一句：在这里按停的马上写，别处停的过十秒还排着才写；又动起来了、在等他批的、已经看到的、又说了一句的都不写', async () => {
+  mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  try {
+    let s = await open(), more = {};
+    const set = (now) => { more = now; s.seat.setStanding({ running: false, stopped: true, asked: Date.now(), ...more }); return s.snap().parked; };
+    const later = async (ms) => { mock.timers.tick(ms); await s.seat.refresh(true); await frame(); return s.snap().parked; };
+    const busy = { running: true, stopped: false }, asks = { stopped: false, queued: 1 };
+    await s.seat.refresh(); set(busy);
+    await say(s, '先核三号仓'); await say(s, '再核四号仓');
+    assert.deepEqual([await later(20_000), set({ ...busy, queued: 2 })], [0, 0], '它在忙，排着是应该的');
+    /** 线路慢：读还没回来的时候，写着几句 */
+    const slowly = async (act) => { let go; s.datasource.gate = new Promise((r) => { go = r; }); const done = act(); await frame(); const n = s.snap().parked; s.datasource.gate = null; go(); await done; return n; };
+    mock.timers.tick(5);
+    assert.equal(await slowly(() => s.seat.binding.session.cancel()), 2, '停成了马上写，不等清单跟上，也不等再读一遍');
+    mock.timers.tick(5);
+    assert.deepEqual([set({ queued: 2 }), set({}), set(asks), set(busy), set({})], [2, 2, 0, 0, 2]);
+    arrive(s, '先核三号仓');
+    assert.equal(await later(5), 1, '看到了的不算');
+    assert.equal(await slowly(() => say(s, '核五号仓')), 0, '又说了一句马上收，也不等再读一遍');
+    assert.deepEqual([s.snap().parked, set({ queued: 1 }), await later(9_000)], [0, 0, 0], '又说了一句：它接着看，不再写');
+    await s.close();
+    // 别处停的：照那台说的
+    s = await open(); await s.seat.refresh(); set(busy); await say(s, '先核三号仓');
+    assert.deepEqual([set({ queued: 1 }), await later(9_000), set({ queued: 1 }), await later(1_000)], [0, 0, 0, 1]);
+    assert.deepEqual([set({ ...busy, queued: 1 }), await later(20_000), set({ queued: 1 }), await later(9_000), set({}), await later(9_000)], [0, 0, 0, 0, 0, 0], '又忙过的重新数，忙着时排着的不算进去；那台说没有排着的，不写');
+    set(asks); assert.equal(await later(20_000), 0, '在等他批的不是停');
+    await s.close();
+    // 闲着时说的，它马上就做：那一句晚点才进记录，不算排着
+    s = await open(); await s.seat.refresh(); set({}); await say(s, '先核三号仓'); await s.seat.binding.session.cancel();
+    assert.deepEqual([s.snap().parked, sentOf(s)], [0, ['transcript:先核三号仓']]);
+    await s.close();
+  } finally { mock.timers.reset(); }
+});
 await test('那边把排着的几句并成一件交给它：都算收下了；一句是另一句的开头，各认各的', async () => {
   const s = await open();
   await s.seat.refresh();
@@ -1238,6 +1272,39 @@ await test('清单上说得出目标走到哪的，照清单，不照记录猜�
   await s.seat.refresh();
   assert.deepEqual([at({ at: T0 + 4 }), at({ at: T0 + 4, goal: false })], [true, false]);
   await s.close();
+});
+
+await test('会话页上还没说过话的：不摆上游的首屏（它要人先挑工作区），只写一句；说了一句、有了内容就收起', async () => {
+  const s = await open(); s.stands(false, T0);
+  s.datasource.log = []; await s.seat.refresh();
+  assert.deepEqual([s.snap().openState, s.snap().blank, s.snap().empty], ['open', false, true]);
+  await s.seat.refresh(true);
+  assert.equal(s.snap().empty, true, '再读一遍还是没有，照样写着');
+  assert.equal((await say(s, '先看看目录。', 'steer', 'first')).ok, true);
+  assert.equal(s.snap().empty, false, '说出去了，还没看到它收下');
+  await s.seat.refresh(true);
+  assert.equal(s.snap().empty, false, '那一句还没进记录，也不再说没说过话');
+  s.datasource.log = [said(1, '先看看目录。')]; await s.seat.refresh(true); await frame();
+  assert.deepEqual([s.snap().empty, s.rows().length], [false, 1]);
+  await s.close();
+  const t = await open(); t.stands(false, T0); await t.seat.refresh();
+  assert.deepEqual([t.snap().blank, t.snap().empty], [false, false], '说过话的不写'); await t.close();
+  // 只看得到后面一段的：前面还有，不是没说过
+  const u = await open(); u.stands(false, T0); u.datasource.readPage = async () => ({ events: [], next: 7 }); await u.seat.refresh();
+  assert.equal(u.snap().empty, false); await u.close();
+  // 说出去了，紧接着那一次没读回来
+  const w = await open(); w.stands(false, T0); w.datasource.log = []; await w.seat.refresh(); w.datasource.problem = { text: '没应答', unavailable: false };
+  assert.deepEqual([w.snap().empty, (await say(w, '先看看目录。', 'steer', 'first')).ok, !!w.snap().readError, w.snap().empty], [true, true, true, false]); await w.close();
+});
+await test('开好了、第一句没说成：页面交进来的缘故写在输入框上面；再说一句说成了就收起，窗口收掉以后交来的不理', async () => {
+  const s = await open(); s.stands(false, T0);
+  s.datasource.log = []; await s.seat.refresh(); s.seat.fail('那台没有收。');
+  assert.equal(s.snap().unsent, '那台没有收。');
+  await s.seat.refresh(true);
+  assert.equal(s.snap().unsent, '那台没有收。', '它自己再读一遍，缘故还在');
+  await say(s, '先看看目录。', 'steer', 'again');
+  assert.equal(s.snap().unsent, null);
+  await s.close(); s.seat.fail('晚到的'); assert.equal(s.snap().unsent, null);
 });
 
 console.log('四、边界');

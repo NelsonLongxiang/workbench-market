@@ -236,6 +236,9 @@
       "GET /api/node-sessions/drafts  -> node-session.draft-list  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/drafts  -> node-session.draft-decide  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/says  -> node-session.says  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "GET /api/node-sessions/open  -> node-session.open-list  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "POST /api/node-sessions/open  -> node-session.open  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "POST /api/node-sessions/permits  -> node-session.permit  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/pair  -> node-session.pair  admin  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/skills/:slug/install  -> skill.install  admin",
       "GET /api/skills/:slug/verify  -> skill.verify  read",
@@ -864,6 +867,27 @@
           "owner"
         ],
         "why": "智能体用自己的名字对会话说过哪些话，只给属主本人看：话里是各处的业务内容"
+      },
+      {
+        "action": "node-session.open-list",
+        "only": [
+          "owner"
+        ],
+        "why": "能在哪开会话只给属主本人看：里面有各台电脑的文件夹，和关掉的会话叫什么，那可能就是他说过的话"
+      },
+      {
+        "action": "node-session.open",
+        "only": [
+          "owner"
+        ],
+        "why": "开会话、把关掉的接着用只有属主本人能做：开出来的会话能在那台电脑上改文件、跑命令，节点上写的是他本人开的"
+      },
+      {
+        "action": "node-session.permit",
+        "only": [
+          "owner"
+        ],
+        "why": "会话动手前问的那一步只有属主本人能批：批了，它就在那台电脑上照做"
       },
       {
         "action": "mcp.grants-update-sessions",

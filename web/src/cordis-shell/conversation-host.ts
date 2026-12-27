@@ -75,6 +75,8 @@ export interface MountedConversation {
   readonly setStanding: (now: Standing) => void;
   /** 输入框上面摆哪一次的选择题；null 是不摆 */
   readonly setChoice: (choice: Choice | null) => void;
+  /** 先写好的第一句没说成，字放进了输入框（edit）：写明为什么 */
+  readonly setUnsent: (why: string) => void;
   /** 窗口里现在的样子：它有没有停着的目标（goal）、那台把他从这里说的话当成谁说的（voice） */
   readonly state: Observable<SeatSnapshot>;
   /** 放进剪贴板，按 http 打开的也行。返回放成了没有 */
@@ -187,6 +189,13 @@ export async function mountConversation(container: HTMLElement, { id, name, data
   // 他点进了输入框、在里面按过键，还没离开。打开时光标是对话组件自己放进去的，不算
   let typing = false;
   const listening = new AbortController();
+  // 对话组件装好、解锁的时候自己把光标放进输入框。人正在别处打字、选着下拉的，还给他；他自己点进来、按 Tab 过来的不算
+  let came = -Infinity;
+  document.addEventListener('keydown', (e) => { if (e.key === 'Tab') came = performance.now(); }, { capture: true, signal: listening.signal });
+  container.addEventListener('pointerdown', () => { came = performance.now(); }, { capture: true, signal: listening.signal });
+  container.addEventListener('focusin', ({ relatedTarget: was }) => {
+    if (was instanceof HTMLElement && !container.contains(was) && was.matches('input, textarea') && performance.now() - came > 300) was.focus({ preventScroll: true });
+  }, { signal: listening.signal });
   if (desk) for (const type of ['pointerdown', 'keydown', 'focusout']) container.addEventListener(type, (e) => {
     if ((e.target as Element).closest('[data-composer-input]')) typing = type !== 'focusout';
   }, { capture: true, signal: listening.signal });
@@ -281,6 +290,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     edit,
     setStanding: (now) => seat!.setStanding(now),
     setChoice: (choice) => seat!.setChoice(choice),
+    setUnsent: (why) => seat!.fail(why),
     state: seat!.binding.session,
     copy: DshUiPrimitives.writeClipboard,
   };

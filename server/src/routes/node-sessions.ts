@@ -7,6 +7,9 @@
  *   GET  /api/node-sessions/drafts                智能体放给他的：拟好、等他发的话，请他办的事（services/session-drafts.ts）
  *   POST /api/node-sessions/drafts                点了请他办的事里的一个回答（pick，answer 是第几个，从 0 数），不用了（drop），或者点错了要回来（back）
  *   GET  /api/node-sessions/says?before           智能体用自己的名字对会话说过的话（services/session-agents.ts），新的在前
+ *   GET  /api/node-sessions/open?node=<节点>      经这个节点能在哪开会话：它自己的工作区，别的电脑放行的文件夹、最近关掉的会话（services/session-open.ts）
+ *   POST /api/node-sessions/open                  开一个，或者把关掉的一个接着用。只收本人在页面上亲手点的，一个 request_id 只开一个
+ *   POST /api/node-sessions/permits               答一个会话动手前问的那一步（从网页上开的会话才有）。也只收亲手点的
  *   POST /api/node-sessions/pair                  给一个节点配一份单独的委托（use：voice 是属主本人的话），start 出配对码，节点上批准以后 poll 领
  * 只认请求里的登录凭据认出的本人：管理口令、本机命令行、个人令牌都不是人。是不是属主在服务里判，等过节点之后再判一次。
  * 写请求照旧先过写请求总门（属主本来就是管理员），不进它的放行单。
@@ -20,14 +23,15 @@ import { isSessionId, type NodeSessionService } from '../services/node-sessions.
 import { SESSION_ID } from '../services/seat-sessions.ts';
 import type { SessionAgentService } from '../services/session-agents.ts';
 import type { SessionDraftService } from '../services/session-drafts.ts';
-import { ownWords, type OwnerVoiceService, type OwnWords } from '../services/owner-voice.ts';
+import { openWhat, type SessionOpenService } from '../services/session-open.ts';
+import { ownWords, type Browser, type OwnerVoiceService, type OwnWords } from '../services/owner-voice.ts';
 import { ownerBrowser } from '../owner-browser.ts';
 import { MAX_PLACE } from '../services/session-page.ts';
 
 const JUDGED_HERE = '由服务判市场属主，并核节点登记和配对；节点也会拒绝';
 
 export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (req: express.Request) => boolean): void {
-  const sessions = () => svc<NodeSessionService>('nodeSessions'), drafts = () => svc<SessionDraftService>('sessionDrafts');
+  const sessions = () => svc<NodeSessionService>('nodeSessions'), drafts = () => svc<SessionDraftService>('sessionDrafts'), opening = () => svc<SessionOpenService>('sessionOpen');
   /** 认人：不是同源、没登录的在这里就回掉 */
   const route = (fn: (req: express.Request, person: string) => Promise<{ ok: boolean; status?: number }>): express.RequestHandler =>
     (req, res, next) => { void (async () => {
@@ -53,9 +57,17 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
   const requestOf = (v: unknown) => str(v, 'request_id', /^[A-Za-z0-9._:-]{1,64}$/, 64);
   const draftOf = (v: unknown, name: string) => str(v, name, /^draft_[0-9a-f]{24}$/, 30);
   const saidOnly = (v: unknown) => v !== undefined && str(v, 'steps', /^none$/, 4) === 'none';
-  /** 送进别的电脑上的窗口，还要报上是哪个浏览器。编号只给核过的属主本人，用不上的时候不给 */
-  const inWindow = (req: express.Request, person: string, session: string, own?: OwnWords): OwnWords | undefined => (
-    own && !SESSION_ID.test(session) && !('ok' in sessions().permit(person)) ? { ...own, browser: ownerBrowser(req, req.res!, person) } : own);
+  /** 在别的电脑上办事要报上是哪个浏览器。编号只给核过的属主本人 */
+  const browserOf = (req: express.Request, person: string): Browser | undefined => ('ok' in sessions().permit(person) ? undefined : ownerBrowser(req, req.res!, person));
+  /** 送进别的电脑上的窗口的话才带，用不上的时候不给 */
+  const inWindow = (req: express.Request, person: string, session: string, own?: OwnWords): OwnWords | undefined => {
+    const browser = own && !SESSION_ID.test(session) ? browserOf(req, person) : undefined;
+    return browser ? { ...own, browser } : own;
+  };
+  /** 开会话、批它要做的一步：没标着亲手点的不往下走 */
+  const byHand = (req: express.Request, body: Record<string, unknown>, what: string): void => {
+    if (!ownWords(body, req.headers.origin)) throw new HttpError(403, `${what}只认市场属主本人在页面上亲手点`, { code: 'owner_voice_by_hand' });
+  };
   const bodyOf = (req: express.Request): Record<string, unknown> => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
 
   app.get('/api/node-sessions', { action: 'node-session.list', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => (
@@ -100,6 +112,21 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
   app.get('/api/node-sessions/says', { action: 'node-session.says', kind: 'read', statusNotVerdict: JUDGED_HERE }, route(async (req, person) => {
     const no = sessions().permit(person);
     return 'ok' in no ? no : svc<SessionAgentService>('sessionAgents').said(page(req.query.before, 'before', 1, Number.MAX_SAFE_INTEGER)) as { ok: boolean };
+  }));
+
+  app.get('/api/node-sessions/open', { action: 'node-session.open-list', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => opening().choices(person, nodeOf(req.query.node))));
+  app.post('/api/node-sessions/open', { action: 'node-session.open', kind: 'write', statusNotVerdict: JUDGED_HERE }, route((req, person) => {
+    const body = bodyOf(req), node = nodeOf(body.node), requestId = requestOf(body.request_id), what = openWhat(body);
+    byHand(req, body, '开会话');
+    return opening().open(person, node, what, requestId, what.harness === 'dsh' ? undefined : browserOf(req, person));
+  }));
+  app.post('/api/node-sessions/permits', { action: 'node-session.permit', kind: 'write', statusNotVerdict: JUDGED_HERE }, route((req, person) => {
+    const body = bodyOf(req), node = nodeOf(body.node), session = sessionOf(body.session), requestId = requestOf(body.request_id);
+    // DSH 自己的会话，动手前问的在那台的页面上答
+    if (SESSION_ID.test(session)) throw new HttpError(400, 'session 写法不对', { code: 'session_invalid' });
+    const choice = { key: str(body.key, 'key', /^\P{Cc}+$/u, 200), option: str(body.option, 'option', /^\P{Cc}+$/u, 200) };
+    byHand(req, body, '批它要做的一步');
+    return opening().answer(person, node, session, choice, requestId, browserOf(req, person));
   }));
 
   // 配的是谁就只认谁，所以只收登录着的本人，管理口令和本机命令行都不行

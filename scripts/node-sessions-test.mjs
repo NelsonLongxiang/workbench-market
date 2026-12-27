@@ -103,6 +103,33 @@ const prompted = async ({ node, body, by }) => {
   if (body.mode === 'trigger') return node.busy ? [409, { ok: false, code: 'busy', error: 'trigger requires an idle session' }] : [200, { delivered: 'steered', woken: true }];
   return [200, { delivered: body.mode === 'steer' ? 'steered' : 'queued' }];
 };
+/** 从网页上开会话（A2A-NET 0.8.34、0.8.35）。能开在哪由 node.opening 给，不给就像旧版那样没有这个地址（给个数字，就照那个状态答）。规矩照真的节点：只收属主本人那一份委托，一个编号开一个，工作区、文件夹、关掉的会话都要在给出的里面 */
+const opens = async ({ node, body, by }) => {
+  await node.during?.();
+  const no = (status, code, more) => [status, { ok: false, code, error: 'synthetic refusal ' + node.tokens[1], ...more }];
+  if (typeof node.opening !== 'object') return (res) => { res.writeHead(node.opening ?? 404); res.end(); };
+  if (node.refuses) return no(...node.refuses);
+  if (by !== 1) return no(403, 'owner-voice-required');
+  if (!body) return [200, { ok: true, ...node.opening, secret: node.tokens[1] }];
+  const { harness, workspace, preset, machine, home, folder, session: closed, asks_first, speaker, request_id, browser } = body;
+  if (speaker?.kind !== 'owner') return no(403, 'owner-voice-required');
+  const key = JSON.stringify([harness, workspace, preset, machine, home, folder, closed, asks_first]), was = node.opened.get(request_id);
+  if (was) return was.key === key ? [200, { ...was.told, replayed: true }] : no(409, 'request-id-conflict');
+  const there = node.opening.machines?.find((m) => m.machine.id === machine && m.home === home), n = node.opened.size;
+  if (harness === 'dsh' ? !node.opening.here?.workspaces.some((w) => w.id === workspace) : !there) return harness === 'dsh' ? no(400, 'workspace') : no(404, 'unknown-machine');
+  if (harness !== 'dsh' && !/^[\w-]{32,64}$/.test(browser?.id ?? '')) return no(400, 'browser');
+  if (closed ? !there.closed?.some((c) => c.id === closed) : harness !== 'dsh' && !there.folders.includes(folder)) return closed ? no(404, 'unknown-session') : no(400, 'folder');
+  const told = { ok: true, request_id, ...(harness === 'dsh' ? { id: `session-0000000${n}-0000-4000-8000-000000000000`, workspace } : { id: closed ?? `${harness}:synthetic-${n}`, machine: there.machine, folder, asksFirst: asks_first, speaker }), ...node.made };
+  node.opened.set(request_id, { key, told });
+  if (node.loses) node.server.closeAllConnections();
+  return [200, told];
+};
+/** 批它动手前问的那一步。答什么由 node.took 定，不给就是收下了 */
+const answered = ({ node, body, by }) => {
+  if (by !== 1 || body.speaker?.kind !== 'owner') return [403, { ok: false, code: 'owner-voice-required', error: 'synthetic refusal' }];
+  if (!/^[\w-]{32,64}$/.test(body.browser?.id ?? '')) return [400, { ok: false, code: 'browser', error: 'synthetic refusal' }];
+  return node.took ?? [200, { ok: true, id: body.id, key: body.key, option: body.option, taken: true, speaker: body.speaker, request_id: body.request_id }];
+};
 /** 假节点怎么答清单、读、说、停。新的那种（A2A-NET 0.8.29）另给一份「属主本人的话」的委托，带着 speaker 的只收那一份送来的，照它的写法拒绝和执行 /goal。during：答之前插一段（等节点期间收回属主、停用节点）；busy：正忙；bad：清单不成样子；list、outside、clicks：清单上就这几行、没入网的这几个、等他点「允许」的这几个；page：读到的一页；deep：记录里就这几件，照真的节点那样一段段给；ids：记得住编号，loses：收下了、答复丢在半路；old：0.8.28 以前的，不认 format */
 const fakeNode = (name, old = false) => Object.assign(fakeDshNode(name, old ? scope : [scope, VOICE], {
   '/__dsh_a2a/user/sessions': async ({ node }) => {
@@ -128,7 +155,9 @@ const fakeNode = (name, old = false) => Object.assign(fakeDshNode(name, old ? sc
     return [status, told];
   },
   '/__dsh_a2a/user/session/stop': () => [200, { stopped: true }],
-}), { busy: false, wakeMs: 0, window: undefined, during: undefined, bad: false, many: false, list: undefined, outside: undefined, clicks: undefined, page: PAGE, refusal: undefined, entries: undefined, asleep: undefined, revoked: false, breaks: false, mumbles: undefined, goal: { kind: 'success', text: 'Goal resumed\nStatus: active' } });
+  '/__dsh_a2a/user/session/open': opens,
+  '/__dsh_a2a/user/session/answer': answered,
+}), { opening: undefined, opened: new Map(), made: undefined, refuses: undefined, took: undefined, busy: false, wakeMs: 0, window: undefined, during: undefined, bad: false, many: false, list: undefined, outside: undefined, clicks: undefined, page: PAGE, refusal: undefined, entries: undefined, asleep: undefined, revoked: false, breaks: false, mumbles: undefined, goal: { kind: 'success', text: 'Goal resumed\nStatus: active' } });
 const one = fakeNode('one'), two = fakeNode('two', true);
 const heard = () => one.requests.length + two.requests.length + one.cards + two.cards;
 
@@ -738,6 +767,11 @@ try {
     for (const delivered of ['command', 'woken', undefined, 7]) assert.deepEqual(await told([200, { ok: true, delivered }]), [502, 'node_session_node_response', undefined], String(delivered));
     one.window = [200, { ok: true, delivered: 'queued', replayed: true }];
     assert.deepEqual((await send(into())).json, { ok: true, delivered: 'queued', window: true, replayed: true });
+    // 排着的几时看得到，那台说了就照样递；认不得的、开始做了的不带
+    for (const [delivered, until, shown] of [['queued', 'step', { until: 'step' }], ['queued', 'turn', { until: 'turn' }], ['queued', 'soon', {}], ['queued', ['turn'], {}], ['queued', null, {}], ['steered', 'turn', {}]]) {
+      one.window = [200, { ok: true, delivered, until }];
+      assert.deepEqual((await send(into())).json, { ok: true, delivered, ...shown, window: true, replayed: false }, `${delivered} ${until}`);
+    }
     one.window = undefined;
   });
   await check('只要手上那一件之后的：位置原样递给节点，和往前翻的不能一起要；记录重新开始的照实写；此刻在做什么只给在干活还是停着、为什么', async () => {
@@ -750,6 +784,155 @@ try {
     for (const bad of ['&after=x', '&after=-1', '&after=', '&after=1.5', '&after=' + 2 ** 43, '&after=5&before=9']) assert.equal((await read(bad)).status, 400, bad);
     assert.equal(heard(), before); one.page = PAGE;
     assert.equal((await srv.call('GET', at('peer_02', session, '&after=5'), owner)).json.events.length, 2, '旧版本的不认，照旧给整页');
+  });
+
+  // —— 从网页上开会话、把关掉的接着用、批它动手前问的那一步 ——
+  const OPEN = LIST + '/open', PERMITS = LIST + '/permits', DESK = 'a1b2c3d4e5f6', HOME = '0a1b2c3d4e5f', FOLDER = '/合成目录/不该进日志', CLOSED = 'claude-code:closed-1', OLDNAME = '合成旧话-不该进日志';
+  const PLACES = {
+    here: { workspaces: [{ id: 'ws-1', title: '合成工作区', path: '/合成/甲', preset: 'lead' }, { id: 'ws-2', title: ' ', path: '/合成/乙', preset: '没有这个角色' }], presets: [{ id: 'lead', name: '合成角色' }, { id: 'bare' }] },
+    machines: [
+      { machine: { id: DESK, name: '合成 Mac', seenAt: 1_790_000_000_000 }, home: HOME, opens: ['claude-code', 'antigravity'], folders: [FOLDER, '/合成目录/乙'], closed: [{ id: CLOSED, name: OLDNAME, folder: FOLDER, at: 1_790_000_000_000 }] },
+      { machine: { id: 'b1b2c3d4e5f6', name: '合成旧机器' }, home: HOME, opens: ['claude-code'], folders: ['/x'] },
+    ],
+  };
+  const choices = (node = 'peer_01', opts = owner) => srv.call('GET', `${OPEN}?node=${node}`, opts);
+  const desk = (over = {}) => ({ node: 'peer_01', harness: 'claude-code', machine: DESK, home: HOME, folder: FOLDER, asks_first: true, request_id: 'fixture-open', own: true, ...over });
+  const inHost = (over = {}) => ({ node: 'peer_01', harness: 'dsh', workspace: 'ws-1', request_id: 'fixture-dsh', own: true, ...over });
+  const resume = (over = {}) => desk({ harness: undefined, folder: undefined, session: CLOSED, request_id: 'fixture-again', ...over });
+  const step = (over = {}) => ({ node: 'peer_01', session: other, key: 'ask-1', option: 'once', request_id: 'fixture-permit', own: true, ...over });
+  const byHim = (path) => (body, { headers = {}, ...opts } = owner) => srv.call('POST', path, { ...opts, body, headers: { 'user-agent': CHROME, ...headers } });
+  const open = byHim(OPEN), permit = byHim(PERMITS), outcome = (r) => [r.status, r.json.code];
+  await check('问能开在哪：它自己的工作区、别的电脑放行的文件夹、最近关掉的，照节点给的写；说不出关掉的，和最近没有关掉的，分得开；委托、没见过的字段不交出去', async () => {
+    one.opening = PLACES;
+    const before = one.requests.length, got = await choices(), [mac, older] = PLACES.machines;
+    assert.deepEqual([got.status, got.cache, got.json], [200, 'private, no-store', { ok: true,
+      here: { workspaces: [PLACES.here.workspaces[0], { id: 'ws-2', title: 'ws-2', path: '/合成/乙' }], presets: [{ id: 'lead', name: '合成角色' }, { id: 'bare', name: 'bare' }] },
+      machines: [{ ...mac, machine: { id: DESK, name: '合成 Mac', seen_at: 1_790_000_000_000 } }, older] }]);
+    assert.deepEqual(one.requests.slice(before).map((r) => [r.method, r.path, r.by, r.body]), [['GET', '/__dsh_a2a/user/session/open', 1, null]]);
+    for (const [opening, shown] of [[{ machines: [] }, { machines: [] }], [{ here: { workspaces: [], presets: [] }, machines: [{ ...older, closed: [] }] }, { machines: [{ ...older, closed: [] }] }], [{}, { machines: [] }], [{ here: 'x', machines: 'x' }, { machines: [] }]]) {
+      one.opening = opening; assert.deepEqual((await choices()).json, { ok: true, ...shown }, JSON.stringify(opening));
+    }
+  });
+  await check('能开在哪写得不成样子的不要；太长的路径整条去掉，不截短：截短了还回去，开的就是另一个地方', async () => {
+    const mac = PLACES.machines[0], shown = async (opening) => { one.opening = opening; const got = await choices(); assert(!got.text.includes('不该出来的'), got.text); return got.json; };
+    const { machines } = await shown({ machines: [null, 'x', { ...mac, machine: null }, { ...mac, machine: { name: '没有编号' } }, { ...mac, home: 7 }, { ...mac, home: '' }, { ...mac, home: 'a\nb' }, { ...mac, home: 'a'.repeat(201) },
+      { ...mac, folders: [FOLDER, 7, '', 'a'.repeat(1025), 'a\u0000b', 'a\nb', 'a'.repeat(1024)], opens: ['claude-code', 'Claude', '', 7, '../x'], token: '不该出来的',
+        closed: [null, { id: session, name: 'DSH 的不算' }, { id: 'x' }, { id: 7 }, { id: CLOSED, name: '名'.repeat(300), folder: 7, at: 'x', words: '不该出来的' }, { id: 'antigravity:2' }] }] });
+    assert.deepEqual(machines, [{ machine: { id: DESK, name: '合成 Mac', seen_at: 1_790_000_000_000 }, home: HOME, opens: ['claude-code'], folders: [FOLDER, 'a'.repeat(1024)], closed: [{ id: CLOSED, name: '名'.repeat(200) + '…' }, { id: 'antigravity:2', name: 'antigravity:2' }] }]);
+    assert.deepEqual((await shown({ here: { presets: [{ id: 7 }, { id: 'a\nb' }, null], workspaces: [null, { id: 7 }, { id: '' }, { id: 'ws-1', title: 7, path: 7, preset: 7, secret: '不该出来的' }] } })).here, { workspaces: [{ id: 'ws-1', title: 'ws-1' }], presets: [] });
+    const many = await shown({ machines: [{ ...mac, folders: Array.from({ length: 80 }, (_, i) => '/x/' + i), closed: Array.from({ length: 80 }, (_, i) => ({ id: 'claude-code:' + i })) }] });
+    assert.deepEqual([many.machines[0].folders.length, many.machines[0].closed.length], [50, 50]);
+  });
+  await check('问不到的各有各的说法：那台还没升级、没配他那一份、没应答、没登记；没配的、没登记的，节点一条都没收到', async () => {
+    for (const old of [undefined, 405]) { one.opening = old; assert.deepEqual(outcome(await choices()), [409, 'session_open_node_version'], String(old)); }
+    one.opening = PLACES; one.refuses = [404, 'gone-somewhere'];
+    assert.deepEqual(outcome(await choices()), [404, 'gone-somewhere'], '带着代号的 404 是那台在说别的，不是没升级');
+    one.refuses = undefined;
+    const before = heard();
+    assert.deepEqual([outcome(await choices('peer_03')), outcome(await choices('peer_04')), outcome(await choices('peer_ff')), outcome(await choices('../x'))], [[409, 'node_session_node_changed'], [404, 'node_session_not_found'], [404, 'node_session_not_found'], [400, 'node_invalid']]);
+    assert.equal(heard(), before);
+    assert.deepEqual([outcome(await choices('peer_02')), two.requests.filter((r) => r.path.endsWith('/open')).length], [[409, 'owner_voice_refused'], 0]);
+  });
+  await check('开一个：走他本人那一份，写明是他；去处原样还给节点，动手前问不问照他选的；别的电脑上的报上是哪个浏览器，DSH 上的不报、也不给浏览器编号；页面自报的都不看', async () => {
+    one.opening = PLACES; one.opened.clear();
+    const before = one.requests.length, him = one.requests.findLast((r) => r.body?.speaker?.id === ME).body.speaker;
+    const got = await open(desk({ asks_first: false, name: '自报的', browser: { id: 'x'.repeat(43), name: '自报的' }, speaker: { kind: 'owner', id: 'x', name: 'x' }, model: 'x' })), key = keyOf(got);
+    const here = await open(inHost({ preset: 'lead', asks_first: true })), again = await open(resume({ folder: '/别处' }));
+    assert.deepEqual([got, here, again].map((r) => [r.status, r.json]), [[200, { ok: true, id: 'claude-code:synthetic-0' }], [200, { ok: true, id: 'session-00000001-0000-4000-8000-000000000000' }], [200, { ok: true, id: CLOSED }]]);
+    const sent = one.requests.slice(before).map((r) => { const { browser, speaker, ...rest } = r.body; assert.deepEqual([r.by, r.method, r.path, speaker], [1, 'POST', '/__dsh_a2a/user/session/open', him]); return [!!browser, rest]; });
+    assert.deepEqual(sent, [[true, { machine: DESK, home: HOME, asks_first: false, harness: 'claude-code', folder: FOLDER, request_id: 'fixture-open' }], [false, { harness: 'dsh', workspace: 'ws-1', preset: 'lead', request_id: 'fixture-dsh' }], [true, { machine: DESK, home: HOME, asks_first: true, session: CLOSED, request_id: 'fixture-again' }]]);
+    const { browser } = one.requests[before].body;
+    assert.match(key, /^[A-Za-z0-9_-]{43}$/); assert.match(browser.id, /^[A-Za-z0-9_-]{43}$/); assert.match(browser.name, /^Chrome · Windows · [\d.]+$/);
+    assert(browser.id !== key && !got.text.includes(key) && !got.text.includes(browser.id) && !srv.log.includes(key) && !srv.log.includes(browser.id), '编号露出来了');
+    assert.equal(keyOf(here), undefined);
+    one.made = { joined: false };
+    assert.deepEqual((await open(inHost({ request_id: 'fixture-alone' }))).json, { ok: true, id: 'session-00000003-0000-4000-8000-000000000000', joined: false });
+    one.made = undefined;
+    // 名字两头有空格的文件夹也是一个文件夹：改一个字，开的就是另一个地方
+    const spaced = ' /合成目录/两头有空格 '; one.opening = { machines: [{ ...PLACES.machines[0], folders: [spaced] }] };
+    assert.equal((await open(desk({ folder: spaced, request_id: 'fixture-spaced' }))).status, 200);
+  });
+  await check('不是他亲手点的开不了、批不了，也问不到能开在哪，浏览器编号也不给：没标着亲手的、没登录、管理口令、命令行、智能体的令牌、普通人、系统管理员、别的网站、不是从页面来的', async () => {
+    const before = heard(), agentToken = (await srv.call('POST', '/api/mcp/sessions', { body: { name: 'synthetic-opener', responsibility: 'system' }, headers: { 'x-forwarded-for': null, origin: null, 'sec-fetch-site': null, 'x-admin-token': ADMIN } })).json.token;
+    const cross = { ...owner, headers: { origin: 'https://cross-site.invalid', 'sec-fetch-site': 'cross-site' } }, token = { headers: { authorization: 'Bearer ' + agentToken } }, admin = { headers: { 'x-admin-token': ADMIN } };
+    for (const [path, send_, body] of [[OPEN, open, desk()], [OPEN, open, inHost()], [OPEN, open, resume()], [PERMITS, permit, step()]]) {
+      const { own: _own, ...bare } = body, no = await send_(bare);
+      assert.deepEqual([no.status, no.json.code, keyOf(no)], [403, 'owner_voice_by_hand', undefined], path);
+      for (const [opts, status] of [[{}, 403], [admin, 401], [token, 403], [alpha, 403], [{ viewer: SESSIONS.beta }, 403], [cross, 403], [{ ...owner, headers: { origin: null, 'sec-fetch-site': null } }, 403]]) {
+        const got = await send_(body, opts);
+        assert.deepEqual([got.status, keyOf(got)], [status, undefined], path + JSON.stringify(opts));
+      }
+      assert.equal((await cli('POST', path, body)).status, 401, path);
+    }
+    for (const [opts, status] of [[{}, 401], [admin, 401], [token, 401], [alpha, 403], [{ viewer: SESSIONS.beta }, 403], [cross, 403]]) { const got = await choices('peer_01', opts); assert.deepEqual([got.status, 'machines' in got.json], [status, false], JSON.stringify(opts)); }
+    assert.equal(heard(), before);
+  });
+  await check('写法不对的不往节点发，说清是哪一样', async () => {
+    const before = heard();
+    for (const [send_, base, cases] of [
+      [open, desk, [[{ node: '../x' }, 'node'], [{ request_id: '' }, 'request_id'], [{ request_id: 'a b' }, 'request_id'], [{ harness: 'Claude' }, 'harness'], [{ harness: undefined }, 'harness'], [{ harness: ['dsh'] }, 'harness'], [{ machine: undefined }, 'machine'], [{ machine: 'a\nb' }, 'machine'], [{ home: 7 }, 'home'],
+        [{ folder: '' }, 'folder'], [{ folder: 'a'.repeat(1025) }, 'folder'], [{ folder: ['x'] }, 'folder'], [{ asks_first: undefined }, 'asks_first'], [{ asks_first: 'false' }, 'asks_first'], [{ session }, 'session'], [{ session: 'x' }, 'session'], [{ session: 7 }, 'session'], [{ own: 'true' }, 'own'], [{ own: false }, 'own']]],
+      [open, inHost, [[{ workspace: undefined }, 'workspace'], [{ workspace: '' }, 'workspace'], [{ preset: 7 }, 'preset'], [{ preset: '' }, 'preset']]],
+      [permit, step, [[{ node: 7 }, 'node'], [{ session }, 'session'], [{ session: undefined }, 'session'], [{ key: '' }, 'key'], [{ key: 'a\nb' }, 'key'], [{ option: 'a\nb' }, 'option'], [{ option: '' }, 'option'], [{ option: 'x'.repeat(201) }, 'option'], [{ option: undefined }, 'option'], [{ request_id: undefined }, 'request_id'], [{ own: 1 }, 'own']]],
+    ]) for (const [over, name] of cases) assert.deepEqual(outcome(await send_(base(over))), [400, name + '_invalid'], JSON.stringify(over).slice(0, 60));
+    assert.equal(heard(), before);
+  });
+  await check('一个编号只开一个：答复丢在半路的，拿原号再来，答的是开过的那一个；同一个编号换了去处的不收', async () => {
+    one.opening = PLACES; one.opened.clear(); one.loses = true;
+    assert.deepEqual(outcome(await open(desk())), [502, 'node-unavailable']);
+    one.loses = false;
+    assert.deepEqual((await open(desk())).json, { ok: true, id: 'claude-code:synthetic-0', replayed: true });
+    assert.deepEqual([outcome(await open(desk({ folder: '/合成目录/乙' }))), one.opened.size], [[409, 'request-id-conflict'], 1]);
+    assert.equal((await open(desk({ folder: '/合成目录/乙', request_id: 'fixture-else' }))).json.id, 'claude-code:synthetic-1');
+  });
+  await check('没开成的照那台的代号递，它的委托去掉；要他点「允许」的带上四个字；不让这个浏览器来，不等于不认他这一份；真不认了，之后不再去试，重新配好就恢复', async () => {
+    one.opening = PLACES;
+    const told = async (...no) => { one.refuses = no; const got = await open(desk()); assert(!got.text.includes(one.tokens[1]), got.text); return [got.status, got.json.code, got.json.confirm, got.json.why]; };
+    assert.deepEqual([await told(409, 'browser-asks', { confirm: 'KQXD' }), await told(409, 'browser-asks', { confirm: '<b>K' })], [[409, 'browser-asks', 'KQXD', undefined], [409, 'browser-asks', undefined, undefined]]);
+    for (const [status, code] of [[504, 'machine-silent'], [404, 'unknown-machine'], [409, 'not-signed-in'], [409, 'harness'], [409, 'busy'], [409, 'model'], [409, 'folder'], [400, 'folder'], [409, 'in-window'], [404, 'unknown-session'], [502, 'failed'], [501, 'no-open-api'], [503, 'audit']]) assert.deepEqual(await told(status, code), [status, code, undefined, undefined]);
+    assert.deepEqual([await told(409, 'not-live', { why: 'memory' }), await told(409, 'not-live', { why: '别的' })], [[409, 'not-live', undefined, 'memory'], [409, 'not-live', undefined, undefined]]);
+    assert.deepEqual([await told(403, 'browser-refused'), await voiceOn()], [[403, 'browser-refused', undefined, undefined], true]);
+    assert.deepEqual(await told(403, 'owner-delegate'), [409, 'owner_voice_refused', undefined, undefined]);
+    one.refuses = undefined;
+    const from = one.requests.length;
+    assert.deepEqual([outcome(await open(desk())), outcome(await choices()), outcome(await permit(step())), one.requests.length - from], [...Array(3).fill([409, 'owner_voice_refused']), 0]);
+    await pairVoice();
+    assert.equal((await choices()).status, 200);
+  });
+  await check('批它动手前问的那一步：选了哪个原样送，走他本人那一份、报上是哪个浏览器；答过了、不问了的照实说；没说清收没收下的 502', async () => {
+    const before = one.requests.length, got = await permit(step({ key: '问/1', option: '好 的' })), [sent, ...more] = one.requests.slice(before), { browser, speaker, ...rest } = sent.body;
+    assert.deepEqual([got.status, got.json, more.length, sent.path, sent.by, speaker.kind, speaker.id, rest], [200, { ok: true, taken: true }, 0, '/__dsh_a2a/user/session/answer', 1, 'owner', ME, { id: other, key: '问/1', option: '好 的', request_id: 'fixture-permit' }]);
+    assert.match(browser.id, /^[A-Za-z0-9_-]{43}$/); assert.match(keyOf(got), /^[A-Za-z0-9_-]{43}$/);
+    for (const [status, code, more] of [[409, 'gone'], [400, 'option'], [409, 'not-held'], [409, 'browser-asks', { confirm: 'KQXD' }], [504, 'machine-silent']]) { one.took = [status, { ok: false, code, error: 'synthetic', ...more }]; const r = await permit(step()); assert.deepEqual([...outcome(r), r.json.confirm], [status, code, more?.confirm]); }
+    for (const taken of [undefined, false, 'yes']) { one.took = [200, { ok: true, taken }]; assert.deepEqual(outcome(await permit(step())), [502, 'node_session_node_response'], String(taken)); }
+    one.took = undefined;
+  });
+  await check('节点收下了、没说清开的是哪一个：502，不当成开好了', async () => {
+    one.opening = PLACES;
+    for (const [n, [body, id]] of [[desk(), undefined], [desk(), 7], [desk(), 'x'], [desk(), session], [inHost(), other], [inHost(), undefined], [resume(), 'claude-code:别的'], [resume(), 'claude-code:else']].entries()) {
+      one.made = { id }; assert.deepEqual(outcome(await open({ ...body, request_id: 'fixture-odd-' + n })), [502, 'node_session_node_response'], String(id));
+    }
+    one.made = undefined;
+  });
+  /** 从网页上开的一个会话在清单上的一行 */
+  const heldRow = (more) => ({ id: 'claude-code:held-1', name: '合成新会话', harness: 'claude-code', machine: { id: DESK, name: '合成 Mac', seenAt: 1_790_000_000_000 }, state: 'stopped', why: 'dialog', can: ['read', 'say', 'stop'], folder: FOLDER, asksFirst: true, ...more });
+  const COMMAND = '  合成命令-不该进日志 \\\n  && echo 好了\n', BUTTONS = [{ key: 'once', kind: 'allow_once', name: 'Allow' }, { key: 'no', kind: 'reject_once', name: 'Reject' }];
+  const runs = { key: 'ask-1', at: 1_790_000_000_000, kind: 'execute', title: '跑一条', command: COMMAND, options: BUTTONS, secret: '不该交出去' }, edits = { key: 'ask-2', kind: 'edit', title: '改两个文件', changes: [{ path: '/合成/甲.txt', before: '旧\n', after: ' 新\n', secret: '不该交出去' }, { path: '/合成/乙.txt', after: '多', cut: true }], options: BUTTONS };
+  await check('从网页上开的会话：清单写明在哪个文件夹、动手前问不问；正问着的几步照原样给，要跑的命令一个字不改，放不下截了的写明；「在等什么」里同一步不重复列', async () => {
+    const shown = async (...lists) => (await list({ list: lists.map((more, i) => heldRow({ id: 'claude-code:held-' + i, ...more })) })).sessions;
+    const [first, second, third] = await shown({ asks: [runs, edits], waiting: [{ what: 'execute: 跑一条', key: 'ask-1' }, { what: '另一件合成的事' }] }, { asksFirst: false, folder: 7, queued: 2 }, { asksFirst: 'yes', asks: 'x' });
+    assert.deepEqual([first.folder, first.asks_first, first.waiting, first.permits], [FOLDER, true, [{ what: '另一件合成的事' }], [
+      { key: 'ask-1', at: 1_790_000_000_000, kind: 'execute', title: '跑一条', command: COMMAND, options: BUTTONS },
+      { key: 'ask-2', kind: 'edit', title: '改两个文件', changes: [{ path: '/合成/甲.txt', before: '旧\n', after: ' 新\n' }, { path: '/合成/乙.txt', after: '多', cut: true }], options: BUTTONS }]]);
+    assert.deepEqual([second.asks_first, 'folder' in second, 'permits' in second, second.queued, 'asks_first' in third, 'folder' in third, 'permits' in third], [false, false, false, 2, false, false, false]);
+    const odd = async (...asks) => (await shown({ asks }))[0].permits;
+    assert.equal(await odd(null, 'x', { ...runs, key: '' }, { ...runs, key: 'a\nb' }, { ...runs, key: 7 }), undefined);
+    const [long, bare, partly] = await odd({ ...runs, command: 'a'.repeat(4001) }, { key: 'k', command: ' ', changes: [null, { path: 7, after: '' }, { path: '/x' }], options: [null, { key: '' }, { key: 'x' }, { key: 'y', kind: 7, name: '名'.repeat(200) }] }, { ...edits, changes: [{ path: '/x', after: 'b'.repeat(8001) }] });
+    assert.deepEqual([long.command.length, long.cut, runs.cut], [4000, true, undefined]);
+    assert.deepEqual([bare, partly.cut, partly.changes[0].after.length], [{ key: 'k', options: [{ key: 'x' }, { key: 'y', name: '名'.repeat(100) + '…' }] }, true, 8000]);
+    assert.equal((await odd(...Array.from({ length: 12 }, (_, i) => ({ ...runs, key: 'k' + i })))).length, 8);
+    const [own] = (await list({ list: [row(1, { asksFirst: true, folder: FOLDER, asks: [runs] })] })).sessions;
+    assert(!['permits', 'folder', 'asks_first'].some((k) => k in own), '那台自己的会话，动手前问的在它的页面上答');
   });
 
   // —— 智能体替属主拟好、等他发的话 ——
@@ -1184,6 +1367,13 @@ try {
       }
     } finally { one.list = prior; }
   });
+  await check('从网页上开的会话停下来等属主批：智能体看得到它在等几步，看不到要跑什么命令、改哪几个文件、在哪个文件夹', async () => {
+    one.list = [heldRow({ asks: [runs, edits], waiting: [{ what: 'execute: 跑一条', key: 'ask-1' }, { what: '另一件合成的事' }] })];
+    const got = await nora('session_list', { node: 'peer_01' }), [line] = nodesOf(got)[0].sessions;
+    assert.deepEqual([line.waiting, line.say], [['另一件合成的事', '等属主批它要做的 2 步'], false]);
+    for (const hidden of [COMMAND.trim().slice(0, 6), '跑一条', '甲.txt', '改两个文件', FOLDER, 'ask-1']) assert(!got.text.includes(hidden), hidden);
+    one.list = undefined;
+  });
   await check('读一个会话：说的话一条一条，它想的不给；要过程的才有调了什么、回了什么；照应答里的位置往前翻；像令牌、私钥、密码的遮住，别的一个字不改', async () => {
     const read = (args = {}, by = nora) => by('session_read', { node: 'peer_01', session, ...args }), time = '2026-09-21T14:13:20.000Z';
     const got = await read();
@@ -1413,6 +1603,9 @@ try {
         assert.equal((await withdrawnDuring('POST', DRAFTS, { id, action: 'pick', answer: 0, request_id: 'fixture-pick' })).status, 403);
         assert.deepEqual([prompts(from), (await fate(id, milo)).state], [[], 'waiting'], target);
       }
+      one.opening = PLACES;
+      const places = await withdrawnDuring('GET', OPEN + '?node=peer_01', undefined, () => pairVoice(alpha));
+      assert.deepEqual([places.status, places.json.code, 'machines' in places.json], [403, 'node_session_owner_required', false]);
     } finally { one.during = undefined; one.busy = false; }
     assert.equal((await srv.call('GET', LIST + '?node=peer_01', owner)).status, 200);
   });
@@ -1436,8 +1629,10 @@ try {
     assert(audit.some((r) => r.status === 403 && r.by === 'user:alpha'), '被拒的也留');
     for (const r of audit) assert.deepEqual(Object.keys(r).sort(), ['action', 'at', 'by', 'node', ...('own' in r ? ['own'] : []), 'session', 'source', 'status']);
     const own = audit.filter((r) => r.own);
-    assert(own.length > 9 && own.every((r) => r.own === true && ['steer', 'queue'].includes(r.action)) && own.some((r) => r.status === 409), '标着亲手发的，留的那行写明；不送的也留');
-    for (const hidden of [said, asked, ...one.tokens, two.token, one.secret]) assert(!srv.log.includes(hidden), hidden.slice(0, 8));
+    assert(own.length > 9 && own.every((r) => r.own === true && ['steer', 'queue', 'open', 'permit'].includes(r.action)) && own.some((r) => r.status === 409), '标着亲手发的，留的那行写明；不送的也留');
+    for (const [action, target] of [['open', 'claude-code:synthetic-0'], ['open', CLOSED], ['permit', other]]) assert(own.some((r) => r.action === action && r.session === target && r.status === 200), action);
+    assert(audit.some((r) => r.action === 'open-list' && r.session === null && !r.own) && own.some((r) => r.action === 'open' && r.status === 504 && r.session === null), '问能开在哪、没开成的也留');
+    for (const hidden of [said, asked, ...one.tokens, two.token, one.secret, FOLDER, OLDNAME, COMMAND.trim().slice(0, 12)]) assert(!srv.log.includes(hidden), hidden.slice(0, 8));
   });
 
   const loose = await startWithEnvironmentRetry((i) => start('loose-' + i, 'on', { MCP_GATEWAY: 'off' }));
@@ -1459,9 +1654,9 @@ try {
   });
 
   const off = await startWithEnvironmentRetry((i) => start('off-' + i, 'off'));
-  await check('对外断开：看、说、配对都 503，一条请求都没发', async () => {
+  await check('对外断开：看、说、配对、开会话、批一步都 503，一条请求都没发', async () => {
     const before = heard();
-    for (const r of [...await everything(off, owner), await off.call('POST', MSG, { ...owner, body: mine() }), await off.call('POST', PAIR, { ...owner, body: { use: 'voice', action: 'start', node: 'peer_01' } })]) { assert.equal(r.status, 503); assert.equal(r.json.code, 'outbound_off'); }
+    for (const r of [...await everything(off, owner), await off.call('GET', OPEN + '?node=peer_01', owner), await off.call('POST', OPEN, { ...owner, body: desk() }), await off.call('POST', PERMITS, { ...owner, body: step() }), await off.call('POST', MSG, { ...owner, body: mine() }), await off.call('POST', PAIR, { ...owner, body: { use: 'voice', action: 'start', node: 'peer_01' } })]) { assert.equal(r.status, 503); assert.equal(r.json.code, 'outbound_off'); }
     assert.equal(heard(), before);
   });
   await check('对外断开时智能体也一样：清单上写明没去问，读和说 503，一条请求都没发', async () => {

@@ -19,7 +19,7 @@ export function HarnessLabel({ source }: { source: string }) {
 
 /** 图标跨两行，标题和来源各占一行。长标题不挤占来源，节点只提供纯文本。 */
 export default function SessionOrigin({ row, heading, children, windowTitle = false }: {
-  row: Pick<Row, 'harness' | 'place' | 'where'>; heading: ReactNode; children?: ReactNode; windowTitle?: boolean;
+  row: Pick<Row, 'harness' | 'place' | 'where' | 'folder'>; heading: ReactNode; children?: ReactNode; windowTitle?: boolean;
 }) {
   const Tag = windowTitle ? 'div' : 'span';
   return <Tag className="wm-session-identity" data-harness={row.harness}>
@@ -27,7 +27,7 @@ export default function SessionOrigin({ row, heading, children, windowTitle = fa
     {heading}
     <span className="wm-session-origin">
       <span className="wm-harness">{harnessText(row.harness)}</span>
-      <span className="wm-ss-quiet" title={row.place} data-testid={windowTitle ? 'session-state' : undefined}>{children ?? row.where}</span>
+      <span className="wm-ss-quiet" title={[row.place, row.folder].filter(Boolean).join(' · ')} data-testid={windowTitle ? 'session-state' : undefined}>{children ?? row.where}</span>
     </span>
   </Tag>;
 }

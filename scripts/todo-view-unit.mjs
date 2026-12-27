@@ -45,6 +45,14 @@ test('一个会话有几件等着他，就是几条，各写各的、各算各�
   assert.equal(new Set(all.map((t) => t.key)).size, 4);
   assert.deepEqual(all.map((t) => t.until), [new Date(2026, 11, 26).getTime() - 1, undefined, undefined, undefined], '只写了哪天的，算到那天结束');
 });
+test('动手前等他批的几步：先问的在前，和它窗口里一样；这一串排在哪，照最后问的那一步', () => {
+  const permits = [{ key: 'b', at: ago(3), kind: 'execute', command: 'ls', options: [] }, { key: 'a', at: ago(1), kind: 'edit', changes: [{ path: 'x.ts', after: '' }], options: [] }];
+  const web = (id, more) => session(id, { harness: 'claude-code', machine: { id: 'm1', name: '合成 Mac', seen_at: NOW }, asks_first: true, state: 'stopped', why: 'dialog', permits, ...more });
+  const all = list(on([session('s1', waits('选哪家？', 2)), web('claude-code:w1'), session('s2', waits('留不留？', 0.5))]));
+  assert.deepEqual(all.map((t) => [t.need.ask, t.at]), [['留不留？', ago(0.5)], ['要跑一条命令，等你批：ls', ago(3)], ['要改文件，等你批：x.ts', ago(1)], ['选哪家？', ago(2)]], '写的还是各自从几时等起');
+  const both = list(on([web('claude-code:w2'), web('claude-code:w1')]));
+  assert.deepEqual(both.map((t) => [t.row.id, t.need.key]), [['claude-code:w1', 'permit b'], ['claude-code:w1', 'permit a'], ['claude-code:w2', 'permit b'], ['claude-code:w2', 'permit a']], '两个会话同一刻问的，各自的挨在一起');
+});
 test('钉在「会话」页最上面的，在等他就照样上单子', () => {
   const lists = on([session('s1', waits('选哪家？', 3))]), pinned = { ...marks, pins: [allRows(lists)[0].key] };
   assert.deepEqual(parts(allRows(lists), { marks: pinned, now: NOW }).map((g) => g.part), ['pinned']);

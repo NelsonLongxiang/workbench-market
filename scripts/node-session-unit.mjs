@@ -114,9 +114,26 @@ await test('停这一轮不记：没收到答复也不当成一句话', async ()
 
 console.log('二、别的电脑上开着的窗口');
 await test('打进去了：开始做了、它在忙排着，两种话分开写；不管他选的是哪一种送法', async () => {
-  for (const [answer, words, more] of [[STEERED, '打进它的窗口了，它开始做了。'], [QUEUED, '打进它的窗口了。它在忙，手上这一步完了就看到。', { queued: true }]]) for (const how of ['steer', 'queue']) {
+  for (const [answer, words, more] of [[STEERED, '送到了，它开始做了。'], [QUEUED, '送到了。它在忙，手上这一步完了就看到。', { queued: true }]]) for (const how of ['steer', 'queue']) {
     start(answer);
     assert.deepEqual(await done(sessionChannel('peer_a', fresh(WINDOW)).act(say('接着做', how), live())), { ok: true, data: words, ...more });
+  }
+});
+await test('排着的那句几时看得到：那台说了就照它说的；没说的，照是哪一家、是不是从网页上开的写', async () => {
+  const STEP = '送到了。它在忙，手上这一步完了就看到。', TURN = '送到了。它在忙，手上这一轮完了就看到。';
+  for (const [harness, until, web, words] of [
+    ['claude-code', undefined, false, STEP], ['claude-code', undefined, true, TURN], ['antigravity', undefined, false, TURN], ['antigravity', undefined, true, TURN],
+    ['claude-code', 'turn', false, TURN], ['claude-code', 'step', true, STEP], ['antigravity', 'step', false, STEP], ['claude-code', 'soon', false, STEP], ['antigravity', 'soon', false, TURN],
+  ]) {
+    start([200, { ...QUEUED[1], ...(until ? { until } : {}) }]);
+    assert.deepEqual(await done(sessionChannel('peer_a', fresh(`${harness}:synthetic-1`), web).act(say('接着做', 'steer'), live())), { ok: true, data: words, queued: true }, `${harness} ${until} ${web}`);
+  }
+  start(STEERED); assert.equal((await done(sessionChannel('peer_a', fresh('antigravity:synthetic-1')).act(say('接着做', 'steer'), live()))).data, '送到了，它开始做了。');
+});
+await test('Codex、Pi Web 的收条写它们自己的话：进了哪个队、几时处理，不说成窗口收下了', async () => {
+  for (const [harness, answer, words] of [['codex', QUEUED, '已进入 Codex 队列。如果会话已关闭，下次打开时处理。'], ['pi-web', QUEUED, '已排队，当前一轮结束后处理。'], ['pi-web', [200, { ...QUEUED[1], until: 'turn' }], '已排队，当前一轮结束后处理。'], ['pi-web', STEERED, '原会话已接收消息。']]) {
+    start(answer);
+    assert.deepEqual(await done(sessionChannel('peer_a', fresh(`${harness}:synthetic-1`)).act(say('接着做', 'steer'), live())), { ok: true, data: words }, harness);
   }
 });
 await test('没应答自己再送，每次隔三秒，还是同一个编号；三次都没有，写明不知道送到没有', async () => {

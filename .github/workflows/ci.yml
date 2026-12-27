@@ -85,6 +85,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/sessions-browser.mjs
+      - name: 「开一个新会话」（四下开好并发出第一句·对短码·没开成的写的都在·一个编号只开一个·批它动手前问的一步·最近关掉的接着用·脚本点的不算·两档桌面视口·普通员工一次都不问）
+        env:
+          PYTHON: python
+        run: node scripts/sessions-browser.mjs scripts/session-open-browser.py
       - name: 驾驶舱「AI 员工」（普通员工和负责人两种身份·卡上写手上在办 N 件·点进去按席位筛·普通员工不读全部团队）
         env:
           PYTHON: python
@@ -647,11 +651,13 @@ jobs:
         run: node scripts/sessions-view-unit.mjs
       - name: 「会话」页说一句话的那一头单测（一句一个编号，没收到答复的再送不会送两遍·往别的电脑上的窗口里说，等他去那台点「允许」；单列一步）
         run: node scripts/node-session-unit.mjs
+      - name: 「开一个新会话」单测（能开在哪几处·没开成怎么说·再点不会开出两个·写了一半的刷新还在·它动手前问的那一步怎么写、怎么答；单列一步）
+        run: node scripts/session-open-unit.mjs
       - name: 会话收尾那几句是哪一种的单测（纯函数，在等人回话和问的是哪一句·定时的例行回报、没有变化；单列一步）
         run: node scripts/closing-view-unit.mjs
       - name: 会话停下来让人选什么的单测（纯函数，从那次调用的参数里认题目、选项、等到几时·一个词一个词地读，不执行·有人选了、没人答、回过了怎么分；单列一步）
         run: node scripts/asked-view-unit.mjs
-      - name: 首页「要你动手」那张单子的单测（纯函数，哪些上单子·有期限的在前、等得久的在前·总结句和件数·等他点「允许」的写清什么；单列一步）
+      - name: 首页「要你动手」那张单子的单测（纯函数，哪些上单子·有期限的在前、其余新挂的在前·总结句和件数·等他点「允许」的写清什么；单列一步）
         run: node scripts/todo-view-unit.mjs
       - name: 「改授权」的分组和挡位单测（纯函数，和服务端的工具表逐个对·动一行只动这一行·「只看」「能改」里没有管理类·名单里别的一个不丢；单列一步）
         run: node scripts/grant-rows-unit.mjs

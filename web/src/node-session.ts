@@ -2,7 +2,7 @@
 import { choiceIn } from './asked-view.ts';
 import type { Choice } from './choice-view.ts';
 import { actionResult, call, notWoken, ownProblem, pageOf, pageQuery, requestId, type PageAsk, type SessionEvent, type SessionPage, type SessionProblem, type SessionResult } from './seat-session.ts';
-import type { SessionChannel } from './cordis-shell/conversation-datasource.ts';
+import type { SessionChannel, Waits } from './cordis-shell/conversation-datasource.ts';
 import { tailOf, wordsIn, type NodeList, type NodeRow, type SessionRow, type Tail } from './sessions-view.ts';
 import type { Placed } from './todo-view.ts';
 import { indexedReport } from '../../server/src/session-sources.ts';
@@ -35,28 +35,35 @@ const NOT_TYPED: Record<string, string> = {
   unsent: '看不出它收下了：可能还停在它的输入框里，也可能没打进去。去那个窗口看一眼。',
 };
 const UNSURE = '没收到结果，不知道送到没有。先看看会话里有没有这句话；没有就再点一次，同一句不会送两遍。';
-/** unavailable：不许看了、会话没了，已经显示的也要清掉 */
-function problem(status: number, body: Record<string, unknown> | null, writing = false): SessionProblem {
-  const code = String(body?.code ?? body?.error ?? '');
-  const said = (text: string, unavailable = false): SessionProblem => ({ ok: false, text, unavailable });
-  const own = ownProblem(body ?? undefined);
+const codeOf = (body: Record<string, unknown> | null): string => String(body?.code ?? body?.error ?? '');
+const said = (text: string, unavailable = false): SessionProblem => ({ ok: false, text, unavailable });
+/** 服务端给人看的那一句；只有代号的没有 */
+export const inChinese = (body: Record<string, unknown> | null): string | undefined => ([body?.message, body?.error].find((t) => typeof t === 'string' && /[^\x00-\x7f]/.test(t)) as string | undefined)?.slice(0, 300);
+/** 还没轮到会话本身就停下的：是谁、市场和那个节点通不通。看、说、开会话都一样。unavailable：不许看了，已经显示的也要清掉 */
+export function denied(body: Record<string, unknown> | null): SessionProblem | null {
+  const code = codeOf(body), own = ownProblem(body ?? undefined);
   if (own) return own;
-  if (code === 'session_draft_gone') return { ...said(String(body?.error)), gone: true };
-  if (status === 0) return said(writing ? UNSURE : '连不上市场，稍后会再试。');
   if (code === 'node_session_login_required') return said('登录过期了，重新登录后再看。', true);
   if (code === 'node_session_owner_required') return said('只有市场属主能看各节点的会话。', true);
   if (code === 'outbound_off') return said('这个实例对外断开了，读不到节点。', true);
   if (code === 'node_session_node_changed') return said('这个节点现在连不上，稍后会再试。');
   if (/^node_session_(vault_unavailable|pairing_[a-z_]+|node_version)$/.test(code)) return said('市场还没和这个节点接通，要管理员配对。', true);
   if (/^owner-delegate/.test(code)) return said('市场在这个节点上的委托失效了，要管理员重新配对。', true);
+  return null;
+}
+/** unavailable：不许看了、会话没了，已经显示的也要清掉 */
+function problem(status: number, body: Record<string, unknown> | null, writing = false): SessionProblem {
+  const code = codeOf(body), no = denied(body);
+  if (no) return no;
+  if (code === 'session_draft_gone') return { ...said(String(body?.error)), gone: true };
+  if (status === 0) return said(writing ? UNSURE : '连不上市场，稍后会再试。');
   // 首页上点的没有地方等：写明去点哪个框，点完再来
   if (code === 'browser-asks') return said(`第一次从这个浏览器对它说话，这句没有送过去。去那台电脑上点「允许」（短码 ${String(body?.confirm ?? '看那边的框')}），再点一次。`);
   if (code === 'window') return said(NOT_TYPED[String(body?.why)] ?? '没有打进它的窗口，去那边看一眼。');
   if (writing && (code === 'machine-silent' || code === 'node-unavailable')) return said(UNSURE);
   if (REFUSED[code]) return said(REFUSED[code]);
   if (status === 404) return said('节点上找不到这个会话了。', true);
-  const chinese = [body?.message, body?.error].find((t) => typeof t === 'string' && /[^\x00-\x7f]/.test(t)) as string | undefined;
-  return said(chinese ? chinese.slice(0, 300) : writing ? '节点没有接这句话，稍后再试。' : '这个节点没应答，稍后会再试。');
+  return said(inChinese(body) ?? (writing ? '节点没有接这句话，稍后再试。' : '这个节点没应答，稍后会再试。'));
 }
 
 export async function getNodes(signal: AbortSignal): Promise<SessionResult<NodeRow[]>> {
@@ -116,13 +123,38 @@ export async function getChoice(node: string, session: string, signal: AbortSign
 /** 几毫秒再问一次他在那台电脑上点「允许」没有、最多等多久（那边的框五分钟没人点就收起来了）；没应答的送几次；一个编号那台记多久 */
 const ASK_EVERY = 3_000, ASK_FOR = 5 * 60_000, TRIES = 3, SAME_FOR = 9 * 60_000;
 const pause = (ms: number, stop: AbortSignal) => new Promise<void>((go) => { if (stop.aborted) return go(); const t = setTimeout(go, ms); stop.addEventListener('abort', () => { clearTimeout(t); go(); }, { once: true }); });
+export type Sent = Awaited<ReturnType<typeof call>>;
+/** 同一件事拿同一个编号送到有个准信为止：要他去那台电脑上点「允许」的（waits），每 3 秒再问一次；没收到答复的（unsure 说哪些算），自己再送几次。
+ *  asked：那边问过他；lost：最后连着几次没收到答复 */
+export async function insist(send: () => Promise<Sent>, signal: AbortSignal, waits: Waits | undefined, unsure: (r: Sent) => boolean): Promise<{ r: Sent; asked: boolean; lost: number }> {
+  const until = Date.now() + ASK_FOR, quit = waits ? AbortSignal.any([signal, waits.stop]) : signal;
+  let r: Sent, lost = 0, asked = false;
+  for (;;) {
+    r = await send();
+    if (waits && r.body?.code === 'browser-asks') {
+      waits.confirm(String(r.body.confirm ?? '')); asked = true; lost = 0;
+      if (Date.now() > until) break;
+      // 等他去点的几分钟里线路断一下很常见，多送几次
+    } else if (!unsure(r) || ++lost >= (asked ? 3 * TRIES : TRIES)) break;
+    await pause(ASK_EVERY, quit);
+    if (quit.aborted) break;
+  }
+  waits?.confirm(null);
+  return { r, asked, lost };
+}
+/** 没等到他点的，为什么没再等 */
+export const unasked = (waits: Waits): string => (waits.stop.aborted ? '没有再等，' : '五分钟没有等到你在那台电脑上点「允许」，');
 /** 没收到答复：可能送到了，也可能没有。别的答复都是明说的 */
 const lostIn = ({ status }: { status: number }): boolean => status === 0 || status === 502 || status === 504;
+/** 排着的那句几时看得到：那台说了（until）就照它说的，手上这一步完了的 actionResult 已经写好。没说的是旧版程序，照是哪一家写：
+ *  从网页上开的、Antigravity 要等这一轮做完；开在窗口里的 Claude Code 是手上这一步。Codex、Pi Web 的写在下面，不走这里 */
+const TURN = '送到了。它在忙，手上这一轮完了就看到。';
+const whenSeen = (until: unknown, harness: string, web: boolean): string | undefined => (until === 'turn' || (until !== 'step' && (web || harness !== 'claude-code')) ? TURN : undefined);
 /** 不知道送到没有的那一句，一个会话记最近一句。他再发同一句还用这个编号、照头一次的送法（它这会儿闲了、忙了都不换），那台认得出是同一句，不会送两遍；
  *  在会话里见到它了就不用记了。换个会话再回来也认得 */
 const doubts = new Map<string, { key: string; how: 'steer' | 'queue'; id: string; text: string; at: number; after: number }>();
-/** 读一页、说一句、停当前轮。别的电脑上开着的窗口，话由那台的程序打进去：没应答的自己再送几次；头一次从这个浏览器说，要等他去那台电脑上点「允许」（waits） */
-export function sessionChannel(node: string, session: string): SessionChannel {
+/** 读一页、说一句、停当前轮。别的电脑上开着的窗口，话由那台的程序打进去：没应答的自己再送几次；头一次从这个浏览器说，要等他去那台电脑上点「允许」（waits）。web：是从网页上开的 */
+export function sessionChannel(node: string, session: string, web = false): SessionChannel {
   const place = `${node} ${session}`, inWindow = !session.startsWith('session-');
   let newest = -1;
   return {
@@ -136,26 +168,14 @@ export function sessionChannel(node: string, session: string): SessionChannel {
     },
     async act(action, signal, waits) {
       const text = action.action === 'stop' ? '' : action.text, key = JSON.stringify([text, 'own' in action]), last = doubts.get(place);
-      const again = text && last?.key === key && Date.now() - last.at < SAME_FOR ? last : undefined, id = again?.id ?? requestId(), until = Date.now() + ASK_FOR;
+      const again = text && last?.key === key && Date.now() - last.at < SAME_FOR ? last : undefined, id = again?.id ?? requestId();
       if (again && action.action !== 'stop') action = { ...action, action: again.how };
-      const quit = waits ? AbortSignal.any([signal, waits.stop]) : signal;
-      let r: Awaited<ReturnType<typeof call>>, lost = 0, asked = false;
-      for (;;) {
-        r = await call(MESSAGES, signal, { node, session, ...action, request_id: id });
-        if (waits && r.body?.code === 'browser-asks') {
-          waits.confirm(String(r.body.confirm ?? '')); asked = true; lost = 0;
-          if (Date.now() > until) break;
-          // 等他去点的几分钟里线路断一下很常见，多送几次
-        } else if (!inWindow || !lostIn(r) || ++lost >= (asked ? 3 * TRIES : TRIES)) break;
-        await pause(ASK_EVERY, quit);
-        if (quit.aborted) break;
-      }
-      waits?.confirm(null);
+      const { r, asked, lost } = await insist(() => call(MESSAGES, signal, { node, session, ...action, request_id: id }), signal, waits, (x) => inWindow && lostIn(x));
       // 草稿刚被收走：多半就是没收到答复的那一次送到了
       const taken = lost > 0 && r.body?.code === 'session_draft_gone';
       if (action.action !== 'stop' && (lostIn(r) || taken)) doubts.set(place, { key, how: action.action, id, text: text.trim().slice(0, 200), at: again?.at ?? Date.now(), after: again?.after ?? newest });
       else if (last?.id === id) doubts.delete(place);
-      if (asked && r.body?.code === 'browser-asks') return { ok: false, text: `${waits!.stop.aborted ? '没有再等，' : '五分钟没有等到你在那台电脑上点「允许」，'}这句没有送过去，字还在。`, unavailable: false };
+      if (asked && r.body?.code === 'browser-asks') return said(`${unasked(waits!)}这句没有送过去，字还在。`);
       if (taken) return { ok: false, text: UNSURE, unavailable: false, gone: true };
       if (indexedReport(session)) {
         if (r.body?.code === 'window' && r.body.why === 'unsent') return { ok: false, text: '没有收到客户端确认。请先去原会话核对，避免重复发送。', unavailable: false };
@@ -165,7 +185,8 @@ export function sessionChannel(node: string, session: string): SessionChannel {
         }
       }
       if (r.status !== 200 || r.body?.ok !== true) return notWoken(action, r.body) ?? problem(r.status, r.body, true);
-      return actionResult(action, r.body, '已叫醒它，正在处理这句话。') ?? { ok: false, text: '节点没说清结果。先看看会话里有没有这句话。', unavailable: false };
+      const sent = actionResult(action, r.body, '已叫醒它，正在处理这句话。') ?? { ok: false, text: '节点没说清结果。先看看会话里有没有这句话。', unavailable: false };
+      return sent.ok && sent.queued ? { ...sent, data: whenSeen(r.body.until, session.split(':')[0], web) ?? sent.data } : sent;
     },
   };
 }
