@@ -401,6 +401,9 @@ test('智能体替他拟好一句、等他发的：进「等你」，写着谁�
 });
 test('窗口要知道它停没停：在等人的不算停；断了联系的、没见过的状态不知道停没停，不替它说', () => {
   const now = (more) => { const { running, stopped } = standingOf(listOf(session('s', more))[0]); return running ? '在干活' : stopped ? '停了' : '不知道'; };
+  // 歇着：对它说过的都该在记录里了。在干活的、停在弹窗上的、那台队里还排着话的、好几分钟没报的，都说不准
+  const rests = (more) => standingOf(allRows([{ node: node('peer_a'), asked: NOW, sessions: [session('s', more)] }])[0]).rests;
+  assert.deepEqual([{ state: 'idle' }, { state: 'stopped', why: 'limit' }, { state: 'working' }, { state: 'stopped', why: 'dialog' }, { state: 'idle', queued: 1 }, { state: 'idle', machine: { id: 'm1', name: '机器一', seen_at: NOW - 8 * 60_000 } }].map(rests), [true, true, false, false, false, false]);
   assert.deepEqual([now({ state: 'working' }), now({}), now({ state: 'stopped' })], ['在干活', '停了', '停了']);
   assert.deepEqual([now({ waiting: [{ what: '选' }] }), now({ state: 'lost' }), now({ state: 'paused' })], ['不知道', '不知道', '不知道']);
 });
@@ -608,8 +611,10 @@ test('早先的节点写的来历也认得，悬停看到的是原文', () => {
 test('没有换行的只认行内写法；多久读一遍看在不在干活、是不是刚说过话', () => {
   assert.equal(inlineOnly('## 结果 一共三条'), true);
   assert.equal(inlineOnly('## 结果\n一共三条'), false);
-  assert.deepEqual([nextRead(true, Infinity), nextRead(false, 1_000), nextRead(false, 60_000)], [5_000, 5_000, 15_000]);
-  assert.deepEqual([nextRead(true, 1_000, true), nextRead(false, 60_000, true)], [15_000, 15_000], '别的机器上的不勤');
+  // 说完头半分钟、三分钟以内、再往后；在干活
+  assert.deepEqual([0, 29_999, 30_000, 179_999, 180_000].map((ms) => nextRead(false, ms)), [2_000, 2_000, 5_000, 5_000, 15_000]);
+  assert.deepEqual([1_000, 60_000, Infinity].map((ms) => nextRead(true, ms)), [2_000, 5_000, 5_000]);
+  assert.deepEqual([nextRead(true, 1_000, true), nextRead(false, 60_000, true)], [15_000, 15_000], '线路慢、每次都给一整页的，不勤');
 });
 test('人和别的智能体发来的，超过八行或者四百字的先收起来', () => {
   const lines = (n) => Array(n).fill('一行').join('\n');

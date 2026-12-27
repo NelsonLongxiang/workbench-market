@@ -195,5 +195,5 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
   const todos = useMemo(() => (lists?.some((l) => l.node.paired) ? sideTodos(lists, rows, placed?.list ?? [], marks) : undefined), [lists, rows, placed, marks]);
   useEffect(() => { if (on && known && clear.current) tellSide(todos?.length); }, [on, known, todos, reading, looking, asking, late]);
   useEffect(() => { if (known && lists) carry.set(KEPT, { who: who.current, lists, drafts, found, read: read.current } satisfies Kept); }, [known, lists, drafts, found, who]);
-  return { lists, problem, rows, drafts: placed, todos, marks, change, reading, looking, asking, clear: clear.current, note, noteChoice, again, draftsAgain: useCallback(() => void readDrafts(page.current.signal), [readDrafts]) };
+  return { lists, problem, rows, drafts: placed, todos, me: who.current, marks, change, reading, looking, asking, clear: clear.current, note, noteChoice, again, draftsAgain: useCallback(() => void readDrafts(page.current.signal), [readDrafts]) };
 }

@@ -8,10 +8,12 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import { mock } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { createDesk, keptIn } from '../web/src/cordis-shell/seat-conversation/drafts.ts';
 import { LEFT_ROW, QUIET_ROW, SEQ_SPAN, UNTIMED, wholeJson } from '../web/src/cordis-shell/seat-conversation/events.ts';
 import { createSeatSessions } from '../web/src/cordis-shell/seat-conversation/sessions.ts';
+import { UNSEEN_KEY, unseenIn } from '../web/src/unseen.ts';
 
 let passed = 0;
 let failed = 0;
@@ -892,6 +894,199 @@ await test('清单里记的是实际发出去的方式：选了「发给当前�
   await say(s, '插一句');
   assert.deepEqual(sentOf(s), ['steering:插一句']);
 });
+
+/** 换上一份空的浏览器存储，办完还回去 */
+const inBrowser = async (run) => {
+  const mem = new Map(), was = globalThis.localStorage, put = (value) => Object.defineProperty(globalThis, 'localStorage', { value, configurable: true });
+  put({ getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => { mem.set(k, v); }, removeItem: (k) => { mem.delete(k); } });
+  try { await run(mem); } finally { put(was); }
+};
+const shelf = (who = '甲') => unseenIn(who, 'seat-1');
+/** 同一个会话关掉再打开：刷新、换一页再回来。记录和浏览器里存的还是那一份 */
+const reopen = async (s, extra = {}) => {
+  await s.close();
+  const again = await open({ shelf: shelf(), ...extra }), { log, size, after } = s.datasource;
+  Object.assign(again.datasource, { log, size, after });
+  await again.seat.refresh(); await frame();
+  return again;
+};
+await test('打进在忙的窗口的一句：列在队里，那台怎么答的也写着；它的记录里有了，一起收掉', async () => {
+  const s = await open();
+  await s.seat.refresh(); s.stands(true);
+  s.datasource.send = async () => ({ ok: true, data: '它在忙，这一步完了就看到。', queued: true });
+  await say(s, '先核三号仓', 'steer');
+  assert.deepEqual([sentOf(s), s.snap().receipt], [['queued:先核三号仓'], '它在忙，这一步完了就看到。']);
+  arrive(s, '先核三号仓');
+  await s.seat.refresh(true); await frame();
+  assert.deepEqual([sentOf(s), s.snap().receipt], [[], null]);
+  await s.close();
+});
+await test('说出去还没看到的，关掉再打开还列着，排着的写排着；看到了就不再记', async () => inBrowser(async (mem) => {
+  let s = await open({ shelf: shelf() });
+  await s.seat.refresh();
+  await say(s, '先核三号仓'); s.stands(true); await say(s, '再核四号仓');
+  const ids = () => s.snap().pendingSubmissions.map((m) => m.requestId), was = ids();
+  s = await reopen(s);
+  assert.deepEqual([sentOf(s), ids()], [['transcript:先核三号仓', 'queued:再核四号仓'], was]);
+  await say(s, '还有五号仓');
+  assert.equal(new Set(ids()).size, 3, '新说的不和上次的撞编号');
+  arrive(s, '先核三号仓');
+  await s.seat.refresh(true); await frame();
+  s = await reopen(s);
+  assert.deepEqual(sentOf(s), ['queued:再核四号仓', 'transcript:还有五号仓'], '看到了的那句不再回来');
+  arrive(s, '再核四号仓', '还有五号仓');
+  await s.seat.refresh(true); await frame();
+  assert.deepEqual([sentOf(s), mem.size], [[], 0]);
+  await s.close();
+}));
+await test('记录里早有同样一句的，关掉再打开也不当成已经收下', async () => inBrowser(async () => {
+  let s = await open({ shelf: shelf() });
+  await s.seat.refresh();
+  await say(s, '合成第 6 条');
+  s = await reopen(s);
+  assert.deepEqual(sentOf(s), ['transcript:合成第 6 条']);
+  arrive(s, '合成第 6 条');
+  await s.seat.refresh(true); await frame();
+  assert.deepEqual(sentOf(s), []);
+  await s.close();
+}));
+await test('走开的工夫它做了一大段：回头只找说过的话，收下了的不再列，确实没有的接着列；隔得太远的看不出来，不再提', async () => inBrowser(async (mem) => {
+  for (const after of [true, false]) for (const [size, took, left] of [[4, true, []], [4, false, ['transcript:先核三号仓']], [2, false, []]]) {
+    let s = await open({ slow: true, shelf: shelf() });
+    Object.assign(s.datasource, { size, after });
+    await s.seat.refresh();
+    await say(s, '先核三号仓');
+    s.datasource.log = [...LOG, ...Array.from({ length: 12 }, (_, i) => (took && i === 3 ? said(TOTAL + i, '先核三号仓') : answer(TOTAL + i, `做到第 ${i} 步`)))];
+    s = await reopen(s, { slow: true });
+    const back = s.datasource.asks.filter((ask) => ask.said);
+    assert.deepEqual([sentOf(s), mem.size, back[0].after, back.length <= 4], [left, left.length, TOTAL - 1, true], `${size} ${took} ${after}`);
+    await s.seat.refresh(true); await frame();
+    assert.equal(s.datasource.asks.filter((ask) => ask.said).length, back.length, '找过一遍就不再找');
+    await s.close(); mem.clear();
+  }
+}));
+await test('回头找的时候那台没应答：先不列，也不丢，下一次读的时候再找', async () => inBrowser(async (mem) => {
+  let s = await open({ slow: true, shelf: shelf() });
+  s.datasource.size = 4;
+  await s.seat.refresh();
+  await say(s, '先核三号仓');
+  s.datasource.log = [...LOG, ...Array.from({ length: 12 }, (_, i) => answer(TOTAL + i, `做到第 ${i} 步`))];
+  await s.close();
+  const again = await open({ slow: true, shelf: shelf() }), { readPage } = again.datasource;
+  Object.assign(again.datasource, { log: s.datasource.log, size: 4 });
+  again.datasource.readPage = async (ask) => (ask.said ? { events: [], problem: { text: '没应答', unavailable: false } } : readPage(ask));
+  await again.seat.refresh(); await frame();
+  assert.deepEqual([sentOf(again), mem.size], [[], 1]);
+  again.datasource.readPage = readPage;
+  await again.seat.refresh(true); await frame();
+  assert.deepEqual(sentOf(again), ['transcript:先核三号仓']);
+  await again.close();
+}));
+await test('它歇下来好一会儿了、记录里还是没有：不再写着排队，写明可能没收下；后来又有了的收掉，再说一句的不再提', async () => inBrowser(async (mem) => {
+  mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  try {
+    const s = await open({ shelf: shelf() }), now = () => [sentOf(s), s.snap().missed];
+    const rests = (on) => s.seat.setStanding({ running: !on, stopped: on, rests: on, asked: Date.now() });
+    const later = async (ms) => { mock.timers.tick(ms); await s.seat.refresh(true); await frame(); };
+    await s.seat.refresh(); rests(false);
+    await say(s, '先核三号仓');
+    await later(600_000);
+    assert.deepEqual(now(), [['queued:先核三号仓'], null], '它在忙，多久都等着');
+    rests(true); await later(40_000); rests(false); await later(1_000);
+    rests(true); await later(30_000); rests(true); await later(29_000);
+    assert.deepEqual(now(), [['queued:先核三号仓'], null], '刚歇下来，下一轮可能就接着看它；又忙过的重新数');
+    rests(true); await later(1_000);
+    assert.deepEqual(now(), [[], '先核三号仓']);
+    arrive(s, '先核三号仓'); await later(5_000);
+    assert.deepEqual([now(), mem.size], [[[], null], 0]);
+    // 一直歇着的：说了两分钟才算
+    await say(s, '再核四号仓'); await later(119_000);
+    assert.deepEqual(now(), [['transcript:再核四号仓'], null]);
+    await later(1_000);
+    assert.deepEqual(now(), [[], '再核四号仓']);
+    s.seat.forget(); await frame();
+    assert.deepEqual([now(), mem.size], [[[], null], 0]);
+    await say(s, '五号仓'); await later(121_000);
+    assert.equal(s.snap().missed, '五号仓');
+    await say(s, '六号仓'); await frame();
+    assert.deepEqual(now(), [['transcript:六号仓'], null]);
+    await s.close();
+  } finally { mock.timers.reset(); }
+}));
+await test('那边把排着的几句并成一件交给它：都算收下了；一句是另一句的开头，各认各的', async () => {
+  const s = await open();
+  await s.seat.refresh();
+  await say(s, '先核三号仓'); await say(s, '再核四号仓');
+  arrive(s, '先核三号仓\n再核四号仓');
+  await s.seat.refresh(true); await frame();
+  assert.deepEqual(sentOf(s), []);
+  await say(s, '核一下'); await say(s, '核一下五号仓');
+  arrive(s, '核一下五号仓');
+  await s.seat.refresh(true); await frame();
+  assert.deepEqual(sentOf(s), ['transcript:核一下']);
+  await s.close();
+});
+await test('那边把换行、空格改过的也认得', async () => {
+  const s = await open();
+  await s.seat.refresh();
+  await say(s, '先核三号仓：\r\n  1. 数量\n  2. 批次 ');
+  arrive(s, '先核三号仓：\n1. 数量\n2. 批次');
+  await s.seat.refresh(true); await frame();
+  assert.deepEqual(sentOf(s), []);
+  await s.close();
+});
+await test('记录换过的（重置、换了一份）：原来记到哪一件不算数，只看换上来的', async () => inBrowser(async () => {
+  let s = await open({ shelf: shelf() });
+  await s.seat.refresh();
+  await say(s, '先核三号仓');
+  s.datasource.log = [said(0, '新的一份'), answer(1, '好'), said(2, '先核三号仓')];
+  s = await reopen(s);
+  assert.deepEqual(sentOf(s), []);
+  await s.close();
+}));
+await test('开着的时候记录换过、比原来还长：那台说换了，也只看换上来的', async () => {
+  const s = await open();
+  Object.assign(s.datasource, { size: 20, after: true });
+  await s.seat.refresh();
+  await say(s, '先核三号仓');
+  s.datasource.log = Array.from({ length: 10 }, (_, i) => (i === 2 ? said(4, '先核三号仓') : answer(i * 2, `换上来的第 ${i} 件`)));
+  await s.seat.refresh(true); await frame();
+  assert.deepEqual(sentOf(s), []);
+  await s.close();
+});
+await test('说的工夫它做了一大段、窗口整页换过，那句落在没读到的那一段里：也回头找', async () => {
+  const s = await open({ slow: true });
+  s.datasource.size = 4;
+  await s.seat.refresh();
+  s.datasource.send = async () => {
+    s.datasource.log = [...LOG, ...Array.from({ length: 12 }, (_, i) => (i === 3 ? said(TOTAL + i, '先核三号仓') : answer(TOTAL + i, `做到第 ${i} 步`)))];
+    await s.seat.refresh(true);
+    return { ok: true, data: 'ok' };
+  };
+  await say(s, '先核三号仓'); await frame(); await frame();
+  assert.deepEqual([sentOf(s), s.datasource.asks.some((ask) => ask.said)], [[], true]);
+  await s.close();
+});
+await test('说过的记在浏览器里：换了人看不到，别的标签页记的不动，过了半天的、读不懂的都当没有，存不了也照样用', async () => inBrowser(async (mem) => {
+  const one = (id, more) => ({ id, placement: 'queued', time: Date.now(), text: '先核三号仓', after: 7, ...more }), stored = () => JSON.parse(mem.get(UNSEEN_KEY)).said.map((x) => `${x.session}:${x.id}`);
+  const mine = unseenIn('甲', 's1'), beside = unseenIn('甲', 's1');
+  mine.keep([one('a')]); unseenIn('甲', 's2').keep([one('b')]);
+  assert.deepEqual([mine.list(), unseenIn('乙', 's1').list(), unseenIn('', 's1').list()], [[one('a', { time: mine.list()[0].time })], [], []]);
+  beside.keep([one('c')]);
+  assert.deepEqual(stored(), ['s1:a', 's2:b', 's1:c'], '另一个标签页没见过 a，不替它抹掉');
+  mine.keep([]);
+  assert.deepEqual(stored(), ['s2:b', 's1:c']);
+  unseenIn('', 's1').keep([one('d')]);
+  assert.deepEqual(stored(), ['s2:b', 's1:c'], '不知道是谁的，不记');
+  unseenIn('乙', 's1').keep([one('e')]);
+  assert.deepEqual([stored(), unseenIn('甲', 's2').list()], [['s1:e'], []], '换了人，上一个人的不留');
+  mem.set(UNSEEN_KEY, JSON.stringify({ who: '甲', said: [one('old', { session: 's1', time: Date.now() - 13 * 3_600_000 }), one('bad', { session: 's1', after: '7' }), one('odd', { session: 's1', placement: '别的' }), null, one('ok', { session: 's1' })] }));
+  assert.deepEqual(unseenIn('甲', 's1').list().map((x) => x.id), ['ok']);
+  for (const odd of ['{', '7', '[]', '{"who":"甲"}']) { mem.set(UNSEEN_KEY, odd); assert.deepEqual(unseenIn('甲', 's1').list(), [], odd); }
+  Object.defineProperty(globalThis, 'localStorage', { value: undefined, configurable: true });
+  unseenIn('甲', 's1').keep([one('a')]);
+  assert.deepEqual(unseenIn('甲', 's1').list(), []);
+}));
 
 await test('停止走接口的 stop；改名、改队列、读附件如实说不支持', async () => {
   const s = await open();

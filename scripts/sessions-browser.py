@@ -49,6 +49,9 @@ def until(pg, test, ms=6000):
         pg.wait_for_timeout(100)
     return bool(test())
 
+def wipe(pg): pg.locator('[data-composer-input]').focus(); pg.keyboard.press('ControlOrMeta+a'); pg.keyboard.press('Delete')   # fill('') 按删除时输入框还没跟上选区
+
+
 def by_script(pg, what):
     """页面里的脚本点一下，不是人按的。先歇过浏览器认「刚按过」的 5 秒；点完也歇一下：读页面也算「刚按过」，会抢在页面自己判断之前"""
     time.sleep(5.5); pg.context.new_cdp_session(pg).send('Runtime.evaluate', {'expression': f'document.querySelector({json.dumps(what)}).click()'}); time.sleep(.5)
@@ -537,9 +540,21 @@ def walk(p):
     n = len(took); ctl(say=[FAR, 'it', '第 9 张改好了。'], live=[FAR, {'state': 'idle'}]); pg.clock.fast_forward(6_000)
     check('它答了：几秒里窗口就看得到，只要新的几件；清单还没报上来，标题和清单先照窗口读到的写', until(pg, lambda: '第 9 张改好了。' in said(pg).last.inner_text()) and all('after=' in x for x in took[n:]) and until(pg, lambda: bar_says(pg) == ['空着']) and AWAY not in in_part(pg, 'working') + in_part(pg, 'waiting'), [said(pg).last.inner_text(), took[n:], bar_says(pg), parts(pg)])
     ctl(live=[FAR, {'state': 'working'}]); pg.clock.fast_forward(6_000); busy = until(pg, lambda: bar_says(pg) == ['在干活']) and pg.get_by_test_id('session-how').count() == 0; n = len(into()); acts.clear(); saying_of(pg).get_by_role('button', name='接着做', exact=True).click(); out.click()
-    check('点过一次以后直接送进去；它在忙的没有先后可选，写明手上这一步完了就看到；是一句话，不当恢复目标', busy and until(pg, lambda: receipt.all_inner_texts() == ['打进它的窗口了。它在忙，手上这一步完了就看到。']) and words()[n:] == ['接着做'] and line.count() == 0 and left_in() == '' and acts == ['steer'], [busy, receipt.all_inner_texts(), words()[n:], left_in(), acts])
+    lined = lambda: [' '.join(t.split()) for t in pg.locator('[data-queue-dock] li').all_inner_texts()]
+    check('点过一次以后直接送进去；它在忙的没有先后可选，列在输入框上面排着，写明手上这一步完了就看到；是一句话，不当恢复目标', busy and until(pg, lambda: receipt.all_inner_texts() == ['打进它的窗口了。它在忙，手上这一步完了就看到。']) and lined() == ['接着做 已加入队列'] and says('接着做') == 0 and words()[n:] == ['接着做'] and line.count() == 0 and left_in() == '' and acts == ['steer'], [busy, receipt.all_inner_texts(), lined(), words()[n:], left_in(), acts])
+    listed_again = []; pg.on('request', lambda r: '/api/node-sessions?node=' in r.url and listed_again.append(r.url)); HERE = next(n['id'] for n in pg.request.get(M + '/api/node-sessions').json()['nodes'] if n['address'] == cfg['sites']['甲'].split('//')[1])
+    # 清单跟着这个窗口又读了几次：半分钟一轮的那种两台都读，跟着读的只读它这一台
+    follows = lambda: sum(1 if u.endswith(HERE) else -1 for u in listed_again)
+    def often(times):
+        quick = 0
+        for _ in range(times): was = len(took); pg.clock.fast_forward(2_100); quick += until(pg, lambda: len(took) > was, 1_000); pg.wait_for_timeout(200)
+        return quick
+    before = len(took); was = follows(); quick = often(4); lists = follows() - was
+    check('刚说完的半分钟里，两秒就再读一次；没有新的，清单不跟着每次都重读', quick == 4 and len(took) - before == 4 and all('after=' in x for x in took[before:]) and 1 <= lists <= 3, [quick, took[before:], lists, listed_again])
+    pg.reload(); said(pg).first.wait_for(); back = until(pg, lambda: lined() == ['接着做 已加入队列']); quick = often(2); pg.clock.fast_forward(150_000); pg.wait_for_timeout(500)
+    check('刷新以后还列着，写着排着，照样读得勤；它一直在忙，过了几分钟也不说没收下', back and quick == 2 and lined() == ['接着做 已加入队列'] and part('missed').count() == 0 and says('接着做') == 0 and left_in() == '', [back, quick, lined(), part('missed').all_inner_texts(), says('接着做'), left_in()])
     ctl(say=[FAR, 'it', '第 10 张也核完了。']); pg.clock.fast_forward(6_000)
-    check('它做完那一步看到了：那句在它的记录里，窗口里只有一句', until(pg, lambda: '第 10 张也核完了。' in said(pg).last.inner_text()) and all(x in t.split('\n') for x, t in zip(['接着做', '第 10 张也核完了。'], said(pg).all_inner_texts()[-2:])) and says('接着做') == 1 and pg.locator('[data-queue-dock] li, [data-submission-echo]').count() == 0, said(pg).all_inner_texts()[-3:]); ctl(live=[FAR, {'state': 'idle'}])
+    check('它做完那一步看到了：那句在它的记录里，窗口里只有一句', until(pg, lambda: '第 10 张也核完了。' in said(pg).last.inner_text()) and all(x in t.split('\n') for x, t in zip(['接着做', '第 10 张也核完了。'], said(pg).all_inner_texts()[-2:])) and says('接着做') == 1 and until(pg, lambda: pg.locator('[data-queue-dock] li, [data-submission-echo]').count() == 0) and 'wm.unseen' not in pg.evaluate('Object.keys(localStorage)'), [said(pg).all_inner_texts()[-3:], lined()]); ctl(live=[FAR, {'state': 'idle'}])
     pg.clock.fast_forward(6_000); until(pg, lambda: bar_says(pg) == ['空着']); ctl(windows=['lost']); n = len(into()); TWO = '改完把第 4 张也发我。'; box.fill(TWO); out.click(); until(pg, lambda: len(into()) == n + 1); pg.wait_for_timeout(300); waits = left_in(); pg.clock.fast_forward(3_100)
     check('打进去了、答复丢在半路：自己再送一次，同一个编号，那边只有一句', waits == TWO and until(pg, lambda: left_in() == '') and words()[n:] == [TWO] * 2 and len(ids(n)) == 1 and until(pg, lambda: says(TWO) == 1) and unsent.count() == 0, [waits, words()[n:], ids(n), says(TWO), unsent.all_inner_texts()])
     ctl(windows=['silent'] * 3); n = len(into()); THREE = '第 7 张也核一遍。'; box.fill(THREE); out.click()
@@ -547,8 +562,18 @@ def walk(p):
     lost = [until(pg, lambda: unsent.all_inner_texts() == ['没收到结果，不知道送到没有。先看看会话里有没有这句话；没有就再点一次，同一句不会送两遍。']), left_in(), unsent.all_inner_texts()]
     row(pg, '夜班交接记录').click(); until(pg, lambda: opened(pg, '夜班交接记录')); row(pg, AWAY).click(); until(pg, lambda: opened(pg, AWAY) and out.count() == 1); kept = left_in(); ctl(live=[FAR, {'state': 'idle'}]); pg.clock.fast_forward(16_000); until(pg, lambda: bar_says(pg) == ['空着']); out.click()
     check('一直没应答：送三次就停，写明不知道送到没有，字还在；看了别的会话再回来，字也在，再点还是同一个编号', lost[:2] == [True, THREE] and kept == THREE and until(pg, lambda: left_in() == '') and words()[n:] == [THREE] * 4 and len(ids(n)) == 1 and until(pg, lambda: says(THREE) == 1), [lost, kept, words()[n:], ids(n), says(THREE)])
-    ctl(live=[FAR, {'state': 'idle'}]); pg.clock.fast_forward(6_000); rest = until(pg, lambda: bar_says(pg) != ['在干活']); ctl(say=[FAR, 'it', '第 7 张对得上。'], live=[FAR, {'state': 'idle'}]); pg.clock.fast_forward(6_000)
+    ctl(live=[FAR, {'state': 'idle'}]); pg.clock.fast_forward(6_000); rest = until(pg, lambda: bar_says(pg) != ['在干活'])
+    for _ in range(4):   # 等到清单刚跟过一次
+        was = follows(); pg.clock.fast_forward(2_100)
+        if until(pg, lambda: follows() > was, 1_000): break
+    was = follows(); ctl(say=[FAR, 'it', '第 7 张对得上。'], live=[FAR, {'state': 'idle'}]); pg.clock.fast_forward(2_100)
+    check('来了新的，清单马上跟着读，不等那几秒', until(pg, lambda: follows() > was, 1_000), [was, follows(), listed_again[-6:]]); pg.clock.fast_forward(6_000)
     check('刚对它说过话的，停着也接着读：答复几秒里就看得到，不用等那台下一次报', rest and until(pg, lambda: '第 7 张对得上。' in said(pg).last.inner_text()) and bar_says(pg) == ['空着'], [rest, said(pg).last.inner_text(), bar_says(pg)])
+    ctl(live=[FAR, {'state': 'working'}], windows=['gone']); pg.clock.fast_forward(6_000); until(pg, lambda: bar_says(pg) == ['在干活']); GONE = '第 11 张先别改。'; box.fill(GONE); out.click(); queued = until(pg, lambda: lined() == [GONE + ' 已加入队列']); pg.clock.fast_forward(200_000); pg.wait_for_timeout(300)
+    ctl(live=[FAR, {'state': 'idle'}]); pg.clock.fast_forward(6_000); until(pg, lambda: bar_says(pg) == ['空着']); early = lined(); pg.clock.fast_forward(62_000); pg.wait_for_timeout(500); pg.clock.fast_forward(16_000); missed = part('missed'); shows = until(pg, lambda: missed.count() == 1) and [missed.locator('span').inner_text(), missed.locator('span').get_attribute('title'), lined(), pg.evaluate(SMALL, '.wm-ss-chat'), pale_in_both(pg, '.wm-ss-chat')]
+    check('排着的那句，它歇下来几分钟了记录里还是没有：不再写着排队，写明可能没收下', queued and early == [GONE + ' 已加入队列'] and shows == ['没在它的记录里看到，可能没收下：' + GONE, GONE, [], [], []], [queued, early, shows, lined()])
+    missed.get_by_role('button', name='放回输入框').click()
+    check('点一下放回输入框，那一行收起，要不要再说由他定', until(pg, lambda: left_in() == GONE) and missed.count() == 0 and len(into()) and words()[-1] == GONE, [left_in(), missed.all_inner_texts(), words()[-1:]]); wipe(pg)
     FOUR, shows = '第 8 张先放着。', []
     for why in ('dialog', 'draft', 'view', 'closed', 'access', 'unsent'):
         ctl(windows=[why]); was = unsent.all_inner_texts(); left_in() or box.fill(FOUR); out.click(); until(pg, lambda: unsent.count() == 1 and unsent.all_inner_texts() != was); shows.append([unsent.inner_text(), left_in()])
@@ -580,7 +605,6 @@ def walk(p):
     draft, gone, inbox = part('draft'), part('draft-note'), lambda: '\n'.join(x.strip('\n\u200b') for x in box.locator('p').all_inner_texts())
     row_of = lambda: row(pg, '润滑周期表').inner_text().split('\n')[-1]; line = lambda: [x for x in draft.inner_text().split('\n') if x] if draft.count() else []
     def tick(): pg.clock.fast_forward(16_000); pg.wait_for_timeout(400)   # 草稿 15 秒问一次
-    def wipe(pg): pg.locator('[data-composer-input]').focus(); pg.keyboard.press('ControlOrMeta+a'); pg.keyboard.press('Delete')   # fill('') 按删除时输入框还没跟上选区
     pg.goto(M + '/sessions')
     check('有草稿等他发的会话进「等你」，进来先开它；输入框空着就已经放好，写明是谁拟的；节点一句都没收到', until(pg, lambda: inbox() == FIRST) and opened(pg, '润滑周期表') and line() == ['synthetic-planner 替你拟的，可以改', '不用'] and in_part(pg, 'waiting') == ['润滑周期表'] and row_of() == 'synthetic-planner 替你拟了一句，等你发' and '1 个在等你' in top(pg) and reached() == [], [inbox(), line(), parts(pg), top(pg)])
     out.click()

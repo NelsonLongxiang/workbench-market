@@ -114,9 +114,9 @@ await test('停这一轮不记：没收到答复也不当成一句话', async ()
 
 console.log('二、别的电脑上开着的窗口');
 await test('打进去了：开始做了、它在忙排着，两种话分开写；不管他选的是哪一种送法', async () => {
-  for (const [answer, words] of [[STEERED, '打进它的窗口了，它开始做了。'], [QUEUED, '打进它的窗口了。它在忙，手上这一步完了就看到。']]) for (const how of ['steer', 'queue']) {
+  for (const [answer, words, more] of [[STEERED, '打进它的窗口了，它开始做了。'], [QUEUED, '打进它的窗口了。它在忙，手上这一步完了就看到。', { queued: true }]]) for (const how of ['steer', 'queue']) {
     start(answer);
-    assert.deepEqual(await done(sessionChannel('peer_a', fresh(WINDOW)).act(say('接着做', how), live())), { ok: true, data: words });
+    assert.deepEqual(await done(sessionChannel('peer_a', fresh(WINDOW)).act(say('接着做', how), live())), { ok: true, data: words, ...more });
   }
 });
 await test('没应答自己再送，每次隔三秒，还是同一个编号；三次都没有，写明不知道送到没有', async () => {

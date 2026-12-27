@@ -140,8 +140,10 @@ export const askedAt = ({ left, asks, choice, dialog, at }: Row): number => Math
 export const movedAt = (r: Pick<Row, 'state' | 'said' | 'at' | 'left' | 'asks' | 'draft' | 'todo' | 'waiting' | 'dialog' | 'choice'>): number | undefined => r.draft?.at ?? (r.waiting?.length || r.dialog || choosing(r) ? undefined : r.todo?.at) ?? (r.state === 'idle' ? r.left?.at ?? r.asks?.at ?? r.said?.at ?? r.at : r.at ?? r.said?.at);
 /** 窗口要知道的：它在不在干活、停没停、清单是几时的。还在等人的不算停；断了联系的不知道停没停，也不替它说「已停止」。
  *  goal：它停着的目标，一条命令（/goal resume）就接着转；那台说不出来的不写，窗口照记录认。asleep：从这里叫不醒它，命令也送不到 */
-export const standingOf = (r: Row, asleep = false): { running: boolean; stopped: boolean; at?: number; asked: number; goal?: boolean } => ({
+export const standingOf = (r: Row, asleep = false): { running: boolean; stopped: boolean; rests: boolean; at?: number; asked: number; goal?: boolean } => ({
   running: r.state === 'working' && !unheard(r), stopped: !r.waiting?.length && !r.dialog && (r.state === 'idle' || r.state === 'stopped'), at: r.at, asked: r.asked,
+  // 歇着：没停在弹窗上，那台队里也没有排着的话。对它说过的都该在记录里了
+  rests: (r.state === 'idle' || (r.state === 'stopped' && r.why !== 'dialog')) && !unheard(r) && !r.queued,
   ...(asleep || helpless(r) || far(r) ? { goal: false } : r.goal === undefined ? {} : { goal: r.goal?.why === 'paused' || r.goal?.why === 'disarmed' }),
 });
 /** 这一轮停下了，也没在等人 */
@@ -635,8 +637,10 @@ export const saidIn = (e: SessionEvent): Said | null => spoken(wordsIn(e), e.fro
 /** A2A-NET 0.8.26 以前的节点会把换行压成空格：没有换行的只认行内写法（加粗、代码、链接），免得一整段变成一个大标题 */
 export const inlineOnly = (text: string): boolean => !text.includes('\n');
 
-/** 多久再读一遍这个会话：在干活或者刚说过话就勤一点，别的机器上的不勤 */
-export const nextRead = (working: boolean, sinceSaid: number, away = false): number => (!away && (working || sinceSaid < 60_000) ? 5_000 : 15_000);
+/** 说完这么久以内，它看着没动静也接着读：想得久的，一两分钟都不往记录里写一个字 */
+export const JUST_SAID = 3 * 60_000;
+/** 多久再读一遍这个会话：刚说过话的半分钟里最勤，等着看它接没接；在干活、说了还不久的次之。heavy：那台每次都给一整页，线路又慢，不勤 */
+export const nextRead = (working: boolean, sinceSaid: number, heavy = false): number => (heavy ? 15_000 : sinceSaid < 30_000 ? 2_000 : working || sinceSaid < JUST_SAID ? 5_000 : 15_000);
 
 /** 人和别的智能体发来的长话先收起来 */
 export const longText = (text: string): boolean => text.length > 400 || text.split('\n').length > 8;
