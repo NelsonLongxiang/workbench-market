@@ -35,7 +35,7 @@ const PAGE = { next: 700, events: [
   { type: 'user/message', seq: 700, time: 1_790_000_000_000, data: { id: 'm-1', role: 'user', source: { kind: 'user', client: '合成' }, content: [words(twoLines(asked)), { type: 'image', attachment: { path: '/合成/图.png' } }] } },
   { type: 'assistant/message', seq: 1500, time: 1_790_000_001_000, data: { turn: 3, step: 2, message: { role: 'assistant', content: [{ type: 'reasoning', text: '合成想法' }, words(said), { type: 'tool-call', id: 'call-1', name: 'bash', arguments: '{"command":"ls"}' }] } } },
   { type: 'step/end', seq: 1501, data: { turn: 3 } },
-  { type: 'tool/result', seq: 4_000_000_000, data: { message: { role: 'tool', toolCallId: 'call-1', isError: true, content: [words('长'.repeat(30), { cut: true })] } } },
+  { type: 'tool/result', seq: 4_000_000_000, data: { message: { role: 'tool', toolCallId: 'call-1', isError: true, content: [words('长'.repeat(30), { cut: true, total: 9000 })] } } },
 ] };
 /** 市场交出来的同一页；voice：他在这里亲手发的话，这个节点算不算他本人说的 */
 const SHOWN = { ok: true, voice: false, next: 700, events: [
@@ -43,6 +43,16 @@ const SHOWN = { ok: true, voice: false, next: 700, events: [
   { type: 'assistant/message', seq: 1500, time: 1_790_000_001_000, content: [{ type: 'reasoning', text: '合成想法' }, words(said), { type: 'tool-call', id: 'call-1', name: 'bash', arguments: '{"command":"ls"}' }] },
   { type: 'tool/result', seq: 4_000_000_000, call: 'call-1', failed: true, content: [words('长'.repeat(30), { cut: true })] },
 ] };
+
+/** 真的节点怎么从一段话中间给起（A2A-NET 0.8.34 的 cutBlock）：从第 skip 个字起给 chars 个，写明一共多长，后面还有的写 cut */
+const piecesOf = (events, { before = Infinity, limit, chars, skip, steps }) => ({ events: events.filter((e) => e.seq < Number(before) && (steps !== 'none' || e.type !== 'tool/result')).slice(-Number(limit)).map((e) => {
+  const said = e.type === 'user/message' ? e.data : e.data.message, start = Number(skip ?? 0), end = start + Number(chars);
+  const content = said.content.map((b) => {
+    const key = ['text', 'arguments'].find((k) => typeof b[k] === 'string');
+    return !key || (skip === undefined && b[key].length <= end) ? b : { ...b, [key]: b[key].slice(start, end), ...(skip === undefined ? {} : { skip: start }), total: b[key].length, ...(end < b[key].length ? { cut: true } : {}) };
+  });
+  return { ...e, data: e.type === 'user/message' ? { ...e.data, content } : { ...e.data, message: { ...said, content } } };
+}) });
 
 /** 写在最前面的「当前任务」：清单上的那一句不重复它 */
 const TASK = '【当前任务】  \n做成什么样：合成的样子  \n下一步：合成的下一步\n\n---\n\n';
@@ -93,7 +103,7 @@ const prompted = async ({ node, body, by }) => {
   if (body.mode === 'trigger') return node.busy ? [409, { ok: false, code: 'busy', error: 'trigger requires an idle session' }] : [200, { delivered: 'steered', woken: true }];
   return [200, { delivered: body.mode === 'steer' ? 'steered' : 'queued' }];
 };
-/** 假节点怎么答清单、读、说、停。新的那种（A2A-NET 0.8.29）另给一份「属主本人的话」的委托，带着 speaker 的只收那一份送来的，照它的写法拒绝和执行 /goal。during：答之前插一段（等节点期间收回属主、停用节点）；busy：正忙；bad：清单不成样子；list、outside、clicks：清单上就这几行、没入网的这几个、等他点「允许」的这几个；page：读到的一页；ids：记得住编号，loses：收下了、答复丢在半路；old：0.8.28 以前的，不认 format */
+/** 假节点怎么答清单、读、说、停。新的那种（A2A-NET 0.8.29）另给一份「属主本人的话」的委托，带着 speaker 的只收那一份送来的，照它的写法拒绝和执行 /goal。during：答之前插一段（等节点期间收回属主、停用节点）；busy：正忙；bad：清单不成样子；list、outside、clicks：清单上就这几行、没入网的这几个、等他点「允许」的这几个；page：读到的一页；deep：记录里就这几件，照真的节点那样一段段给；ids：记得住编号，loses：收下了、答复丢在半路；old：0.8.28 以前的，不认 format */
 const fakeNode = (name, old = false) => Object.assign(fakeDshNode(name, old ? scope : [scope, VOICE], {
   '/__dsh_a2a/user/sessions': async ({ node }) => {
     await node.during?.();
@@ -103,7 +113,7 @@ const fakeNode = (name, old = false) => Object.assign(fakeDshNode(name, old ? sc
     await node.during?.();
     if (node.wakeMs) await sleep(node.wakeMs);
     if (node.refusal) return [node.refusal[0], { ok: false, code: node.refusal[1], error: 'synthetic refusal' }];
-    if (!old) return [200, { ok: true, id: query.id, format: query.format, ...node.page, secret: node.token }];
+    if (!old) return [200, { ok: true, id: query.id, format: query.format, ...(node.deep ? piecesOf(node.deep, query) : node.page), secret: node.token }];
     const as = (text) => (query.lines === 'keep' ? text : text.replace(/\s+/g, ' '));
     const entries = node.entries ?? [{ i: 5, role: 'user', text: as(twoLines(asked)), time: 1_790_000_000_000 }, { i: 6, role: 'assistant', text: as(twoLines(said)), time: 1_790_000_000_000 }], from = entries[0].i ?? 5;
     return [200, { total: from + 2, from, to: from + 2, stale: false, entries, secret: node.token }];
@@ -1111,6 +1121,57 @@ try {
     one.refusal = [404, 'no-log'];
     assert.deepEqual(why(await read()), [404, 'no-log'], '节点说读不了，照它的代号回');
     one.refusal = undefined;
+  });
+  await check('一条读到底：节点一次给四千字，接上了再遮，令牌断在两段中间也认得出；一次装不下的接着读，拼起来一个字不差；等节点的时候收回授予，一段都不交', async () => {
+    const key = 'Zx9'.repeat(8), token = `dshod_${key}`, seen = one.requests.length, asked2 = () => one.requests.slice(seen).filter((r) => r.path.endsWith('/user/session')).map(({ query }) => query);
+    const it = (seq, ...content) => ({ type: 'assistant/message', seq, time: 1_790_000_001_000, data: { message: { role: 'assistant', content } } });
+    const full = (args, by = nora) => by('session_read', { node: 'peer_01', session, ...args }), bytes = (r) => Buffer.byteLength(r.text), stored = () => srv.db.prepare('SELECT COUNT(*) AS n FROM mcp_result_refs').get().n, before = stored();
+    // 令牌一头在第一段、一头在第二段
+    const nine = '长'.repeat(3990) + token + '话'.repeat(5000), many = Array.from({ length: 6000 }, (_, i) => `第${i}句🙂`).join('，'), args = JSON.stringify({ command: '查'.repeat(4500) }), log = '行'.repeat(70_000);
+    one.deep = [it(10, words('更早的')), it(20, { type: 'reasoning', text: '合成想法'.repeat(2000) }, words(nine), words('第二块'), { type: 'tool-call', id: 'call-1', name: 'bash', arguments: args }),
+      { type: 'tool/result', seq: 30, data: { message: { role: 'tool', toolCallId: 'call-1', isError: true, content: [words(log)] } } }, it(40, words(many))];
+    const page = await full({}), cut = page.json.messages.filter((m) => m.cut).map((m) => m.seq);
+    assert.deepEqual(cut, [20, 40], '一页里太长的写明只有开头');
+    const got = await full({ seq: 20 });
+    assert.deepEqual([got.status, got.json], [200, { messages: [{ seq: 20, at: '2026-09-21T14:13:21.000Z', by: 'session', text: `${nine.replace(token, '［遮住了］')}\n第二块` }] }]);
+    assert.deepEqual(asked2().slice(-3), ['0', '4000', '8000'].map((skip) => ({ id: session, before: '21', limit: '1', chars: '4000', format: 'events', lines: 'keep', steps: 'none', skip })));
+    const did = await full({ seq: 20, steps: true });
+    assert.deepEqual([did.json.messages[0].text, 'calls' in did.json.messages[0], did.text.includes('合成想法')], [`${nine.replace(token, '［遮住了］')}\n第二块\nbash ${args}`, false, false], '要过程的，调用的参数也给全；它想的不给');
+    // 一次装不下的：一段段接着读，每段都装得下。切口挪一格、再挪一格，都不落在一个字的中间
+    for (const text of [many, ...['', '甲', '甲乙', '甲乙丙'].map((x) => x + '🙂'.repeat(15_000))]) {
+      const parts = [];
+      one.deep[3] = it(40, words(text));
+      for (let from; ;) {
+        const r = await full({ seq: 40, ...(from === undefined ? {} : { from }) }), m = r.json.messages?.[0] ?? {};
+        assert.deepEqual([r.status, m.seq, m.cut, m.text?.isWellFormed(), bytes(r) < 64 * 1024], [200, 40, undefined, true, true]);
+        parts.push(m.text); from = r.json.next;
+        if (from === undefined) break;
+      }
+      assert.deepEqual([parts.length > 1, parts.join('') === text], [true, true]);
+    }
+    // 工具回来的太长：六万字为止，写明没给全
+    const was = one.requests.length, results = [await full({ seq: 30, steps: true })];
+    assert.equal(one.requests.slice(was).filter((r) => r.path.endsWith('/user/session')).length, 15);
+    while (results.at(-1).json.next !== undefined) results.push(await full({ seq: 30, steps: true, from: results.at(-1).json.next }));
+    assert.deepEqual([results.map((r) => r.json.messages[0].text).join(''), results.map((r) => r.json.messages[0].cut ?? false), results[0].json.messages[0].failed], [log.slice(0, 60_000), results.map((_, i) => i === results.length - 1), true]);
+    for (const [over, status, code] of [
+      [{ seq: 30 }, 404, 'session_agent_message_unknown'], [{ seq: 21 }, 404, 'session_agent_message_unknown'], [{ seq: 5 }, 404, 'session_agent_message_unknown'],
+      ...[{ seq: -1 }, { seq: '20' }, { seq: 1.5 }, { seq: null }, { from: 10 }, { seq: 20, from: -1 }, { seq: 20, from: '1' }, { seq: 20, from: 10_000 }, { seq: 20, before: 30 }, { seq: 20, limit: 1 }, { seq: 20, steps: 'yes' }].map((o) => [o, 400, 'session_agent_page_invalid']),
+    ]) assert.deepEqual(why(await full(over)), [status, code], JSON.stringify(over));
+    // 读到第二段的时候授予收回了
+    let n = 0;
+    one.during = async () => { if (++n === 2) await give(nora.id, ['session_list'], owner); };
+    const late = await full({ seq: 20 });
+    one.during = undefined;
+    await give(nora.id, ENTER, owner);
+    assert.deepEqual([why(late), late.text.includes('长长')], [[403, 'session_agent_revoked'], false]);
+    // 那台上的程序不认从中间给起（0.8.28）：每次都是开头。只要一次，写明没给全
+    const [old] = one.deep.splice(0, 4, it(50, words('开头', { cut: true }))), once = one.requests.length;
+    one.page = { events: one.deep }; one.deep = undefined;
+    const only = await full({ seq: 50 });
+    assert.deepEqual([old.seq, only.json.messages, one.requests.slice(once).filter((r) => r.path.endsWith('/user/session')).length], [10, [{ seq: 50, at: '2026-09-21T14:13:21.000Z', by: 'session', text: '开头', cut: true }], 1]);
+    one.page = PAGE;
+    assert.equal(stored(), before, '一段都没有另存');
   });
   await check('应答装满为止，不另存一份：清单装不下的算在「没列」里，一页读不完的从装下的最早一条接着翻，最新的一定在', async () => {
     const stored = () => srv.db.prepare('SELECT COUNT(*) AS n FROM mcp_result_refs').get().n, size = (got) => Buffer.byteLength(got.text), full = 64 * 1024;
