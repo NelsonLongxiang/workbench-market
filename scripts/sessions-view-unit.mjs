@@ -328,7 +328,7 @@ test('没有要他看的记着是哪一种：定时说一声没有变化的、�
   assert.deepEqual(tail(they('排', 1), it(done.text, 2), relayed('核一下甲表', 3), it('甲表核完了，少了两行。', 4)), { said: { text: '甲表核完了，少了两行。', at: 4 }, calm: 'relay', result: done, spoke: 1 });
   assert.deepEqual([tail(they('排', 1), it('收到。', 2)).calm, tail(timer(1), it('·', 2)).calm], ['ack', 'ack']);
   for (const [by, text] of [[they('核一下甲表', 3), same], [timer(3), '甲表没取到，没有变化可比。'], [timer(3), `${same}\n\n三号泵要不要先停？`], [timer(3), '甲表多了三行，已经补上。']]) assert.equal(tail(they('排', 1), it(done.text, 2), by, it(text, 4)).calm, undefined, text);
-  assert.equal(tail(it('更早的一次成果。', 1), they('排', 2), timer(3), it(same, 4)).result, undefined, '他说话以前的不翻');
+  assert.equal(tail(they('排', 1), it(done.text, 2), they('好', 3), it('收到。', 4), timer(5), it(same, 6)).result, undefined, '他说话以前的不翻');
 });
 test('他叫它做的，中途代办、别的智能体、定时的插了话：做完的还是给他看的；上一轮说完以后才来的，归来的那个管', () => {
   const done = '八台泵都排好了。', proxy = '总调度安排（非属主本人）：三号泵先放一放', cuts = [(at) => relayed('温度齐了', at), (at) => they(proxy, at), timer], same = '甲表核过，没有变化。';
@@ -350,7 +350,7 @@ test('出了事的那一次，后面智能体替他说过话、又回了一遍�
 test('整段没有一件要他看的、也没翻到他本人说话的，才要再往前翻', () => {
   const same = '甲表核过，没有变化。', more = (...events) => tailOf(events).more;
   assert.deepEqual([more(timer(1), it(same, 2)), more(relayed('核一下', 1), it('核完了。', 2), timer(3), it(same, 4)), more(they('总调度安排（非属主本人）：核一下', 1), it('核完了。', 2))], [true, true, true]);
-  assert.deepEqual([more(they('排', 1), timer(2), it(same, 3)), more(timer(1), it('乙表没取到。', 2), timer(3), it(same, 4)), more(timer(1), it('多了三行，补上了。', 2)), more(timer(1)), more()], Array(5).fill(false));
+  assert.deepEqual([more(they('好', 1), it('收到。', 2), timer(3), it(same, 4)), more(timer(1), it('乙表没取到。', 2), timer(3), it(same, 4)), more(timer(1), it('多了三行，补上了。', 2)), more(timer(1)), more()], Array(5).fill(false));
 });
 test('翻没翻到人说话的地方：他说的、替他说的都算翻到了；没翻到的，更早问过什么还不知道', () => {
   assert.deepEqual([[they('排', 1), it('好', 2)], [they('总调度安排（非属主本人）：排', 1), it('好', 2)], [relayed('排', 1), it('好', 2)], [timer(1)], [],
