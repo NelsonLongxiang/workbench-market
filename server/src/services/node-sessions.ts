@@ -182,12 +182,16 @@ export class NodeSessionService extends NodeDelegateService {
 
   /** 智能体要往一个会话里放草稿，先问：那台上有没有这个会话、在市场里能不能对它说话。只答这一句，清单不交出去；没接通、没应答是 unknown */
   async says(who: () => Actor | UserFailure, peerId: string, session: string): Promise<'yes' | 'none' | 'mute' | 'unknown'> {
+    return (await this.find(who, peerId, [session])).found;
+  }
+  /** 那台上有没有这几个编号里的哪一个，是哪个；found 和 says 一样 */
+  async find(who: () => Actor | UserFailure, peerId: string, ids: readonly string[]): Promise<{ found: 'yes' | 'none' | 'mute' | 'unknown'; session?: string }> {
     const node = await this.open(who, peerId);
-    if ('ok' in node) return 'unknown';
+    if ('ok' in node) return { found: 'unknown' };
     const listed = await node.client().sessions();
-    if (!listed.ok || !Array.isArray(listed.sessions)) return 'unknown';
-    const row = (listed.sessions as unknown[]).map((raw) => rowOf(raw)).find((r) => r?.id === session);
-    return row ? ((row.can as string[]).includes('say') ? 'yes' : 'mute') : listed.truncated === true ? 'unknown' : 'none';
+    if (!listed.ok || !Array.isArray(listed.sessions)) return { found: 'unknown' };
+    const row = (listed.sessions as unknown[]).map((raw) => rowOf(raw)).find((r) => ids.includes(String(r?.id)));
+    return row ? { found: (row.can as string[]).includes('say') ? 'yes' : 'mute', session: String(row.id) } : { found: listed.truncated === true ? 'unknown' : 'none' };
   }
 
   /** 一个节点上的会话。direct：那台的网页认得「直接打开某个会话」的地址；outside：没入网、目标没做完的。

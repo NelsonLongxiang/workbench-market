@@ -71,7 +71,7 @@ try {
 
   // ---------- 一、读技能不用申请 ----------
   const names = await listNames(bare.token);
-  ok('零授权会话 tools/list 有两个权限自助工具、通用调用、分段读大结果和三个读技能的工具，别的没有', J([...names].sort()) === J(['access_info', 'access_request', 'invoke', 'result_read', ...SKILL_READS].sort()), J(names));
+  ok('零授权会话 tools/list 有两个权限自助工具、通用调用、分段读大结果、三个读技能的和三个放给属主等他点的工具，别的没有', J([...names].sort()) === J(['access_info', 'access_request', 'invoke', 'result_read', 'session_draft_list', 'session_draft_put', 'session_draft_withdraw', ...SKILL_READS].sort()), J(names));
   const info = await tool(bare.token, 'access_info');
   // 工具结果是紧凑 JSON（不缩进）：同一份内容，换行和缩进不占上下文
   ok('tools/call 的结果是紧凑 JSON：没有换行和缩进，解析得开', info.text.length > 100 && !info.text.includes('\n') && info.payload && JSON.stringify(info.payload) === info.text, info.text.slice(0, 80));

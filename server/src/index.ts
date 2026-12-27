@@ -4400,7 +4400,12 @@ registerReportGovernanceRoutes(http, { publicPerson, wrap, enabled: BENCH_VIEWS.
   },
   crossOriginDenied: req => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)),
 });
-registerMcpProtocolRoutes(http, { mcpGatewaySession, mcpAudit, mcpRestInfo, mcpPublicOrigin, MCP_KNOWN_PROTOCOLS, MCP_PROTOCOL, mcpAggregatedTools, mcpToolGranted, mcpInvokeTool, mcpByRef });
+/** 它的工具表换过没有。只算市场自己的：上游一阵连得上一阵连不上，不算换 */
+function mcpToolsChanged(sess: McpSess): boolean {
+  const own = MCP_TOOLS.filter((t) => (BENCH_VIEWS.on || !t.benchScoped) && mcpToolGranted(sess, t.name)).map((t) => [t.name, t.description, t.inputSchema]);
+  return svc<McpService>('mcp').toolsChanged(sess.id, sha256Hex(JSON.stringify(own)));
+}
+registerMcpProtocolRoutes(http, { mcpGatewaySession, mcpAudit, mcpRestInfo, mcpPublicOrigin, MCP_KNOWN_PROTOCOLS, MCP_PROTOCOL, mcpAggregatedTools, mcpToolGranted, mcpInvokeTool, mcpToolsChanged, mcpByRef });
 
 // ---------- MCP 工具的 OpenAPI REST 开放：不说 MCP 协议的客户端用同一个会话令牌按 REST 调同一批工具 ----------
 // 认证、授权、审计、上游转发全走上面的共用链（mcpGatewaySession / mcpInvokeTool），只换应答形状。

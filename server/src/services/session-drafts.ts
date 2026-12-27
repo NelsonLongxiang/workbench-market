@@ -4,7 +4,9 @@
  * - 请他办的一件事（title）：他在首页「要你动手」里看到，写着做什么、建议、为什么、几点前、去哪点或者怎么做，下面是最多三个能点的回答。
  *   点哪个，哪一句就当他本人的话发进写着的那个会话；那个会话在市场里说不了话的，答复记在这一份上，放的人自己来读。
  *
+ * - 登记过的智能体都能放，不用申请。请他办的事要写上推荐哪个（advice），一个会话同时最多两件：放的时候自己先想一遍，他打开首页也看得过来。
  * - 谁放的照令牌认，自报的名字不看。它只能放、看自己放的、收回自己放的，这里没有替他发、替他点的口子。
+ * - 会话写命令行里看到的编号就行；在哪台市场自己找，每台问一遍有没有它。
  * - 看、发、点只有登录着的市场属主能做（routes/node-sessions.ts），和看会话、说话是同一道判断。
  * - 他看到的就是发出去的：点了发哪句，只认存着的这一份，不收页面传来的；看不见的字符（零宽、换方向、标签字符）一律不收，连着的空行并成一行。
  * - 三天没人理的过期，写了几点前的到点过期。结了、过期了再过三天，正文清掉；谁放的、几时放的、他发没发、点了哪个一直留着。
@@ -22,8 +24,8 @@ import type { A2aPeerService, PeerRow } from './a2a-peers.ts';
 import type { McpService } from './mcp.ts';
 
 const TEXT_MAX = 4000, DAY = 86_400_000, KEEP = 3 * DAY, BY_MAX = 30 * DAY;
-/** 一个智能体、所有智能体最多有这么多份在等 */
-const MINE_MAX = 20, ALL_MAX = 200, LISTED = 50;
+/** 一个智能体、所有智能体最多有这么多份在等；请他办的事，一个会话最多这么多件 */
+const MINE_MAX = 20, ALL_MAX = 200, ASKS_MAX = 2, LISTED = 50;
 /** 带着哪个令牌来的（McpSess），一个席位一个会话。seat：拿席位短期令牌来的，是哪台宿主的哪个席位，用来写它的名字 */
 interface Drafter { readonly id: number; readonly name: string; readonly seat?: string }
 interface DraftRow {
@@ -50,6 +52,13 @@ export function nodeAt(peers: A2aPeerService, v: unknown): PeerRow | undefined {
   const at = String(v ?? ''), node = peers.byId(at) ?? peers.byRoot(/^https?:/.test(at) ? at : `http://${at}`);
   return node?.status === 'active' ? node : undefined;
 }
+const WHERE = '写你自己的会话编号（session）。命令行里看得到：DSH 是 echo $DSH_SESSION_ID，Claude Code 是 echo $CLAUDE_CODE_SESSION_ID；别的抄会话页地址里 s= 后面的。在哪台不用写，市场自己找';
+/** 智能体写的编号说的可能是哪几个会话。命令行里看到的可能少前面那一截，市场补上 */
+function idsOf(v: unknown): string[] {
+  const id = typeof v === 'string' ? v.trim() : '';
+  if (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return ['session-', 'claude-code:', 'antigravity:'].map((head) => head + id.toLowerCase());
+  return isSessionId(id) ? [id] : refuse(400, 'session_draft_session_invalid', (id ? '会话编号写法不对，要写全。' : '') + WHERE);
+}
 /** 只有一行的：换行、连着的空格并成一个空格 */
 const oneLine = (v: unknown, name: string, max: number): string => draftText(typeof v === 'string' ? v.replace(/\s+/g, ' ') : v, name, max);
 const bad = (message: string): never => refuse(400, 'session_draft_todo_invalid', message);
@@ -74,10 +83,12 @@ const ABOUT = ['advice', 'why', 'by', 'link', 'steps', 'answers'] as const;
 function todoOf(args: JsonObject, now: number): TodoAsk | null {
   const { title, text, advice, why, by, link, steps, answers } = args, given = ABOUT.filter((k) => args[k] !== undefined);
   if (title === undefined) return given.length ? bad(`${given.join('、')} 要和 title 一起给：先写请他做什么`) : null;
+  // 当场退回去想一遍：多半自己就能定，比他看到以后再追问省一轮
+  if (advice === undefined) return refuse(400, 'session_draft_advice_required', '先写你推荐哪个、为什么（advice、why）。能退回的事和只读能查到的，自己做完再报，不用问');
   if (text !== undefined && answers !== undefined) return bad('text 和 answers 只能给一样：拟好的话他改过再发，回答点了就发');
   const what = oneLine(title, 'title', 60);
   return {
-    title: what, ...(advice !== undefined ? { advice: oneLine(advice, 'advice', 200) } : {}), ...(why !== undefined ? { why: oneLine(why, 'why', 300) } : {}),
+    title: what, advice: oneLine(advice, 'advice', 200), ...(why !== undefined ? { why: oneLine(why, 'why', 300) } : {}),
     ...(by !== undefined ? { by: untilOf(by, now) } : {}), ...(link !== undefined ? { link: placeOf(link) } : {}),
     ...(steps !== undefined ? { steps: list(steps, 'steps', 5, (s, at) => oneLine(s, at, 200)) } : {}),
     ...(text !== undefined ? {} : { answers: answers === undefined ? [{ label: '办好了', text: '办好了：' + what }] : answersOf(answers) }),
@@ -108,29 +119,37 @@ export class SessionDraftService extends Service {
 
   // —— 智能体这边 ——
 
-  /** 三个工具都从这里进（mcpInvokeTool 已经核过授权）。没有登记过的身份不行，网关关着也一样 */
+  /** 三个工具都从这里进。登记过的都能用，没有登记过的身份不行，网关关着也一样 */
   async call(tool: string, args: JsonObject, by: Drafter | null, origin: string): Promise<JsonObject> {
     if (!by) return refuse(403, 'session_draft_unregistered', '放给属主的东西要带登记过的 MCP 令牌：市场要写明是谁放的');
     return tool === 'session_draft_put' ? this.put(args, by, origin) : tool === 'session_draft_withdraw' ? this.withdraw(args, by) : this.mine(by);
   }
 
+  /** 送进哪台的哪个会话。没写哪台的，登记着的每台问一遍谁那里有；写了的，那台没应答也照收 */
+  private async place(args: JsonObject, by: Drafter): Promise<{ node: string; session: string; found: 'yes' | 'mute' | 'unknown' }> {
+    const peers = this.ctx.get('a2aPeers') as A2aPeerService, sessions = this.ctx.get('nodeSessions') as NodeSessionService, ids = idsOf(args.session);
+    const named = args.node === undefined ? undefined : nodeAt(peers, args.node) ?? refuse(404, 'session_draft_node_unknown', '没有登记这个节点。不写 node 就行，市场照会话编号自己找');
+    const told = await Promise.all((named ? [named] : peers.list({ status: 'active' })).map(async ({ id, root_url }) => (
+      { node: id, at: new URL(root_url).host, ...(await sessions.find(() => ({ principal: `mcp:${by.name}`, display_name: by.name }), id, ids)) })));
+    // 两台都有的，给在这里说得了话的那台
+    const hit = told.find((x) => x.found === 'yes') ?? told.find((x) => x.found === 'mute'), silent = told.filter((x) => x.found === 'unknown');
+    if (hit) return { node: hit.node, session: hit.session!, found: hit.found as 'yes' | 'mute' };
+    if (named && silent.length && ids.length === 1) return { node: named.id, session: ids[0], found: 'unknown' };
+    return refuse(404, 'session_draft_session_unknown', `${named ? '那台上' : '登记着的节点上'}没有这个会话：编号要写全，归档了的也不行${silent.length ? `。${silent.map((x) => x.at).join('、')} 没应答，在那台上的话写上 node，编号写全再放` : ''}`);
+  }
+
   private async put(args: JsonObject, by: Drafter, origin: string): Promise<JsonObject> {
-    const asked = todoOf(args, Date.now()), text = asked?.answers ? '' : draftText(args.text), node = nodeAt(this.ctx.get('a2aPeers') as A2aPeerService, args.node);
-    if (!node) return refuse(404, 'session_draft_node_unknown', '没有登记这个节点：写会话页地址里 node= 后面的编号，或者它的地址（主机:端口）');
-    const session = args.session;
-    if (!isSessionId(session)) return refuse(400, 'session_draft_session_invalid', '会话编号写法不对：写全，会话页地址里 s= 后面的就是');
-    const found = await (this.ctx.get('nodeSessions') as NodeSessionService).says(() => ({ principal: `mcp:${by.name}`, display_name: by.name }), node.id, session);
-    if (found === 'none') return refuse(404, 'session_draft_session_unknown', '那台上没有这个会话：编号要写全，归档了的也不行');
+    const asked = todoOf(args, Date.now()), text = asked?.answers ? '' : draftText(args.text), { node, session, found } = await this.place(args, by);
     if (found === 'mute' && text) return refuse(409, 'session_draft_session_mute', '这个会话在市场里只能看，不能对它说话，放了也发不出去。请他办事不用 text，用 title：他点了哪个回答，你用 session_draft_list 读');
     const now = Date.now(), todo = asked && JSON.stringify(asked);
     if (asked?.by && asked.by <= now) return bad('by 写的时间已经过了');
     this.sweep(now);
     // 没等到应答、又放一遍的同一份：还是原来那份
     const same = db.prepare(`SELECT id, expires_at FROM session_drafts WHERE mcp_session = ? AND node = ? AND session = ? AND text = ? AND COALESCE(todo, '') = ? AND state = 'waiting' AND expires_at > ?`)
-      .get(by.id, node.id, session, text, todo ?? '', now) as Pick<DraftRow, 'id' | 'expires_at'> | undefined;
-    const { id, expires_at } = same ?? this.add({ node: node.id, session, text, todo, expires_at: asked?.by ?? now + KEEP }, by, now);
+      .get(by.id, node, session, text, todo ?? '', now) as Pick<DraftRow, 'id' | 'expires_at'> | undefined;
+    const { id, expires_at } = same ?? this.add({ node, session, text, todo, expires_at: asked?.by ?? now + KEEP }, by, now);
     return {
-      id, state: 'waiting', expires_at: new Date(expires_at).toISOString(), link: `${origin}/${asked?.answers ? '' : `sessions?${new URLSearchParams({ node: node.id, s: session })}`}`,
+      id, state: 'waiting', node, session, expires_at: new Date(expires_at).toISOString(), link: `${origin}/${asked?.answers ? '' : `sessions?${new URLSearchParams({ node, s: session })}`}`,
       ...(found === 'mute' ? { reply: '这个会话在市场里只能看：他点了哪个回答，记在这一份上，用 session_draft_list 读' } : {}),
       ...(found === 'unknown' ? { unchecked: '那台现在没应答，没核到有没有这个会话。编号写错的话，他的答复到不了' } : {}),
     };
@@ -140,6 +159,12 @@ export class SessionDraftService extends Service {
     const { total, mine } = db.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN mcp_session = ? THEN 1 ELSE 0 END), 0) AS mine FROM session_drafts WHERE state = 'waiting' AND expires_at > ?`)
       .get(by.id, now) as { total: number; mine: number };
     if (mine >= MINE_MAX || total >= ALL_MAX) return refuse(409, 'session_draft_too_many', mine >= MINE_MAX ? `你放的已经有 ${mine} 份在等他点，先收回用不着的` : '等他点的太多了，过些时候再放');
+    const asks = ask.todo ? db.prepare(`SELECT id, todo, mcp_session FROM session_drafts WHERE session = ? AND todo IS NOT NULL AND state = 'waiting' AND expires_at > ? ORDER BY created_at, id`)
+      .all(ask.session, now) as unknown as (Pick<DraftRow, 'id' | 'todo'> & { mcp_session: number })[] : [];
+    if (asks.length >= ASKS_MAX) {
+      const own = asks.filter((r) => r.mcp_session === by.id).map((r) => `「${(JSON.parse(r.todo!) as TodoAsk).title}」（${r.id}）`);
+      return refuse(409, 'session_draft_session_full', `这个会话已经有 ${asks.length} 件在等他点${own.length ? `，你放的是${own.join('、')}。先用 session_draft_withdraw 收回一件，再放这件` : '，都是别的智能体放的，等他点完再放'}`);
+    }
     const row = { ...ask, id: 'draft_' + randomBytes(12).toString('hex') };
     db.prepare('INSERT INTO session_drafts (id, node, session, text, todo, mcp_session, author, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(row.id, row.node, row.session, row.text, row.todo, by.id, (this.ctx.get('mcp') as McpService).callerName(by), now, row.expires_at);

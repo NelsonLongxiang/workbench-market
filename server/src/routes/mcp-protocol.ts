@@ -1,8 +1,8 @@
 /**
  * MCP 协议入口 /mcp（StreamableHTTP）：POST 收 JSON-RPC（initialize、ping、tools/list、tools/call）。
- * GET 给已登录会话挂一条 SSE（#1452）：宿主在 notifications/initialized 得到 202 后会自己来挂；授予变更时往上写
+ * GET 给已登录会话挂一条 SSE（#1452）：宿主在 notifications/initialized 得到 202 后会自己来挂；授予变更时、上线把它的工具表换了时往上写
  * notifications/tools/list_changed，宿主收到就重新拉 tools/list。网关关、或通知流已满，仍回 405（宿主当没有这条流）。DELETE 回 405。
- * 原样搬自 index.ts，一个字没改，只多了两格缩进。三条在 index.ts 里连在一起，在原来的位置注册。
+ * 搬自 index.ts。三条在 index.ts 里连在一起，在原来的位置注册。
  * 会话认定、审计、工具聚合与授权、工具执行都留在 index.ts（MCP 内嵌的 REST 也用），经参数传进来。
  *
  * app 是 HTTP 服务，不是 Express 应用本身：注册的写法和 Express 一样，路由挂在调用那一刻的位置，注册可以撤销。
@@ -13,7 +13,7 @@ import { HttpError } from '../errors.ts';
 import { BENCH_TOOL_DEFS } from '../bench-mcp-tools.ts';
 
 const BENCH_READ_TOOLS = new Set(BENCH_TOOL_DEFS.filter(tool => tool.category === 'read').map(tool => tool.name));
-import { addMcpListStream } from '../mcp-tool-list-bus.ts';
+import { addMcpListStream, calling, STREAM_OPENS } from '../mcp-tool-list-bus.ts';
 import { rememberClientInfo, withRequest } from '../mcp-transport-registry.ts';
 
 /** tools/call 没放行时的唯一应答。开头保留 JSON-RPC 的标准说法，已有的客户端按它认 */
@@ -43,12 +43,14 @@ export interface McpProtocolDeps {
   mcpAggregatedTools: () => Promise<{ name: string; description: string; inputSchema: unknown }[]>;
   mcpToolGranted: (sess: McpSess | null, toolName: string) => boolean;
   mcpInvokeTool: (sess: McpSess | null, toolName: string, args: any, channel: McpChannel, origin: string, t0?: number) => Promise<any>;
+  /** 这个登记的工具表和上回挂流时比，换过没有 */
+  mcpToolsChanged: (sess: McpSess) => boolean;
   /** 结果大就换成引用（渐进开放第 5 步）：两条通道同一个函数 */
   mcpByRef: (sess: McpSess | null, toolName: string, args: any, out: unknown, origin: string) => unknown;
 }
 
 export function registerMcpProtocolRoutes(app: HttpService, deps: McpProtocolDeps): void {
-  const { mcpGatewaySession, mcpAudit, mcpRestInfo, mcpPublicOrigin, MCP_KNOWN_PROTOCOLS, MCP_PROTOCOL, mcpAggregatedTools, mcpToolGranted, mcpInvokeTool, mcpByRef } = deps;
+  const { mcpGatewaySession, mcpAudit, mcpRestInfo, mcpPublicOrigin, MCP_KNOWN_PROTOCOLS, MCP_PROTOCOL, mcpAggregatedTools, mcpToolGranted, mcpInvokeTool, mcpToolsChanged, mcpByRef } = deps;
   // /mcp 网关化（MCP_GATEWAY=on）：Bearer 有效→会话；无效/缺失/吊销→401+WWW-Authenticate（含 initialize，无兼容期）
   app.post('/mcp', { action: 'mcp.rpc', kind: 'write', statusNotVerdict: 'MCP 会话令牌与工具授权由网关判，不是登录身份的结论' }, async (req, res) => {
     // #1462：在请求作用域里处理，审计才问得到「这条请求是谁发起的」（mcpAudit 从作用域取）。
@@ -108,7 +110,7 @@ export function registerMcpProtocolRoutes(app: HttpService, deps: McpProtocolDep
         }
         // 未授权与不存在同应答——不泄露存在性
         const toolName = msg.params.name;
-        const r = await mcpInvokeTool(sess, toolName, msg.params?.arguments, 'mcp', mcpPublicOrigin(req), t0);
+        const r = await mcpInvokeTool(sess, toolName, msg.params?.arguments, 'mcp', mcpPublicOrigin(req), t0).finally(sess ? calling(sess.id) : undefined);
         // 在这个台上没有任何授权的：没授权、台不存在、没有这个工具回同一句，一个字都不随请求变（探不出台在不在）。
         // 有别的授权的才分清是哪一种：那是工具层的拒绝，走 isError 带明确的 code，不再报 -32601（#1484）
         if (r.kind === 'not_granted') {
@@ -145,21 +147,22 @@ export function registerMcpProtocolRoutes(app: HttpService, deps: McpProtocolDep
     }
     }
   });
-  app.get('/mcp', { action: 'mcp.stream', kind: 'read', statusNotVerdict: '无令牌 401；网关关或通知流已满 405；有效会话挂 SSE，授予变更时写 notifications/tools/list_changed（#1452）' }, (req, res) => {
+  app.get('/mcp', { action: 'mcp.stream', kind: 'read', statusNotVerdict: '无令牌 401；网关关或通知流已满 405；有效会话挂 SSE，工具表变了写 notifications/tools/list_changed（#1452）' }, (req, res) => {
     const sess = mcpGatewaySession(req, res);
     if (sess === undefined) return; // 401 已经回了
     if (!sess) return res.status(405).json({ error: 'stateless StreamableHTTP：网关未开，无服务端会话流' });
-    const drop = addMcpListStream(sess.id, (line) => { res.write(line); });
-    if (!drop) return res.status(405).json({ error: '工具表通知流已满，本次不挂（宿主会按没有这条流处理）' });
+    const stream = addMcpListStream(sess.id, (line) => { res.write(line); });
+    if (!stream) return res.status(405).json({ error: '工具表通知流已满，本次不挂（宿主会按没有这条流处理）' });
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
-    res.write(':ok\n\n');
+    res.write(STREAM_OPENS);
+    if (mcpToolsChanged(sess)) stream.tell();
     // 心跳用链式 setTimeout，不占用「裸 setInterval」的预算；连接一断就不再排下一次
     let hb: ReturnType<typeof setTimeout> | null = null;
     const beat = () => {
       hb = setTimeout(() => { try { res.write(':ka\n\n'); beat(); } catch { /* 连接已断 */ } }, 20_000);
     };
     beat();
-    const close = () => { if (hb) clearTimeout(hb); hb = null; drop(); };
+    const close = () => { if (hb) clearTimeout(hb); hb = null; stream.drop(); };
     req.on('close', close);
     res.on('close', close);
   });

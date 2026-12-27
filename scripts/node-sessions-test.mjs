@@ -676,8 +676,8 @@ try {
 
   // —— 智能体替属主拟好、等他发的话 ——
   const DRAFTS = '/api/node-sessions/drafts', TOOLS = ['session_draft_put', 'session_draft_list', 'session_draft_withdraw'];
-  /** 登记一个智能体，给它这几样工具；回的是拿它的令牌调工具。shown：给人看的名字 */
-  const agent = async (name, tools = TOOLS, shown = undefined, at = srv) => {
+  /** 登记一个智能体，另外给它这几样工具（放东西请属主点的那三样谁都有）；回的是拿它的令牌调工具。shown：给人看的名字 */
+  const agent = async (name, tools = [], shown = undefined, at = srv) => {
     const local = { 'x-forwarded-for': null, origin: null, 'sec-fetch-site': null, 'x-admin-token': ADMIN };
     const made = await at.call('POST', '/api/mcp/sessions', { body: { name, responsibility: 'system', ...(shown ? { display_name: shown } : {}) }, headers: local });
     assert(made.json.token, made.text);
@@ -685,18 +685,23 @@ try {
     const use = (tool, args = {}) => at.call('POST', '/api/mcp-rest/tools/' + tool, { body: args, headers: { origin: null, 'sec-fetch-site': null, authorization: 'Bearer ' + made.json.token } });
     return Object.assign(use, { token: made.json.token, id: made.json.id });
   };
+  const grantsOf = (id) => JSON.parse(srv.db.prepare('SELECT grants FROM mcp_sessions WHERE id = ?').get(id).grants);
   const draftText = '合成草稿-不该进日志', drafted = (over = {}) => ({ node: 'peer_01', session, text: draftText, ...over });
   const why = (r) => [r.status, r.json.code ?? r.json.extra?.code ?? r.json.error];
   const waiting = async (opts = owner) => (await srv.call('GET', DRAFTS, opts)).json.drafts;
   const decide = (id, action, opts = owner) => srv.call('POST', DRAFTS, { ...opts, body: { id, action } });
-  const lina = await agent('synthetic-lina'), milo = await agent('synthetic-milo'), plain = await agent('synthetic-plain', []);
+  const lina = await agent('synthetic-lina'), milo = await agent('synthetic-milo'), plain = await agent('synthetic-plain');
   const put = async (over, by = lina) => { const r = await by('session_draft_put', drafted(over)); assert.equal(r.status, 200, r.text); return r.json; };
   const states = async (by = lina) => (await by('session_draft_list')).json.drafts.map((d) => [d.id, d.state, d.changed, d.own]);
 
-  await check('没给这几样工具的智能体、没登记过的令牌、不带令牌：放不了，也看不到', async () => {
-    const before = heard();
+  await check('登记过的智能体，三样不用申请，工具表里就有；没登记过的令牌、登记撤了的、不带令牌：放不了，也看不到', async () => {
+    const before = heard(), gone = await agent('synthetic-gone'), cli_ = { 'x-forwarded-for': null, origin: null, 'sec-fetch-site': null };
+    const names = async (by) => (await srv.call('POST', '/mcp', { body: { jsonrpc: '2.0', id: 1, method: 'tools/list' }, headers: { ...cli_, authorization: 'Bearer ' + by.token } })).json.result?.tools.map((t) => t.name) ?? [];
+    assert.deepEqual([(await names(plain)).filter((n) => n.startsWith('session_')).sort(), grantsOf(plain.id)], [[...TOOLS].sort(), []], '授予一样都没有');
+    assert.deepEqual((await plain('session_draft_list')).json, { drafts: [] });
+    assert.equal((await srv.call('DELETE', `/api/mcp/sessions/${gone.id}`, { headers: { ...cli_, 'x-admin-token': ADMIN } })).status, 200);
     for (const tool of TOOLS) {
-      assert.equal((await plain(tool, drafted())).status, 403, tool);
+      assert.equal((await gone(tool, drafted())).status, 401, tool);
       for (const headers of [{}, { authorization: 'Bearer ' + 'a'.repeat(64) }]) assert([401, 404].includes((await srv.call('POST', '/api/mcp-rest/tools/' + tool, { body: drafted(), headers })).status), tool);
     }
     assert.deepEqual([await waiting(), heard()], [[], before]);
@@ -758,7 +763,7 @@ try {
   });
   await check('放不进去的说清为什么：没登记的节点、停用的节点、没有这个会话、只能看的会话、写法不对、太长、藏着看不见的字', async () => {
     const no = async (over) => why(await lina('session_draft_put', drafted(over)));
-    for (const node of ['peer_ff', 'peer_04', '198.51.100.7:1', '', undefined, 7]) assert.deepEqual(await no({ node }), [404, 'session_draft_node_unknown'], String(node));
+    for (const node of ['peer_ff', 'peer_04', '198.51.100.7:1', '', 7, null]) assert.deepEqual(await no({ node }), [404, 'session_draft_node_unknown'], String(node));
     for (const id of [undefined, '', 'session-zz', '../x', 'CLAUDE:1', 'a'.repeat(200)]) assert.deepEqual(await no({ session: id }), [400, 'session_draft_session_invalid'], String(id));
     for (const id of ['session-11223344', 'session-99887766-5566-7788-9900-aabbccddeeff', 'claude-code:none']) assert.deepEqual(await no({ session: id }), [404, 'session_draft_session_unknown'], id);
     assert.deepEqual(await no({ session: other }), [409, 'session_draft_session_mute']);
@@ -773,7 +778,9 @@ try {
 
   // —— 智能体请属主办的事：写着做什么、建议、为什么、几点前，他点一个回答 ——
   const TITLE = '合成请办-不该进日志', KEEP = 3 * 86_400_000;
-  const ask = async (over, by = lina) => { const r = await by('session_draft_put', { node: 'peer_01', session, title: TITLE, ...over }); assert.equal(r.status, 200, r.text); return r.json; };
+  const ask = async (over, by = lina) => { const r = await by('session_draft_put', { node: 'peer_01', session, title: TITLE, advice: '就按这个', ...over }); assert.equal(r.status, 200, r.text); return r.json; };
+  /** 他说不用了：一个会话最多两件，办完一组就腾出来。不写是哪份，就是请他办的全部 */
+  const tidy = async (id) => { for (const d of await waiting()) if (id ? d.id === id : d.todo) assert.equal((await decide(d.id, 'drop')).status, 200); };
   const byHand = { own: true, time_zone: ZONE };
   const pick = async (id, answer = 0, more = byHand, opts = owner) => { const r = await srv.call('POST', DRAFTS, { ...opts, body: { id, action: 'pick', answer, request_id: 'fixture-pick', ...more } }); return [r.status, r.status === 200 ? r.json : r.json.code ?? r.json.error]; };
   const shownTo = async (id) => (await waiting()).find((d) => d.id === id);
@@ -784,15 +791,72 @@ try {
   await check('请他办的一件事：写全的照样给他，只有一行的换行并掉；没给回答的给一个「办好了」；写了几点前的到点收起，没写的三天', async () => {
     const by = new Date(Date.now() + 7_200_000).toISOString();
     const whole = { title: ' 给宽带\n报修 ', advice: '今天就报', why: '昨天断了七次，\n每次约七分钟', by, link: 'https://repair.synthetic.invalid/new?a=1#b', steps: ['打开报修页', '选「断线」'], answers: TWO };
-    const made = await ask(whole), bare = await ask(), inside = await ask({ link: '/work-items?view=mine' });
+    const made = await ask(whole), bare = await ask(), inside = await ask({ link: '/work-items?view=mine', session: named });
     assert.deepEqual([made.state, made.expires_at, new URL(made.link).pathname + new URL(made.link).search, 'reply' in made, 'unchecked' in made], ['waiting', by, '/', false, false]);
     assert(Math.abs(Date.parse(bare.expires_at) - Date.now() - KEEP) < 60_000);
     const { at, ...shown } = await shownTo(made.id);
     assert(Math.abs(at - Date.now()) < 60_000);
     assert.deepEqual(shown, { id: made.id, node: 'peer_01', session, by: 'synthetic-lina', text: '', todo: { title: '给宽带 报修', advice: '今天就报', why: '昨天断了七次， 每次约七分钟', by: Date.parse(by), link: whole.link, steps: whole.steps, answers: [TWO[0], { label: '隔天轮', text: '隔天轮' }] } });
-    assert.deepEqual([(await shownTo(bare.id)).todo, (await shownTo(inside.id)).todo.link], [{ title: TITLE, answers: [{ label: '办好了', text: '办好了：' + TITLE }] }, '/work-items?view=mine']);
-    assert.deepEqual([(await ask()).id, (await ask(whole)).id, (await ask({ why: '换个理由' })).id === bare.id], [bare.id, made.id, false], '一样的又放一遍还是原来那份，有一处不一样就是另一份');
+    assert.deepEqual([(await shownTo(bare.id)).todo, (await shownTo(inside.id)).todo.link], [{ title: TITLE, advice: '就按这个', answers: [{ label: '办好了', text: '办好了：' + TITLE }] }, '/work-items?view=mine']);
     assert.deepEqual(await fate(made.id), { id: made.id, state: 'waiting', title: '给宽带 报修' });
+    assert.deepEqual([(await ask()).id, (await ask(whole)).id, (await tidy(made.id), await ask({ why: '换个理由' })).id === bare.id], [bare.id, made.id, false], '一样的又放一遍还是原来那份，有一处不一样就是另一份');
+    await tidy();
+  });
+  await check('写了请他做什么，没写推荐哪个：当场退回，说清先写什么、哪些事不用问；只替他拟一句话的不用写', async () => {
+    const had = (await waiting()).length;
+    for (const over of [{ title: '合成' }, { title: '合成', text: draftText }, { title: '合成', why: '只写了为什么', answers: TWO }]) {
+      const got = await lina('session_draft_put', { session, ...over });
+      assert.deepEqual([why(got), /先写你推荐哪个/.test(got.text), /自己做完再报/.test(got.text)], [[400, 'session_draft_advice_required'], true, true], JSON.stringify(over));
+    }
+    assert.equal((await waiting()).length, had);
+    await tidy((await put({ text: draftText + '不用建议' })).id);
+  });
+  await check('一个会话同时最多两件，谁放的都算：再放就退回，写明自己放的是哪两件、别人放的不说是什么；一样的又放一遍还是原来那份；收回一件、他点过一件、过了点的，都腾得出来；草稿不占', async () => {
+    await tidy();
+    const full = async (by, over = {}) => { const r = await by('session_draft_put', { session, title: '第三件', advice: '先放着', ...over }); return [...why(r), r.json.error ?? r.text]; };
+    const one_ = await ask({ title: '头一件' }), two_ = await ask({ title: '第二件不给别人看' }, milo);
+    for (const [by, own, others] of [[lina, ['「头一件」', one_.id], ['第二件', two_.id]], [milo, ['「第二件不给别人看」', two_.id], ['头一件', one_.id]], [plain, ['都是别的智能体放的'], ['头一件', '第二件', one_.id, two_.id]]]) {
+      const [status, code, text] = await full(by);
+      assert.deepEqual([status, code, own.every((x) => text.includes(x)), others.some((x) => text.includes(x))], [409, 'session_draft_session_full', true, false], text);
+    }
+    assert.equal((await ask({ title: '头一件' })).id, one_.id, '一样的又放一遍');
+    assert.equal((await ask({ title: '另一个会话的', session: named })).state, 'waiting');
+    const { id: beside } = await put({ text: draftText + '不占' });
+    assert.equal((await lina('session_draft_withdraw', { draft: one_.id })).status, 200);
+    const third = await ask({ title: '第三件' });
+    assert.equal((await full(plain))[1], 'session_draft_session_full');
+    assert.equal((await pick(third.id))[0], 200);
+    const last = await ask({ title: '第四件', by: new Date(Date.now() + 3_600_000).toISOString() });
+    srv.db.prepare('UPDATE session_drafts SET created_at = created_at - 7200000, expires_at = ? WHERE id = ?').run(Date.now() - 1, last.id);
+    assert.equal((await ask({ title: '第五件' })).state, 'waiting', '过了点的不占');
+    await tidy(); await tidy(beside);
+    const both = (await Promise.all(['甲', '乙', '丙', '丁'].map((x) => lina('session_draft_put', { session, title: x + '件', advice: '先放着' })))).map((r) => r.status).sort();
+    assert.deepEqual(both, [200, 200, 409, 409], '几件一起来，也只收两件');
+    await tidy();
+  });
+  await check('不写在哪台，市场照编号自己找；命令行里看到的编号少前面一截的，也认；回给它放到了哪台、哪个会话', async () => {
+    const bare = session.slice('session-'.length), uuid = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d', window = 'claude-code:' + uuid;
+    two.list = [{ id: window, name: '合成窗口', harness: 'claude-code', machine: { id: 'm-1', name: '合成机器' }, state: 'idle', can: ['read'] }];
+    const placed = async (over) => { const r = await plain('session_draft_put', { title: '找得到吗', advice: '先放着', ...over }); return r.status === 200 ? (await tidy(r.json.id), [r.json.node, r.json.session, 'unchecked' in r.json]) : why(r); };
+    const before = one.requests.length + two.requests.length;
+    for (const id of [session, bare, bare.toUpperCase(), ` ${bare}\n`]) assert.deepEqual(await placed({ session: id }), ['peer_01', session, false], id);
+    for (const id of [window, uuid]) assert.deepEqual(await placed({ session: id }), ['peer_02', window, false], id);
+    assert.deepEqual(await placed({ session: bare, node: 'peer_01' }), ['peer_01', session, false]);
+    assert.deepEqual([...new Set([...one.requests, ...two.requests].slice(-(one.requests.length + two.requests.length - before)).map((r) => [r.path, r.method, r.by].join(' ')))], ['/__dsh_a2a/user/sessions GET 0'], '只看过清单，会话一个字没读');
+    // 登记着的有一台没应答（peer_03）：找不到时只写明是它、怎么办；停用的（peer_04）不去问
+    const none = await plain('session_draft_put', { session: 'session-ffffffff', title: '合成', advice: '先放着' });
+    assert.deepEqual([why(none), none.text.match(/[\d.]+:\d+/g)?.join(), none.text.includes('写上 node')], [[404, 'session_draft_session_unknown'], new URL(DEAD).host, true]);
+    assert.deepEqual(await placed({ session, node: 'peer_02' }), [404, 'session_draft_session_unknown'], '写了在哪台，就只看那一台');
+    // 清单太长没给全的，也算没说清；写明是哪台、编号又写全的照收，记着没核过
+    assert.deepEqual([await placed({ session, node: 'peer_03' }), await placed({ session: bare, node: 'peer_03' })], [['peer_03', session, true], [404, 'session_draft_session_unknown']]);
+    for (const id of [undefined, '', 7, null, 'session-zz', '../x', '0a1b2c3d', uuid + '0', [session]]) {
+      const r = await plain('session_draft_put', { session: id, title: '合成', advice: '先放着' });
+      assert.deepEqual([why(r), r.text.includes('$DSH_SESSION_ID') && r.text.includes('$CLAUDE_CODE_SESSION_ID')], [[400, 'session_draft_session_invalid'], true], String(id));
+    }
+    // 两台都报了它：先给在市场里说得了话的那台
+    two.list = [{ id: named, name: '合成席位丙', harness: 'dsh', state: 'idle', can: ['read'] }];
+    assert.deepEqual(await placed({ session: named }), ['peer_01', named, false]);
+    two.list = undefined;
   });
   await check('点一个回答：发进那个会话的是存着的那一句，页面另外传来的话和会话都不看；是他亲手点的算他本人说的，不是的照旧代办；点过的不再发；放的人读得到点了哪个', async () => {
     const { id } = await ask({ title: '定一下班次', answers: TWO }), before = one.requests.length;
@@ -831,7 +895,7 @@ try {
     assert.deepEqual([(await pick(unsure, 0))[1].delivered, prompts(asked).length], ['steered', 1]);
     one.bad = false;
     assert.deepEqual([await fate(mute.id), await fate(left.id)], [{ id: mute.id, state: 'sent', title: '只能看的', picked: '隔天轮', delivered: false, own: true }, { id: left.id, state: 'sent', title: '后来不在了的', picked: '办好了', delivered: false, own: false }]);
-    assert.deepEqual(why(await lina('session_draft_put', { node: 'peer_01', session: other, title: '拟好的话送不进去', text: draftText })), [409, 'session_draft_session_mute']);
+    assert.deepEqual(why(await lina('session_draft_put', { node: 'peer_01', session: other, title: '拟好的话送不进去', advice: '就按这个', text: draftText })), [409, 'session_draft_session_mute']);
   });
   await check('请他办的事，会话是别的电脑上开着的窗口：他亲手点的回答打进去，报上是哪个浏览器；不是亲手点的不打，那件事还在', async () => {
     one.list = rows().map((r) => (r?.id === other ? { ...r, can: ['read', 'say'] } : r));
@@ -852,22 +916,24 @@ try {
     for (const answer of [2, -1, 0.5, '0', null, undefined, [0], true]) assert.deepEqual(await pick(id, 0, { ...byHand, answer }), [400, 'session_draft_answer_invalid'], String(answer));
     assert.equal((await pick(id, 0, { request_id: '../x' }))[0], 400);
     assert.deepEqual([one.requests.length, (await fate(id)).state], [before, 'waiting'], '节点一条没收到，还在等');
+    await tidy();
   });
   await check('拟好的话附上「请他办什么」：进输入框的还是那句话，照原来的路发；它没有能点的回答，请他办的事也不能当草稿发', async () => {
     const made = await ask({ title: '回一下供应商', why: '他在等', text: draftText }), plainOne = await put({ text: draftText + '另一份' }), todo = await ask({ title: '不是草稿' });
     assert.equal(new URL(made.link).pathname + new URL(made.link).search, `/sessions?node=peer_01&s=${session}`);
     const { text, todo: about } = await shownTo(made.id);
-    assert.deepEqual([text, about], [draftText, { title: '回一下供应商', why: '他在等' }]);
+    assert.deepEqual([text, about], [draftText, { title: '回一下供应商', advice: '就按这个', why: '他在等' }]);
     for (const { id } of [made, plainOne]) assert.deepEqual(await pick(id), [409, 'session_draft_gone']);
     assert.deepEqual(await post(mine({ draft: todo.id, text: '办好了：不是草稿' })), [409, 'session_draft_gone']);
     assert.equal((await post(mine({ draft: made.id, text: draftText })))[0], 200);
     assert.deepEqual(await fate(made.id), { id: made.id, state: 'sent', title: '回一下供应商', text: draftText, changed: false, own: true });
+    await tidy();
   });
   await check('请他办的事写得不对的都不收，说清哪一样：超长、空的、藏着看不见的字、带命令的回答、一样的按钮、过去的和没写时区的时间、不是网址也不是市场页面的去处', async () => {
     const total = () => srv.db.prepare('SELECT COUNT(*) AS n FROM session_drafts').get().n, had = total();
-    const no = async (over) => why(await lina('session_draft_put', { node: 'peer_01', session, title: '合成', ...over }));
+    const no = async (over) => why(await lina('session_draft_put', { node: 'peer_01', session, title: '合成', advice: '就按这个', ...over }));
     const text = [400, 'session_draft_text_invalid'], hidden = [400, 'session_draft_text_hidden'], invalid = [400, 'session_draft_todo_invalid'], long = (n) => '字'.repeat(n);
-    for (const over of [{ title: '' }, { title: ' \n ' }, { title: 7 }, { title: long(61) }, { advice: long(201) }, { advice: null }, { why: long(301) }, { steps: [long(201)] }, { steps: [7] }, { answers: [{ label: long(13) }] }, { answers: [{ label: '好', text: long(201) }] }, { answers: [{}] }, { answers: [{ text: '没写按钮' }] }, { answers: ['好'] }, { link: 7 }, { link: '' }]) assert.deepEqual(await no(over), text, JSON.stringify(over).slice(0, 60));
+    for (const over of [{ title: '' }, { title: ' \n ' }, { title: 7 }, { title: long(61) }, { advice: long(201) }, { advice: null }, { advice: ' ' }, { why: long(301) }, { steps: [long(201)] }, { steps: [7] }, { answers: [{ label: long(13) }] }, { answers: [{ label: '好', text: long(201) }] }, { answers: [{}] }, { answers: [{ text: '没写按钮' }] }, { answers: ['好'] }, { link: 7 }, { link: '' }]) assert.deepEqual(await no(over), text, JSON.stringify(over).slice(0, 60));
     for (const mark of ['\u200b', '\u202e', '\u2066', '\u{e0041}', '\u001b']) for (const make of [(s) => ({ title: s }), (s) => ({ advice: s }), (s) => ({ why: s }), (s) => ({ steps: [s] }), (s) => ({ answers: [{ label: s }] }), (s) => ({ answers: [{ label: '好', text: s }] }), (s) => ({ link: 'https://a.invalid/' + s })]) {
       const over = make('照办' + mark + '吧');
       assert.deepEqual(await no(over), hidden, JSON.stringify(over));
@@ -935,7 +1001,6 @@ try {
   // —— 智能体用自己的名字进会话：看清单、读、说一句 ——
   const ENTER = ['session_list', 'session_read', 'session_say'], SAYS = '/api/node-sessions/says', PASSWORD = { headers: { 'x-admin-token': ADMIN } };
   const give = (id, grants, opts = owner) => srv.call('PUT', `/api/mcp/sessions/${id}/grants`, { ...opts, body: { grants } });
-  const grantsOf = (id) => JSON.parse(srv.db.prepare('SELECT grants FROM mcp_sessions WHERE id = ?').get(id).grants);
   /** 登记一个，三个工具由属主给 */
   const enter = async (name, shown) => { const use = await agent(name, [], shown); assert.equal((await give(use.id, ENTER)).status, 200); return use; };
   const behalf = (r) => JSON.parse(r.headers['x-dsh-on-behalf-of']);
@@ -966,9 +1031,9 @@ try {
     const { json: { request } } = await use('access_request', { tools: ['session_list', 'workbench_summary'], reason: '合成：看看别的会话走到哪' }), id = String(request.id);
     const approve = (opts) => srv.call('POST', `/api/mcp/access-requests/${id}/approve`, { ...opts, body: {} }), answer = (opts) => srv.call('POST', '/api/attention/answer', { ...opts, body: { source: 'mcp-access', source_id: id, answer: 'approve' } });
     for (const [who, opts] of Object.entries(others)) for (const how of [approve, answer]) { const got = await how(opts); assert.equal(got.status, 403, who + got.text); }
-    assert.deepEqual([grantsOf(use.id), srv.db.prepare('SELECT status FROM mcp_access_requests WHERE id = ?').get(request.id).status], [TOOLS, 'pending'], '一样都没给出去，申请还在等属主');
+    assert.deepEqual([grantsOf(use.id), srv.db.prepare('SELECT status FROM mcp_access_requests WHERE id = ?').get(request.id).status], [[], 'pending'], '一样都没给出去，申请还在等属主');
     assert.equal((await answer(owner)).status, 200);
-    assert.deepEqual(grantsOf(use.id), [...TOOLS, 'session_list', 'workbench_summary']);
+    assert.deepEqual(grantsOf(use.id), ['session_list', 'workbench_summary']);
     // 已经给了的，别人改别的工具时照样留着；收回以后，还是只有属主给得回去
     assert.deepEqual([(await give(use.id, ['session_list', 'design_standard'], PASSWORD)).status, grantsOf(use.id)], [200, ['session_list', 'design_standard']]);
     assert.deepEqual([(await give(use.id, [], PASSWORD)).status, (await give(use.id, ['session_list'], PASSWORD)).status, grantsOf(use.id)], [200, 403, []]);
