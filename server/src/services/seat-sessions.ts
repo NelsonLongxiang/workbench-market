@@ -37,7 +37,7 @@ export type SessionClient = Pick<SdkClient, 'read' | 'stop'> & { prompt: Prompt 
 /** SDK 的类型只写了 steer / queue；trigger 走同一条路由、同一个 session.prompt 权限，节点按 mode 分 */
 export const sessionClient = ({ read, stop, prompt }: SdkClient): SessionClient => ({ read, stop, prompt: prompt as unknown as Prompt });
 /** 这件事该用什么样的客户端：各等多久、读的时候要不要过程 */
-export const clientOptions = (op: SessionOperation) => (op.kind === 'read' ? { timeoutMs: PAGE_TIMEOUT_MS, said: op.said, after: op.page.after } : op.kind === 'stop' ? {} : { timeoutMs: PROMPT_TIMEOUT_MS });
+export const clientOptions = (op: SessionOperation) => (op.kind === 'read' ? { timeoutMs: PAGE_TIMEOUT_MS, said: op.said, after: op.page.after, skip: op.page.skip } : op.kind === 'stop' ? {} : { timeoutMs: PROMPT_TIMEOUT_MS });
 
 /**
  * 对一个已经认准的会话做一件事：读一页、说一句、停当前轮。席位会话（本人、负责人）和属主的会话页（node-sessions.ts）共用这一处。

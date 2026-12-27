@@ -7,18 +7,18 @@
  * - 每一句先记一笔再发（session_says）：谁、几时、对哪个会话、原话、送到没有。只有属主看得到，原话留三十天。
  * - 没等到节点答复的，不知道送到没有。照原样再说一遍，用的还是那一个编号：节点记得住十分钟，不会送两遍。
  * - 会话里什么都可能打印出来。认得出样子的令牌、私钥、密码先遮住再交出去，免得从一个会话流到另一个。
- * - 看到的不在市场留底：应答从最新的往前装，装满为止，装不下的留给下一页。再大，市场就会改成存一份、只给引用（mcp-result-limits.ts）。
+ * - 看到的不在市场留底：应答从最新的往前装，装满为止，装不下的留给下一页；一条太长的，点它的 seq 一段段读全。再大，市场就会改成存一份、只给引用（mcp-result-limits.ts）。
  */
 import { randomBytes } from 'node:crypto';
 import { Service } from '@deepseek-ai/cordis';
-import type { UserFailure } from 'market-a2a-user-sdk/sdk/user';
+import type { UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { db } from '../db.ts';
 import { HttpError } from '../errors.ts';
 import type { A2aPeerService, PeerRow } from './a2a-peers.ts';
 import type { McpService } from './mcp.ts';
 import { fail, type JsonObject } from './node-delegate.ts';
 import { isSessionId, type Actor, type NodeSessionService } from './node-sessions.ts';
-import { SESSION_ID } from './seat-sessions.ts';
+import { SESSION_ID, type SessionOperation } from './seat-sessions.ts';
 import { nodeAt, wordsFrom } from './session-drafts.ts';
 import { MAX_PLACE } from './session-page.ts';
 
@@ -30,6 +30,8 @@ const AGAIN = 9 * 60_000;
 const LISTED = 100;
 /** 一次应答最多装这么多字节 */
 const ANSWER_MAX = 56 * 1024;
+/** 读全文时节点一次最多给一段这么长；一条最多读这么长，再长的只有工具的结果 */
+const PIECE = 4000, WHOLE_MAX = 60_000;
 /** 清单里这么久没动过的只写有几个 */
 const QUIET = 3 * 86_400_000;
 
@@ -127,8 +129,13 @@ export class SessionAgentService extends Service {
   }
 
   private async read(args: JsonObject, by: Caller, who: () => Actor | UserFailure): Promise<JsonObject> {
-    const { node, session } = this.target(args), { before, limit = 20, steps = false } = args;
+    const { node, session } = this.target(args), { before, limit = 20, steps = false, seq, from } = args;
     const whole = (v: unknown, min: number, max: number): v is number => Number.isSafeInteger(v) && (v as number) >= min && (v as number) <= max;
+    if (seq !== undefined || from !== undefined) {
+      if (!whole(seq, 0, MAX_PLACE - 1) || !whole(from ?? 0, 0, MAX_PLACE)) return refuse(400, 'session_agent_page_invalid', 'seq 照应答里那一条的写，from 写上一段应答里的 next');
+      if (before !== undefined || args.limit !== undefined || typeof steps !== 'boolean') return refuse(400, 'session_agent_page_invalid', '读一条的全文只写 seq、from、steps，不和 before、limit 一起用');
+      return this.whole(seq, (from ?? 0) as number, { kind: 'read', said: !steps, steps: true }, (op) => this.sessions.act(`mcp:${by.name}`, node, session, op, who));
+    }
     if (before !== undefined && !whole(before, 0, MAX_PLACE)) return refuse(400, 'session_agent_page_invalid', 'before 写上一页应答里的 next');
     if (!whole(limit, 1, 50)) return refuse(400, 'session_agent_page_invalid', 'limit 是 1 到 50 的整数');
     if (typeof steps !== 'boolean') return refuse(400, 'session_agent_page_invalid', 'steps 是 true 或 false');
@@ -137,6 +144,29 @@ export class SessionAgentService extends Service {
     const all = (r.events as JsonObject[]).map(messageOf).filter((m) => m.text || m.calls || m.by === 'tool'), messages = fitting([...all].reverse()).reverse();
     const next = messages.length < all.length ? messages[0].seq : r.next;
     return { messages, ...(next === undefined ? {} : { next }) };
+  }
+
+  /** 一条从头读到尾。节点一次给一段，都接上了再遮：令牌断在两段中间也认得出来。一次应答装不下的，剩下的从 next 接着读 */
+  private async whole(seq: number, from: number, op: { kind: 'read'; said: boolean; steps: true }, act: (op: SessionOperation) => Promise<UserResult<JsonObject>>): Promise<JsonObject> {
+    const texts: string[] = [];
+    let head: JsonObject | undefined, total = 1, cut = false;
+    for (let skip = 0; skip < Math.min(total, WHOLE_MAX); skip += PIECE) {
+      const r = await act({ ...op, page: { before: seq + 1, limit: 1, chars: PIECE, skip } });
+      if (!r.ok) return passOn(r);
+      const e = (r.events as JsonObject[]).find((x) => x.seq === seq);
+      if (!e) return refuse(404, 'session_agent_message_unknown', '没有这一条：seq 照应答里那一条的写；调了什么、回了什么的那几条还要写上 steps');
+      const blocks = (e.content as { type: string; text?: string; name?: string; arguments?: string; cut?: boolean; total?: number }[]).filter((b) => b.type !== 'reasoning');
+      blocks.forEach((b, n) => { texts[n] = (texts[n] ?? (b.type === 'tool-call' ? `${b.name} ` : '')) + (b.text ?? b.arguments ?? ''); total = Math.max(total, b.total ?? 0); });
+      cut = blocks.some((b) => b.cut);
+      head ??= e;
+    }
+    const all = noSecrets(texts.filter(Boolean).join('\n')), most = ANSWER_MAX - 1024;
+    if (from > 0 && from >= all.length) return refuse(400, 'session_agent_page_invalid', '这一条没有这么长：from 写上一段应答里的 next');
+    let part = all.slice(from);
+    for (let size = 0; (size = Buffer.byteLength(JSON.stringify(part), 'utf8')) > most;) part = part.slice(0, Math.floor(part.length * most / size * 0.99));
+    if (from + part.length < all.length) part = part.replace(/[\uD800-\uDBFF]$/, '');
+    const next = from + part.length, { calls: _calls, steps: _steps, cut: _cut, ...message } = messageOf(head!);
+    return { messages: [{ ...message, text: part, ...(next === all.length && cut ? { cut: true } : {}) }], ...(next < all.length ? { next } : {}) };
   }
 
   private async say(args: JsonObject, by: Caller, author: string, who: () => Actor | UserFailure): Promise<JsonObject> {

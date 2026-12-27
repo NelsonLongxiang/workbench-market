@@ -74,12 +74,13 @@ const boundedFetch = (timeoutMs: number): typeof fetch => async (input, init) =>
 
 /**
  * 读会话时请节点一件事一条地给（format=events，A2A-NET 0.8.28 起；said：只要两边说的话）。更早的不认，照旧只给说的话，请它留着换行（lines=keep）。
- * after：手上最新的是哪一件，只要它之后的（0.8.32 起；更早的不认，照旧给整页）。用的 SDK 还没有这几个选项，加在它拼好的地址上。
+ * after：手上最新的是哪一件，只要它之后的（0.8.32 起；更早的不认，照旧给整页）；skip：每段文字从第几个字给起（0.8.29 起）。用的 SDK 还没有这几个选项，加在它拼好的地址上。
  */
-const asEvents = (send: typeof fetch, said: boolean, after?: number): typeof fetch => (input, init) => {
+const asEvents = (send: typeof fetch, said: boolean, places: { after?: number; skip?: number }): typeof fetch => (input, init) => {
   const url = new URL(String(input));
   if (init?.method === 'GET' && url.pathname.endsWith('/user/session')) {
-    for (const [name, value] of Object.entries({ format: 'events', lines: 'keep', ...(said ? { steps: 'none' } : {}), ...(after === undefined ? {} : { after: String(after) }) })) url.searchParams.set(name, value);
+    for (const [name, value] of Object.entries({ format: 'events', lines: 'keep', ...(said ? { steps: 'none' } : {}) })) url.searchParams.set(name, value);
+    for (const [name, value] of Object.entries(places)) if (value !== undefined) url.searchParams.set(name, String(value));
   }
   return send(url, init);
 };
@@ -167,8 +168,8 @@ export abstract class NodeDelegateService extends Service {
 
   /** 节点客户端。代办人只用于节点留痕，不参与授权。SDK 回失败时只留代号和说法，没叫醒的原因（why）从节点的答复里另外取 */
   protected clientFor(node: PinnedPeer, delegate: NonNullable<Awaited<ReturnType<NodeDelegateService['storedDelegate']>>>['delegate'],
-    actor: { principal: string; display_name: string }, { timeoutMs = READ_TIMEOUT_MS, said = false, after }: { timeoutMs?: number; said?: boolean; after?: number } = {}) {
-    const send = asEvents(boundedFetch(timeoutMs), said, after);
+    actor: { principal: string; display_name: string }, { timeoutMs = READ_TIMEOUT_MS, said = false, after, skip }: { timeoutMs?: number; said?: boolean; after?: number; skip?: number } = {}) {
+    const send = asEvents(boundedFetch(timeoutMs), said, { after, skip });
     let why: unknown;
     const client = createUserClient({
       baseUrl: node.root_url, delegate, onBehalfOf: nameTag(actor),
