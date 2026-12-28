@@ -1276,7 +1276,7 @@ export class KnowledgeTreeService extends Service {
   async restoreDomain(
     domainId: number,
     actor: KnowledgeTreeActor,
-    isAdmin = true,
+    isAdmin: boolean,
     now = Date.now(),
   ): Promise<{ ok: true; domain: DomainNode; growth_event: GrowthEvent | null; state: KnowledgeTreeState } | KnowledgeTreeRefusal> {
     if (!Number.isInteger(domainId) || domainId <= 0) return refuse(400, 'domain_id_invalid', '领域编号须为正整数');
@@ -1378,7 +1378,7 @@ export class KnowledgeTreeService extends Service {
   async restoreKnowledge(
     entryId: number,
     actor: KnowledgeTreeActor,
-    isAdmin = true,
+    isAdmin: boolean,
     now = Date.now(),
   ): Promise<{ ok: true; entry: KnowledgeEntry } | KnowledgeTreeRefusal> {
     if (!Number.isInteger(entryId) || entryId <= 0) return refuse(400, 'entry_id_invalid', '词条编号须为正整数');

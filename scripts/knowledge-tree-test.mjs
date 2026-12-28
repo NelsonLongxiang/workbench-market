@@ -360,6 +360,30 @@ try {
   assert.equal(restored.state.max_depth, 3);
   assert.equal(restored.state.formula.rings_total, '137');
 
+  // 领域额外两组归属防线：
+  // (a) 管理员撤下 Bob 建的领域 -> Bob 5 分钟内不能自己恢复（withdrawn_by !== actor.by）
+  const adminWithdrawDomTs = Date.now();
+  assert.equal((await service.withdrawDomain(d3Sibling.domain.id, { by: 'user:admin', name: '管理员' }, true, adminWithdrawDomTs)).ok, true);
+  const bobRestoreAdminWithdrawnDom = await service.restoreDomain(d3Sibling.domain.id, { by: 'user:bob', name: 'Bob' }, false, adminWithdrawDomTs + 1000);
+  assert.equal(bobRestoreAdminWithdrawnDom.ok, false);
+  assert.equal(bobRestoreAdminWithdrawnDom.http, 403);
+  assert.equal(bobRestoreAdminWithdrawnDom.code, 'restore_forbidden');
+  assert.equal((await service.restoreDomain(d3Sibling.domain.id, { by: 'user:admin', name: '管理员' }, true, adminWithdrawDomTs + 2000)).ok, true);
+
+  // (b) Bob 以管理员身份撤下 Alice 建的领域 -> 之后 Bob 以普通人身份 5 分钟内不能恢复（created_by !== actor.by）
+  const aliceDom = await service.createBranch(
+    { parent_id: depth2Node.id, name: 'Alice第3层', meta_domain_id: 'meta-evolution', initial_knowledge: [{ term: '归属校验', definition: '区分创建人与撤回人' }] },
+    { by: 'user:alice', name: 'Alice' },
+  );
+  assert.equal(aliceDom.ok, true);
+  const bobAdminWithdrawAliceDomTs = Date.now();
+  assert.equal((await service.withdrawDomain(aliceDom.domain.id, { by: 'user:bob', name: 'Bob' }, true, bobAdminWithdrawAliceDomTs)).ok, true);
+  const bobMemberRestoreAliceDom = await service.restoreDomain(aliceDom.domain.id, { by: 'user:bob', name: 'Bob' }, false, bobAdminWithdrawAliceDomTs + 1000);
+  assert.equal(bobMemberRestoreAliceDom.ok, false);
+  assert.equal(bobMemberRestoreAliceDom.http, 403);
+  assert.equal(bobMemberRestoreAliceDom.code, 'restore_forbidden');
+  assert.equal((await service.restoreDomain(aliceDom.domain.id, { by: 'user:admin', name: '管理员' }, true, bobAdminWithdrawAliceDomTs + 2000)).ok, true);
+
   // 词条撤回、5 分钟内本人恢复、超期拒恢复、管理员超期恢复
   const addedEntry = await service.addKnowledge({ domain_id: depth2Node.id, term: '可撤词条', definition: '测试软删与恢复' }, { by: 'user:bob', name: 'Bob' });
   assert.equal(addedEntry.ok, true);
@@ -380,7 +404,28 @@ try {
   assert.equal((await service.withdrawKnowledge(addedEntry.entry.id, { by: 'user:bob', name: 'Bob' }, false, wEntryTs + 70_000)).ok, true);
   const rEntry = await service.restoreKnowledge(addedEntry.entry.id, { by: 'user:admin', name: '管理员' }, true, wEntryTs + SELF_RESTORE_WINDOW_MS + 120_000);
   assert.equal(rEntry.ok, true);
-  console.log('✓ 撤回与 5 分钟自助撤销/管理员恢复校验通过（有子拒撤、同层顶替、退层退年轮、本人 5 分钟内恢复、超期拒恢复、管理员不限时恢复）');
+
+  // 词条额外两组归属防线：
+  // (a) 管理员撤下 Bob 写的词条 -> Bob 5 分钟内不能自己恢复（withdrawn_by !== actor.by）
+  const adminWithdrawEntryTs = Date.now();
+  assert.equal((await service.withdrawKnowledge(addedEntry.entry.id, { by: 'user:admin', name: '管理员' }, true, adminWithdrawEntryTs)).ok, true);
+  const bobRestoreAdminWithdrawnEntry = await service.restoreKnowledge(addedEntry.entry.id, { by: 'user:bob', name: 'Bob' }, false, adminWithdrawEntryTs + 1000);
+  assert.equal(bobRestoreAdminWithdrawnEntry.ok, false);
+  assert.equal(bobRestoreAdminWithdrawnEntry.http, 403);
+  assert.equal(bobRestoreAdminWithdrawnEntry.code, 'restore_forbidden');
+  assert.equal((await service.restoreKnowledge(addedEntry.entry.id, { by: 'user:admin', name: '管理员' }, true, adminWithdrawEntryTs + 2000)).ok, true);
+
+  // (b) Bob 以管理员身份撤下 Alice 写的词条 -> 之后 Bob 以普通人身份 5 分钟内不能恢复（created_by !== actor.by）
+  const aliceEntry = await service.addKnowledge({ domain_id: depth2Node.id, term: 'Alice词条', definition: '区分词条创建人与撤回人' }, { by: 'user:alice', name: 'Alice' });
+  assert.equal(aliceEntry.ok, true);
+  const bobAdminWithdrawAliceEntryTs = Date.now();
+  assert.equal((await service.withdrawKnowledge(aliceEntry.entry.id, { by: 'user:bob', name: 'Bob' }, true, bobAdminWithdrawAliceEntryTs)).ok, true);
+  const bobMemberRestoreAliceEntry = await service.restoreKnowledge(aliceEntry.entry.id, { by: 'user:bob', name: 'Bob' }, false, bobAdminWithdrawAliceEntryTs + 1000);
+  assert.equal(bobMemberRestoreAliceEntry.ok, false);
+  assert.equal(bobMemberRestoreAliceEntry.http, 403);
+  assert.equal(bobMemberRestoreAliceEntry.code, 'restore_forbidden');
+  assert.equal((await service.restoreKnowledge(aliceEntry.entry.id, { by: 'user:admin', name: '管理员' }, true, bobAdminWithdrawAliceEntryTs + 2000)).ok, true);
+  console.log('✓ 撤回与 5 分钟自助撤销/管理员恢复校验通过（含管理员撤下本人记录、管理员身份代撤他人后以普通人恢复两组防线）');
 
   // 5. 超过 5,000 行分页测试：灌满至 5,001 个生效领域
   const rawStore = await benchStore(KNOWLEDGE_TREE_BENCH);
