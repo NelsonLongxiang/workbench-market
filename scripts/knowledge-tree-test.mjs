@@ -9,7 +9,7 @@
  *   7. 真实 HTTP 鉴权、撤回/恢复与收回权限后写/读立即 403。
  */
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -20,6 +20,67 @@ import { freePort } from './lib/free-port.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
 const PRELOAD = pathToFileURL(join(HERE, 'identity-fake-preload.mjs')).href;
+
+if (process.argv.includes('--direct-meta-guard')) {
+  const { createRequire } = await import('node:module');
+  const express = createRequire(join(ROOT, 'server', 'package.json'))('express');
+  const { createServer } = await import('node:http');
+  const { svc: directSvc } = await import('../server/src/context.ts');
+  const roles = await import('../server/src/roles.ts');
+  const { MCP_TOOLS } = await import('../server/src/mcp-tools.ts');
+  const { installBuiltinJudge } = await import('../server/src/judgment.ts');
+  const { registerKnowledgeTreeRoutes } = await import('../server/src/routes/knowledge-tree.ts');
+  installBuiltinJudge();
+  const snap = JSON.parse(readFileSync(join(ROOT, 'surfaces', 'actions.json'), 'utf8'));
+  const catalog = new Map(MCP_TOOLS.map((t) => [t.name, t.category]));
+  for (const line of snap.apps.flat()) {
+    const m = /->\s+([a-z][a-z0-9-]*\.[a-z][a-z0-9-]*)\s+(read|write|decide|admin)/.exec(line);
+    if (m) catalog.set(m[1], m[2]);
+    for (const r of String(line).matchAll(/细分：([a-z][a-z0-9-]*\.[a-z][a-z0-9-]*)\s+(read|write|decide|admin)/g)) catalog.set(r[1], r[2]);
+  }
+  directSvc('grants').setRoles(roles.buildRoles(roles.INITIAL_ORG_ROLES, catalog));
+  const app = express();
+  app.use(express.json());
+  const httpSvc = {
+    get: (p, _m, h) => app.get(p, h),
+    post: (p, _m, h) => app.post(p, h),
+    put: (p, _m, h) => app.put(p, h),
+  };
+  registerKnowledgeTreeRoutes(httpSvc, {
+    wrap: (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next),
+    adminTokenOk: (req) => req.headers['x-admin-token'] === 'direct-admin-tok',
+    devOriginOk: () => false,
+  });
+  const srv = createServer(app);
+  const port = Number(process.env.PORT);
+  await new Promise((r) => srv.listen(port, '127.0.0.1', r));
+  try {
+    const rMemberRead = await fetch(`http://127.0.0.1:${port}/api/knowledge-tree/state`, {
+      headers: { cookie: `session_id=${SESSIONS.alpha}`, 'sec-fetch-site': 'same-origin' },
+    });
+    assert.equal(rMemberRead.status, 200, `直挂路由普通成员 GET /state 应 200，实际 ${rMemberRead.status}`);
+
+    const rMember = await fetch(`http://127.0.0.1:${port}/api/knowledge-tree/meta`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', cookie: `session_id=${SESSIONS.alpha}`, 'sec-fetch-site': 'same-origin' },
+      body: JSON.stringify({ id: 'meta-direct-denied', name: '直连越权', category: '测试', meta_term: '越权', meta_def: '普通成员不能改元领域', status: 'active' }),
+    });
+    const jMember = await rMember.json();
+    assert.equal(rMember.status, 403, `直挂路由普通成员 PUT /meta 应 403，实际 ${rMember.status}`);
+    assert.equal(jMember.error, 'knowledge_tree_meta_admin_only');
+
+    const rAdmin = await fetch(`http://127.0.0.1:${port}/api/knowledge-tree/meta`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'x-admin-token': 'direct-admin-tok', 'sec-fetch-site': 'same-origin' },
+      body: JSON.stringify({ id: 'meta-direct-ok', name: '直连管理', category: '测试', meta_term: '放行', meta_def: '管理员可维护元领域', status: 'active' }),
+    });
+    assert.equal(rAdmin.status, 200, `直挂路由管理员 PUT /meta 应 200，实际 ${rAdmin.status}: ${await rAdmin.text()}`);
+  } finally {
+    srv.close();
+  }
+  process.exit(0);
+}
+
 const dataDir = mkdtempSync(join(tmpdir(), 'wm-ktree-test-'));
 process.env.WM_DATA_DIR = dataDir;
 process.env.DATA_DIR = dataDir;
@@ -68,6 +129,7 @@ async function runHttpAuthSuite() {
         HOME: httpHome,
         ADMIN_TOKEN,
         WM_LOGIN_GATE: 'off',
+        WM_DEV_ORIGIN: '1',
         IDENTITY_SEAM_ROOT: ROOT,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -104,11 +166,29 @@ async function runHttpAuthSuite() {
       assert.equal(r.status, expectStatus, `匿名 ${m} ${p} 应回 ${expectStatus}，实际 ${r.status}`);
     }
 
-    // 跨站请求 403
+    // 三处同源检查：(1) sec-fetch-site=cross-site 拒 403；(2) 非本站 Origin 头拒 403；(3) 开启 WM_DEV_ORIGIN=1 且本机回环时 5173 dev 源放行 200（远程伪造 5173 仍拒 403）
     const cross = await reqJson(base, '/api/knowledge-tree/state', {
       headers: { ...REMOTE, cookie: `session_id=${SESSIONS.alpha}`, 'sec-fetch-site': 'cross-site' },
     });
     assert.equal(cross.status, 403);
+    assert.equal(cross.json.error, 'knowledge_tree_cross_origin_denied');
+
+    const crossOrigin = await reqJson(base, '/api/knowledge-tree/state', {
+      headers: { ...REMOTE, cookie: `session_id=${SESSIONS.alpha}`, origin: 'https://evil.example' },
+    });
+    assert.equal(crossOrigin.status, 403);
+    assert.equal(crossOrigin.json.error, 'knowledge_tree_cross_origin_denied');
+
+    const remoteDevOrigin = await reqJson(base, '/api/knowledge-tree/state', {
+      headers: { ...REMOTE, cookie: `session_id=${SESSIONS.alpha}`, origin: 'http://localhost:5173' },
+    });
+    assert.equal(remoteDevOrigin.status, 403);
+    assert.equal(remoteDevOrigin.json.error, 'knowledge_tree_cross_origin_denied');
+
+    const localDevOrigin = await reqJson(base, '/api/knowledge-tree/state', {
+      headers: { cookie: `session_id=${SESSIONS.alpha}`, origin: 'http://localhost:5173' },
+    });
+    assert.equal(localDevOrigin.status, 200);
 
     // 超长字数回 400（不截断）
     const tooLong = await reqJson(base, '/api/knowledge-tree/branches', {
@@ -197,6 +277,50 @@ async function runHttpAuthSuite() {
     assert.equal((await reqJson(base, '/api/knowledge-tree/knowledge', { method: 'POST', headers: alphaCookie, body: { domain_id: domainId, term: '被拒词条', definition: '应 403' } })).status, 403);
     assert.equal((await reqJson(base, '/api/knowledge-tree/state', { headers: alphaCookie })).status, 403);
 
+    // 只授只读角色（仅 knowledge-tree.read）：可读 200，新建分叉 / 写词条 / 撤回领域 / 撤回词条均须 403
+    const localAdminHdr = { 'x-admin-token': ADMIN_TOKEN };
+    const cpRole = await reqJson(base, '/api/roles/guest/copy', { method: 'POST', headers: localAdminHdr, body: { id: 'ktree-reader', name: '合成·知识树只读' } });
+    assert.ok(cpRole.status === 200 || cpRole.status === 201, `复制只读角色失败: ${cpRole.status} ${JSON.stringify(cpRole.json)}`);
+    const putRole = await reqJson(base, '/api/roles/ktree-reader', { method: 'PUT', headers: localAdminHdr, body: { permissions: [{ actions: ['knowledge-tree.read'] }] } });
+    assert.equal(putRole.status, 200, `配置只读角色失败: ${putRole.status} ${JSON.stringify(putRole.json)}`);
+    const appRole = await reqJson(base, '/api/roles/ktree-reader/approve', { method: 'POST', headers: localAdminHdr, body: {} });
+    assert.ok(appRole.status === 200 || (appRole.status === 409 && appRole.json?.error === 'nothing_pending'), `批准只读角色失败: ${appRole.status} ${JSON.stringify(appRole.json)}`);
+    const grRead = await reqJson(base, '/api/grants', { method: 'POST', headers: localAdminHdr, body: { principal: 'user:alpha', role: 'ktree-reader', scope: '*', reason: '自测：只读不可写' } });
+    assert.ok(grRead.status === 200 || grRead.status === 201, `创建只读授予失败: ${grRead.status} ${JSON.stringify(grRead.json)}`);
+    const readGrantId = grRead.json.grant?.id ?? grRead.json.id;
+    assert.equal((await reqJson(base, `/api/grants/${readGrantId}/submit`, { method: 'POST', headers: localAdminHdr, body: {} })).status, 200);
+    assert.equal((await reqJson(base, `/api/grants/${readGrantId}/approve`, { method: 'POST', headers: localAdminHdr, body: {} })).status, 200);
+
+    const roState = await reqJson(base, '/api/knowledge-tree/state', { headers: alphaCookie });
+    assert.equal(roState.status, 200);
+    assert.equal(roState.json.can.contribute, false);
+    assert.equal(roState.json.can.branch_create, false);
+    assert.equal(roState.json.can.knowledge_write, false);
+
+    const roBranch = await reqJson(base, '/api/knowledge-tree/branches', {
+      method: 'POST',
+      headers: alphaCookie,
+      body: { parent_id: 0, name: '只读试图分叉', meta_domain_id: 'meta-ontology', initial_knowledge: [{ term: '被拒', definition: '应 403' }] },
+    });
+    assert.equal(roBranch.status, 403);
+    assert.equal(roBranch.json.error, 'knowledge_tree_forbidden');
+
+    const roKnow = await reqJson(base, '/api/knowledge-tree/knowledge', {
+      method: 'POST',
+      headers: alphaCookie,
+      body: { domain_id: domainId, term: '只读试图写词', definition: '应 403' },
+    });
+    assert.equal(roKnow.status, 403);
+    assert.equal(roKnow.json.error, 'knowledge_tree_forbidden');
+
+    const roWithdrawDom = await reqJson(base, `/api/knowledge-tree/domains/${domainId}/withdraw`, { method: 'POST', headers: alphaCookie, body: {} });
+    assert.equal(roWithdrawDom.status, 403);
+    assert.equal(roWithdrawDom.json.error, 'knowledge_tree_forbidden');
+
+    const roWithdrawKnow = await reqJson(base, `/api/knowledge-tree/knowledge/${entryId}/withdraw`, { method: 'POST', headers: alphaCookie, body: {} });
+    assert.equal(roWithdrawKnow.status, 403);
+    assert.equal(roWithdrawKnow.json.error, 'knowledge_tree_forbidden');
+
     const metaByAdmin = await reqJson(base, '/api/knowledge-tree/meta', {
       method: 'PUT',
       headers: adminHdr,
@@ -208,6 +332,28 @@ async function runHttpAuthSuite() {
     child.kill('SIGTERM');
     await new Promise((r) => child.once('exit', r));
   }
+}
+
+/** 脱离 index.ts 全局管理门，直接挂载 registerKnowledgeTreeRoutes，核验 PUT /meta 路由内 knowledge-tree.meta-manage 管理员判定 */
+async function runDirectRouteMetaGuardSuite() {
+  const directPort = await freePort();
+  const directData = join(dataDir, 'direct-route-data');
+  mkdirSync(directData, { recursive: true });
+  const child = spawn(
+    process.execPath,
+    ['--import', PRELOAD, fileURLToPath(import.meta.url), '--direct-meta-guard'],
+    {
+      cwd: ROOT,
+      env: { ...process.env, NODE_ENV: 'test', PORT: String(directPort), HOST: '127.0.0.1', DATA_DIR: directData, WM_DATA_DIR: directData, IDENTITY_SEAM_ROOT: ROOT },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  let out = '';
+  child.stdout?.on('data', (d) => { out += String(d); });
+  child.stderr?.on('data', (d) => { out += String(d); });
+  const code = await new Promise((resolve) => child.once('exit', resolve));
+  assert.equal(code, 0, `直挂路由 PUT /meta 守卫核验失败 (rc=${code}): ${out}`);
+  console.log('✓ 直挂路由 PUT /meta 路由内管理员判定核验通过（普通成员 403 knowledge_tree_meta_admin_only，管理员 200）');
 }
 
 try {
@@ -472,8 +618,9 @@ try {
   assert.ok(rings5001.contributors.some((c) => c.by === 'user:bulk-5001' && c.branches === 2), '贡献榜必须包含第 5001 之后的贡献者');
   console.log('✓ 超过 5,000 行分页读全校验通过（5,001+ 领域总数、重名、找父节点、贡献榜全对）');
 
-  // 6. 真实 HTTP 鉴权、撤回/恢复与收回权限后写/读立即 403
+  // 6. 真实 HTTP 鉴权、撤回/恢复与收回权限后写/读立即 403 + 直挂路由 PUT /meta 管理员守卫
   await runHttpAuthSuite();
+  await runDirectRouteMetaGuardSuite();
 } finally {
   await closeBenchStores();
   rmSync(dataDir, { recursive: true, force: true });
