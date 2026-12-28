@@ -128,7 +128,7 @@ def main(p):
     def say(w):
         w.nav('/sessions', '会话')
         w.tap(w.pg.get_by_text('按你推荐的做', exact=True), '按你推荐的做')
-        w.tap(w.pg.locator('[data-composer-card] button').last, '发出')
+        w.tap(w.pg.locator('[data-composer-card] [aria-label*=发送]:visible'), '发出')
         return lambda: w.pg.locator('[data-chat-flow-kind=user]').last.inner_text().find('按你推荐的做') >= 0
     def open_bench(w):
         w.nav('/market', '工作台市场')

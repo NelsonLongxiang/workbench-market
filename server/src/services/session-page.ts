@@ -99,7 +99,7 @@ export function sessionPage(answer: JsonObject, { before, chars = 500, skip }: P
   const first = (page.events[0] as JsonObject | undefined)?.seq as number | undefined, { next } = page;
   // 往前翻一定要越翻越早：不然页面会一直要同一页
   if (next !== undefined && (!place(next) || next > (first ?? (before ?? Infinity) - 1))) return refused;
-  // anew：手上那一件节点的记录里没有了，记录是重新开始的，手上的都不作数。now：读这一页的时候它在做什么（0.8.30 起，只有最新一页有）
-  const state = steps && object(answer.now) ? label(answer.now.state, 40) : null, why = state && label((answer.now as JsonObject).why, 40);
-  return { ok: true, events, ...(next === undefined ? {} : { next }), ...(answer.anew === true ? { anew: true } : {}), ...(state ? { now: { state, ...(why ? { why } : {}) } } : {}) };
+  // anew：手上那一件节点的记录里没有了，记录是重新开始的，手上的都不作数。now：读这一页的时候它在做什么、用的哪个模型、想多深（0.8.30 起，只有最新一页有，各家都写）
+  const doing = steps && object(answer.now) ? answer.now : {}, state = label(doing.state, 40), why = label(doing.why, 40), model = label(doing.model, 200), effort = label(doing.effort, 40);
+  return { ok: true, events, ...(next === undefined ? {} : { next }), ...(answer.anew === true ? { anew: true } : {}), ...(state ? { now: { state, ...(why ? { why } : {}), ...(model ? { model, ...(effort ? { effort } : {}) } : {}) } } : {}) };
 }

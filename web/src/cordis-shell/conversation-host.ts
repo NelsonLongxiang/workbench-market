@@ -2,8 +2,8 @@
  * #1107 D2：DSH 对话界面的宿主。给一个容器和一个会话（席位会话、各节点上的会话），装一份独立的 Cordis 上下文：
  *
  * - 上游原样的 `ui-renderer`、`client-locale`、`ui-session`、`ui-context-menu`、`ui-conversation`（输入框）、`ui-chat`（消息列表）、
- *   `ui-tool`（它调的每个工具：命令和输出、改了哪几行、查了什么）；
- * - 它们要的其它服务由市场给：`sessions` 是 seat-conversation/sessions.ts（接现有席位会话接口），
+ *   `ui-tool`（它调的每个工具：命令和输出、改了哪几行、查了什么）；能在这里换模型的，另装 `ui-model-selection`（输入框旁边选模型和思考等级的菜单）；
+ * - 它们要的其它服务由市场给：`sessions` 是 seat-conversation/sessions.ts（接现有席位会话接口），换模型的几样是 seat-conversation/models.ts，
  *   远程通道、配置、文件上传、工作区这些没有对应物的给空实现；
  * - 一个只声明 `main` 插槽的最小外框（上游的整套应用框架不引）；
  * - 上游留好的插口里放市场自己的几小块（seat-conversation/ChatParts.tsx），颜色和字号照 dsh-theme.css。
@@ -24,13 +24,15 @@ import { array, boolean, enum as zodEnum, number, object, string } from 'zod';
 import { createSeatConversationDataSource, type ConversationDataSource } from './conversation-datasource.ts';
 import { captureDshFactory, DSH_CORDIS, DSH_UI_SLOTS, loadDshUiRenderer } from './dsh-ui-renderer-loader.ts';
 import './dsh-theme.css';
-import { AnswerText, copyPath, DraftLine, Left, LongText, SayLine, TaskAnswer, Untimed, Who } from './seat-conversation/ChatParts.tsx';
+import { AnswerText, copyPath, DraftLine, Left, LongText, ModelAfter, ModelLine, SayLine, TaskAnswer, Untimed, Who, type ModelSeat } from './seat-conversation/ChatParts.tsx';
 import { ChoiceLine, type Choose } from './seat-conversation/ChoiceCard.tsx';
 import type { Desk } from './seat-conversation/drafts.ts';
 import { LEFT_ROW, QUIET_ROW } from './seat-conversation/events.ts';
-import { createSeatSessions, type Observable, type SeatSnapshot, type Standing } from './seat-conversation/sessions.ts';
+import { createModels, type ModelAccess } from './seat-conversation/models.ts';
+import { createSeatSessions, store, type Observable, type SeatSnapshot, type Standing } from './seat-conversation/sessions.ts';
 import type { Choice } from '../choice-view.ts';
 import type { SeatTarget, SessionEvent } from '../seat-session.ts';
+import { usesText } from '../session-model.ts';
 import type { Plan, TaskSaid } from '../sessions-view.ts';
 import type { Shelf } from '../unseen.ts';
 
@@ -60,6 +62,8 @@ export interface ConversationOptions {
   readonly slow?: boolean;
   /** 说出去了、还没在会话里看到的几句记在哪。只有「会话」页有 */
   readonly shelf?: Shelf;
+  /** 看有哪些模型、换成哪一个。只有节点自己的 DSH 会话给；摆不摆由页面定（setModel） */
+  readonly models?: ModelAccess;
 }
 
 export interface MountedConversation {
@@ -75,6 +79,8 @@ export interface MountedConversation {
   readonly setStanding: (now: Standing) => void;
   /** 输入框上面摆哪一次的选择题；null 是不摆 */
   readonly setChoice: (choice: Choice | null) => void;
+  /** 「发出」旁边写着用哪个模型的那一处怎么摆：能在这里换（pick）、只写着、旁边放一个开通的按钮；null 是不摆。换了摆法，框里没发的字还在 */
+  readonly setModel: (seat: ModelSeat | null) => void;
   /** 先写好的第一句没说成，字放进了输入框（edit）：写明为什么 */
   readonly setUnsent: (why: string) => void;
   /** 窗口里现在的样子：它有没有停着的目标（goal）、那台把他从这里说的话当成谁说的（voice） */
@@ -133,15 +139,17 @@ const constant = <T>(value: T) => ({ getSnapshot: () => value, subscribe: () => 
 /** 消息列表怎么摆照上游的缺省：正在办的一轮一步一行平铺，办完的收成一行、说过的话都留着。用了多少令牌不列，节点没给 */
 const CHAT = { performanceUsage: 'compact' };
 
-/** 市场没有对应物的服务：给最小的空实现，凡是会写东西的一律如实说不支持。enter：输入框自己的设置（在干活时回车怎么发）；openFile：点了一步里的文件路径 */
-function standIns(enter: object, openFile: (address: string, line?: number) => void) {
+/** 市场没有对应物的服务：给最小的空实现，凡是会写东西的一律如实说不支持。enter：输入框自己的设置（在干活时回车怎么发）；openFile：点了一步里的文件路径；models：换模型的几样 */
+function standIns(enter: object, openFile: (address: string, line?: number) => void, models?: ReturnType<typeof createModels>) {
   const form = { ...constant({ value: undefined }), set: async () => {} };
   const refuse = async () => { throw new Error('席位会话不支持上传文件'); };
   const forms: Record<string, object> = { 'ui-conversation': { ...form, ...enter }, 'ui-chat': { ...form, ...constant({ value: CHAT }) } };
   return {
     configForms: { get: (name: string) => forms[name] ?? form, developerTools: { enabled: constant(false) } },
-    remote: { $on: () => () => {}, $host: {} },
-    'remote.session': {},
+    remote: { $on: (name: string, run: () => void) => models?.on(name, run) ?? (() => {}), $host: {}, session: models?.remote ?? {} },
+    'remote.session': models?.remote ?? {},
+    // 「/」指令这里没有；换模型的组件要往里登记一条，收下不管
+    commandUi: { register: () => () => {}, popupFor: () => undefined },
     connection: { state: constant(undefined) },
     sidebarRight: { openResource: (address: string, how?: { params?: { line?: number } }) => openFile(address, how?.params?.line), openTab: () => {} },
     fileDrag: { actions: { prepare: async () => undefined, reportFailure: () => {} } },
@@ -171,7 +179,7 @@ function Frame(props: { renderSlot: (name: string, p: object, o: { entryKey: str
 export const mountSeatConversation = (container: HTMLElement, target: SeatTarget): Promise<MountedConversation> =>
   mountConversation(container, { id: target.seat_id, name: '席位', datasource: createSeatConversationDataSource(target) });
 
-export async function mountConversation(container: HTMLElement, { id, name, datasource, standing, confirmStop, plan, desk, onTask, onChoice, onChoose, slow, shelf }: ConversationOptions): Promise<MountedConversation> {
+export async function mountConversation(container: HTMLElement, { id, name, datasource: source, standing, confirmStop, plan, desk, onTask, onChoice, onChoose, slow, shelf, models: access }: ConversationOptions): Promise<MountedConversation> {
   const renderer = await loadDshUiRenderer();
   const locale = await plugin('@deepseek-ai/dsh-client-locale', () => import('@deepseek-ai/dsh-client-locale/client' as string));
   const uiSession = await plugin('@deepseek-ai/dsh-client-ui-session', () => import('@deepseek-ai/dsh-client-ui-session/client' as string));
@@ -189,6 +197,17 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     await fiber.await();
   };
   let seat: ReturnType<typeof createSeatSessions<unknown>> | null = null;
+  const models = access && createModels(access, (words) => seat?.note(words));
+  /** 它在用哪个模型：哪一家的会话，最新一页都带着；没说的是旧版本 */
+  const uses = store('');
+  const datasource: ConversationDataSource = {
+    ...source,
+    async readPage(ask, signal) {
+      const at = Date.now(), page = await source.readPage(ask, signal), { model, effort } = page.now ?? {};
+      if (page.now) { uses.set(model ? usesText({ model, effort }) : ''); models?.hear({ model, effort }, at); }
+      return page;
+    },
+  };
   /** 知道在不在干活的：选了什么写进对话组件的设置，它按在不在干活定，按钮的说法跟着变。不知道的：选了什么就一直按什么发 */
   const enter = createSnapshotStore({ value: { busyEnter: 'queue' as 'queue' | 'steer' } });
   const sendMode = () => (standing ? undefined : enter.getSnapshot().value.busyEnter);
@@ -228,6 +247,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     disposed = true;
     listening.abort();
     desk?.close();
+    models?.dispose();
     unmount?.();
     seat?.dispose();
     for (const fiber of fibers.reverse()) await fiber.dispose();
@@ -238,8 +258,8 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     await use({
       name: 'wm.seat.services',
       apply(ctx: any) {
-        for (const [name, value] of Object.entries(standIns(enter, openFile))) ctx.provide(name, value);
-        seat = createSeatSessions<unknown>({ sessionId: id, datasource, scope: ctx, sendMode, confirmStop, plan, onTask, onChoice, slow, shelf, above });
+        for (const [name, value] of Object.entries(standIns(enter, openFile, models))) ctx.provide(name, value);
+        seat = createSeatSessions<unknown>({ sessionId: id, datasource, scope: ctx, sendMode, confirmStop, plan, onTask, onChoice, slow, shelf, above, faces: models && { modelSelection: models.face } });
         if (standing) seat.setStanding(standing);
         ctx.provide('sessions', seat.sessions);
       },
@@ -255,6 +275,9 @@ export async function mountConversation(container: HTMLElement, { id, name, data
         ctx.effect(() => ctx.locale.register('chat', 'zh-market', {
           'message.contextInjection': '系统提示', 'chat.loadError': '{message}', 'chat.toBottom': '回到最新',
           'chat.deepDiving': '在干活', 'chat.deepDivingFor': '在干活，用时 {duration}',
+        }));
+        ctx.effect(() => ctx.locale.register('model', 'zh-market', {
+          'trigger.fallback': '换模型', 'trigger.selectAria': '换模型', 'menu.effort': '思考等级', 'effort.providerDefault': '默认', 'error.action': '{message}',
         }));
         ctx.locale.setLocale('zh-market');
       },
@@ -287,6 +310,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
         if (onChoose) put('conversation.input.dock', { id: 'wm.choice', order: 9, inject: () => ({ choose: onChoose }) }, ChoiceLine);
         put('conversation.chat.node', { key: QUIET_ROW.kind }, () => null);
         put('conversation.chat.node', { key: LEFT_ROW.kind }, Left);
+        put('conversation.input.model.options', { id: 'wm.after', order: 0 }, ModelAfter);
       },
     });
     unmount = root.get('uiRenderer').mount(container) as () => void;
@@ -294,6 +318,40 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     await dispose();
     throw e;
   }
+  /** 模型那一处现在怎么摆。官方组件头一次要用时才装，装上了就留着；不能在这里换的，在它前面放市场自己的一行（一个口登记了两份，priority 小的画出来） */
+  const placed = store<ModelSeat | null>(null);
+  let line: { dispose: () => Promise<void> } | null = null, picker = false, laying = Promise.resolve();
+  const lay = async () => {
+    const pick = () => !disposed && !!placed.getSnapshot()?.pick, had = picker;
+    if (pick() && !picker) {
+      const selection = await plugin('@deepseek-ai/dsh-client-ui-model-selection', () => import('@deepseek-ai/dsh-client-ui-model-selection/client' as string));
+      if (!pick()) return;
+      await use(selection);
+      picker = true;
+    }
+    if (pick()) {
+      const own = line;
+      line = null;
+      if (own) {
+        fibers.splice(fibers.indexOf(own), 1);
+        // 早就装着的，它记着的是盖上以前问的那一回，多半没读到。刚装的自己会去问
+        if (had) models!.renew();
+        await own.dispose();
+      }
+      return;
+    }
+    if (disposed || line) return;
+    line = root.plugin({
+      name: 'wm.seat.model', inject: ['slots'],
+      apply(ctx: any) { ctx.slots.inject('conversation.input.model', () => ctx.slots.register({ name: 'conversation.input.model', priority: -1, inject: () => ({ uses, seat: placed }) }, ModelLine)); },
+    });
+    fibers.push(line!);
+  };
+  const setModel = (now: ModelSeat | null) => {
+    placed.set(now);
+    // 菜单没装上（多半是市场刚更新过，旧的那一份文件没了）：照样写着用的是哪个
+    laying = laying.then(lay).catch(() => { placed.set({ title: '换模型的菜单没装上，刷新这一页再试' }); return lay(); });
+  };
   const refresh = (quiet?: boolean) => seat!.refresh(quiet);
   const input = root.get('conversation').input.for(seat!.binding.ctx);
   const read = (): string => input.state.getSnapshot().draft, write = (text: string) => input.setDraft(text), focus = () => input.focus();
@@ -314,6 +372,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     edit,
     setStanding: (now) => seat!.setStanding(now),
     setChoice: (choice) => seat!.setChoice(choice),
+    setModel,
     setUnsent: (why) => seat!.fail(why),
     state: seat!.binding.session,
     copy: DshUiPrimitives.writeClipboard,

@@ -1,14 +1,15 @@
 /**
  * 市场向节点配对、取用「限定动作范围的属主委托」的公用部分（从 seat-sessions.ts 抽出，#1107 A 片）。
- * 每种用途一份范围、一条凭据库条目：席位会话（session.*）、决策卡确认（team.read、decision.decide）、属主本人的话（session.owner-voice）
- * 互不替代，改一种的范围不影响另一种已经配好的凭据。凭据只进市场凭据库；配对中的状态只在内存里。
+ * 每种用途一份范围、一条凭据库条目：席位会话（session.*）、决策卡确认（team.read、decision.decide）、属主本人的话（session.owner-voice）、
+ * 属主亲手办的几样（owner-hands.ts）、看会话的文件（session-files.ts）。互不替代，改一种的范围不影响另一种已经配好的凭据。凭据只进市场凭据库；配对中的状态只在内存里。
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { Service } from '@deepseek-ai/cordis';
 import { acceptScopedUserDelegate, createUserClient, type OwnerAction, type UserFailure, type UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { noteBlocked, outboundOff } from '../outbound-gate.ts';
-import { putVaultCredential, vaultCredential, vaultAvailable } from '../vault-api.ts';
+import { putVaultCredential, vaultCredential, vaultCredentialFields, vaultAvailable } from '../vault-api.ts';
 import { keyFingerprint, type A2aPeerService, type PeerRow, type SeenCard } from './a2a-peers.ts';
+import type { GrantService } from './grant.ts';
 import type { NodeBinding } from './team.ts';
 
 const PAIR_PATH = '/__dsh_a2a/owner-delegates/pair';
@@ -16,7 +17,9 @@ const PAIR_PATH = '/__dsh_a2a/owner-delegates/pair';
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const PAIR_TTL_MS = 10 * 60_000;
 
-type Pairing = { node: PeerRow; by: string; id: string; secret: string; expires: number; polling: boolean };
+type Pairing = { node: PeerRow; by: string; id: string; code: string; secret: string; expires: number; polling: boolean };
+/** 给页面的：要对的短码、几时过期、到那台自己的页面上哪去点（一打开就停在这一行） */
+const toAllow = (handle: string, { node, id, code, expires }: Pairing) => ({ ok: true as const, handle, code, expires_at: new Date(expires).toISOString(), url: `${node.root_url}/__dsh_a2a_nexus/?pairing=${encodeURIComponent(id)}` });
 export type PinnedPeer = Pick<PeerRow, 'id' | 'root_url' | 'key_fingerprint' | 'public_key' | 'status'>;
 export type JsonObject = Record<string, unknown>;
 export const fail = (status: number, code: string, error: string): UserFailure => ({ ok: false, status, code, error });
@@ -26,6 +29,8 @@ export const object = (x: unknown): x is JsonObject => !!x && typeof x === 'obje
 export type DelegateSpec = {
   /** SDK 认得的几种动作走它的客户端；节点后来加的（0.8.29 起）它不认得，请求在 ask 里拼 */
   scope: readonly string[];
+  /** 管多少天，写在他点「允许」的那一行。不写的，节点给三十天 */
+  days?: number;
   pairName: string;
   titlePrefix: string;
   code: string;
@@ -147,6 +152,12 @@ export abstract class NodeDelegateService extends Service {
     return stored && stored.id === node.key_fingerprint && Object.entries(this.credentialFields(by)).every(([k, v]) => stored.fields[k] === v) ? stored.secret : null;
   }
 
+  /** 有没有这份委托，管到几时：不取出来。写着哪天以前配的（没记到期的）是 null，没有的是 undefined */
+  async lasts(node: PinnedPeer, by = ''): Promise<string | null | undefined> {
+    const kept = await vaultCredentialFields(this.credentialTitle(node), node.key_fingerprint, this.credentialFields(by));
+    return kept ? typeof kept.until === 'string' ? kept.until : null : undefined;
+  }
+
   protected async storedDelegate(node: PinnedPeer) {
     const secret = await this.storedSecret(node), scope = this.spec.scope as readonly OwnerAction[];
     const issued = secret && acceptScopedUserDelegate(scope, { state: 'approved', scope, token: secret });
@@ -183,13 +194,16 @@ export abstract class NodeDelegateService extends Service {
   }
 
   private async pairingRequest(peer: PinnedPeer, fields: JsonObject): Promise<UserResult<{ body: JsonObject }>> {
-    const failed = (status: number) => fail(status, this.spec.code + '_pairing_failed', '节点未能完成配对请求');
+    const failed = (status: number, text = '节点未能完成配对请求', what = '_pairing_failed') => fail(status, this.spec.code + what, text);
     try {
       const reply = await boundedFetch(READ_TIMEOUT_MS)(peer.root_url + PAIR_PATH, {
         method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify(fields),
       });
       const body: unknown = await reply.json();
-      if (!reply.ok || !object(body)) return failed(reply.status === 429 ? 429 : 502);
+      if (reply.status === 429) return failed(429, object(body) && body.code === 'busy' ? '那台上等着点「允许」的已经满了：先去点掉，或者过十分钟再来' : '刚才要得太勤了，过十分钟再来');
+      // 开始的时候说写法不对：它不认得这一样
+      if (reply.status === 400 && fields.action === 'start') return failed(409, '那台的 A2A-NET 还没升级，还给不了这一样', '_node_version');
+      if (!reply.ok || !object(body)) return failed(502);
       return { ok: true, body };
     } catch { return failed(502); }
   }
@@ -200,15 +214,20 @@ export abstract class NodeDelegateService extends Service {
     return fail(503, 'outbound_off', '对外已断开（WM_OUTBOUND=off）');
   }
 
+  /** 要一份委托。上一次要的还等着他点，就还是那一个：重复点、刷新以后再点，那台上不会摆出两行 */
   async startPairing(peerId: string, by: string) {
     const off = this.off();
     if (off) return off;
     const peer = this.peers.byId(peerId);
     if (!validPin(peer) || !await this.checkCard(peer)) return this.nodeChanged();
+    // 凭据库锁着就先说：让他到那台点完了才发现收不进来，那一下白点
+    if (!await vaultAvailable()) return this.vaultLocked();
     for (const [handle, pairing] of this.pairings) if (pairing.expires <= Date.now() && !pairing.polling) this.pairings.delete(handle);
+    const [again] = [...this.pairings].filter(([, p]) => p.by === by && p.node.id === peer.id && p.node.key_fingerprint === peer.key_fingerprint && p.expires - Date.now() > 60_000);
+    if (again) return toAllow(...again);
     const busy = () => fail(429, this.spec.code + '_pairing_busy', '市场当前等待中的配对过多');
     if (this.pairings.size >= 128) return busy();
-    const result = await this.pairingRequest(peer, { action: 'start', name: this.spec.pairName, scope: this.spec.scope });
+    const { days } = this.spec, result = await this.pairingRequest(peer, { action: 'start', name: this.spec.pairName, scope: this.spec.scope, ...(days ? { days } : {}) });
     if (!result.ok) return result;
     const { body } = result;
     if (!sameScope(this.spec.scope, body.scope)) return this.scopeMissing();
@@ -220,10 +239,9 @@ export abstract class NodeDelegateService extends Service {
     }
     if (!this.current(peer)) return this.nodeChanged();
     if (this.pairings.size >= 128) return busy();
-    const handle = randomUUID();
-    const expires = Math.min(expiry, Date.now() + PAIR_TTL_MS);
-    this.pairings.set(handle, { node: peer, by, id: body.id, secret: body.secret, expires, polling: false });
-    return { ok: true as const, handle, code: body.code, expires_at: new Date(expires).toISOString() };
+    const handle = randomUUID(), pairing: Pairing = { node: peer, by, id: body.id, code: body.code, secret: body.secret, expires: Math.min(expiry, Date.now() + PAIR_TTL_MS), polling: false };
+    this.pairings.set(handle, pairing);
+    return toAllow(handle, pairing);
   }
 
   async pollPairing(handle: string, by: string) {
@@ -240,15 +258,66 @@ export abstract class NodeDelegateService extends Service {
       const result = await this.pairingRequest(pending.node, { action: 'poll', id: pending.id, secret: pending.secret });
       if (!result.ok) return result;
       const state = result.body.state;
-      if (state === 'waiting') return { ok: true as const, state };
+      // retry：点过「允许」了，那台一时没发出来，再领一次
+      if (state === 'waiting' || state === 'retry') return { ok: true as const, state: 'waiting' as const };
       this.pairings.delete(handle);
       if (state === 'denied' || state === 'expired' || state === 'not-found') return { ok: true as const, state };
       const { token, scope } = result.body;
       if (state !== 'approved' || typeof token !== 'string' || !token || !sameScope(this.spec.scope, scope)) return this.scopeMissing();
       if (!this.current(pending.node)) return this.nodeChanged();
-      await putVaultCredential(this.credentialTitle(pending.node), pending.node.key_fingerprint, token, this.credentialFields(by));
+      const { days } = this.spec;
+      await putVaultCredential(this.credentialTitle(pending.node), pending.node.key_fingerprint, token, { ...this.credentialFields(by), ...(days ? { until: new Date(Date.now() + days * 86_400_000).toISOString() } : {}) });
       return { ok: true as const, state };
     } catch { return this.vaultLocked(); }
     finally { pending.polling = false; }
+  }
+}
+
+export type Person = { principal: string; display_name: string };
+/** 用他本人那份委托对一个节点办一件事。不带 body 是读；带的，写明是他本人 */
+export type Hand = (path: string, body?: JsonObject, timeoutMs?: number) => Promise<UserResult<JsonObject>>;
+/**
+ * 属主本人的委托：是谁配的，就只认谁，别的人就算也是市场属主也用不上。
+ * 节点说过不认的那几份（委托撤了、换回了旧版本）之后当没配过，直到重新配对或者重启。
+ */
+export abstract class OwnDelegateService extends NodeDelegateService {
+  private readonly refused = new Set<string>();
+
+  /** 不是市场属主的，回这句 */
+  protected abstract notOwner(): UserFailure;
+  protected isOwner(principal: string): boolean { return (this.ctx.get('grants') as GrantService).isOwner(principal); }
+  protected override credentialFields(by: string): Record<string, string> { return { ...super.credentialFields(by), by }; }
+
+  override async startPairing(peerId: string, by: string): ReturnType<NodeDelegateService['startPairing']> {
+    return this.isOwner(by) ? super.startPairing(peerId, by) : this.notOwner();
+  }
+  override async pollPairing(handle: string, by: string): ReturnType<NodeDelegateService['pollPairing']> {
+    if (!this.isOwner(by)) return this.notOwner();
+    const result = await super.pollPairing(handle, by);
+    if (result.ok && result.state === 'approved') this.refused.clear();
+    return result;
+  }
+
+  /** 这个人在这个节点上有没有这份委托，不取出来 */
+  async holds(node: PinnedPeer, principal: string): Promise<boolean> {
+    return this.isOwner(principal) && !this.refused.has(this.credentialTitle(node)) && await this.lasts(node, principal) !== undefined;
+  }
+
+  /** 能用他本人这份委托办事的口子；没有这份、不是他配的给不出。同一件事可能发几次，每次都按现状再核一遍人和节点。lost：那台不认这份委托时怎么说，code：回哪个代号 */
+  async hand(node: PinnedPeer, who: Person, lost: string, code = this.spec.code + '_refused'): Promise<Hand | UserFailure> {
+    if (!this.isOwner(who.principal)) return this.notOwner();
+    const title = this.credentialTitle(node), gone = () => fail(409, code, lost);
+    const secret = this.refused.has(title) ? null : await this.storedSecret(node, who.principal);
+    if (!secret) return gone();
+    const speaker = { kind: 'owner', ...nameTag(who) };
+    return async (path, body, timeoutMs) => {
+      if (!this.isOwner(who.principal)) return this.notOwner();
+      if (!this.current(node)) return this.nodeChanged();
+      const done = await this.ask(node, secret, path, body && { ...body, speaker }, timeoutMs);
+      // 那台不让这一个浏览器来，不是不认这份委托
+      if (done.ok || done.code === 'browser-refused' || (done.status !== 401 && done.status !== 403)) return done;
+      this.refused.add(title);
+      return gone();
+    };
   }
 }

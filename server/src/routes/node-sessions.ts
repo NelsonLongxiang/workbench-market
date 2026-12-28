@@ -10,7 +10,9 @@
  *   GET  /api/node-sessions/open?node=<节点>      经这个节点能在哪开会话：它自己的工作区，别的电脑放行的文件夹、最近关掉的会话（services/session-open.ts）
  *   POST /api/node-sessions/open                  开一个，或者把关掉的一个接着用。只收本人在页面上亲手点的，一个 request_id 只开一个
  *   POST /api/node-sessions/permits               答一个会话停下来问的：动手前问的那一步选一个（option，从网页上开的会话才有），让他选的几题一题一份（answers）。也只收亲手点的
- *   POST /api/node-sessions/pair                  给一个节点配一份单独的委托（use：voice 是属主本人的话），start 出配对码，节点上批准以后 poll 领
+ *   GET  /api/node-sessions/model?node&session    一个会话现在用哪个模型、能换成哪几个（services/session-model.ts）
+ *   POST /api/node-sessions/model                 换一个。只收本人在页面上亲手点的
+ *   POST /api/node-sessions/pair                  给一个节点配一份委托（use：voice 是属主本人的话，hands 是他亲手办的几样：说话、换模型、重置，files 是看会话的文件，sessions 是看会话、替人说话那一份），start 出要对的短码和去哪点，节点上点过「允许」以后 poll 领
  * 只认请求里的登录凭据认出的本人：管理口令、本机命令行、个人令牌都不是人。是不是属主在服务里判，等过节点之后再判一次。
  * 写请求照旧先过写请求总门（属主本来就是管理员），不进它的放行单。
  */
@@ -24,6 +26,10 @@ import { SESSION_ID } from '../services/seat-sessions.ts';
 import type { SessionAgentService } from '../services/session-agents.ts';
 import type { SessionDraftService } from '../services/session-drafts.ts';
 import { answersOf, openWhat, type SessionOpenService } from '../services/session-open.ts';
+import { modelChoice, type SessionModelService } from '../services/session-model.ts';
+import type { OwnerHandsService } from '../services/owner-hands.ts';
+import type { SessionFilesService } from '../services/session-files.ts';
+import type { NodeDelegateService } from '../services/node-delegate.ts';
 import { ownWords, type Browser, type OwnerVoiceService, type OwnWords } from '../services/owner-voice.ts';
 import { ownerBrowser } from '../owner-browser.ts';
 import { MAX_PLACE } from '../services/session-page.ts';
@@ -31,7 +37,7 @@ import { MAX_PLACE } from '../services/session-page.ts';
 const JUDGED_HERE = '由服务判市场属主，并核节点登记和配对；节点也会拒绝';
 
 export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (req: express.Request) => boolean): void {
-  const sessions = () => svc<NodeSessionService>('nodeSessions'), drafts = () => svc<SessionDraftService>('sessionDrafts'), opening = () => svc<SessionOpenService>('sessionOpen');
+  const sessions = () => svc<NodeSessionService>('nodeSessions'), drafts = () => svc<SessionDraftService>('sessionDrafts'), opening = () => svc<SessionOpenService>('sessionOpen'), models = () => svc<SessionModelService>('sessionModel');
   /** 认人：不是同源、没登录的在这里就回掉 */
   const route = (fn: (req: express.Request, person: string) => Promise<{ ok: boolean; status?: number }>): express.RequestHandler =>
     (req, res, next) => { void (async () => {
@@ -130,13 +136,24 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
     return opening().answer(person, node, session, what, requestId, dsh ? undefined : browserOf(req, person));
   }));
 
+  /** 只有节点自己的 DSH 会话能换；别家的在它自己那里换 */
+  const dshOf = (v: unknown): string => { const id = sessionOf(v); if (!SESSION_ID.test(id)) throw new HttpError(400, 'session 写法不对', { code: 'session_invalid' }); return id; };
+  app.get('/api/node-sessions/model', { action: 'node-session.model-look', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => models().look(person, nodeOf(req.query.node), dshOf(req.query.session))));
+  app.post('/api/node-sessions/model', { action: 'node-session.model', kind: 'write', statusNotVerdict: JUDGED_HERE }, route((req, person) => {
+    const body = bodyOf(req), node = nodeOf(body.node), session = dshOf(body.session), requestId = requestOf(body.request_id), choice = modelChoice(body);
+    byHand(req, body, '换模型');
+    return models().change(person, node, session, choice, requestId);
+  }));
+
+  const uses = new Map<string, () => NodeDelegateService>([
+    ['voice', () => svc<OwnerVoiceService>('ownerVoice')], ['hands', () => svc<OwnerHandsService>('ownerHands')], ['files', () => svc<SessionFilesService>('sessionFiles')], ['sessions', sessions],
+  ]);
   // 配的是谁就只认谁，所以只收登录着的本人，管理口令和本机命令行都不行
   app.post('/api/node-sessions/pair', { action: 'node-session.pair', kind: 'admin', statusNotVerdict: JUDGED_HERE }, route((req, person) => {
-    const body = bodyOf(req);
-    str(body.use, 'use', /^voice$/, 5);
-    const voice = svc<OwnerVoiceService>('ownerVoice');
-    if (body.action === 'start') return voice.startPairing(nodeOf(body.node), person);
-    if (body.action === 'poll') return voice.pollPairing(str(body.handle, 'handle', /^[0-9a-f-]{36}$/, 36), person);
+    const body = bodyOf(req), delegate = typeof body.use === 'string' && uses.get(body.use)?.();
+    if (!delegate) throw new HttpError(400, 'use 写法不对', { code: 'use_invalid' });
+    if (body.action === 'start') return delegate.startPairing(nodeOf(body.node), person);
+    if (body.action === 'poll') return delegate.pollPairing(str(body.handle, 'handle', /^[0-9a-f-]{36}$/, 36), person);
     throw new HttpError(400, '未知配对操作', { code: 'node_session_pair_action_invalid' });
   }));
 }

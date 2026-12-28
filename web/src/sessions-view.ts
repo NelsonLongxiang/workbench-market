@@ -36,7 +36,7 @@ export interface SessionRow {
   queued?: number; at?: number; url?: string;
 }
 export type Machine = { id?: string; name?: string; seen_at?: number };
-export interface NodeRow { id: string; address: string; /** 那台 DSH 的网页 */ url: string; paired: boolean; /** 他亲手说的话，那台认不认是他本人说的 */ voice?: boolean }
+export interface NodeRow { id: string; address: string; /** 那台 DSH 的网页 */ url: string; paired: boolean; /** 他亲手说的话，那台认不认是他本人说的 */ voice?: boolean; /** 他亲手办的几样（换模型、重置），那台给没给；files：看会话文件夹里的文件；until：看会话、代办发话那一份管到几时，没记的是 null。都只告诉市场属主本人 */ hands?: boolean; files?: boolean; until?: string | null }
 /** 有程序想替他在那台上办事（terminal）、有另一台想和它配对（host），等他去那台的页面上点「允许」。name 是对方自己报的；link 是那台上的路径 */
 export interface Click { id: string; kind: string; name?: string; code?: string; scope?: string[]; days?: number; since?: number; until?: number; link: string }
 /** 一个节点读到的清单；sessions 为 null：还没读到，或者没应答（problem 写着原因） */

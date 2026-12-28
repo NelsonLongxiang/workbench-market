@@ -81,7 +81,7 @@ export async function getOffer(node: string, signal: AbortSignal): Promise<Sessi
 }
 
 /** 没收到准信：可能办了，也可能没有。没写代号的 5xx 是市场自己正在重启。别的都是明说的 */
-const unsure = ({ status, body }: Sent): boolean => status === 0 || (body?.code ? ['machine-silent', 'node-unavailable'].includes(String(body.code)) : status >= 500);
+export const unsure = ({ status, body }: Sent): boolean => status === 0 || (body?.code ? ['machine-silent', 'node-unavailable'].includes(String(body.code)) : status >= 500);
 /** 清单旧了的几种：要重新问一次能开什么 */
 const STALE = ['folder', 'workspace', 'preset', 'unknown-machine', 'unknown-session'];
 /** 没开成，照那台给的代号写清楚。what：哪一家 */

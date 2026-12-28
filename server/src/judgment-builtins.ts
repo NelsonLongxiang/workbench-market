@@ -293,7 +293,9 @@ export const NARROWED: readonly NarrowedAction[] = [
   { action: 'node-session.permit', only: ['owner'], why: '会话停下来问的只有属主本人能答：动手前问的那一步批了，它就在那台电脑上照做；让他选的几题，答案写进会话，就是他选的' },
   { action: 'mcp.grants-update-sessions', only: ['owner'], why: '进会话的工具（看清单、读、说一句）只有登录着的属主本人给得出去：别的管理员、管理口令自己也看不了会话，不能先给出去再借它的令牌看' },
   { action: 'mcp.access-approve-sessions', only: ['owner'], why: '批准申请和直接给是同一条规矩：进会话的工具只有登录着的属主本人批得了' },
-  { action: 'node-session.pair', only: ['owner'], why: '给节点配「属主本人的话」只有属主本人能做：配的是谁，节点以后就把谁的话当成本人说的；管理口令、本机命令行都不是属主本人' },
+  { action: 'node-session.model-look', only: ['owner'], why: '一个会话用哪个模型、能换成哪几个只给属主本人看' },
+  { action: 'node-session.model', only: ['owner'], why: '换模型只有属主本人能做：换了从下一次请求起就用新的，也成了那台给新会话用的默认' },
+  { action: 'node-session.pair', only: ['owner'], why: '给节点配「属主本人的话」「他亲手办的几样」「看会话的文件」，续看会话那一份，都只有属主本人能做：配的是谁，节点以后就把谁当成本人；管理口令、本机命令行都不是属主本人' },
   // #1107 B-3 第三片：按人代办委托——签、列、撤都只认签的人本人（登录会话认出的启用的人）。
   // 委托是把本人的权限托给别人，口令、命令行、席位令牌谁来的都不算「本人」；列、撤也只看自己的（撤销只认签的人）。
   { action: 'person-delegations.list', only: ['person'], why: '代办委托的清单只认人：只列登录着的本人自己的委托。管理口令、本机命令行、席位都不是人，一律不能' },

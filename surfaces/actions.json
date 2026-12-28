@@ -239,6 +239,8 @@
       "GET /api/node-sessions/open  -> node-session.open-list  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/open  -> node-session.open  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/permits  -> node-session.permit  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "GET /api/node-sessions/model  -> node-session.model-look  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "POST /api/node-sessions/model  -> node-session.model  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/pair  -> node-session.pair  admin  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/skills/:slug/install  -> skill.install  admin",
       "GET /api/skills/:slug/verify  -> skill.verify  read",
@@ -904,11 +906,25 @@
         "why": "批准申请和直接给是同一条规矩：进会话的工具只有登录着的属主本人批得了"
       },
       {
+        "action": "node-session.model-look",
+        "only": [
+          "owner"
+        ],
+        "why": "一个会话用哪个模型、能换成哪几个只给属主本人看"
+      },
+      {
+        "action": "node-session.model",
+        "only": [
+          "owner"
+        ],
+        "why": "换模型只有属主本人能做：换了从下一次请求起就用新的，也成了那台给新会话用的默认"
+      },
+      {
         "action": "node-session.pair",
         "only": [
           "owner"
         ],
-        "why": "给节点配「属主本人的话」只有属主本人能做：配的是谁，节点以后就把谁的话当成本人说的；管理口令、本机命令行都不是属主本人"
+        "why": "给节点配「属主本人的话」「他亲手办的几样」「看会话的文件」，续看会话那一份，都只有属主本人能做：配的是谁，节点以后就把谁当成本人；管理口令、本机命令行都不是属主本人"
       },
       {
         "action": "person-delegations.list",
