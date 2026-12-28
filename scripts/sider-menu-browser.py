@@ -47,7 +47,7 @@ def slow(page):
 def settled(pg, sel, timeout=10000): pg.wait_for_function(SETTLED, arg=sel, timeout=timeout)
 
 # 原型的一级入口是 全景、事项、驾驶舱、领域、谁能做什么、工作台市场、经验库；「团队」先保留（统筹 11-20：领域第 1 步不替换团队），排在领域后面
-MAIN = ['全景', '事项', '驾驶舱', '领域', '团队', '谁能做什么', '工作台市场', '经验库']
+MAIN = ['全景', '事项', '驾驶舱', '领域', '团队', '谁能做什么', '工作台市场', '经验库', '知识树']
 ADMIN = ['MCP 网关', '凭据库', '类型管理', '设置']
 SIDE = '[data-testid=wm-side]'
 MAIN_JS = """[...document.querySelectorAll('[data-testid=wm-side] nav[aria-label="工作"] .wm-nav-item')].map(e=>{const cs=getComputedStyle(e);return [e.innerText.split('\\n')[0].trim(), cs.color, [...(e.querySelector('.wm-nav-icon .anticon')?.classList||[])].find(c=>c.startsWith('anticon-'))||null]})"""
@@ -56,7 +56,7 @@ with sync_playwright() as p:
     b = p.chromium.launch(); pg = b.new_page(viewport={'width': 1440, 'height': 900})
     slow(pg)
     # 旧路由、新路由直接打开都还在（不被重定向到 /），外壳都在
-    for path in ['/', '/work-items', '/sessions', '/cockpit', '/team', '/access', '/market', '/knowledge', '/attention', '/sops', '/mcp-gateways', '/types', '/settings']:
+    for path in ['/', '/work-items', '/sessions', '/cockpit', '/team', '/access', '/market', '/knowledge', '/knowledge-tree', '/attention', '/sops', '/mcp-gateways', '/types', '/settings']:
         pg.goto(M + path); pg.wait_for_selector(SIDE)
         check(f'业务面 {path} 直接打开可用（未被重定向到 /）', pg.evaluate('location.pathname') == path, pg.evaluate('location.pathname'))
     pg.goto(M + '/'); pg.wait_for_selector(SIDE)

@@ -18,6 +18,7 @@ export type BuiltInRoutePluginId =
   | 'wm.page.knowledge'
   | 'wm.page.knowledge-projects'
   | 'wm.page.knowledge-item'
+  | 'wm.page.knowledge-tree'
   | 'wm.page.cockpit'
   | 'wm.page.cockpit-detail'
   | 'wm.page.market'
@@ -77,6 +78,7 @@ export const BUILT_IN_ROUTE_MANIFEST: readonly BuiltInRouteContribution[] = Obje
   Object.freeze({ pluginId: 'wm.page.knowledge', path: '/knowledge', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.knowledge-projects', path: '/knowledge/projects', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.knowledge-item', path: '/knowledge/:key', layout: 'shell' }),
+  Object.freeze({ pluginId: 'wm.page.knowledge-tree', path: '/knowledge-tree', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.cockpit', path: '/cockpit', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.cockpit-detail', path: '/cockpit/:id', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.market', path: '/market', layout: 'shell' }),

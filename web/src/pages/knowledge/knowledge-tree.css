@@ -1,0 +1,286 @@
+/* 知识树页面与画布样式：颜色、字号、间距、圆角、阴影全部来自 DESIGN.md 的 --wm-* 变量，自动适配浅色/深色主题。 */
+
+.wm-kt-intro {
+  margin-bottom: 0;
+}
+
+.wm-kt-stat-value {
+  margin: var(--wm-space-1) 0;
+}
+
+.wm-kt-stat-primary {
+  color: var(--wm-color-primary);
+}
+
+.wm-kt-stat-success {
+  color: var(--wm-color-success-text);
+}
+
+.wm-kt-stat-text {
+  color: var(--wm-color-text);
+}
+
+.wm-kt-mono-caption {
+  font-family: var(--wm-font-mono);
+  font-size: var(--wm-font-size-caption);
+}
+
+.wm-kt-progress {
+  margin: var(--wm-space-2) 0 var(--wm-space-1);
+}
+
+.wm-kt-toolbar {
+  width: 100%;
+  justify-content: space-between;
+  margin-bottom: var(--wm-space-3);
+}
+
+.wm-kt-search {
+  width: 240px;
+}
+
+.wm-kt-depth-select {
+  width: 112px;
+}
+
+.wm-kt-meta-select {
+  width: 160px;
+}
+
+.wm-kt-row-clickable {
+  cursor: pointer;
+}
+
+.wm-kt-space-between {
+  width: 100%;
+  justify-content: space-between;
+}
+
+.wm-kt-meta-card {
+  background: var(--wm-color-primary-subtle);
+  border-color: var(--wm-color-border);
+}
+
+.wm-kt-meta-title {
+  color: var(--wm-color-primary);
+}
+
+.wm-kt-body-sm {
+  font-size: var(--wm-font-size-body-sm);
+}
+
+.wm-kt-list-flush {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.wm-kt-divider {
+  margin: var(--wm-space-1) 0;
+}
+
+.wm-kt-form-item-tight {
+  margin-bottom: var(--wm-space-1);
+}
+
+.wm-kt-form-item-last {
+  margin-bottom: 0;
+}
+
+.wm-kt-rank-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 var(--wm-space-1);
+  border-radius: var(--wm-radius-full);
+  font-size: var(--wm-font-size-caption);
+  font-weight: var(--wm-font-weight-caption-strong);
+  background: var(--wm-color-neutral-bg);
+  color: var(--wm-color-neutral);
+}
+
+.wm-kt-rank-badge-top {
+  background: var(--wm-color-primary);
+  color: var(--wm-color-on-primary);
+}
+
+/* 树画布 */
+.wm-kt-outline-wrap {
+  padding: var(--wm-space-3);
+}
+
+.wm-kt-canvas-stage {
+  position: relative;
+  height: 580px;
+  background: var(--wm-color-page);
+  border-radius: var(--wm-radius-md);
+  border: 1px solid var(--wm-color-border);
+  overflow: hidden;
+}
+
+.wm-kt-canvas-tools {
+  position: absolute;
+  top: var(--wm-space-3);
+  left: var(--wm-space-3);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: var(--wm-space-1);
+  background: var(--wm-color-surface);
+  padding: var(--wm-space-1) var(--wm-space-2);
+  border-radius: var(--wm-radius-md);
+  border: 1px solid var(--wm-color-border);
+  box-shadow: var(--wm-shadow-1);
+}
+
+.wm-kt-canvas-tools .ant-btn,
+.wm-kt-rings-tools .ant-btn {
+  min-width: 32px;
+  min-height: 32px;
+}
+
+.wm-kt-canvas-action {
+  position: absolute;
+  top: var(--wm-space-3);
+  right: var(--wm-space-3);
+  z-index: 5;
+}
+
+.wm-kt-zoom-label {
+  font-size: var(--wm-font-size-caption);
+  padding-left: var(--wm-space-1);
+}
+
+.wm-kt-legend {
+  position: absolute;
+  bottom: var(--wm-space-3);
+  left: var(--wm-space-3);
+  z-index: 5;
+  display: flex;
+  gap: var(--wm-space-3);
+  font-size: var(--wm-font-size-caption);
+  color: var(--wm-color-text-secondary);
+  background: var(--wm-color-surface);
+  padding: var(--wm-space-1) var(--wm-space-3);
+  border-radius: var(--wm-radius-md);
+  border: 1px solid var(--wm-color-border);
+}
+
+.wm-kt-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: var(--wm-space-1);
+  vertical-align: middle;
+}
+
+.wm-kt-swatch-root {
+  background: var(--wm-color-primary-subtle);
+  border: 1.5px solid var(--wm-color-primary);
+}
+
+.wm-kt-swatch-branch {
+  background: var(--wm-color-surface);
+  border: 1.5px solid var(--wm-color-border-strong);
+}
+
+.wm-kt-swatch-breaker {
+  background: var(--wm-color-success-bg);
+  border: 1.5px solid var(--wm-color-success);
+}
+
+.wm-kt-svg {
+  display: block;
+  user-select: none;
+  cursor: grab;
+}
+
+.wm-kt-svg-grabbing {
+  cursor: grabbing;
+}
+
+.wm-kt-node {
+  cursor: pointer;
+}
+
+.wm-kt-empty-hint {
+  position: absolute;
+  bottom: var(--wm-space-12);
+  right: var(--wm-space-5);
+  background: var(--wm-color-surface);
+  padding: var(--wm-space-3) var(--wm-space-4);
+  border-radius: var(--wm-radius-md);
+  border: 1px solid var(--wm-color-border);
+  box-shadow: var(--wm-shadow-2);
+  max-width: 320px;
+}
+
+.wm-kt-star-warning {
+  color: var(--wm-color-warning);
+}
+
+/* 年轮画布 */
+.wm-kt-rings-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--wm-space-3);
+}
+
+.wm-kt-rings-box {
+  position: relative;
+  width: 100%;
+  max-width: 500px;
+  aspect-ratio: 1 / 1;
+  background: var(--wm-color-surface);
+  border-radius: var(--wm-radius-md);
+  border: 1px solid var(--wm-color-border);
+  overflow: hidden;
+}
+
+.wm-kt-rings-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: default;
+}
+
+.wm-kt-rings-canvas-hover {
+  cursor: pointer;
+}
+
+.wm-kt-rings-tip {
+  position: absolute;
+  left: var(--wm-space-3);
+  bottom: var(--wm-space-3);
+  right: var(--wm-space-3);
+  background: var(--wm-color-raised);
+  color: var(--wm-color-text);
+  border: 1px solid var(--wm-color-border-strong);
+  box-shadow: var(--wm-shadow-2);
+  padding: var(--wm-space-2) var(--wm-space-3);
+  border-radius: var(--wm-radius-md);
+  font-size: var(--wm-font-size-caption);
+  pointer-events: none;
+}
+
+.wm-kt-rings-tip-title {
+  font-weight: var(--wm-font-weight-caption-strong);
+  margin-bottom: var(--wm-space-1);
+}
+
+.wm-kt-rings-tip-meta {
+  font-family: var(--wm-font-mono);
+  color: var(--wm-color-text-secondary);
+}
+
+.wm-kt-rings-legend {
+  font-size: var(--wm-font-size-caption);
+  color: var(--wm-color-text-secondary);
+}
+
+.wm-kt-rings-legend-milestone {
+  color: var(--wm-color-success-text);
+}

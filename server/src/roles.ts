@@ -70,6 +70,8 @@ export const BUSINESS_DOMAINS: readonly string[] = [
   'bench-store',
   // 经验库（依据、经验、方法、检查）：公司的业务知识，系统管理员缺省看不到
   'knowledge',
+  // 知识树（全团队共养的分叉领域树与年轮总账；元领域维护归管理类）
+  'knowledge-tree',
   // 领域和领域规范（规范 15）：规范决定 AI 在这个领域怎么干活，是业务内容，系统管理员缺省看不到
   'area',
   // 报告的维度和模板（第 19 篇）：维度决定一份报告要回答什么，是业务内容，系统管理员缺省看不到
@@ -158,7 +160,7 @@ export const BLOCKS: readonly { key: string; name: string; domains: readonly str
   { key: 'session', name: '各节点的会话', domains: ['node-session'] },
   { key: 'attention', name: '关注', domains: ['attention'] },
   { key: 'bench-data', name: '工作台数据', domains: ['app-data', 'bench-store', 'mcp-rest', 'mcp-tool'] },
-  { key: 'knowledge', name: '经验库', domains: ['knowledge'] },
+  { key: 'knowledge', name: '经验库', domains: ['knowledge', 'knowledge-tree'] },
   // 领域（规范 15）：业务域，单独一块（团队那一块全是系统域，混进去会让一块里系统、业务掺着）
   { key: 'area', name: '领域', domains: ['area', 'report'] },
   { key: 'team', name: '团队与 AI 员工', domains: ['binding', 'department', 'principal', 'relation', 'team'] },
@@ -292,7 +294,7 @@ export function matrixSummary(cells: Record<string, Record<Kind, Cell>>): { see:
 
 /** 普通员工能写的：提需求、补充说明——开建 run、保存一步、完成、交附件，往台里提交数据和文件 */
 export const MEMBER_WRITE_ACTIONS: readonly string[] = [
-  'app-data.submit', 'app-data.upload', 'sop-run.file-refs', 'sop-run.file-upload', 'sop-run.finish', 'sop-run.save', 'sop-run.start',
+  'app-data.submit', 'app-data.upload', 'knowledge-tree.branch-create', 'knowledge-tree.knowledge-write', 'sop-run.file-refs', 'sop-run.file-upload', 'sop-run.finish', 'sop-run.save', 'sop-run.start',
 ];
 
 /**

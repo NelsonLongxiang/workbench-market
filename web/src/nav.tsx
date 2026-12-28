@@ -6,6 +6,7 @@ import {
   ApartmentOutlined,
   AppstoreOutlined,
   BookOutlined,
+  BranchesOutlined,
   ClusterOutlined,
   CommentOutlined,
   DashboardOutlined,
@@ -38,6 +39,7 @@ const BASE_GROUPS: NavGroup[] = [
     { path: '/access', name: '谁能做什么', icon: <SafetyOutlined /> },
     { path: '/market', name: '工作台市场', section: '市场与知识', icon: <AppstoreOutlined /> },
     { path: '/knowledge', name: '经验库', icon: <BookOutlined /> },
+    { path: '/knowledge-tree', name: '知识树', icon: <BranchesOutlined /> },
   ] },
   { key: '/g/legacy', name: '旧入口', hidden: true, pages: [
     { path: '/attention', name: '等你拍板', icon: null },
