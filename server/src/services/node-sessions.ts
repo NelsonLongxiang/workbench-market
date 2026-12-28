@@ -49,7 +49,7 @@ export const machineOf = (v: unknown): JsonObject | undefined => {
   return id || name ? { ...(id ? { id } : {}), ...(name ? { name } : {}), ...(seenAt ? { seen_at: seenAt } : {}) } : undefined;
 };
 
-/** 断线、那台重启停下的目标，宿主自己会接着转（0.8.32 起）：接过几次、最近一次几时、下一次几时；over 是不再自己接，why 是为什么停 */
+/** 断线、那台重启停下的目标，宿主自己会接着转（0.8.32 起）；没事可做的，自己歇一会儿再转（0.8.37 起）：接过几次、最近一次几时、下一次几时；over 是不再自己接，why 是为什么停、为什么歇 */
 const pickupOf = (v: unknown): JsonObject | undefined => (object(v) && Number.isSafeInteger(v.times) && (v.times as number) >= 0
   ? { times: v.times, at: instant(v.at), next: instant(v.next), ...(v.over === true ? { over: true } : {}), why: clip(v.why, 40) } : undefined);
 /** 它的目标走到哪：在转，或者停着、为什么停，转了几轮。立的是什么目标不交出去 */
@@ -86,8 +86,8 @@ const permitsOf = (v: unknown): JsonObject[] => (Array.isArray(v) ? v.slice(0, 8
 
 /** 页面上能对一个会话办的几样：翻看、说一句、停下这一轮 */
 const ABILITIES = ['read', 'say', 'stop'];
-/** 别的电脑上的窗口，为什么不能代他打字：那台没开、不在能代打的窗口里、会话已经结束 */
-const MUTE = ['off', 'window', 'exited'];
+/** 别的电脑上的窗口，为什么不能代他打字：那台没开、不在能代打的窗口里、会话已经结束、那台 Mac 的「终端」这会儿不收字（0.8.37 起） */
+const MUTE = ['off', 'window', 'exited', 'access'];
 
 /** 节点给的一行收成页面要的样子。认不出编号的、归档了的不要。tells：那台说得出目标走到哪，没写就是没有目标（null） */
 function rowOf(raw: unknown, tells = false): JsonObject | null {

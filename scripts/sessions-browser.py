@@ -514,6 +514,8 @@ def walk(p):
     for pickup in ({'times': 1, 'at': soon - 3_600_000, 'next': soon}, {'times': 3, 'at': soon - 3_600_000, 'over': True}):
         was = state(); now(tells={43: broke('SERVER', goal={**goal_at('disarmed')['goal'], 'pickup': pickup})}); until(pg, lambda: state() != was); shows.append([re.sub(r'\d+月\d+日 ', '', ' '.join(state())), next(part for part in ('idle', 'stopped', 'waiting') if '轴承寿命试算' in in_part(pg, part))])
     check('那台会自己接着转的：写明几时接、第几次，不算停了；接了几次没成的，写明等他处理，回到「停了」', shows == [[f'等着接回 模型断了，{hm(soon)} 自动接回（第 2 次） 2/9 轮', 'idle'], ['停了 模型断了，自动接了 3 次没成，等你处理 2/9 轮', 'stopped']], shows)
+    was = state(); now(tells={43: {'goal': {'state': 'active', 'rounds': 2, 'maxRounds': 9, 'pickup': {'times': 0, 'at': soon - 3_600_000, 'next': soon, 'why': 'rest'}}}}); until(pg, lambda: state() != was)
+    check('没事可做、自己歇一会儿的：写「歇着」、几点再看，不写在转、不写断过，不算停了', re.sub(r'\d+月\d+日 ', '', ' '.join(state())) == f'歇着 目标歇着，{hm(soon)} 再看 2/9 轮' and '轴承寿命试算' in in_part(pg, 'idle'), [state(), in_part(pg, 'idle')])
     shut = [apart.locator('summary').inner_text().split(), apart.locator('li:visible').count()]; apart.locator('summary').click(); mine = lambda: [[' '.join(x.locator('b').all_inner_texts()), x.locator('.wm-ss-quiet').inner_text().split(' · ')[1:]] for x in apart.locator('li:visible').all()]
     shows = [mine(), pg.evaluate(SMALL, '[data-testid=sessions-outside]'), pale_in_both(pg, '[data-testid=sessions-outside]')]; outside.clear()
     with pg.context.expect_page() as tab: apart.locator('li', has_text='吊具年检排期').get_by_role('link', name='在 DSH 打开').click()
@@ -757,8 +759,8 @@ def walk(p):
     check('先要少一点，长的那几句随后取全，停在最后一句上', whole and at_end(pg) and took[0] == 'limit=40&chars=2000' and len(took) == 2 and re.fullmatch(r'limit=1&chars=4000&before=\d+', took[1]) is not None, [whole, at_end(pg), took, said(pg).last.inner_text()[-60:]])
     def listed_as(**more): ctl(ahead=pg.evaluate('Date.now()') - round(time.time() * 1000), row=['甲', FAR, more], heard=True); ctl(ahead=0); pg.clock.fast_forward(31_000); pg.wait_for_timeout(500)
     told = [mute.inner_text()]
-    for why in ('window', 'exited', None): was = mute.inner_text(); listed_as(mute=why); until(pg, lambda: mute.inner_text() != was); told.append(mute.inner_text())
-    check('说不了话的写明为什么、去哪说：没开、不在能代打的窗口里、已经结束、那台没说的', told == ['那台电脑上还没打开「替你打字」，在这里只能看。要说话，去它自己的窗口里说。', '它不在能代打的窗口里（只认 Mac 的「终端」和 tmux），在这里只能看。要说话，去它自己的窗口里说。', '它已经结束了，在这里只能看。', '这个会话在这里只能看。要说话，去它自己的窗口里说。'] and out.count() == 0, told)
+    for why in ('window', 'exited', 'access', None): was = mute.inner_text(); listed_as(mute=why); until(pg, lambda: mute.inner_text() != was); told.append(mute.inner_text())
+    check('说不了话的写明为什么、去哪说：没开、不在能代打的窗口里、已经结束、「终端」不收字、那台没说的', told == ['那台电脑上还没打开「替你打字」，在这里只能看。要说话，去它自己的窗口里说。', '它不在能代打的窗口里（只认 Mac 的「终端」和 tmux），在这里只能看。要说话，去它自己的窗口里说。', '它已经结束了，在这里只能看。', '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，在这里只能看。点过以后一两分钟，这里就又能说了。要说话，去它自己的窗口里说。', '这个会话在这里只能看。要说话，去它自己的窗口里说。'] and out.count() == 0, told)
     listed_as(can=['read', 'say']); until(pg, lambda: out.count() == 1)
     check('那台开了，就能说：输入框和常用的话都在；打进窗口的没有先后可选，也不给「让它自己一直做」', mute.count() == 0 and saying_of(pg).get_by_role('button').all_inner_texts() == ['按你推荐的做', '接着做', '说说做到哪了、卡在哪', '先别动，等我看完'] and pg.get_by_test_id('session-how').count() == 0 and pg.get_by_test_id('session-stop').count() == 0, pg.get_by_test_id('session-phrases').all_inner_texts())
     into = lambda: [g for g in ctl()['got'] if g['body'].get('id') == FAR]; words = lambda: [g['body']['text'] for g in into()]; ids = lambda n: sorted({g['body']['request_id'] for g in into()[n:]}); left_in = lambda: box.inner_text().strip(); says = lambda text: sum(text in t for t in said(pg).all_inner_texts())
@@ -808,7 +810,7 @@ def walk(p):
     FOUR, shows = '第 8 张先放着。', []
     for why in ('dialog', 'draft', 'view', 'closed', 'access', 'unsent'):
         ctl(windows=[why]); was = unsent.all_inner_texts(); left_in() or box.fill(FOUR); out.click(); until(pg, lambda: unsent.count() == 1 and unsent.all_inner_texts() != was); shows.append([unsent.inner_text(), left_in()])
-    check('打不进去的，一样一样写明为什么、去哪弄好；字都还在', shows == [[t, FOUR] for t in ('那个窗口弹着一道题，要先去那里答它。这句没有送过去。', '那个窗口里有你打了一半没发的字，先去发掉或删掉。这句没有送过去。', '那个窗口停在别的画面，看不到输入框。这句没有送过去。', '那个会话已经不在它的窗口里了，这句没有送过去。', '那台电脑还没允许这个程序控制「终端」，这句没有送过去。', '看不出它收下了：可能还停在它的输入框里，也可能没打进去。去那个窗口看一眼。')] and says(FOUR) == 0, shows)
+    check('打不进去的，一样一样写明为什么、去哪弄好；字都还在', shows == [[t, FOUR] for t in ('那个窗口弹着一道题，要先去那里答它。这句没有送过去。', '那个窗口里有你打了一半没发的字，先去发掉或删掉。这句没有送过去。', '那个窗口停在别的画面，看不到输入框。这句没有送过去。', '那个会话已经不在它的窗口里了，这句没有送过去。', '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，这句没有送过去。', '看不出它收下了：可能还停在它的输入框里，也可能没打进去。去那个窗口看一眼。')] and says(FOUR) == 0, shows)
     box.fill('/clear'); out.click(); command = until(pg, lambda: unsent.all_inner_texts() == ['「/」「!」开头的是命令，要去它自己的窗口里打，这句没有送过去。']); box.fill(FOUR); n = len(into()); by_script(pg, '[data-composer-card] button:not([disabled])')
     check('命令不替他打；页面脚本点的「发出」不送，写明要他本人亲手点', command and until(pg, lambda: unsent.all_inner_texts() == ['别的电脑上开着的窗口只认市场属主本人亲手点：这句没有送过去。']) and len(into()) == n and left_in() == FOUR and not pg.errors, [command, unsent.all_inner_texts(), words()[n:], left_in(), pg.errors])
     listed_as(state='stopped', why='dialog'); ctl(live=[FAR, {'state': 'stopped', 'why': 'dialog'}]); pg.clock.fast_forward(31_000)

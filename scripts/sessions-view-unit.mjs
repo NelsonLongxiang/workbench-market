@@ -1029,6 +1029,14 @@ test('不再自己接的，算停了、等他处理，写明为什么；接回�
   assert.deepEqual(at12({ ...goal(), pickup: { times: 1, at: clock(11, 50) } }, { state: 'working', at: NOON }), ['working', '在干活', '目标在转 3/9 轮 · 模型断过，11:50 已自动接回']);
   assert.deepEqual([at12(taken({})), at12({ ...goal(), pickup: { times: 0 } }, { state: 'working', at: NOON })], [['stopped', '停了', '目标停着 3/9 轮'], ['working', '在干活', '目标在转 3/9 轮']]);
 });
+test('还在转、自己歇一会儿的目标：不写在转，也不写断过，写明几点再看；一直停在同一句报错上的，写明是工具出错；在干活的、说完了没看的，签上照旧', () => {
+  const rests = (pickup) => ({ ...goal(), pickup: { times: 0, at: clock(11, 45), next: clock(12, 30), ...pickup } });
+  assert.deepEqual([at12(rests({ why: 'rest' })), at12(rests({ why: 'same-error', next: clock(0, 10, 25) }))], [['idle', '歇着', '目标歇着，12:30 再看 · 3/9 轮'], ['idle', '歇着', '同一个工具连着出错，目标歇着，12月25日 00:10 再试 · 3/9 轮']]);
+  assert.equal(toneOf('idle'), 'plain');
+  assert.deepEqual([at12(rests({ why: 'rest' }), { state: 'working', at: NOON }), at12(rests({ why: 'rest' }), { said: { text: '眼下没有要做的。', at: NOON + 1 } })], [['working', '在干活', '目标歇着，12:30 再看 · 3/9 轮'], ['unread', '还没看', '目标歇着，12:30 再看 · 3/9 轮']]);
+  assert.deepEqual([at12(rests({ why: 'rest', next: undefined })), at12(rests({ why: 'rest', times: 2, next: undefined }))], Array(2).fill(['idle', '空着', '目标在转 3/9 轮']), '没说几时再看的，不写歇着，也不写断过');
+  assert.deepEqual([at12(rests({ why: 'constructor' })), at12(rests({ why: undefined })), at12({ ...rests({ why: 'rest' }), state: 'stopped', why: 'paused' })], [...Array(2).fill(['idle', '空着', '目标在转 3/9 轮 · 模型断过，11:45 已自动接回']), ['idle', '等着接回', '模型断线，12:30 自动接回（第 1 次） · 3/9 轮']], '没见过的词照旧');
+});
 const PICK = '第 1 题：几点停？ 选项：1. 20:00：夜班之前；2. 22:00：夜班之后。去它在 Mac 上的窗口里点。';
 const farRow = (more = {}, id = 'claude-code:1') => allRows([{ node: node('peer_a'), asked: NOW, sessions: [session(id, { harness: 'claude-code', can: ['read', 'say'], at: NOW - 60_000, machine: { id: 'm1', name: '机器一', seen_at: NOW - 20_000 }, ...more })] }])[0];
 const onList = (r) => withTail(r, undefined, SEEN, NOW);
@@ -1040,10 +1048,11 @@ test('别的电脑上开着的窗口，能说话的在这里就回得了；停�
   const rows = [onList(farRow({ state: 'stopped', why: 'dialog', at: NOW }, 'claude-code:1')), onList(farRow({ waiting: [{ what: '选哪家？', since: ago(3) }] }, 'claude-code:2'))];
   assert.deepEqual([first(rows, SEEN)?.id, first(rows.slice(0, 1), SEEN)?.id], ['claude-code:2', 'claude-code:1'], '先替他开在这里回得了的');
 });
-test('只能看的，写明为什么：那台没打开、窗口不对、结束了、那台不认他从这里说的话；没说为什么的照旧', () => {
+test('只能看的，写明为什么：那台没打开、窗口不对、结束了、「终端」不收字、那台不认他从这里说的话；没说为什么的照旧', () => {
   const at = (mute, heard = true) => muteText(farRow({ can: ['read'], ...(mute ? { mute } : {}) }), heard);
   assert.deepEqual([at('off'), at('window'), at('exited'), at(undefined, false), at(), at('new-one')], ['那台电脑上还没打开「替你打字」，在这里只能看。要说话，去它自己的窗口里说。', '它不在能代打的窗口里（只认 Mac 的「终端」和 tmux），在这里只能看。要说话，去它自己的窗口里说。', '它已经结束了，在这里只能看。',
     '那台现在不认你从这里说的话，在这里只能看。要说话，去它自己的窗口里说。', '这个会话在这里只能看。要说话，去它自己的窗口里说。', '这个会话在这里只能看。要说话，去它自己的窗口里说。']);
+  assert.equal(at('access'), '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，在这里只能看。点过以后一两分钟，这里就又能说了。要说话，去它自己的窗口里说。');
   const other = (harness, mute, heard = true) => muteText(farRow({ harness, can: ['read'], ...(mute ? { mute } : {}) }), heard);
   assert.deepEqual([other('codex'), other('pi-web'), other('codex', 'off'), other('pi-web', undefined, false), other('codex', 'exited')], ['Codex 的会话在这里只能看。要说话，去 机器一 的 Codex 里说。', 'Pi Web 的会话在这里只能看。要说话，去 机器一 的 Pi Web 里说。',
     '那台电脑上还没打开「替你打字」，在这里只能看。要说话，去 机器一 的 Codex 里说。', '那台现在不认你从这里说的话，在这里只能看。要说话，去 机器一 的 Pi Web 里说。', '它已经结束了，在这里只能看。'], '一个程序管着好些会话的，写去哪台的哪一个里说');

@@ -12,7 +12,7 @@ import { permitLine, type Permit } from './permit-view.ts';
 import type { SessionEvent } from './seat-session.ts';
 
 /** 一个会话的目标走到哪：在转（active），或者停着（stopped）、为什么停；转了几轮、最多几轮。
- *  pickup：模型断了、那台重启过停下的，宿主自己接（0.8.32 起）：接过几次、最近一次几时、下一次几时；over 是不再自己接；why 是那台重启停下的 */
+ *  pickup：模型断了、那台重启过停下的，宿主自己接（0.8.32 起）：接过几次、最近一次几时、下一次几时；over 是不再自己接；why 是那台重启停下的，或者（还在转的）它自己歇一会儿 */
 export interface Goal { state: string; why?: string; rounds: number; maxRounds: number; pickup?: { times: number; at?: number; next?: number; over?: boolean; why?: string } }
 export interface SessionRow {
   id: string; name: string; harness: string; state: string;
@@ -198,14 +198,14 @@ export interface Live { key: string; state: string; why?: string; heard: number;
 /** 别的电脑一分钟才往上报一次：窗口读到的比清单新，先照窗口的，等它再报上来。不停在弹窗上了，原来等他点的那一题也就过去了；它记着等他定的几件还在等 */
 export const withLive = (r: Row, live?: Live): Row => (!r.machine || live?.key !== r.key || live.heard <= (r.machine.seen_at ?? Infinity) ? r
   : { ...r, state: live.state, why: live.why, at: Math.max(r.at ?? 0, live.at ?? 0) || undefined, machine: { ...r.machine, seen_at: live.heard }, ...(live.why === 'dialog' ? {} : { waiting: r.waiting?.filter((w) => !offeredIn(w.what)), permits: undefined }) });
-const MUTE: Record<string, string> = { off: '那台电脑上还没打开「替你打字」，', window: '它不在能代打的窗口里（只认 Mac 的「终端」和 tmux），', exited: '它已经结束了，' };
+const MUTE: Record<string, string> = { off: '那台电脑上还没打开「替你打字」，', window: '它不在能代打的窗口里（只认 Mac 的「终端」和 tmux），', exited: '它已经结束了，', access: '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，' };
 /** 开在自己的窗口里的几家；别的（Codex、Pi Web）是一个程序管着好些会话，写去哪台的哪一个里说 */
 const WINDOWED = new Set(['dsh', 'claude-code', 'antigravity']);
 /** 只能看的，写明为什么、去哪说。heard：那台认不认他从这里说的话 */
 export function muteText(r: Row, heard: boolean): string {
   if (reportedChat(r) && r.can.includes('say') && !heard) return '这个节点尚未授权市场以你的身份发送消息。';
   const name = harnessText(r.harness), own = WINDOWED.has(r.harness), why = MUTE[r.mute ?? ''] ?? (heard ? own ? '这个会话' : `${name} 的会话` : '那台现在不认你从这里说的话，');
-  return `${why}在这里只能看。${r.mute === 'exited' ? '' : `要说话，去${own ? '它自己的窗口' : ` ${r.where} 的 ${name} `}里说。`}`;
+  return `${why}在这里只能看。${r.mute === 'exited' ? '' : `${r.mute === 'access' ? '点过以后一两分钟，这里就又能说了。' : ''}要说话，去${own ? '它自己的窗口' : ` ${r.where} 的 ${name} `}里说。`}`;
 }
 /** 清单能不能在后台去会话里看 */
 export const near = (r: Row): boolean => r.can.includes('read') && !far(r);
@@ -433,10 +433,14 @@ const helpless = ({ failed }: Pick<Row, 'failed'>): boolean => !!failed && [NO_K
 const STANDS: Record<string, string> = { paused: '目标按停了', disarmed: '目标停着', blocked: '它说目标做不下去', 'round-limit': '目标的轮数用完了' };
 /** 停着、可是宿主到点会自己接着转的：不用他管 */
 const healing = ({ goal }: Pick<Row, 'goal'>): boolean => goal?.state === 'stopped' && !!goal.pickup?.next && !goal.pickup.over;
-/** 停下的目标，宿主几时自己接、接没接成；接回了的，也写一句断过 */
+/** 还在转、可是自己歇着的：没事可做，或者连着几轮停在同一句报错上。到点接着转，不用他管 */
+const RESTS = new Map([['rest', ['目标歇着', '再看']], ['same-error', ['同一个工具连着出错，目标歇着', '再试']]]);
+const napping = ({ goal }: Pick<Row, 'goal'>): boolean => goal?.state === 'active' && !!goal.pickup?.next && RESTS.has(goal.pickup.why ?? '');
+/** 停下的目标，宿主几时自己接、接没接成；接回了的，也写一句断过；歇着的，写明几时再看 */
 function pickupLine({ state, pickup }: Goal, now: number, broke: string): string {
   if (!pickup) return '';
-  const { times, at, next, over, why = '' } = pickup;
+  const { times, at, next, over, why = '' } = pickup, rest = RESTS.get(why);
+  if (state === 'active' && rest) return next ? `${rest[0]}，${clockOf(next, now)} ${rest[1]}` : '';
   if (state === 'active') return at ? `模型断过，${clockOf(at, now)} 已自动接回` : '';
   if (next && !over) return why.startsWith('restart') ? `那台重启过，${clockOf(next, now)} 自动接着做` : `${broke}，${clockOf(next, now)} 自动接回（第 ${times + 1} 次）`;
   if (why === 'restart-old') return '那台停了太久，没有自动接，等你处理';
@@ -447,7 +451,7 @@ function pickupLine({ state, pickup }: Goal, now: number, broke: string): string
 export function goalLine(goal?: Goal | null, now = Date.now(), broke = '模型断线'): string {
   if (!goal || goal.why === 'complete') return '';
   const picked = pickupLine(goal, now, broke), rounds = `${goal.rounds}/${goal.maxRounds} 轮`;
-  return goal.state === 'active' ? [`目标在转 ${rounds}`, picked].filter(Boolean).join(' · ') : picked ? `${picked} · ${rounds}` : `${STANDS[goal.why!] ?? STANDS.disarmed} ${rounds}`;
+  return goal.state === 'active' && !napping({ goal }) ? [`目标在转 ${rounds}`, picked].filter(Boolean).join(' · ') : picked ? `${picked} · ${rounds}` : `${STANDS[goal.why!] ?? STANDS.disarmed} ${rounds}`;
 }
 /** 目标没做完、停在那里，要他说一声才接着转。他自己按停的、宿主会自己接的不算 */
 const stuck = (r: Row): boolean => r.goal?.state === 'stopped' && r.goal.why !== 'complete' && r.goal.why !== 'paused' && !healing(r);
@@ -478,7 +482,7 @@ export const signOf = (r: Row, now = Date.now()): Badge => signed(r, halted(r, n
 const signed = (r: Row, state: Part, now: number): Badge => {
   // 三天没动的照旧写它停了还是空着，只是不上色
   const self = state === 'old' ? selfOf(r) : state;
-  return { text: self === 'other' ? r.state : self === 'idle' && healing(r) ? '等着接回' : self === 'routine' ? CALM[r.calm!] : SIGNS[self] ?? titleOf(self), tone: toneOf(state), state, ...(state === 'working' && still(r, now) ? { quiet: true } : {}) };
+  return { text: self === 'other' ? r.state : self === 'idle' && healing(r) ? '等着接回' : self === 'idle' && napping(r) ? '歇着' : self === 'routine' ? CALM[r.calm!] : SIGNS[self] ?? titleOf(self), tone: toneOf(state), state, ...(state === 'working' && still(r, now) ? { quiet: true } : {}) };
 };
 /** 签后面接着写的：为什么停、目标走到哪、还剩几分钟，签上已经说了的不写 */
 export function beside(r: Row, now = Date.now()): string {

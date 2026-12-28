@@ -701,14 +701,14 @@ try {
   });
   await check('清单照节点写的给：别的电脑上的窗口能不能说话，不能的写着为什么；没见过的原因不给，那台自己的会话不带这一项', async () => {
     const far = (n, more) => ({ id: 'claude-code:' + n, name: '合成窗口' + n, harness: 'claude-code', state: 'idle', machine: { id: 'm-1', name: '合成机器', seenAt: 1_790_000_000_000 }, can: ['read'], ...more });
-    const { sessions } = await list({ list: [far(1, { can: ['read', 'say'] }), ...['off', 'window', 'exited', 'else', 7, null].map((mute, i) => far(2 + i, { mute })), far(9), row(1, { mute: 'off' })] });
-    assert.deepEqual(sessions.map((s) => [s.can.includes('say'), s.mute]), [[true, undefined], [false, 'off'], [false, 'window'], [false, 'exited'], ...Array(4).fill([false, undefined]), [true, undefined]]);
+    const { sessions } = await list({ list: [far(1, { can: ['read', 'say'] }), ...['off', 'window', 'exited', 'access', 'else', 7, null].map((mute, i) => far(2 + i, { mute })), far(9), row(1, { mute: 'off' })] });
+    assert.deepEqual(sessions.map((s) => [s.can.includes('say'), s.mute]), [[true, undefined], [false, 'off'], [false, 'window'], [false, 'exited'], [false, 'access'], ...Array(4).fill([false, undefined]), [true, undefined]]);
   });
-  await check('清单写明停下的目标那台会不会自己接：接过几次、最近和下一次几时、还接不接、为什么停；写得不成样子的不要，目标照给', async () => {
+  await check('清单写明停下的目标那台会不会自己接、还在转的歇到几时：接过几次、最近和下一次几时、还接不接、为什么停、为什么歇；写得不成样子的不要，目标照给', async () => {
     const full = { times: 2, at: 1_790_000_000_000, next: 1_790_000_600_000, why: 'restart' };
     const told = async (...pickups) => (await list({ version: '0.8.33', list: pickups.map((pickup, i) => row(i, { goal: { ...GOAL, pickup } })) })).sessions.map((s) => (assert.deepEqual({ ...s.goal, pickup: undefined }, { ...TOLD, pickup: undefined }), s.goal.pickup));
-    assert.deepEqual(await told({ ...full, note: '合成目标原文-不该交出去' }, { times: 3, over: true }, { times: 1, at: '2026-12-24T08:00:00Z', over: 'x', next: 'x', why: 7 }, undefined, null, 'x', { next: 5 }, { times: -1 }, { times: 1.5 }), [
-      full, { times: 3, over: true }, { times: 1, at: Date.parse('2026-12-24T08:00:00Z') }, ...Array(6).fill(undefined)]);
+    assert.deepEqual(await told({ ...full, note: '合成目标原文-不该交出去' }, { times: 3, over: true }, { times: 1, at: '2026-12-24T08:00:00Z', over: 'x', next: 'x', why: 7 }, undefined, null, 'x', { next: 5 }, { times: -1 }, { times: 1.5 }, { ...full, times: 0, why: 'rest', error: '合成报错-不该交出去' }), [
+      full, { times: 3, over: true }, { times: 1, at: Date.parse('2026-12-24T08:00:00Z') }, ...Array(6).fill(undefined), { ...full, times: 0, why: 'rest' }]);
   });
   await check('他亲手往窗口里送一句：只送一次，走他本人那一份，报上是哪个浏览器；编号只在服务端读得到的 cookie 里，应答、日志里没有，交给节点的是另算的；不带时区', async () => {
     const before = one.requests.length, got = await send(into({ browser: { id: 'x'.repeat(43), name: '页面自报的' } }));
