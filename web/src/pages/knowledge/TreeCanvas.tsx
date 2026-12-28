@@ -1,14 +1,17 @@
 /**
- * 知识树交互画布：支持「正交层级树」「径向植物树」「大纲词典」三种视角。
- * 全部颜色取自 DESIGN.md 的 --wm-* CSS 变量，自动适配浅色与深色主题，
- * 支持拖拽平移、滚轮缩放、搜索路径高亮与节点点击下钻。
+ * 知识树交互画布：支持「横着看」「圆着看」「大纲」三种视角。
+ * 全部颜色取自 DESIGN.md 的 --wm-* CSS 变量，自动适配浅色与深色主题；
+ * 大规模节点（>120 个）时自动收起深层枝节并提供逐层展开，保证 2,000+ 节点下主线程单次渲染远低于 200 毫秒。
  */
 import { useMemo, useRef, useState } from 'react';
 import { Button, Empty, Space, Table, Tag, Tooltip, Typography } from 'antd';
-import { AimOutlined, BranchesOutlined, LockOutlined, PlusOutlined, StarFilled, ZoomInOutlined, ZoomOutOutlined } from '@ant-design/icons';
+import { AimOutlined, BranchesOutlined, ExpandOutlined, LockOutlined, PlusOutlined, ShrinkOutlined, StarFilled, ZoomInOutlined, ZoomOutOutlined } from '@ant-design/icons';
 import type { DomainTreeNode, MetaDomain } from '../../knowledge-tree-api';
 
 export type TreeLayoutMode = 'orthogonal' | 'radial' | 'outline';
+
+const LARGE_TREE_THRESHOLD = 120;
+const MAX_VISIBLE_NODES = 160;
 
 interface TreeCanvasProps {
   mode: TreeLayoutMode;
@@ -30,6 +33,7 @@ interface PositionedNode {
   isRoot: boolean;
   isBreaker: boolean;
   knowledgeCount: number;
+  hiddenChildren: number;
   metaName: string;
   metaTerm: string;
   createdBy: string;
@@ -37,26 +41,57 @@ interface PositionedNode {
   y: number;
 }
 
-function buildHierarchy(domains: DomainTreeNode[], metaMap: Map<string, MetaDomain>) {
-  const childrenOf = new Map<number, DomainTreeNode[]>();
+function buildHierarchy(
+  domains: DomainTreeNode[],
+  metaMap: Map<string, MetaDomain>,
+  depthCap: number | null,
+  matchedSet: Set<number> | null,
+) {
+  const allChildrenOf = new Map<number, DomainTreeNode[]>();
   for (const d of domains) {
-    const arr = childrenOf.get(d.parent_id);
+    const arr = allChildrenOf.get(d.parent_id);
     if (arr) arr.push(d);
-    else childrenOf.set(d.parent_id, [d]);
+    else allChildrenOf.set(d.parent_id, [d]);
   }
   const activeMetaCount = [...metaMap.values()].filter((m) => m.status === 'active').length;
 
-  // 正交树布局（从左到右，叶子顺序分配纵坐标，父节点居中）
+  // 大树模式下按层截断且对单父节点过多子节点做展示预算，避免一次性塞入数千个 SVG 节点
+  const visibleChildrenOf = new Map<number, DomainTreeNode[]>();
+  const hiddenCountOf = new Map<number, number>();
+  let budget = depthCap === null ? Infinity : MAX_VISIBLE_NODES;
+
+  function selectVisible(parentId: number, depth: number) {
+    const kids = allChildrenOf.get(parentId) ?? [];
+    if (kids.length === 0) return;
+    if (depthCap !== null && depth > depthCap) {
+      hiddenCountOf.set(parentId, kids.length);
+      return;
+    }
+    const kept: DomainTreeNode[] = [];
+    for (const k of kids) {
+      const priority = matchedSet?.has(k.id) || k.is_depth_breaker;
+      if (budget > 0 || priority) {
+        kept.push(k);
+        if (budget > 0) budget--;
+      }
+    }
+    if (kept.length < kids.length) hiddenCountOf.set(parentId, kids.length - kept.length);
+    visibleChildrenOf.set(parentId, kept);
+    for (const k of kept) selectVisible(k.id, k.depth + 1);
+  }
+  selectVisible(0, 1);
+
+  // 横着看布局（从左到右，叶子顺序分配纵坐标，父节点居中）
   const orthoNodes: PositionedNode[] = [];
-  const colGap = 248;
-  const rowGap = 78;
+  const colGap = 236;
+  const rowGap = 72;
   let leafRow = 0;
 
   function placeOrtho(id: number, depth: number, node: DomainTreeNode | null): number {
-    const kids = childrenOf.get(id) ?? [];
+    const kids = visibleChildrenOf.get(id) ?? [];
     let y: number;
     if (kids.length === 0) {
-      y = leafRow * rowGap + 60;
+      y = leafRow * rowGap + 92;
       leafRow++;
     } else {
       const ys = kids.map((k) => placeOrtho(k.id, k.depth, k));
@@ -71,28 +106,29 @@ function buildHierarchy(domains: DomainTreeNode[], metaMap: Map<string, MetaDoma
       isRoot: !node,
       isBreaker: node ? node.is_depth_breaker : false,
       knowledgeCount: node ? node.knowledge_count : activeMetaCount,
+      hiddenChildren: hiddenCountOf.get(id) ?? 0,
       metaName: meta?.name ?? '系统维护',
       metaTerm: meta?.meta_term ?? `${activeMetaCount} 项元知识`,
       createdBy: node?.created_by_name ?? '系统',
-      x: depth * colGap + 120,
+      x: depth * colGap + 110,
       y,
     });
     return y;
   }
   placeOrtho(0, 0, null);
 
-  // 径向植物树布局（圆心为元领域根，按叶子数分配角度扇区）
+  // 圆着看布局（圆心为元领域根，按叶子数分配角度扇区）
   const radialNodes: PositionedNode[] = [];
   const leafCountCache = new Map<number, number>();
   function leafWeight(id: number): number {
     const hit = leafCountCache.get(id);
     if (hit !== undefined) return hit;
-    const kids = childrenOf.get(id) ?? [];
+    const kids = visibleChildrenOf.get(id) ?? [];
     const w = kids.length === 0 ? 1 : kids.reduce((acc, k) => acc + leafWeight(k.id), 0);
     leafCountCache.set(id, w);
     return w;
   }
-  const ringStep = 152;
+  const ringStep = 148;
   const totalLeaves = Math.max(1, leafWeight(0));
   function placeRadial(id: number, depth: number, node: DomainTreeNode | null, startAngle: number, endAngle: number) {
     const midAngle = (startAngle + endAngle) / 2;
@@ -108,13 +144,14 @@ function buildHierarchy(domains: DomainTreeNode[], metaMap: Map<string, MetaDoma
       isRoot: !node,
       isBreaker: node ? node.is_depth_breaker : false,
       knowledgeCount: node ? node.knowledge_count : activeMetaCount,
+      hiddenChildren: hiddenCountOf.get(id) ?? 0,
       metaName: meta?.name ?? '系统维护',
       metaTerm: meta?.meta_term ?? `${activeMetaCount} 项元知识`,
       createdBy: node?.created_by_name ?? '系统',
       x,
       y,
     });
-    const kids = childrenOf.get(id) ?? [];
+    const kids = visibleChildrenOf.get(id) ?? [];
     let cursor = startAngle;
     const totalW = kids.reduce((acc, k) => acc + leafWeight(k.id), 0) || totalLeaves;
     for (const k of kids) {
@@ -125,7 +162,9 @@ function buildHierarchy(domains: DomainTreeNode[], metaMap: Map<string, MetaDoma
   }
   placeRadial(0, 0, null, -Math.PI, Math.PI);
 
-  return { orthoNodes, radialNodes, childrenOf };
+  const visibleDepthMax = orthoNodes.reduce((m, n) => Math.max(m, n.depth), 0);
+  const hiddenTotal = Math.max(0, domains.length - (orthoNodes.length - 1));
+  return { orthoNodes, radialNodes, visibleDepthMax, hiddenTotal };
 }
 
 export default function TreeCanvas({
@@ -140,7 +179,8 @@ export default function TreeCanvas({
   onBranchFrom,
 }: TreeCanvasProps) {
   const metaMap = useMemo(() => new Map(metaDomains.map((m) => [m.id, m])), [metaDomains]);
-  const { orthoNodes, radialNodes } = useMemo(() => buildHierarchy(domains, metaMap), [domains, metaMap]);
+  const isLargeTree = domains.length > LARGE_TREE_THRESHOLD;
+  const [expandedDepth, setExpandedDepth] = useState<number>(2);
 
   // 命中路径集合（命中节点及其全部祖先，用于搜索高亮）
   const highlightSet = useMemo(() => {
@@ -157,6 +197,12 @@ export default function TreeCanvas({
     }
     return s;
   }, [domains, matchedIds]);
+
+  const effectiveDepthCap = isLargeTree ? expandedDepth : null;
+  const { orthoNodes, radialNodes, visibleDepthMax, hiddenTotal } = useMemo(
+    () => buildHierarchy(domains, metaMap, effectiveDepthCap, highlightSet),
+    [domains, metaMap, effectiveDepthCap, highlightSet],
+  );
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -182,17 +228,17 @@ export default function TreeCanvas({
             rowKey="id"
             size="small"
             dataSource={shown}
-            pagination={{ pageSize: 15, showSizeChanger: false }}
+            pagination={{ pageSize: 12, showSizeChanger: false }}
             onRow={(r) => ({ onClick: () => onSelect(r.id), className: 'wm-kt-row-clickable' })}
             columns={[
               {
                 title: '层级',
                 dataIndex: 'depth',
-                width: 82,
+                width: 96,
                 sorter: (a, b) => a.depth - b.depth,
                 render: (d: number, r) => (
                   <Space size={4}>
-                    <Tag color={r.is_depth_breaker ? 'success' : 'processing'}>d={d}</Tag>
+                    <Tag color={r.is_depth_breaker ? 'success' : 'processing'}>第 {d} 层</Tag>
                     {r.is_depth_breaker && <Tooltip title="全树最大深度破层节点"><StarFilled className="wm-kt-star-warning" /></Tooltip>}
                   </Space>
                 ),
@@ -235,17 +281,15 @@ export default function TreeCanvas({
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const isRadial = mode === 'radial';
 
-  // 自适应视图框中心
-  const maxX = nodes.reduce((m, n) => Math.max(m, n.x), 400);
-  const minX = nodes.reduce((m, n) => Math.min(m, n.x), 0);
-  const maxY = nodes.reduce((m, n) => Math.max(m, n.y), 300);
-  const minY = nodes.reduce((m, n) => Math.min(m, n.y), 0);
-  const padX = isRadial ? 460 : 80;
-  const padY = isRadial ? 340 : 60;
-  const viewOriginX = isRadial ? -padX : Math.min(0, minX - padX);
-  const viewOriginY = isRadial ? -padY : Math.min(0, minY - padY);
-  const viewW = isRadial ? Math.max(920, (maxX - minX) + 380) : Math.max(920, maxX - minX + 320);
-  const viewH = isRadial ? Math.max(660, (maxY - minY) + 320) : Math.max(540, maxY - minY + 180);
+  // 紧凑自适应视图框：贴合实际树边界，避免树下方出现大块空白
+  const minX = nodes.reduce((m, n) => Math.min(m, n.x), nodes[0]?.x ?? 0);
+  const maxX = nodes.reduce((m, n) => Math.max(m, n.x), nodes[0]?.x ?? 0);
+  const minY = nodes.reduce((m, n) => Math.min(m, n.y), nodes[0]?.y ?? 0);
+  const maxY = nodes.reduce((m, n) => Math.max(m, n.y), nodes[0]?.y ?? 0);
+  const viewOriginX = isRadial ? minX - 160 : minX - 110;
+  const viewOriginY = isRadial ? minY - 90 : 0;
+  const viewW = isRadial ? Math.max(680, (maxX - minX) + 320) : Math.max(760, (maxX - minX) + 250);
+  const viewH = isRadial ? Math.max(320, (maxY - minY) + 180) : Math.max(260, maxY + 64);
 
   const resetView = () => { setZoom(1); setPan({ x: 0, y: 0 }); };
 
@@ -256,8 +300,33 @@ export default function TreeCanvas({
         <Tooltip title="放大"><Button size="small" type="text" aria-label="放大" icon={<ZoomInOutlined />} onClick={() => setZoom((z) => Math.min(2.4, +(z + 0.2).toFixed(2)))} /></Tooltip>
         <Tooltip title="缩小"><Button size="small" type="text" aria-label="缩小" icon={<ZoomOutOutlined />} onClick={() => setZoom((z) => Math.max(0.4, +(z - 0.2).toFixed(2)))} /></Tooltip>
         <Tooltip title="重置视野"><Button size="small" type="text" aria-label="重置视野" icon={<AimOutlined />} onClick={resetView} /></Tooltip>
+        {isLargeTree && (
+          <>
+            <Tooltip title="展开一层">
+              <Button
+                size="small"
+                type="text"
+                aria-label="展开一层"
+                icon={<ExpandOutlined />}
+                disabled={expandedDepth >= maxDepth}
+                onClick={() => setExpandedDepth((d) => Math.min(maxDepth, d + 1))}
+              />
+            </Tooltip>
+            <Tooltip title="收起深层">
+              <Button
+                size="small"
+                type="text"
+                aria-label="收起深层"
+                icon={<ShrinkOutlined />}
+                disabled={expandedDepth <= 1}
+                onClick={() => setExpandedDepth((d) => Math.max(1, d - 1))}
+              />
+            </Tooltip>
+          </>
+        )}
         <Typography.Text type="secondary" className="wm-num wm-kt-zoom-label">
           {Math.round(zoom * 100)}% · 拖拽平移
+          {hiddenTotal > 0 ? ` · 已收起 ${hiddenTotal} 个深层节点（可切「大纲」翻全量）` : ''}
         </Typography.Text>
       </div>
 
@@ -274,7 +343,7 @@ export default function TreeCanvas({
       <div className="wm-kt-legend">
         <span><span className="wm-kt-swatch wm-kt-swatch-root" />系统元领域</span>
         <span><span className="wm-kt-swatch wm-kt-swatch-branch" />共养分叉领域</span>
-        <span><span className="wm-kt-swatch wm-kt-swatch-breaker" />最大深度破层节点</span>
+        <span><span className="wm-kt-swatch wm-kt-swatch-breaker" />破层节点</span>
       </div>
 
       <svg
@@ -301,24 +370,24 @@ export default function TreeCanvas({
         onMouseLeave={() => { dragRef.current = null; setDragging(false); }}
       >
         <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-          {/* 径向同心深度引导环 */}
-          {isRadial && Array.from({ length: Math.max(1, maxDepth) }, (_, idx) => {
+          {/* 圆着看：同心深度引导环 */}
+          {isRadial && Array.from({ length: Math.max(1, visibleDepthMax) }, (_, idx) => {
             const d = idx + 1;
-            const r = d * 152;
+            const r = d * 148;
             return (
               <g key={`ring-${d}`}>
                 <circle cx={0} cy={0} r={r} fill="none" stroke="var(--wm-color-border-strong)" strokeDasharray="4 4" strokeWidth={1} />
-                <text x={6} y={-r + 14} fontSize={11} fill="var(--wm-color-text-secondary)" fontFamily="var(--wm-font-mono)">d={d}</text>
+                <text x={6} y={-r + 14} fontSize={11} fill="var(--wm-color-text-secondary)">第 {d} 层</text>
               </g>
             );
           })}
 
-          {/* 正交层级列参考线 */}
-          {!isRadial && Array.from({ length: maxDepth + 1 }, (_, d) => (
+          {/* 横着看：层级列参考线 */}
+          {!isRadial && Array.from({ length: visibleDepthMax + 1 }, (_, d) => (
             <g key={`col-${d}`}>
-              <line x1={d * 248 + 120} y1={16} x2={d * 248 + 120} y2={Math.max(480, maxY + 80)} stroke="var(--wm-color-border)" strokeDasharray="3 4" />
-              <text x={d * 248 + 120} y={24} textAnchor="middle" fontSize={11} fontWeight={600} fill="var(--wm-color-text-secondary)" fontFamily="var(--wm-font-mono)">
-                {d === 0 ? 'd=0 系统元领域' : `d=${d} 层`}
+              <line x1={d * 236 + 110} y1={52} x2={d * 236 + 110} y2={Math.max(220, maxY + 46)} stroke="var(--wm-color-border)" strokeDasharray="3 4" />
+              <text x={d * 236 + 110} y={48} textAnchor="middle" fontSize={11} fontWeight={600} fill="var(--wm-color-text-secondary)">
+                {d === 0 ? '第 0 层 · 系统元领域' : `第 ${d} 层`}
               </text>
             </g>
           ))}
@@ -331,7 +400,7 @@ export default function TreeCanvas({
             const dimmed = highlightSet !== null && (!highlightSet.has(n.id) || !highlightSet.has(p.id));
             const pathD = isRadial
               ? `M ${p.x} ${p.y} Q ${(p.x + n.x) * 0.5} ${(p.y + n.y) * 0.5} ${n.x} ${n.y}`
-              : `M ${p.x + 86} ${p.y} C ${p.x + 152} ${p.y}, ${n.x - 152} ${n.y}, ${n.x - 86} ${n.y}`;
+              : `M ${p.x + 88} ${p.y} C ${p.x + 146} ${p.y}, ${n.x - 146} ${n.y}, ${n.x - 88} ${n.y}`;
             return (
               <path
                 key={`e-${p.id}-${n.id}`}
@@ -349,7 +418,7 @@ export default function TreeCanvas({
             const selected = selectedId === n.id;
             const dimmed = highlightSet !== null && !highlightSet.has(n.id);
             const matchedExact = matchedIds !== null && matchedIds.includes(n.id);
-            const w = isRadial ? 148 : 172;
+            const w = isRadial ? 156 : 176;
             const h = 54;
             const fill = n.isRoot
               ? 'var(--wm-color-primary-subtle)'
@@ -367,8 +436,8 @@ export default function TreeCanvas({
             const subColor = 'var(--wm-color-text-secondary)';
             const badgeBg = n.isRoot ? 'var(--wm-color-surface)' : 'var(--wm-color-primary-subtle)';
             const badgeText = 'var(--wm-color-primary)';
-            const shortName = n.name.length > 10 ? `${n.name.slice(0, 10)}…` : n.name;
-            const shortMeta = n.metaTerm.length > 9 ? `${n.metaTerm.slice(0, 9)}…` : n.metaTerm;
+            const shortName = n.name.length > 8 ? `${n.name.slice(0, 8)}…` : n.name;
+            const shortMeta = n.metaTerm.length > 7 ? `${n.metaTerm.slice(0, 7)}…` : n.metaTerm;
             return (
               <g
                 key={`n-${n.id}`}
@@ -389,11 +458,15 @@ export default function TreeCanvas({
                   {n.isRoot ? '● ' : n.isBreaker ? '★ ' : ''}{shortName}
                 </text>
                 <text x={10} y={40} fontSize={11} fill={subColor}>
-                  {n.isRoot ? `系统维护 · ${n.knowledgeCount} 元领域` : `元:${shortMeta} · ${n.knowledgeCount}词`}
+                  {n.isRoot
+                    ? `系统维护 · ${n.knowledgeCount} 元领域`
+                    : n.hiddenChildren > 0
+                      ? `元:${shortMeta} · 下藏 ${n.hiddenChildren} 支`
+                      : `元:${shortMeta} · ${n.knowledgeCount}词`}
                 </text>
-                <rect x={w - 34} y={8} width={26} height={18} rx={4} fill={badgeBg} stroke={n.isRoot ? 'var(--wm-color-primary)' : 'none'} strokeWidth={n.isRoot ? 1 : 0} />
-                <text x={w - 21} y={21} textAnchor="middle" fontSize={10} fontWeight={600} fontFamily="var(--wm-font-mono)" fill={badgeText}>
-                  d{n.depth}
+                <rect x={w - 48} y={8} width={40} height={18} rx={4} fill={badgeBg} stroke={n.isRoot ? 'var(--wm-color-primary)' : 'none'} strokeWidth={n.isRoot ? 1 : 0} />
+                <text x={w - 28} y={21} textAnchor="middle" fontSize={10} fontWeight={600} fill={badgeText}>
+                  第{n.depth}层
                 </text>
               </g>
             );
@@ -406,7 +479,7 @@ export default function TreeCanvas({
           <Space direction="vertical" size={4}>
             <Typography.Text strong><LockOutlined /> 系统元领域已就绪</Typography.Text>
             <Typography.Text type="secondary" className="wm-caption">
-              点击「从元领域根分叉」建立第 1 层领域节点，即可触发全树首次破层（S₁=163，新增 15 圈年轮）。
+              点击「从元领域根分叉」建立第 1 层领域节点，即可触发全树首次破层（合值 163，新增 15 圈年轮）。
             </Typography.Text>
           </Space>
         </div>

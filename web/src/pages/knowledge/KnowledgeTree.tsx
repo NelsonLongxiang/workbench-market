@@ -1,15 +1,15 @@
 /**
  * 知识树（/knowledge-tree）Cordis 插件主页面：
- *   · 顶部总账条：当前最大深度 d_max、累计年轮 π(S)、当前合值 S 与四类计数、全团队共养统计与里程碑进度；
- *   · 三主视角切换：「知识树视图」（正交树 / 径向植物树 / 大纲词典）、「年轮生长视图」（红杉无限年轮剖面 + 破层流水 + 贡献榜）、「系统元领域」（全员只读、管理员可维护）；
- *   · 节点右侧抽屉：查看绑定的系统元领域知识、全量知识名词解释、就地补充名词解释、发起向下分叉（带实时破层/年轮增量预览）。
+ *   · 顶部四张等高总账卡片：树长到第几层、年轮（超过 24 层标「约」）、合值（全中文公式）、里程碑进度；
+ *   · 三主视角：「知识树视图」（横着看 / 圆着看 / 大纲）、「年轮生长视图」（首屏完整年轮 + 破层/撤回流水 + 贡献榜）、「系统元领域」（全员只读，管理员可维护与恢复已撤回记录）；
+ *   · 节点右侧抽屉：绑定元领域、名词解释、补充词条（带字数统计）、向下分叉、本人/管理员撤回。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert, App, Button, Card, Col, Descriptions, Divider, Drawer, Empty, Form, Input, List, Modal, Progress, Row, Segmented, Select, Skeleton, Space, Table, Tag, Typography,
+  Alert, App, Button, Card, Col, Descriptions, Divider, Drawer, Empty, Form, Input, List, Modal, Popconfirm, Progress, Row, Segmented, Select, Skeleton, Space, Table, Tag, Typography,
 } from 'antd';
 import {
-  ApartmentOutlined, BranchesOutlined, CompassOutlined, EditOutlined, LockOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, StarFilled, UnorderedListOutlined,
+  ApartmentOutlined, BranchesOutlined, CompassOutlined, EditOutlined, LockOutlined, PlusOutlined, QuestionCircleOutlined, ReloadOutlined, RollbackOutlined, SearchOutlined, StarFilled, UndoOutlined, UnorderedListOutlined,
 } from '@ant-design/icons';
 import WmPage from '../../components/WmPage';
 import RelTime from '../../components/RelTime';
@@ -22,6 +22,10 @@ import RingsCanvas from './RingsCanvas';
 import './knowledge-tree.css';
 
 type MainTab = 'tree' | 'rings' | 'meta';
+
+function formatRings(rings: string, exact: boolean): string {
+  return `${exact ? '' : '约 '}${fmtBig(rings)} 圈`;
+}
 
 export default function KnowledgeTree() {
   const { message } = App.useApp();
@@ -36,6 +40,7 @@ export default function KnowledgeTree() {
   const [query, setQuery] = useState('');
   const [depthFilter, setDepthFilter] = useState<number | undefined>(undefined);
   const [metaFilter, setMetaFilter] = useState<string | undefined>(undefined);
+  const [rulesOpen, setRulesOpen] = useState(false);
 
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -60,9 +65,12 @@ export default function KnowledgeTree() {
   const loadAll = useCallback(async (opts?: { q?: string; depth?: number; meta_domain_id?: string }) => {
     setError(null);
     try {
-      const [s, t, r] = await Promise.all([
-        knowledgeTreeApi.getState(),
-        knowledgeTreeApi.getTree(opts ?? { q: query || undefined, depth: depthFilter, meta_domain_id: metaFilter }),
+      const s = await knowledgeTreeApi.getState();
+      const [t, r] = await Promise.all([
+        knowledgeTreeApi.getTree({
+          ...(opts ?? { q: query || undefined, depth: depthFilter, meta_domain_id: metaFilter }),
+          include_withdrawn: s.can.manage_meta,
+        }),
         knowledgeTreeApi.getRings(),
       ]);
       setState(s);
@@ -125,7 +133,7 @@ export default function KnowledgeTree() {
       });
       setBranchModalOpen(false);
       if (res.growth_event) {
-        void message.success(`突破第 ${res.growth_event.depth} 层！合值 ${fmtBig(res.growth_event.sum_value)}，新增 ${fmtBig(res.growth_event.rings_added)} 圈年轮`);
+        void message.success(`长到第 ${res.growth_event.depth} 层！合值 ${fmtBig(res.growth_event.sum_value)}，新增 ${fmtBig(res.growth_event.rings_added)} 圈年轮`);
       } else {
         void message.success(`已新增分叉领域「${res.domain.name}」`);
       }
@@ -161,6 +169,52 @@ export default function KnowledgeTree() {
     }
   };
 
+  const handleWithdrawDomain = async (domain: DomainTreeNode) => {
+    try {
+      const res = await knowledgeTreeApi.withdrawDomain(domain.id);
+      if (res.rollback_event) {
+        void message.success(`已撤回「${domain.name}」，树退回第 ${res.state.max_depth} 层`);
+      } else {
+        void message.success(`已撤回领域「${domain.name}」`);
+      }
+      setDrawerOpen(false);
+      setSelectedId(null);
+      await loadAll();
+    } catch (e) {
+      void message.error((e as Error).message);
+    }
+  };
+
+  const handleWithdrawKnowledge = async (entryId: number, term: string) => {
+    try {
+      await knowledgeTreeApi.withdrawKnowledge(entryId);
+      void message.success(`已撤回词条「${term}」`);
+      await loadAll();
+    } catch (e) {
+      void message.error((e as Error).message);
+    }
+  };
+
+  const handleRestoreDomain = async (domainId: number, name: string) => {
+    try {
+      await knowledgeTreeApi.restoreDomain(domainId);
+      void message.success(`已恢复领域「${name}」`);
+      await loadAll();
+    } catch (e) {
+      void message.error((e as Error).message);
+    }
+  };
+
+  const handleRestoreKnowledge = async (entryId: number, term: string) => {
+    try {
+      await knowledgeTreeApi.restoreKnowledge(entryId);
+      void message.success(`已恢复词条「${term}」`);
+      await loadAll();
+    } catch (e) {
+      void message.error((e as Error).message);
+    }
+  };
+
   const openMetaEditor = (meta: MetaDomain | null) => {
     setMetaEditing(meta);
     setMetaModalOpen(true);
@@ -190,11 +244,20 @@ export default function KnowledgeTree() {
 
   const canContribute = state?.can.contribute ?? false;
   const canManageMeta = state?.can.manage_meta ?? false;
+  const actorBy = state?.actor_by ?? '';
+  const canWithdrawSelectedDomain = Boolean(
+    selectedDomain
+    && selectedChildren.length === 0
+    && (canManageMeta || (canContribute && selectedDomain.created_by === actorBy)),
+  );
+  const withdrawnDomains = tree?.withdrawn?.domains ?? [];
+  const withdrawnKnowledge = tree?.withdrawn?.knowledge ?? [];
 
   return (
     <WmPage
       extra={(
         <Space size={8}>
+          <Button size="small" icon={<QuestionCircleOutlined />} onClick={() => setRulesOpen(true)}>玩法</Button>
           <Button size="small" icon={<ReloadOutlined />} onClick={() => void loadAll()}>刷新</Button>
           {canContribute && (
             <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => void openBranchModal(0)}>
@@ -204,10 +267,12 @@ export default function KnowledgeTree() {
         </Space>
       )}
     >
-      <Space direction="vertical" size={12} className="wm-w-full">
-        <Typography.Paragraph className="wm-page-intro wm-kt-intro">
-          全团队共养的无限生长知识树：系统维护元领域骨架，领域按层分叉并绑定元领域知识；全树最大深度每突破一层则计数倍增，合值每跨过一个质数阈值即增一圈年轮，不设生长上限。
-        </Typography.Paragraph>
+      <Space direction="vertical" size={10} className="wm-w-full">
+        <div className="wm-kt-intro-bar">
+          <Typography.Paragraph className="wm-page-intro wm-kt-intro">
+            大家一起养的知识树：往下分叉、写名词解释，树每长深一层，年轮就多一批。
+          </Typography.Paragraph>
+        </div>
 
         {error && (
           <Alert
@@ -222,43 +287,43 @@ export default function KnowledgeTree() {
           <Card><Skeleton active paragraph={{ rows: 6 }} /></Card>
         ) : state && tree && rings ? (
           <>
-            {/* 顶部 4 格总账卡片 */}
-            <Row gutter={12}>
-              <Col span={6}>
-                <Card size="small">
-                  <div className="wm-stat-label">当前最大深度 d_max</div>
+            {/* 顶部 4 格等高总账卡片 */}
+            <Row gutter={12} className="wm-kt-stat-row">
+              <Col span={6} className="wm-kt-stat-col">
+                <Card size="small" className="wm-kt-stat-card">
+                  <div className="wm-stat-label">树长到第几层</div>
                   <div className="wm-num wm-display wm-kt-stat-value wm-kt-stat-primary">
-                    d = {state.max_depth}
+                    第 {state.max_depth} 层
                   </div>
                   <Typography.Text type="secondary" className="wm-caption">
-                    下一破层 d={state.max_depth + 1} 将新增 <span className="wm-num">+{fmtBig(state.next_depth_preview.rings_added)}</span> 轮
+                    下一层（第 {state.max_depth + 1} 层）将多 <span className="wm-num">{state.next_depth_preview.exact ? '' : '约 '}+{fmtBig(state.next_depth_preview.rings_added)}</span> 圈
                   </Typography.Text>
                 </Card>
               </Col>
-              <Col span={6}>
-                <Card size="small">
-                  <div className="wm-stat-label">累计年轮 π(S)</div>
+              <Col span={6} className="wm-kt-stat-col">
+                <Card size="small" className="wm-kt-stat-card">
+                  <div className="wm-stat-label">年轮</div>
                   <div className="wm-num wm-display wm-kt-stat-value wm-kt-stat-success">
-                    {fmtBig(state.formula.rings_total)} 轮
+                    {formatRings(state.formula.rings_total, state.formula.exact)}
                   </div>
                   <Typography.Text type="secondary" className="wm-caption">
                     已跨质数 <span className="wm-num">{fmtBig(state.formula.last_prime)}</span> · 下一质数 <span className="wm-num">{fmtBig(state.formula.next_prime)}</span>
                   </Typography.Text>
                 </Card>
               </Col>
-              <Col span={6}>
-                <Card size="small">
-                  <div className="wm-stat-label">当前合值 S_d（无上限）</div>
+              <Col span={6} className="wm-kt-stat-col">
+                <Card size="small" className="wm-kt-stat-card">
+                  <div className="wm-stat-label">合值</div>
                   <div className="wm-num wm-display wm-kt-stat-value wm-kt-stat-text">
                     {fmtBig(state.formula.sum_value)}
                   </div>
-                  <Typography.Text type="secondary" className="wm-kt-mono-caption">
-                    域 {fmtBig(state.formula.domain_count)} + 知 7 + 元 {fmtBig(state.formula.meta_count)} + 元知 10
+                  <Typography.Text type="secondary" className="wm-caption">
+                    领域 {fmtBig(state.formula.domain_count)} + 知识 {state.formula.knowledge_count} + 元领域 {fmtBig(state.formula.meta_count)} + 元领域知识 {state.formula.meta_knowledge_count}
                   </Typography.Text>
                 </Card>
               </Col>
-              <Col span={6}>
-                <Card size="small">
+              <Col span={6} className="wm-kt-stat-col">
+                <Card size="small" className="wm-kt-stat-card">
                   <div className="wm-stat-label">
                     里程碑 · {state.milestone.current.name}
                   </div>
@@ -269,7 +334,7 @@ export default function KnowledgeTree() {
                     className="wm-kt-progress"
                   />
                   <Typography.Text type="secondary" className="wm-caption">
-                    距「{state.milestone.next.name}」({fmtBig(state.milestone.next.rings)} 轮) 还差 <span className="wm-num">{fmtBig(state.milestone.rings_to_next)}</span> 轮
+                    距「{state.milestone.next.name}」（{fmtBig(state.milestone.next.rings)} 圈）还差 <span className="wm-num">{fmtBig(state.milestone.rings_to_next)}</span> 圈
                   </Typography.Text>
                 </Card>
               </Col>
@@ -283,7 +348,7 @@ export default function KnowledgeTree() {
                   onChange={setTab}
                   options={[
                     { label: `知识树视图 (${state.totals.domains})`, value: 'tree', icon: <ApartmentOutlined /> },
-                    { label: `年轮生长视图 (${fmtBig(state.formula.rings_total)} 轮)`, value: 'rings', icon: <CompassOutlined /> },
+                    { label: `年轮生长视图 (${formatRings(state.formula.rings_total, state.formula.exact)})`, value: 'rings', icon: <CompassOutlined /> },
                     { label: `系统元领域 (${state.totals.meta_active})`, value: 'meta', icon: <LockOutlined /> },
                   ]}
                 />
@@ -306,7 +371,7 @@ export default function KnowledgeTree() {
                       className="wm-kt-depth-select"
                       value={depthFilter}
                       onChange={setDepthFilter}
-                      options={Array.from({ length: state.max_depth + 1 }, (_, d) => ({ value: d, label: d === 0 ? 'd=0 根' : `第 ${d} 层` }))}
+                      options={Array.from({ length: state.max_depth + 1 }, (_, d) => ({ value: d, label: d === 0 ? '第 0 层（根）' : `第 ${d} 层` }))}
                     />
                     <Select<string | undefined>
                       size="small"
@@ -321,8 +386,8 @@ export default function KnowledgeTree() {
                       value={layout}
                       onChange={setLayout}
                       options={[
-                        { label: '正交树', value: 'orthogonal', icon: <ApartmentOutlined /> },
-                        { label: '径向树', value: 'radial', icon: <CompassOutlined /> },
+                        { label: '横着看', value: 'orthogonal', icon: <ApartmentOutlined /> },
+                        { label: '圆着看', value: 'radial', icon: <CompassOutlined /> },
                         { label: '大纲', value: 'outline', icon: <UnorderedListOutlined /> },
                       ]}
                     />
@@ -353,22 +418,22 @@ export default function KnowledgeTree() {
 
               {tab === 'rings' && (
                 <Row gutter={16}>
-                  <Col span={12}>
+                  <Col span={11}>
                     <RingsCanvas
-                      events={rings.events}
+                      events={rings.active_bands ?? rings.events}
                       onSelectDepth={(d) => {
                         setDepthFilter(d === 0 ? undefined : d);
                         setTab('tree');
                       }}
                     />
                   </Col>
-                  <Col span={12}>
-                    <Space direction="vertical" size={12} className="wm-w-full">
-                      <Card size="small" title="破层年轮流水（点击任一层跳回知识树）">
+                  <Col span={13}>
+                    <Space direction="vertical" size={10} className="wm-w-full">
+                      <Card size="small" title="年轮流水（点击任一行跳回对应层）">
                         <Table<GrowthEvent>
-                          rowKey="depth"
+                          rowKey={(e) => `${e.id}-${e.depth}-${e.event_type}`}
                           size="small"
-                          pagination={{ pageSize: 6, showSizeChanger: false }}
+                          pagination={{ pageSize: 4, showSizeChanger: false }}
                           dataSource={[...rings.events].reverse()}
                           onRow={(e) => ({
                             className: 'wm-kt-row-clickable',
@@ -378,20 +443,34 @@ export default function KnowledgeTree() {
                             },
                           })}
                           columns={[
-                            { title: '层级', dataIndex: 'depth', width: 64, render: (d: number) => <Tag color="processing">d={d}</Tag> },
-                            { title: '合值 S_d', dataIndex: 'sum_value', align: 'right', render: (v: string) => <span className="wm-num">{fmtBig(v)}</span> },
+                            {
+                              title: '层级',
+                              dataIndex: 'depth',
+                              width: 112,
+                              render: (d: number, e) => (
+                                <Space size={4}>
+                                  <Tag color={e.event_type === 'withdraw' ? 'warning' : 'processing'}>第 {d} 层</Tag>
+                                  {e.event_type === 'withdraw' && <Tag color="warning">撤回</Tag>}
+                                  {e.event_type === 'restore' && <Tag color="success">恢复</Tag>}
+                                </Space>
+                              ),
+                            },
+                            { title: '合值', dataIndex: 'sum_value', align: 'right', render: (v: string) => <span className="wm-num">{fmtBig(v)}</span> },
                             {
                               title: '年轮',
                               key: 'rings',
                               align: 'right',
                               render: (_: unknown, e) => (
                                 <span className="wm-num">
-                                  <strong>{fmtBig(e.rings_total)}</strong> <Typography.Text type="success">(+{fmtBig(e.rings_added)})</Typography.Text>
+                                  <strong>{fmtBig(e.rings_total)}</strong>{' '}
+                                  <Typography.Text type={e.rings_added.startsWith('-') ? 'warning' : 'success'}>
+                                    ({e.rings_added.startsWith('-') ? fmtBig(e.rings_added) : `+${fmtBig(e.rings_added)}`})
+                                  </Typography.Text>
                                 </span>
                               ),
                             },
                             {
-                              title: '破层节点 / 破层人',
+                              title: '触发节点 / 操作人',
                               key: 'breaker',
                               render: (_: unknown, e) => (
                                 <span>
@@ -409,7 +488,7 @@ export default function KnowledgeTree() {
                         ) : (
                           <List
                             size="small"
-                            dataSource={rings.contributors.slice(0, 8)}
+                            dataSource={rings.contributors.slice(0, 6)}
                             renderItem={(c, idx) => (
                               <List.Item>
                                 <Space className="wm-kt-space-between">
@@ -478,12 +557,76 @@ export default function KnowledgeTree() {
                       }] : []),
                     ]}
                   />
+
+                  {canManageMeta && (withdrawnDomains.length > 0 || withdrawnKnowledge.length > 0) && (
+                    <Card size="small" title={`已撤回记录（领域 ${withdrawnDomains.length} 个 · 词条 ${withdrawnKnowledge.length} 条，管理员可恢复）`}>
+                      <Space direction="vertical" size={8} className="wm-w-full">
+                        {withdrawnDomains.length > 0 && (
+                          <List
+                            size="small"
+                            header={<Typography.Text strong>已撤回领域</Typography.Text>}
+                            dataSource={withdrawnDomains}
+                            renderItem={(d) => (
+                              <List.Item
+                                actions={[
+                                  <Button key="restore" size="small" type="link" icon={<RollbackOutlined />} onClick={() => void handleRestoreDomain(d.id, d.name)}>
+                                    恢复
+                                  </Button>,
+                                ]}
+                              >
+                                <List.Item.Meta
+                                  title={<Space size={6}><span>{d.name}</span><Tag color="warning">第 {d.depth} 层</Tag></Space>}
+                                  description={`创建人：${d.created_by_name} · 撤回人：${d.withdrawn_by || '-'}`}
+                                />
+                              </List.Item>
+                            )}
+                          />
+                        )}
+                        {withdrawnKnowledge.length > 0 && (
+                          <List
+                            size="small"
+                            header={<Typography.Text strong>已撤回知识词条</Typography.Text>}
+                            dataSource={withdrawnKnowledge}
+                            renderItem={(k) => (
+                              <List.Item
+                                actions={[
+                                  <Button key="restore" size="small" type="link" icon={<RollbackOutlined />} onClick={() => void handleRestoreKnowledge(k.id, k.term)}>
+                                    恢复
+                                  </Button>,
+                                ]}
+                              >
+                                <List.Item.Meta
+                                  title={k.term}
+                                  description={`${k.definition}（创建人：${k.created_by_name}）`}
+                                />
+                              </List.Item>
+                            )}
+                          />
+                        )}
+                      </Space>
+                    </Card>
+                  )}
                 </Space>
               )}
             </Card>
           </>
         ) : null}
       </Space>
+
+      {/* 玩法说明弹窗 */}
+      <Modal
+        open={rulesOpen}
+        title="知识树怎么养"
+        footer={<Button type="primary" onClick={() => setRulesOpen(false)}>知道了</Button>}
+        onCancel={() => setRulesOpen(false)}
+      >
+        <ul className="wm-kt-rules-list">
+          <li><strong>大家共养</strong>：每位成员都可以从任意已有领域往下新建分叉，也可以随时往已有领域补充名词解释；系统元领域由管理员统一维护。</li>
+          <li><strong>按树长到第几层结算</strong>：树每突破新的一层，各层计数按固定规则增长——领域 12×3^层 + 知识 7 + 元领域 55×2^层 + 元领域知识 10，合值每跨过一个质数就多 1 圈年轮，不设上限（第 0～24 层精确计算，第 25 层起显示「约」）。</li>
+          <li><strong>横向扩展与纵向破层</strong>：在现有层内横向新增分叉不改年轮，只在突破更深一层时触发整树年轮跃迁。</li>
+          <li><strong>撤回与恢复</strong>：本人可以撤回自己写的词条，以及自己新建且下面还没有子分叉的领域（管理员可撤回任意无子分叉领域并在「系统元领域」页恢复）。撤回唯一最深的领域时，树的层数与年轮会自动退回并在流水里记一行「撤回」；同层若还有别的领域，最早的那个会自动顶上。</li>
+        </ul>
+      </Modal>
 
       {/* 节点详情与知识词条抽屉 */}
       <Drawer
@@ -493,17 +636,32 @@ export default function KnowledgeTree() {
         title={selectedDomain ? (
           <Space size={8}>
             <span>{selectedDomain.name}</span>
-            <Tag color={selectedDomain.is_depth_breaker ? 'success' : 'processing'}>d={selectedDomain.depth}</Tag>
+            <Tag color={selectedDomain.is_depth_breaker ? 'success' : 'processing'}>第 {selectedDomain.depth} 层</Tag>
             {selectedDomain.is_depth_breaker && <Tag color="warning"><StarFilled /> 破层节点</Tag>}
           </Space>
         ) : (
-          <Space size={8}><LockOutlined /><span>元领域（系统根节点 · d=0）</span></Space>
+          <Space size={8}><LockOutlined /><span>元领域（第 0 层 · 系统根）</span></Space>
         )}
-        extra={canContribute ? (
-          <Button size="small" type="primary" icon={<BranchesOutlined />} onClick={() => void openBranchModal(selectedDomain?.id ?? 0)}>
-            向下分叉
-          </Button>
-        ) : null}
+        extra={(
+          <Space size={8}>
+            {canWithdrawSelectedDomain && selectedDomain && (
+              <Popconfirm
+                title={`撤回领域「${selectedDomain.name}」？`}
+                description="撤回后不会真删，管理员可恢复；若它是唯一最深层节点，年轮将随层数退回。"
+                okText="确认撤回"
+                cancelText="取消"
+                onConfirm={() => void handleWithdrawDomain(selectedDomain)}
+              >
+                <Button size="small" danger icon={<UndoOutlined />}>撤回领域</Button>
+              </Popconfirm>
+            )}
+            {canContribute && (
+              <Button size="small" type="primary" icon={<BranchesOutlined />} onClick={() => void openBranchModal(selectedDomain?.id ?? 0)}>
+                向下分叉
+              </Button>
+            )}
+          </Space>
+        )}
       >
         {selectedDomain ? (
           <Space direction="vertical" size={16} className="wm-w-full">
@@ -538,14 +696,30 @@ export default function KnowledgeTree() {
                 className="wm-mt-2"
                 dataSource={selectedDomain.knowledge}
                 locale={{ emptyText: '暂无词条' }}
-                renderItem={(k) => (
-                  <List.Item className="wm-kt-list-flush">
-                    <List.Item.Meta
-                      title={<Space size={8}><Typography.Text strong>{k.term}</Typography.Text><Typography.Text type="secondary" className="wm-caption">{k.created_by_name}</Typography.Text></Space>}
-                      description={k.definition}
-                    />
-                  </List.Item>
-                )}
+                renderItem={(k) => {
+                  const canWithdrawEntry = canManageMeta || (canContribute && k.created_by === actorBy);
+                  return (
+                    <List.Item
+                      className="wm-kt-list-flush"
+                      actions={canWithdrawEntry ? [
+                        <Popconfirm
+                          key="withdraw"
+                          title={`撤回词条「${k.term}」？`}
+                          okText="撤回"
+                          cancelText="取消"
+                          onConfirm={() => void handleWithdrawKnowledge(k.id, k.term)}
+                        >
+                          <Button size="small" type="link" danger>撤回</Button>
+                        </Popconfirm>,
+                      ] : []}
+                    >
+                      <List.Item.Meta
+                        title={<Space size={8}><Typography.Text strong>{k.term}</Typography.Text><Typography.Text type="secondary" className="wm-caption">{k.created_by_name}</Typography.Text></Space>}
+                        description={k.definition}
+                      />
+                    </List.Item>
+                  );
+                }}
               />
             </div>
 
@@ -555,11 +729,11 @@ export default function KnowledgeTree() {
                 <div>
                   <Typography.Text strong>补充知识名词解释</Typography.Text>
                   <Form form={knowForm} layout="vertical" size="small" className="wm-mt-2">
-                    <Form.Item name="term" label="名词" rules={[{ required: true, message: '请输入名词' }]}>
-                      <Input placeholder="例如：素数定理、上下文边界…" maxLength={120} />
+                    <Form.Item name="term" label="名词（最多 120 字）" rules={[{ required: true, message: '请输入名词' }]}>
+                      <Input placeholder="例如：素数定理、上下文边界…" maxLength={120} showCount />
                     </Form.Item>
-                    <Form.Item name="definition" label="名词解释" rules={[{ required: true, message: '请输入名词解释' }]}>
-                      <Input.TextArea rows={3} placeholder="写清该名词在本领域中的准确定义与适用语境" maxLength={4000} />
+                    <Form.Item name="definition" label="名词解释（最多 4000 字）" rules={[{ required: true, message: '请输入名词解释' }]}>
+                      <Input.TextArea rows={3} placeholder="写清该名词在本领域中的准确定义与适用语境" maxLength={4000} showCount />
                     </Form.Item>
                     <Button type="primary" size="small" loading={knowSubmitting} onClick={() => void handleAddKnowledge()}>
                       写入知识词条
@@ -574,13 +748,13 @@ export default function KnowledgeTree() {
             <Alert
               type="info"
               showIcon
-              message="元领域根节点由系统统一维护（d=0，先天合值 84、年轮 23）。所有一级分叉均从此节点向下生长。"
+              message="元领域根节点由系统统一维护（第 0 层，先天合值 84、年轮 23 圈）。所有第 1 层分叉均从此节点向下生长。"
             />
-            <Typography.Text strong>当前已挂载的一级分叉（{selectedChildren.length} 个）</Typography.Text>
+            <Typography.Text strong>当前已挂载的第 1 层分叉（{selectedChildren.length} 个）</Typography.Text>
             <List
               size="small"
               dataSource={selectedChildren}
-              locale={{ emptyText: '尚无一级分叉，点击右上角「向下分叉」开启第一条知识分支' }}
+              locale={{ emptyText: '尚无第 1 层分叉，点击右上角「向下分叉」开启第一条知识分支' }}
               renderItem={(c) => (
                 <List.Item actions={[<Button key="open" size="small" type="link" onClick={() => openNode(c.id)}>查看</Button>]}>
                   <List.Item.Meta title={c.name} description={`创建人：${c.created_by_name} · ${c.knowledge_count} 条知识`} />
@@ -608,14 +782,14 @@ export default function KnowledgeTree() {
               type={branchPreview.will_break_depth ? 'success' : 'info'}
               showIcon
               message={branchPreview.will_break_depth && branchPreview.next_formula
-                ? `纵向破层预告：在「${branchPreview.parent_name}」下分叉将突破至第 ${branchPreview.new_depth} 层！合值升至 ${fmtBig(branchPreview.next_formula.sum_value)}，全树新增 +${fmtBig(branchPreview.next_formula.rings_added)} 圈年轮（累计 ${fmtBig(branchPreview.next_formula.rings_total)} 轮）。`
-                : `横向扩展：在「${branchPreview.parent_name}」下新建第 ${branchPreview.new_depth} 层分叉（当前最大深度 d=${branchPreview.current_max_depth}），丰富知识树结构，不改变全局年轮。`}
+                ? `纵向破层预告：在「${branchPreview.parent_name}」下分叉将长到第 ${branchPreview.new_depth} 层！合值升至 ${fmtBig(branchPreview.next_formula.sum_value)}，全树新增 ${branchPreview.next_formula.exact ? '' : '约 '}+${fmtBig(branchPreview.next_formula.rings_added)} 圈年轮（累计 ${formatRings(branchPreview.next_formula.rings_total, branchPreview.next_formula.exact)}）。`
+                : `横向扩展：在「${branchPreview.parent_name}」下新建第 ${branchPreview.new_depth} 层分叉（当前已长到第 ${branchPreview.current_max_depth} 层），丰富知识树结构，不改变全局年轮。`}
             />
           )}
 
           <Form form={branchForm} layout="vertical" size="middle">
-            <Form.Item name="name" label="新分叉领域名称" rules={[{ required: true, message: '请输入新领域名称' }]}>
-              <Input placeholder="例如：分布式一致协议、供应链风控指标…" maxLength={80} />
+            <Form.Item name="name" label="新分叉领域名称（最多 80 字）" rules={[{ required: true, message: '请输入新领域名称' }]}>
+              <Input placeholder="例如：分布式一致协议、供应链风控指标…" maxLength={80} showCount />
             </Form.Item>
 
             <Form.Item
@@ -649,10 +823,10 @@ export default function KnowledgeTree() {
                           {fields.length > 1 && <Button size="small" type="link" danger onClick={() => remove(field.name)}>移除</Button>}
                         </Space>
                         <Form.Item {...field} name={[field.name, 'term']} rules={[{ required: true, message: '请输入名词' }]} className="wm-kt-form-item-tight">
-                          <Input placeholder="名词" maxLength={120} />
+                          <Input placeholder="名词（最多 120 字）" maxLength={120} showCount />
                         </Form.Item>
                         <Form.Item {...field} name={[field.name, 'definition']} rules={[{ required: true, message: '请输入名词解释' }]} className="wm-kt-form-item-last">
-                          <Input.TextArea rows={2} placeholder="名词解释" maxLength={4000} />
+                          <Input.TextArea rows={2} placeholder="名词解释（最多 4000 字）" maxLength={4000} showCount />
                         </Form.Item>
                       </Space>
                     </Card>
@@ -675,20 +849,20 @@ export default function KnowledgeTree() {
         onOk={() => void handleSaveMeta()}
       >
         <Form form={metaForm} layout="vertical">
-          <Form.Item name="id" label="元领域标识（小写字母/数字/连字符）" rules={[{ required: true, message: '请输入标识，如 meta-security' }]}>
-            <Input disabled={Boolean(metaEditing)} placeholder="例如：meta-security" maxLength={48} />
+          <Form.Item name="id" label="元领域标识（小写字母/数字/连字符，最多 48 字）" rules={[{ required: true, message: '请输入标识，如 meta-security' }]}>
+            <Input disabled={Boolean(metaEditing)} placeholder="例如：meta-security" maxLength={48} showCount />
           </Form.Item>
-          <Form.Item name="name" label="元领域名称" rules={[{ required: true, message: '请输入名称' }]}>
-            <Input placeholder="例如：安全与合规" maxLength={64} />
+          <Form.Item name="name" label="元领域名称（最多 64 字）" rules={[{ required: true, message: '请输入名称' }]}>
+            <Input placeholder="例如：安全与合规" maxLength={64} showCount />
           </Form.Item>
-          <Form.Item name="category" label="分类" rules={[{ required: true, message: '请输入分类' }]}>
-            <Input placeholder="例如：治理元领域" maxLength={48} />
+          <Form.Item name="category" label="分类（最多 48 字）" rules={[{ required: true, message: '请输入分类' }]}>
+            <Input placeholder="例如：治理元领域" maxLength={48} showCount />
           </Form.Item>
-          <Form.Item name="meta_term" label="元领域知识名词" rules={[{ required: true, message: '请输入元领域知识名词' }]}>
-            <Input placeholder="例如：最小权限边界" maxLength={80} />
+          <Form.Item name="meta_term" label="元领域知识名词（最多 80 字）" rules={[{ required: true, message: '请输入元领域知识名词' }]}>
+            <Input placeholder="例如：最小权限边界" maxLength={80} showCount />
           </Form.Item>
-          <Form.Item name="meta_def" label="元领域知识解释" rules={[{ required: true, message: '请输入元领域知识解释' }]}>
-            <Input.TextArea rows={3} placeholder="清晰界定该元概念的含义与约束" maxLength={2000} />
+          <Form.Item name="meta_def" label="元领域知识解释（最多 2000 字）" rules={[{ required: true, message: '请输入元领域知识解释' }]}>
+            <Input.TextArea rows={3} placeholder="清晰界定该元概念的含义与约束" maxLength={2000} showCount />
           </Form.Item>
           <Form.Item name="status" label="状态" rules={[{ required: true }]}>
             <Select options={[{ value: 'active', label: '生效中' }, { value: 'archived', label: '已归档' }]} />

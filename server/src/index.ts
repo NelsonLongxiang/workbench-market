@@ -625,8 +625,8 @@ const REMOTE_ALLOW_PREFIX = [
   /^\/api\/knowledge\/remember$/,
   // 经验库的「项目 → 部门」对照：管理层、属主改（他们大多不是管理员；系统管理员、管理口令反而不行）。路由内认人、核同源、按拍板类问判定；只此一条路径
   /^\/api\/knowledge\/project-depts$/,
-  // 知识树全团队共养：新建分叉领域与补充知识名词解释（路由内认人、核同源、按统一判定放行；元领域维护 PUT /meta 仍走管理门）
-  /^\/api\/knowledge-tree\/(branches|knowledge)$/,
+  // 知识树全团队共养：新建分叉、补名词解释与本人/管理员撤回（路由内认人、核同源、按统一判定放行；元领域维护与管理员恢复仍走管理门）
+  /^\/api\/knowledge-tree\/(branches|knowledge|(domains|knowledge)\/[1-9]\d{0,15}\/withdraw)$/,
   // 领域的定规范：持本领域 area-spec 授予的人多半不是管理员。路由内认人、核同源、按对象判（routes/areas.ts 的 specSetter）；只此两条子路径
   /^\/api\/areas\/[a-z][a-z0-9-]{0,47}\/specs(\/activate)?$/,
   // 只为领域负责人和属主放行这三条路径；路由内强制登录的人、同源及当前范围。

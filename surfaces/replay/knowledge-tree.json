@@ -1,6 +1,6 @@
 {
   "domain": "knowledge-tree",
-  "what": "知识树：/api/knowledge-tree 的 8 条路由。response 由 scripts/route-replay-test.mjs --record 写入，不手改。节点、词条、元领域与主体均为合成数据。",
+  "what": "知识树：/api/knowledge-tree 的 12 条路由。response 由 scripts/route-replay-test.mjs --record 写入，不手改。节点、词条、元领域与主体均为合成数据。",
   "routes": [
     "GET /api/knowledge-tree/state",
     "GET /api/knowledge-tree/tree",
@@ -9,6 +9,10 @@
     "GET /api/knowledge-tree/preview",
     "POST /api/knowledge-tree/branches",
     "POST /api/knowledge-tree/knowledge",
+    "POST /api/knowledge-tree/domains/:id/withdraw",
+    "POST /api/knowledge-tree/knowledge/:id/withdraw",
+    "POST /api/knowledge-tree/domains/:id/restore",
+    "POST /api/knowledge-tree/knowledge/:id/restore",
     "PUT /api/knowledge-tree/meta"
   ],
   "exempt": [
@@ -19,7 +23,7 @@
   "scenarios": [
     {
       "name": "open",
-      "what": "设了管理口令（合成）、登录门关。假登录提供方认出 alpha（普通员工），第一次访问自动迁移出 member 授予；验证 8 条路由的未授权、参数非法与正常路径。",
+      "what": "设了管理口令（合成）、登录门关。假登录提供方认出 alpha（普通员工），验证 12 条路由的未授权、参数非法与正常路径（含撤回与管理员恢复）。",
       "env": { "ADMIN_TOKEN": "replay-synthetic-admin" },
       "clock": "2030-01-01T00:00:00Z",
       "fixtures": ["identity-fake"],
@@ -121,6 +125,58 @@
           }
         },
         {
+          "id": "domain-withdraw-unauth",
+          "route": "POST /api/knowledge-tree/domains/:id/withdraw",
+          "class": "unauthorized",
+          "what": "匿名撤回领域：401",
+          "request": { "method": "POST", "path": "/api/knowledge-tree/domains/1/withdraw", "headers": { "x-forwarded-for": "192.0.2.64" }, "json": {} },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "72", "etag": "W/\"48-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required", "message": "请先登录后再访问知识树" }
+          }
+        },
+        {
+          "id": "knowledge-withdraw-unauth",
+          "route": "POST /api/knowledge-tree/knowledge/:id/withdraw",
+          "class": "unauthorized",
+          "what": "匿名撤回词条：401",
+          "request": { "method": "POST", "path": "/api/knowledge-tree/knowledge/1/withdraw", "headers": { "x-forwarded-for": "192.0.2.64" }, "json": {} },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "72", "etag": "W/\"48-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required", "message": "请先登录后再访问知识树" }
+          }
+        },
+        {
+          "id": "domain-restore-unauth",
+          "route": "POST /api/knowledge-tree/domains/:id/restore",
+          "class": "unauthorized",
+          "what": "普通成员恢复领域：403",
+          "request": { "method": "POST", "path": "/api/knowledge-tree/domains/1/restore", "headers": { "x-forwarded-for": "192.0.2.64", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "knowledge-restore-unauth",
+          "route": "POST /api/knowledge-tree/knowledge/:id/restore",
+          "class": "unauthorized",
+          "what": "普通成员恢复词条：403",
+          "request": { "method": "POST", "path": "/api/knowledge-tree/knowledge/1/restore", "headers": { "x-forwarded-for": "192.0.2.64", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
           "id": "meta-put-unauth",
           "route": "PUT /api/knowledge-tree/meta",
           "class": "unauthorized",
@@ -142,13 +198,13 @@
           "id": "state-member",
           "route": "GET /api/knowledge-tree/state",
           "class": "normal",
-          "what": "普通成员读总账：200，can.contribute=true，can.manage_meta=false",
+          "what": "普通成员读总账：200",
           "vary": { "updated_at": 60000 },
           "request": { "method": "GET", "path": "/api/knowledge-tree/state", "headers": { "x-forwarded-for": "192.0.2.64", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "939", "etag": "W/\"3ab-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "963", "etag": "W/\"3c3-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "bench": "knowledge-tree",
               "max_depth": 0,
@@ -157,6 +213,7 @@
               "milestone": { "current": { "rings": 23, "name": "幼苗萌发", "subtitle": "初始 12 领域 × 55 元领域扎根", "era": "萌芽期" }, "next": { "rings": 100, "name": "百年红杉", "subtitle": "知识枝干初具雏形", "era": "成长期" }, "rings_to_next": "77", "ratio": 0 },
               "totals": { "meta_active": 6, "domains": 0, "knowledge": 0, "contributors": 0, "growth_events": 1 },
               "updated_at": 1893456000000,
+              "actor_by": "user:alpha",
               "can": { "contribute": true, "branch_create": true, "knowledge_write": true, "manage_meta": false }
             }
           }
@@ -171,7 +228,7 @@
             "status": 400,
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "62", "etag": "W/\"3e-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "error": "depth_invalid", "message": "depth 须为非负整数" }
+            "body": { "error": "depth_invalid", "message": "层级须为非负整数" }
           }
         },
         {
@@ -205,18 +262,21 @@
           "route": "GET /api/knowledge-tree/rings",
           "class": "normal",
           "what": "普通成员读年轮：200",
-          "vary": { "events.0.created_at": 60000 },
+          "vary": { "events.0.created_at": 60000, "active_bands.0.created_at": 60000 },
           "request": { "method": "GET", "path": "/api/knowledge-tree/rings", "headers": { "x-forwarded-for": "192.0.2.64", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "862", "etag": "W/\"35e-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "1298", "etag": "W/\"512-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "max_depth": 0,
               "formula": { "depth": 0, "domain_count": "12", "knowledge_count": 7, "meta_count": "55", "meta_knowledge_count": 10, "sum_value": "84", "rings_total": "23", "rings_added": "23", "last_prime": "83", "next_prime": "89", "exact": true },
               "milestone": { "current": { "rings": 23, "name": "幼苗萌发", "subtitle": "初始 12 领域 × 55 元领域扎根", "era": "萌芽期" }, "next": { "rings": 100, "name": "百年红杉", "subtitle": "知识枝干初具雏形", "era": "成长期" }, "rings_to_next": "77", "ratio": 0 },
               "events": [
-                { "depth": 0, "domain_count": "12", "knowledge_count": 7, "meta_count": "55", "meta_knowledge_count": 10, "sum_value": "84", "rings_total": "23", "rings_added": "23", "last_prime": "83", "next_prime": "89", "breaker_domain_id": 0, "breaker_domain_name": "元领域（系统根）", "breaker_by": "system:knowledge-tree", "breaker_by_name": "系统", "created_at": 1893456000000 }
+                { "id": 1, "event_type": "breakthrough", "depth": 0, "domain_count": "12", "knowledge_count": 7, "meta_count": "55", "meta_knowledge_count": 10, "sum_value": "84", "rings_total": "23", "rings_added": "23", "last_prime": "83", "next_prime": "89", "breaker_domain_id": 0, "breaker_domain_name": "元领域（系统根）", "breaker_by": "system:knowledge-tree", "breaker_by_name": "系统", "created_at": 1893456000000 }
+              ],
+              "active_bands": [
+                { "id": 1, "event_type": "breakthrough", "depth": 0, "domain_count": "12", "knowledge_count": 7, "meta_count": "55", "meta_knowledge_count": 10, "sum_value": "84", "rings_total": "23", "rings_added": "23", "last_prime": "83", "next_prime": "89", "breaker_domain_id": 0, "breaker_domain_name": "元领域（系统根）", "breaker_by": "system:knowledge-tree", "breaker_by_name": "系统", "created_at": 1893456000000 }
               ],
               "contributors": []
             }
@@ -255,8 +315,8 @@
           "response": {
             "status": 404,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "67", "etag": "W/\"43-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "error": "parent_not_found", "message": "父领域 #99999 不存在" }
+            "headers": { "cache-control": "private, no-store", "content-length": "79", "etag": "W/\"4f-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "parent_not_found", "message": "父领域 #99999 不存在或已撤回" }
           }
         },
         {
@@ -294,8 +354,8 @@
           "response": {
             "status": 400,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "115", "etag": "W/\"73-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "error": "knowledge_required", "message": "创建新分叉时至少需填写 1 条有效知识（名词 + 解释）" }
+            "headers": { "cache-control": "private, no-store", "content-length": "143", "etag": "W/\"8f-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "knowledge_required", "message": "创建新分叉时至少需填写 1 条有效知识（名词 + 解释）", "field": "initial_knowledge" }
           }
         },
         {
@@ -310,16 +370,17 @@
             "headers": { "x-forwarded-for": "192.0.2.64", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
             "json": { "parent_id": 0, "name": "回放验证领域", "meta_domain_id": "meta-ontology", "initial_knowledge": [{ "term": "合成词条", "definition": "用于路由回放验证的合成定义。" }] }
           },
-          "save": { "branch_id": "domain.id" },
           "response": {
             "status": 201,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "1687", "etag": "W/\"697-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "1844", "etag": "W/\"734-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
-              "domain": { "id": 1, "parent_id": 0, "depth": 1, "name": "回放验证领域", "meta_domain_id": "meta-ontology", "is_depth_breaker": true, "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "created_at": 1893456000000 },
-              "knowledge": [{ "id": 1, "domain_id": 1, "term": "合成词条", "definition": "用于路由回放验证的合成定义。", "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "updated_by": "user:alpha", "updated_at": 1893456000000 }],
-              "growth_event": { "depth": 1, "domain_count": "36", "knowledge_count": 7, "meta_count": "110", "meta_knowledge_count": 10, "sum_value": "163", "rings_total": "38", "rings_added": "15", "last_prime": "163", "next_prime": "167", "breaker_domain_id": 1, "breaker_domain_name": "回放验证领域", "breaker_by": "user:alpha", "breaker_by_name": "Synthetic alpha", "created_at": 1893456000000 },
+              "domain": { "id": 1, "parent_id": 0, "depth": 1, "name": "回放验证领域", "meta_domain_id": "meta-ontology", "is_depth_breaker": true, "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "created_at": 1893456000000, "status": "active", "withdrawn_by": "", "withdrawn_at": 0, "request_id": "" },
+              "knowledge": [
+                { "id": 1, "domain_id": 1, "term": "合成词条", "definition": "用于路由回放验证的合成定义。", "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "updated_by": "user:alpha", "updated_at": 1893456000000, "status": "active", "withdrawn_by": "", "withdrawn_at": 0 }
+              ],
+              "growth_event": { "event_type": "breakthrough", "depth": 1, "domain_count": "36", "knowledge_count": 7, "meta_count": "110", "meta_knowledge_count": 10, "sum_value": "163", "rings_total": "38", "rings_added": "15", "last_prime": "163", "next_prime": "167", "breaker_domain_id": 1, "breaker_domain_name": "回放验证领域", "breaker_by": "user:alpha", "breaker_by_name": "Synthetic alpha", "created_at": 1893456000000, "id": 2 },
               "state": {
                 "bench": "knowledge-tree",
                 "max_depth": 1,
@@ -346,8 +407,8 @@
           "response": {
             "status": 400,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "82", "etag": "W/\"52-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "error": "knowledge_required", "message": "知识的名词与解释均不能为空" }
+            "headers": { "cache-control": "private, no-store", "content-length": "113", "etag": "W/\"71-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "definition_required", "message": "「名词解释」不能为空", "field": "definition", "max_length": 4000 }
           }
         },
         {
@@ -365,8 +426,152 @@
           "response": {
             "status": 201,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "231", "etag": "W/\"e7-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "ok": true, "entry": { "id": 2, "domain_id": 1, "term": "补充词条", "definition": "验证同节点补充知识写入。", "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "updated_by": "user:alpha", "updated_at": 1893456000000 } }
+            "headers": { "cache-control": "private, no-store", "content-length": "284", "etag": "W/\"11c-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "entry": { "id": 2, "domain_id": 1, "term": "补充词条", "definition": "验证同节点补充知识写入。", "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "updated_by": "user:alpha", "updated_at": 1893456000000, "status": "active", "withdrawn_by": "", "withdrawn_at": 0 }
+            }
+          }
+        },
+        {
+          "id": "knowledge-withdraw-invalid",
+          "route": "POST /api/knowledge-tree/knowledge/:id/withdraw",
+          "class": "invalid",
+          "what": "撤回不存在的词条：404",
+          "request": { "method": "POST", "path": "/api/knowledge-tree/knowledge/99999/withdraw", "headers": { "x-forwarded-for": "192.0.2.64", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "81", "etag": "W/\"51-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "entry_not_found", "message": "知识词条 #99999 不存在或已撤回" }
+          }
+        },
+        {
+          "id": "knowledge-withdraw-member",
+          "route": "POST /api/knowledge-tree/knowledge/:id/withdraw",
+          "class": "normal",
+          "what": "本人撤回词条：200",
+          "vary": { "entry.updated_at": 60000, "entry.withdrawn_at": 60000 },
+          "request": { "method": "POST", "path": "/api/knowledge-tree/knowledge/2/withdraw", "headers": { "x-forwarded-for": "192.0.2.64", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "309", "etag": "W/\"135-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "entry": { "id": 2, "domain_id": 1, "term": "补充词条", "definition": "验证同节点补充知识写入。", "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "updated_by": "user:alpha", "updated_at": 1893456000000, "status": "withdrawn", "withdrawn_by": "user:alpha", "withdrawn_at": 1893456000000 }
+            }
+          }
+        },
+        {
+          "id": "knowledge-restore-invalid",
+          "route": "POST /api/knowledge-tree/knowledge/:id/restore",
+          "class": "invalid",
+          "what": "管理员恢复不存在的词条：404",
+          "request": { "method": "POST", "path": "/api/knowledge-tree/knowledge/99999/restore", "headers": { "x-forwarded-for": "192.0.2.64", "x-admin-token": "replay-synthetic-admin" }, "json": {} },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "69", "etag": "W/\"45-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "entry_not_found", "message": "知识词条 #99999 不存在" }
+          }
+        },
+        {
+          "id": "knowledge-restore-admin",
+          "route": "POST /api/knowledge-tree/knowledge/:id/restore",
+          "class": "normal",
+          "what": "管理员恢复词条：200",
+          "vary": { "entry.updated_at": 60000 },
+          "request": { "method": "POST", "path": "/api/knowledge-tree/knowledge/2/restore", "headers": { "x-forwarded-for": "192.0.2.64", "x-admin-token": "replay-synthetic-admin" }, "json": {} },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "285", "etag": "W/\"11d-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "entry": { "id": 2, "domain_id": 1, "term": "补充词条", "definition": "验证同节点补充知识写入。", "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "updated_by": "admin-token", "updated_at": 1893456000000, "status": "active", "withdrawn_by": "", "withdrawn_at": 0 }
+            }
+          }
+        },
+        {
+          "id": "domain-withdraw-invalid",
+          "route": "POST /api/knowledge-tree/domains/:id/withdraw",
+          "class": "invalid",
+          "what": "撤回不存在的领域：404",
+          "request": { "method": "POST", "path": "/api/knowledge-tree/domains/99999/withdraw", "headers": { "x-forwarded-for": "192.0.2.64", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "76", "etag": "W/\"4c-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "domain_not_found", "message": "领域 #99999 不存在或已撤回" }
+          }
+        },
+        {
+          "id": "domain-withdraw-member",
+          "route": "POST /api/knowledge-tree/domains/:id/withdraw",
+          "class": "normal",
+          "what": "本人撤回最深领域并退回年轮：200",
+          "vary": { "domain.created_at": 60000, "domain.withdrawn_at": 60000, "rollback_event.created_at": 60000, "state.updated_at": 60000 },
+          "request": { "method": "POST", "path": "/api/knowledge-tree/domains/1/withdraw", "headers": { "x-forwarded-for": "192.0.2.64", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "1594", "etag": "W/\"63a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "domain": { "id": 1, "parent_id": 0, "depth": 1, "name": "回放验证领域", "meta_domain_id": "meta-ontology", "is_depth_breaker": false, "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "created_at": 1893456000000, "status": "withdrawn", "withdrawn_by": "user:alpha", "withdrawn_at": 1893456000000, "request_id": "" },
+              "replaced_breaker": null,
+              "rollback_event": { "event_type": "withdraw", "depth": 0, "domain_count": "12", "knowledge_count": 7, "meta_count": "55", "meta_knowledge_count": 10, "sum_value": "84", "rings_total": "23", "rings_added": "-15", "last_prime": "83", "next_prime": "89", "breaker_domain_id": 1, "breaker_domain_name": "回放验证领域", "breaker_by": "user:alpha", "breaker_by_name": "Synthetic alpha", "created_at": 1893456000000, "id": 3 },
+              "state": {
+                "bench": "knowledge-tree",
+                "max_depth": 0,
+                "formula": { "depth": 0, "domain_count": "12", "knowledge_count": 7, "meta_count": "55", "meta_knowledge_count": 10, "sum_value": "84", "rings_total": "23", "rings_added": "23", "last_prime": "83", "next_prime": "89", "exact": true },
+                "next_depth_preview": { "depth": 1, "domain_count": "36", "knowledge_count": 7, "meta_count": "110", "meta_knowledge_count": 10, "sum_value": "163", "rings_total": "38", "rings_added": "15", "last_prime": "163", "next_prime": "167", "exact": true },
+                "milestone": { "current": { "rings": 23, "name": "幼苗萌发", "subtitle": "初始 12 领域 × 55 元领域扎根", "era": "萌芽期" }, "next": { "rings": 100, "name": "百年红杉", "subtitle": "知识枝干初具雏形", "era": "成长期" }, "rings_to_next": "77", "ratio": 0 },
+                "totals": { "meta_active": 6, "domains": 0, "knowledge": 0, "contributors": 0, "growth_events": 3 },
+                "updated_at": 1893456000000
+              }
+            }
+          }
+        },
+        {
+          "id": "domain-restore-invalid",
+          "route": "POST /api/knowledge-tree/domains/:id/restore",
+          "class": "invalid",
+          "what": "管理员恢复不存在的领域：404",
+          "request": { "method": "POST", "path": "/api/knowledge-tree/domains/99999/restore", "headers": { "x-forwarded-for": "192.0.2.64", "x-admin-token": "replay-synthetic-admin" }, "json": {} },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "64", "etag": "W/\"40-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "domain_not_found", "message": "领域 #99999 不存在" }
+          }
+        },
+        {
+          "id": "domain-restore-admin",
+          "route": "POST /api/knowledge-tree/domains/:id/restore",
+          "class": "normal",
+          "what": "管理员恢复领域：200",
+          "vary": { "domain.created_at": 60000, "growth_event.created_at": 60000, "state.updated_at": 60000 },
+          "request": { "method": "POST", "path": "/api/knowledge-tree/domains/1/restore", "headers": { "x-forwarded-for": "192.0.2.64", "x-admin-token": "replay-synthetic-admin" }, "json": {} },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "1550", "etag": "W/\"60e-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "domain": { "id": 1, "parent_id": 0, "depth": 1, "name": "回放验证领域", "meta_domain_id": "meta-ontology", "is_depth_breaker": false, "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "created_at": 1893456000000, "status": "active", "withdrawn_by": "", "withdrawn_at": 0, "request_id": "" },
+              "growth_event": { "event_type": "restore", "depth": 1, "domain_count": "36", "knowledge_count": 7, "meta_count": "110", "meta_knowledge_count": 10, "sum_value": "163", "rings_total": "38", "rings_added": "15", "last_prime": "163", "next_prime": "167", "breaker_domain_id": 1, "breaker_domain_name": "回放验证领域", "breaker_by": "admin-token", "breaker_by_name": "管理员", "created_at": 1893456000000, "id": 4 },
+              "state": {
+                "bench": "knowledge-tree",
+                "max_depth": 1,
+                "formula": { "depth": 1, "domain_count": "36", "knowledge_count": 7, "meta_count": "110", "meta_knowledge_count": 10, "sum_value": "163", "rings_total": "38", "rings_added": "15", "last_prime": "163", "next_prime": "167", "exact": true },
+                "next_depth_preview": { "depth": 2, "domain_count": "108", "knowledge_count": 7, "meta_count": "220", "meta_knowledge_count": 10, "sum_value": "345", "rings_total": "68", "rings_added": "30", "last_prime": "337", "next_prime": "347", "exact": true },
+                "milestone": { "current": { "rings": 23, "name": "幼苗萌发", "subtitle": "初始 12 领域 × 55 元领域扎根", "era": "萌芽期" }, "next": { "rings": 100, "name": "百年红杉", "subtitle": "知识枝干初具雏形", "era": "成长期" }, "rings_to_next": "62", "ratio": 0.1948 },
+                "totals": { "meta_active": 6, "domains": 1, "knowledge": 2, "contributors": 1, "growth_events": 4 },
+                "updated_at": 1893456000000
+              }
+            }
           }
         },
         {
@@ -383,8 +588,8 @@
           "response": {
             "status": 400,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "128", "etag": "W/\"80-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "error": "meta_id_invalid", "message": "元领域标识须为小写字母开头的字母、数字或连字符（1～48 字符）" }
+            "headers": { "cache-control": "private, no-store", "content-length": "157", "etag": "W/\"9d-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "meta_id_invalid", "message": "元领域标识须为小写字母开头的字母、数字或连字符（1～48 个字）", "field": "id", "max_length": 48 }
           }
         },
         {
