@@ -7,6 +7,7 @@ import { once } from 'node:events';
 import { spawn } from './owned-script-fixture.mjs';
 import { freePort } from './lib/free-port.mjs';
 import { instanceStartError, startWithEnvironmentRetry } from './lib/self-probe-env.mjs';
+import { tidy } from './lib/tidy-dirs.mjs';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -26,7 +27,7 @@ mkdirSync(task, { recursive: true });
 // Deliberately minimal schema: exercise only the offline CLI contract, without
 // starting the app, importing the global db or running close/undo.
 function testDryRun() {
-  const dir = mkdtempSync(join(task, 'preview-'));
+  const dir = tidy(mkdtempSync(join(task, 'preview-')));
   const ddl = `CREATE TABLE work_items(id TEXT PRIMARY KEY, source_kind TEXT, state TEXT, event_id INTEGER, source_ref TEXT,
       task_ids TEXT DEFAULT '[]', open_asks TEXT DEFAULT '[]', evidence TEXT DEFAULT '[]', outputs TEXT DEFAULT '{}',
       receipt_outcome TEXT DEFAULT '', receipt_at TEXT DEFAULT '', progress_summary TEXT DEFAULT '', progress_at TEXT DEFAULT '', title TEXT);
@@ -204,7 +205,7 @@ function testDryRun() {
 
 testDryRun();
 if (process.argv.includes('--dry-run-only')) process.exit(0);
-const fixture = mkdtempSync(join(task, 'run-'));
+const fixture = tidy(mkdtempSync(join(task, 'run-')));
 process.env.DATA_DIR = fixture;
 process.env.MARKET_PUBLIC_URL = 'http://market.synthetic.invalid';
 const file = join(fixture, 'workbench-market.db');
