@@ -47,7 +47,7 @@ export interface ConversationOptions {
   /** 停当前轮之前先问一句 */
   readonly confirmStop?: () => Promise<boolean>;
   /** 他亲手发的这句，要不要先动它的目标。只有「会话」页有 */
-  readonly plan?: (text: string, goal: boolean) => Plan;
+  readonly plan?: (text: string) => Plan | undefined;
   /** 智能体替他拟好、等他发的话往哪放。只有「会话」页有 */
   readonly desk?: Desk;
   /** 它自己写的「当前任务」由页面另外摆出来：读到了更新的一份、没有了都说一声，话里的那几行收成一行。不给就照原样写在话里 */
