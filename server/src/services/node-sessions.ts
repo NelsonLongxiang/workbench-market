@@ -14,9 +14,10 @@
  * 停下来让他选的（DSH 0.8.31 起，Claude Code 的窗口 0.8.38 起），waiting 的那一条带着编号和几题（key、questions），也在页面上答（session-open.ts）；没有这两样的，只能到它自己那里答。
  */
 import type { UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
-import { vaultHasCredential } from '../vault-api.ts';
 import { fail, NodeDelegateService, nodeFailure, object, type JsonObject } from './node-delegate.ts';
 import { actOnSession, clientOptions, SEAT_SESSION_DELEGATE, SESSION_ID, sessionClient, type SessionClient, type SessionOperation } from './seat-sessions.ts';
+import type { OwnerHandsService } from './owner-hands.ts';
+import type { SessionFilesService } from './session-files.ts';
 import { goalByHand, type OwnerVoiceService } from './owner-voice.ts';
 import type { GrantService } from './grant.ts';
 import type { PrincipalService } from './principal.ts';
@@ -182,7 +183,21 @@ export class NodeSessionService extends NodeDelegateService {
     return result;
   }
 
-  /** 登记着、能用的节点。各节点名片上的名字都一样，页面认地址；接没接通只看有没有那条凭据，不取出来。voice：他亲手发的话在那台算不算他本人说的 */
+  /** 看会话、替人说话那一份，属主在会话页上也能配、能续。和席位那边配的是同一份 */
+  override async startPairing(peerId: string, by: string): ReturnType<NodeDelegateService['startPairing']> {
+    const may = this.permit(by);
+    return 'ok' in may ? may : super.startPairing(peerId, by);
+  }
+  override async pollPairing(handle: string, by: string): ReturnType<NodeDelegateService['pollPairing']> {
+    const may = this.permit(by);
+    return 'ok' in may ? may : super.pollPairing(handle, by);
+  }
+
+  /**
+   * 登记着、能用的节点。各节点名片上的名字都一样，页面认地址；接没接通只看有没有那条凭据，不取出来。
+   * voice：他亲手发的话在那台算不算他本人说的；hands：他亲手办的几样（换模型、重置）在那台开通了没有；files：看会话的文件开通了没有。
+   * until：看会话那一份管到几时，以前配的没记下，是 null。
+   */
   async nodes(principal: string): Promise<UserResult<JsonObject>> {
     const may = this.permit(principal);
     if ('ok' in may) return may;
@@ -192,11 +207,14 @@ export class NodeSessionService extends NodeDelegateService {
       const node = this.pin({ peer_root: p.root_url, key_fingerprint: p.key_fingerprint });
       return node ? [node] : [];
     });
-    const voice = this.ctx.get('ownerVoice') as OwnerVoiceService;
-    const nodes = await Promise.all(found.map(async (node) => ({
-      id: node.id, address: new URL(node.root_url).host, url: node.root_url, voice: await voice.heard(node, principal),
-      paired: await vaultHasCredential(this.credentialTitle(node), node.key_fingerprint, { scope: JSON.stringify(this.spec.scope) }),
-    })));
+    const voice = this.ctx.get('ownerVoice') as OwnerVoiceService, hands = this.ctx.get('ownerHands') as OwnerHandsService, files = this.ctx.get('sessionFiles') as SessionFilesService;
+    const nodes = await Promise.all(found.map(async (node) => {
+      const until = await this.lasts(node);
+      return {
+        id: node.id, address: new URL(node.root_url).host, url: node.root_url, voice: await voice.heard(node, principal), hands: await hands.holds(node, principal), files: await files.holds(node, principal),
+        paired: until !== undefined, until,
+      };
+    }));
     return { ok: true, nodes };
   }
 

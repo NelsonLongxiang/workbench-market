@@ -166,10 +166,12 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
   }, []);
   const [began, setBegan] = useState(false), [late, setLate] = useState(false);
   useEffect(() => { if (!began) return; const timer = setTimeout(() => setLate(true), PATIENCE); return () => clearTimeout(timer); }, [began]);
-  useRepeat(async (signal) => {
+  /** 有哪几台、各台给没给哪几样委托，再各读各的。刚在那台上点过「允许」的，页面叫它马上再读一遍（nodesAgain） */
+  const nodesAt = useRef(0), readNodes = useCallback(async (signal: AbortSignal) => {
     setBegan(true);
-    const r = await getNodes(signal);
-    if (signal.aborted) return;
+    const asked = Date.now(), r = await getNodes(signal);
+    if (signal.aborted || nodesAt.current > asked) return;
+    nodesAt.current = asked;
     setProblem(r.ok ? null : r);
     if (!r.ok) { if (r.unavailable) setLists(null); return; }
     setLists((old) => r.data.map((node) => node.paired
@@ -177,7 +179,8 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
       : { node, sessions: null, problem: '市场还没和它接通，要管理员配对。' }));
     // 一个节点一个请求：哪台慢、哪台没应答，不拖住别的
     await Promise.all(r.data.filter((n) => n.paired).map((n) => readNode(n, signal)));
-  }, 30_000, on);
+  }, [readNode]);
+  useRepeat(readNodes, 30_000, on);
   const readDrafts = useCallback(async (signal: AbortSignal) => {
     const asked = Date.now(), r = await getDrafts(signal);
     if (!signal.aborted) setDrafts((was) => (!r.ok ? was ?? { list: [], asked: 0 } : was && was.asked > asked ? was : { list: r.data, asked }));
@@ -212,5 +215,5 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
   }, [lists, rows, placed, marks, out]);
   useEffect(() => { if (on && known && clear.current) tellSide(todos?.length); }, [on, known, todos, reading, looking, asking, late]);
   useEffect(() => { if (known && lists) carry.set(KEPT, { who: who.current, lists, drafts, found, read: read.current, asks: asks.current } satisfies Kept); }, [known, lists, drafts, found, who, asks, shown]);
-  return { lists, problem, rows, drafts: placed, todos, older, me: who.current, marks, change, reading, looking, asking, clear: clear.current, note, noteChoice, again, draftsAgain: useCallback(() => void readDrafts(page.current.signal), [readDrafts]) };
+  return { lists, problem, rows, drafts: placed, todos, older, me: who.current, marks, change, reading, looking, asking, clear: clear.current, note, noteChoice, again, nodesAgain: useCallback(() => void readNodes(page.current.signal), [readNodes]), draftsAgain: useCallback(() => void readDrafts(page.current.signal), [readDrafts]) };
 }

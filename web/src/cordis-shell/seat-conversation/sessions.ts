@@ -143,6 +143,8 @@ export function createSeatSessions<Scope>(options: {
   shelf?: Shelf;
   /** 停在最新一句上、好一会儿没人碰过的时候，说得出哪一件离眼前够远，从它起往前收起来看不出来；这会儿不该收的回 null。不给就都画着 */
   above?: () => ((e: SessionEvent) => boolean) | null;
+  /** 上游要看的投影里市场给得出的几样（现在只有 modelSelection）；别的都是没有 */
+  faces?: Readonly<Record<string, Observable<unknown>>>;
 }) {
   const { sessionId, datasource, scope } = options;
   const abort = new AbortController();
@@ -436,14 +438,14 @@ export function createSeatSessions<Scope>(options: {
   const newId = () => `seat-${anyId()}`;
   /** 输入框交来、还没发出去的几句：发成了告诉它一声，它好把草稿清掉 */
   const begun = new Map<string, { readonly onAccept?: () => void }>();
-  const projections = new Map<string, Observable<undefined>>();
+  const projections = new Map<string, Observable<unknown>>(Object.entries(options.faces ?? {}));
 
   const session = {
     sessionId,
     getSnapshot: snapshot.getSnapshot,
     subscribe: snapshot.subscribe,
     projections: {
-      faceOf(key: string): Observable<undefined> {
+      faceOf(key: string): Observable<unknown> {
         let face = projections.get(key);
         if (!face) projections.set(key, (face = constant(undefined)));
         return face;

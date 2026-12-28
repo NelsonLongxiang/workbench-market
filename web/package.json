@@ -19,6 +19,7 @@
     "@deepseek-ai/dsh-client-ui-context-menu": "file:./vendor/dsh-client/deepseek-ai-dsh-client-ui-context-menu-0.2.2-rc.5.tgz",
     "@deepseek-ai/dsh-client-ui-conversation": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-ui-layout": "file:./vendor/dsh-client/deepseek-ai-dsh-client-ui-layout-0.2.2-rc.5.tgz",
+    "@deepseek-ai/dsh-client-ui-model-selection": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-ui-primitives": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-ui-renderer": "file:./vendor/dsh-client/deepseek-ai-dsh-client-ui-renderer-0.2.2-rc.5.tgz",
     "@deepseek-ai/dsh-client-ui-session": "file:./vendor/dsh-client/deepseek-ai-dsh-client-ui-session-0.2.2-rc.5.tgz",

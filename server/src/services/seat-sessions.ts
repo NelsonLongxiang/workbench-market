@@ -10,8 +10,8 @@ const SEAT_SESSION_SCOPE: readonly OwnerAction[] = Object.freeze([
   'session.list', 'session.read', 'session.prompt', 'session.stop',
 ]);
 /** 这份委托在节点上的名字和凭据条目：席位会话配对一次，属主的会话页用的也是它 */
-export const SEAT_SESSION_DELEGATE: Pick<DelegateSpec, 'scope' | 'pairName' | 'titlePrefix'> = Object.freeze({
-  scope: SEAT_SESSION_SCOPE, pairName: 'WorkBench Market seat sessions', titlePrefix: 'Market seat sessions',
+export const SEAT_SESSION_DELEGATE: Pick<DelegateSpec, 'scope' | 'days' | 'pairName' | 'titlePrefix'> = Object.freeze({
+  scope: SEAT_SESSION_SCOPE, days: 365, pairName: 'WorkBench Market seat sessions', titlePrefix: 'Market seat sessions',
 });
 export const SESSION_ID = /^session-[0-9a-f][0-9a-f-]{7,63}$/i;
 /**

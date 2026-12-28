@@ -255,6 +255,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/sessions-browser.mjs scripts/session-choice-browser.py
+      - name: 会话页里换模型、开通换模型（真服务端、假节点、合成数据、两档屏幕·去那台点「允许」回来就好、点了拒绝能再要·只列放行的那一家·没换成的写为什么·收回了又回到开通·旧版写明要升级·普通员工换不了）
+        env:
+          PYTHON: python
+        run: node scripts/sessions-browser.mjs scripts/session-model-browser.py
       - name: 失败归因
         if: failure()
         run: |
@@ -661,6 +665,8 @@ jobs:
         run: node scripts/node-session-unit.mjs
       - name: 「开一个新会话」单测（能开在哪几处·没开成怎么说·再点不会开出两个·写了一半的刷新还在·它动手前问的那一步怎么写、怎么答；单列一步）
         run: node scripts/session-open-unit.mjs
+      - name: 会话页里换模型的单测（有哪些能换、没换成怎么说·交给官方组件的目录和「现在用的」怎么跟上·要他点哪几样、要到哪了；单列一步）
+        run: node scripts/session-model-unit.mjs
       - name: 会话收尾那几句是哪一种的单测（纯函数，在等人回话和问的是哪一句·定时的例行回报、没有变化；单列一步）
         run: node scripts/closing-view-unit.mjs
       - name: 会话问过他、他还没答的几件的单测（纯函数，问了就在、答了才撤·别的会话替他答了的写明是谁、怎么答的·记编号和时刻，刷新以后照着读回来；单列一步）

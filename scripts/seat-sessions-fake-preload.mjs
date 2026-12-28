@@ -6,7 +6,7 @@ if (process.env.NODE_ENV !== 'test') throw new Error('seat session fixture requi
 process.env.DSH_VAULT_PASSWORD = 'Replay-only vault password! 2026#Seat';
 const origin = 'https://seat-session.synthetic.invalid';
 const key = createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.alloc(32, 47)]), format: 'der', type: 'pkcs8' });
-const delegate = 'dshod_synthetic-replay-delegate', voice = 'dshod_synthetic-replay-owner-voice';
+const delegate = 'dshod_synthetic-replay-delegate', voice = 'dshod_synthetic-replay-owner-voice', hands = 'dshod_synthetic-replay-owner-hands';
 let scope;
 const session = 'session-11223344-0000-0000-0000-aabbccddeeff', typed = 'claude-code:synthetic-1';
 /** 从网页上开会话（0.8.34、0.8.35）：能开在哪；停下来等属主批的一步 */
@@ -33,22 +33,28 @@ globalThis.fetch = async (input, init) => {
       return json({ ok: true, id: 'replay-pair', code: 'REPLAY', secret: 'synthetic-one-time-secret', expiresAt: new Date(Date.now() + 60_000).toISOString(), scope });
     }
     if (body.action === 'poll' && body.id === 'replay-pair' && body.secret === 'synthetic-one-time-secret' && scope) {
-      return json({ state: 'approved', token: String(scope) === 'session.owner-voice' ? voice : delegate, scope });
+      return json({ state: 'approved', token: String(scope) === 'session.owner-voice' ? voice : scope.includes('session.model') ? hands : delegate, scope });
     }
   }
-  const given = headers.get('x-dsh-owner-delegate');
-  if (url.pathname === '/__dsh_a2a/user/session/prompt' && method === 'POST' && body.id === session && [delegate, voice].includes(given)) {
+  const given = headers.get('x-dsh-owner-delegate'), his = [voice, hands].includes(given);
+  // 看用着哪个模型、换一个（0.8.30 起）：只认他亲手办的那一份
+  if (url.pathname === '/__dsh_a2a/user/session/model' && given === hands && (body.id ?? url.searchParams.get('id')) === session) {
+    const efforts = [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }];
+    if (method === 'GET') return json({ ok: true, id: session, current: { provider: 'workshop', model: 'pump-3', effort: 'low' }, models: [{ provider: 'workshop', id: 'pump-3', name: 'Pump 3', efforts, defaultEffort: 'high' }, { provider: 'elsewhere', id: 'rotor-9', name: 'Rotor 9', efforts: [] }] });
+    if (body.speaker?.kind === 'owner') return json({ ok: true, id: session, was: { provider: 'workshop', model: 'pump-3', effort: 'low' }, current: { provider: body.provider, model: body.model, effort: body.effort } });
+  }
+  if (url.pathname === '/__dsh_a2a/user/session/prompt' && method === 'POST' && body.id === session && (his || given === delegate)) {
     // 和 A2A-NET 0.8.29 起的节点一样：属主本人的话只认单独那份委托，那份也只送本人的话
-    if ((body.speaker?.kind === 'owner') !== (given === voice)) return json({ ok: false, code: 'owner-voice-required', error: 'nothing was delivered' }, 403);
+    if ((body.speaker?.kind === 'owner') !== his) return json({ ok: false, code: 'owner-voice-required', error: 'nothing was delivered' }, 403);
     return json({ ok: true, delivered: body.mode === 'queue' ? 'queued' : 'steered', ...(body.speaker ? { speaker: body.speaker } : {}) });
   }
   // 和 0.8.32 起的一样：别的电脑上开着的窗口只收属主本人的，还要写明是哪个浏览器；头一次要他在那台上点「允许」
-  if (url.pathname === '/__dsh_a2a/user/session/prompt' && method === 'POST' && body.id === typed && given === voice && body.speaker?.kind === 'owner' && /^[\w-]{32,64}$/.test(body.browser?.id ?? '') && body.browser.name) {
+  if (url.pathname === '/__dsh_a2a/user/session/prompt' && method === 'POST' && body.id === typed && his && body.speaker?.kind === 'owner' && /^[\w-]{32,64}$/.test(body.browser?.id ?? '') && body.browser.name) {
     return body.text === '接着做' ? json({ ok: true, id: typed, delivered: 'steered', request_id: body.request_id }) : json({ ok: false, code: 'browser-asks', confirm: 'HKMQ', error: 'waiting for the owner' }, 409);
   }
   // 开会话、批一步也只收属主本人那一份委托；别的电脑上的要写明是哪个浏览器
-  const byHim = given === voice && body.speaker?.kind === 'owner', browser = /^[\w-]{32,64}$/.test(body.browser?.id ?? '') && !!body.browser.name;
-  if (url.pathname === '/__dsh_a2a/user/session/open' && given === voice) {
+  const byHim = his && body.speaker?.kind === 'owner', browser = /^[\w-]{32,64}$/.test(body.browser?.id ?? '') && !!body.browser.name;
+  if (url.pathname === '/__dsh_a2a/user/session/open' && his) {
     if (method === 'GET') return json({ ok: true, ...places });
     if (byHim && body.harness === 'dsh' && body.workspace === 'ws-synthetic') return json({ ok: true, id: 'session-55667788-0000-4000-8000-aabbccddeeff', workspace: body.workspace, request_id: body.request_id });
     if (byHim && browser && body.machine === desk.id && (body.folder === '/synthetic/project' || body.session === closed.id)) {

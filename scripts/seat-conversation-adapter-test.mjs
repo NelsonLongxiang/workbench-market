@@ -1577,7 +1577,7 @@ console.log('五、颜色、字号、间距');
 await test('上游读的每个样式变量都有着落：它自己定义的，或者 dsh-theme.css 给的；dsh-theme.css 只用市场自己的那套', () => {
   const css = (file) => readFileSync(join('web/src', file), 'utf8'), names = (text) => new Set([...text.matchAll(/^\s*(--[\w-]+):/gm)].map((m) => m[1]));
   const theme = css('cordis-shell/dsh-theme.css'), given = names(theme), read = new Map();
-  for (const name of ['ui-chat', 'ui-tool', 'ui-conversation', 'ui-primitives', 'ui-context-menu', 'ui-session', 'ui-renderer', 'locale']) {
+  for (const name of ['ui-chat', 'ui-tool', 'ui-conversation', 'ui-model-selection', 'ui-primitives', 'ui-context-menu', 'ui-session', 'ui-renderer', 'locale']) {
     const dir = resolve(`web/node_modules/@deepseek-ai/dsh-client-${name}/lib`);
     for (const file of readdirSync(dir, { recursive: true }).map(String).filter((f) => /\.(js|css)$/.test(f) && !f.includes('types'))) {
       const source = readFileSync(join(dir, file), 'utf8');

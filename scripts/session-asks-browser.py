@@ -82,7 +82,7 @@ def walk(p):
     waiting = lambda pg: pg.get_by_test_id('sessions-waiting').get_by_test_id('session-row').locator('b').all_inner_texts()
     toasts = lambda pg: ' '.join(pg.locator('.ant-message-notice').all_inner_texts())
     opened = lambda pg, name: pg.locator('.wm-ss-head h2').all_inner_texts() == [name]
-    owed, box, out = lambda pg: pg.get_by_test_id('session-owed'), lambda pg: pg.locator('[data-composer-input]'), lambda pg: pg.locator('[data-composer-card] button:visible')
+    owed, box, out = lambda pg: pg.get_by_test_id('session-owed'), lambda pg: pg.locator('[data-composer-input]'), lambda pg: pg.locator('[data-composer-card] [aria-label*=发送]:visible')
     follows = lambda pg, n: [r for r in pg.log if r['session'].endswith(n) and r.get('limit') == '100' and r.get('steps') == 'none' and 'before' not in r]   # 跟着往后看的那几次
 
     # —— 后来又做了别的，以前问他的还在；别的会话替他答了的另列 ——
@@ -160,7 +160,7 @@ def walk(p):
     MANY = [FILTER, '值班室的旧风扇留不留？', '化验单要不要补一份给质检？', '周六的加班餐还订不订？', '备用电缆放在二层还是三层？']
     TASK = '【当前任务】  \n做成什么样：八台泵的润滑周期排成一张表，每台写明油的牌号、几天一次、谁去加，贴在值班室墙上。  \n做到哪：五台排好，三台缺轴承温度。  \n下一步：温度一到就补这三台，再核一遍。  \n能动什么：能改这张表；停机时间要你点头。\n\n---\n\n'
     PICK = "const a = await tools.ask_user_question({questions: [{id: 'when', header: '停机窗口', question: '三号泵的振动连涨三天，哪个时段停下来检查？', options: [{label: '今晚 20:00（推荐）', description: '维修班在岗，备件已经到现场'}, {label: '明早 6:00', description: '多转一夜，每小时看一次温度'}, {label: '先不停'}]}]});\ninspect(JSON.stringify(a.answers))"
-    FITS = """() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), chat = r('.wm-ss-chat'), seat = r('[data-composer-seat]'), pane = r('[data-testid=session-window]'), card = document.querySelector('[data-composer-card]'), send = ([...card.querySelectorAll('button')].find((b) => b.checkVisibility()) ?? card).getBoundingClientRect();   // 没字、又在干活的没有「发出」，看框在不在
+    FITS = """() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), chat = r('.wm-ss-chat'), seat = r('[data-composer-seat]'), pane = r('[data-testid=session-window]'), card = document.querySelector('[data-composer-card]'), send = (card.querySelector('[aria-label*=发送]') ?? card).getBoundingClientRect();   // 没字、又在干活的没有「发出」，看框在不在
         return { talk: Math.round(seat.top - chat.top), strip: Math.round(r('[data-testid=session-todo]').height), send: send.top >= chat.top && send.bottom <= chat.bottom, words: r('[data-testid=session-phrases]').bottom <= pane.bottom + 1, wide: [...document.querySelectorAll('.wm-main, .wm-ss-todo, .wm-ss-scroll')].every((e) => e.scrollWidth <= e.clientWidth) } }"""
     CALM = "() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)"
     AROUND = ':is([aria-label=会话清单], .wm-ss-head, .wm-ss-todo, .wm-ss-task, [data-composer-seat], .wm-ss-say)'

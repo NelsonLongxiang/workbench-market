@@ -11,7 +11,8 @@ import { longText, plain } from '../../sessions-view.ts';
 import { answerText } from './answer-text.ts';
 import type { Desk } from './drafts.ts';
 import { UNTIMED, type LeftRow } from './events.ts';
-import type { SeatSnapshot } from './sessions.ts';
+import { AFTER } from './models.ts';
+import type { Observable, SeatSnapshot } from './sessions.ts';
 
 /** 一句话上面写是谁说的；节点写的来历原文，悬停能看到 */
 export function Who({ matched }: { matched: { readonly who: string; readonly origin?: string } }) {
@@ -120,3 +121,17 @@ export function DraftLine({ desk }: { desk: Desk }) {
     </p>}
   </div>;
 }
+
+/** 「发出」旁边，它在用哪个模型那一处怎么摆。pick：能在这里换，由官方的菜单画；open：还没开通，旁边放一个按钮，点了走它；title：只写着不能换的，悬停时写为什么 */
+export interface ModelSeat { readonly pick?: true; readonly open?: () => void; readonly title?: string }
+/** 现在换不了的，写着它在用哪个 */
+export function ModelLine({ uses, seat }: { uses: Observable<string>; seat: Observable<ModelSeat | null> }) {
+  const words = useSyncExternalStore(uses.subscribe, uses.getSnapshot), how = useSyncExternalStore(seat.subscribe, seat.getSnapshot);
+  if (!how || !(words || how.open)) return null;
+  return <span className="wm-chat-model" data-testid="seat-conversation-model">
+    {words && <span title={[words, how.title].filter(Boolean).join('。')}>{words}</span>}
+    {how.open && <button type="button" className="wm-chat-more" onClick={how.open}>开通换模型</button>}
+  </span>;
+}
+/** 换模型的菜单打开时，写在两行选择下面：换了几时起算、还改了什么 */
+export const ModelAfter = () => <p className="wm-chat-after">换了{AFTER}</p>;

@@ -237,7 +237,7 @@ try {
     await check('owner starts and collects one scope-bound credential', async () => {
       const started = await start();
       assert.equal(started.status, 200);
-      assert.deepEqual(Object.keys(started.json).sort(), ['code', 'expires_at', 'handle', 'ok']);
+      assert.deepEqual(Object.keys(started.json).sort(), ['code', 'expires_at', 'handle', 'ok', 'url']);
       assert.deepEqual(requests.at(-1).body.scope, scope);
       assert.equal((await poll(started.json.handle)).json.state, 'waiting');
       pollState = 'approved';

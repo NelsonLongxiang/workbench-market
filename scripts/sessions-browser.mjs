@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { openVault } from '../server/src/vault/store.ts';
 import { SESSIONS } from './identity-fake-provider.mjs';
 import { fakeDshNode } from './lib/fake-dsh-node.mjs';
 import { freePort } from './lib/free-port.mjs';
@@ -19,8 +20,8 @@ import { instanceStartError, startWithEnvironmentRetry } from './lib/self-probe-
 import { pythonBin } from './python-bin.mjs';
 
 if (!existsSync('web/dist/index.html')) { console.error('缺 web/dist：先跑 pnpm --filter web build'); process.exit(2); }
-const ROOT = resolve('.'), WORK = resolve(`tmp/sessions-browser-${Date.now().toString(36)}-${process.pid}`), ADMIN_TOKEN = 'synthetic-sessions-admin';
-const SCOPE = ['session.list', 'session.read', 'session.prompt', 'session.stop'], VOICE = ['session.owner-voice'];
+const ROOT = resolve('.'), WORK = resolve(`tmp/sessions-browser-${Date.now().toString(36)}-${process.pid}`), ADMIN_TOKEN = 'synthetic-sessions-admin', VAULT = 'IsolatedVault!Sessions-Browser-2026';
+const SCOPE = ['session.list', 'session.read', 'session.prompt', 'session.stop'], VOICE = ['session.owner-voice'], HANDS = ['session.owner-voice', 'session.model', 'session.reset'], FILES = ['session.files'];
 const MIN = 60_000, HOUR = 60 * MIN, ago = (ms) => Date.now() - ms;
 const dsh = (n) => `session-00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const mark = (name, who, how) => `[来源：属主授权的运维 CLI · ${name} · ${who ? who + ' · ' : ''}${how}]\n`;
@@ -175,7 +176,30 @@ let unjoined;
 let clicks;
 /** 会话这会儿在做什么，读一页时带上；清单上写的是一分钟报一次的，会晚一点。没单独写的照清单 */
 const lives = new Map();
-const doing = (id) => { const { state = 'idle', why } = lives.get(id) ?? rowsOf('甲').find((s) => s.id === id) ?? {}; return { state, ...(why ? { why } : {}) }; };
+const doing = (id) => { const { state = 'idle', why, model, effort } = { ...(lives.get(id) ?? rowsOf('甲').find((s) => s.id === id)), ...uses.get(id) }; return { state, ...(why ? { why } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) }; };
+/** 换模型（0.8.30）：那台能用的几个，两家；哪个会话用着哪个，没有的是没选过；接下来几次换，那台怎么不成（[状态码, 代号]，lost 是换成了、答复丢在半路） */
+const MODELS = [
+  { provider: 'workshop', id: 'pump-3', name: 'Pump 3', efforts: ['Low', 'High', 'Max'].map((name) => ({ id: name.toLowerCase(), name })), defaultEffort: 'high' },
+  { provider: 'workshop', id: 'pump-3-mini', name: 'Pump 3 mini', efforts: [] },
+  { provider: 'elsewhere', id: 'rotor-9', name: 'Rotor 9', efforts: [] },
+];
+const uses = new Map(), chosen = new Map();
+let refusals = [], unlisted;
+/** 甲节点给委托：起实例的时候一要就给；浏览器脚本接手以后（ctl 的 asks），要的一行一行摆在那台自己的页面上，他点了「允许」「拒绝」才有答复 */
+const wants = new Map(), CODES = ['7KQM-2HXA', 'VT4N-9CRE', 'P3WD-6JYB', 'H8LF-5ZSU'];
+let asksHim = false;
+const onAsk = (answer) => {
+  const n = OFFERS.findIndex((s) => s.join() === answer.scope.join()), want = wants.get(n);
+  if (!asksHim) return answer;
+  if (answer.ok) { wants.set(n, { ...nodes.甲.requests.at(-1).body, state: 'waiting' }); return { ...answer, code: CODES[n], expiresAt: new Date(Date.now() + 10 * MIN).toISOString() }; }
+  if (want?.state !== 'waiting') wants.delete(n);
+  return want?.state === 'approved' ? answer : { state: want?.state ?? 'not-found' };
+};
+const itsPage = ({ path, query }) => (res) => {
+  if (path.endsWith('/decide')) { wants.get(Number(query.n)).state = query.to; res.writeHead(303, { location: './' }); return res.end(); }
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+  res.end(`<!doctype html><title>合成车间甲</title><h1>等你点的</h1>${[...wants].filter(([, w]) => w.state === 'waiting').map(([n, w]) => `<section data-n="${n}"><h2>终端配对请求：${w.name}</h2><p>短码 <b>${CODES[n]}</b>，有效 ${w.days ?? 30} 天</p><a href="./decide?n=${n}&to=approved">允许</a> <a href="./decide?n=${n}&to=denied">拒绝</a></section>`).join('')}`);
+};
 /** 别的电脑上开着的窗口：那台的程序替他打进去。没见过的浏览器先弹个框问他（allow：他点了允许、不允许，没点是 null）；
  *  windows：接下来几句那台怎么答，没有就是打进去了；gone 是打进去了，后来那个窗口把排着的扔了。打进去过的编号记着，同一句再送来不再打 */
 const browsers = new Map(), typed = new Map();
@@ -231,10 +255,25 @@ function openOne({ harness, workspace, machine, home, folder, session, asks_firs
   if (shut) there.closed = there.closed.filter((s) => s !== shut);
   return how === 'lost' ? (res) => res.destroy() : [200, told];
 }
+/** 算他本人的两份委托：只管说话的，和他亲手办的几样 */
+const his = (by) => by === 1 || by === 2;
 const answers = (name) => ({
+  // 看有哪些能换、换成哪一个：只认他亲手办的那一份
+  '/__dsh_a2a/user/session/model': ({ query, body, by }) => {
+    if (by !== 2 || !heeds) return [403, { ok: false, code: 'owner-delegate-scope', error: 'synthetic refusal' }];
+    const id = body?.id ?? query.id, was = uses.get(id);
+    if (!body) return [200, { ok: true, id, ...(was ? { current: was } : {}), models: unlisted ? [] : MODELS, ...(unlisted ? { unlisted } : {}) }];
+    made.push(body);
+    if (chosen.has(body.request_id)) return [200, { ...chosen.get(body.request_id), replayed: true }];
+    const how = refusals.shift();
+    if (Array.isArray(how)) return [how[0], { ok: false, code: how[1], error: 'the model was not changed' }];
+    const current = { provider: body.provider, model: body.model, ...(body.effort ? { effort: body.effort } : {}) }, told = { ok: true, id, ...(was ? { was } : {}), current };
+    uses.set(id, current); chosen.set(body.request_id, told);
+    return how === 'lost' ? (res) => res.destroy() : [200, told];
+  },
   '/__dsh_a2a/user/session/open': ({ body, by }) => {
     if (name !== '甲' || !opening) return (res) => { res.writeHead(404); res.end(); };
-    if (by !== 1) return [403, { ok: false, code: 'owner-voice-required', error: 'synthetic refusal' }];
+    if (!his(by)) return [403, { ok: false, code: 'owner-voice-required', error: 'synthetic refusal' }];
     if (!body) return [200, { ok: true, ...opening }];
     made.push(body);
     return openOne(body);
@@ -258,7 +297,7 @@ const answers = (name) => ({
   },
   '/__dsh_a2a/user/session/prompt': ({ body, by }) => {
     if (down.has(name)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
-    const all = short(body.id), row = LISTS[name].find((s) => s.id === body.id), now = Date.now() + ahead, own = by === 1;
+    const all = short(body.id), row = LISTS[name].find((s) => s.id === body.id), now = Date.now() + ahead, own = his(by);
     // 本人的话只认单独那份委托，那份也只送本人的话；委托撤了就都不认
     if (own !== (body.speaker?.kind === 'owner')) return [403, { ok: false, code: 'owner-voice-required', error: 'nothing was delivered' }];
     if (own && !heeds) return [403, { ok: false, code: 'owner-delegate', error: 'revoked' }];
@@ -288,14 +327,16 @@ const answers = (name) => ({
     return [200, { stopped: was }];
   },
 });
-const nodes = { 甲: fakeDshNode('jia', [SCOPE, VOICE], answers('甲')), 乙: fakeDshNode('yi', SCOPE, answers('乙')), 丙: fakeDshNode('bing', SCOPE, {}) };
-nodes.甲.version = '0.8.30'; nodes.乙.version = '0.8.27';
+const OFFERS = [SCOPE, VOICE, HANDS, FILES];
+const nodes = { 甲: fakeDshNode('jia', OFFERS, answers('甲')), 乙: fakeDshNode('yi', [SCOPE], answers('乙')), 丙: fakeDshNode('bing', SCOPE, {}) };
+Object.assign(nodes.甲, { version: '0.8.30', pairs: onAsk, front: itsPage }); nodes.乙.version = '0.8.27';
 
 /** 浏览器脚本用的口子：{ down, up, mute: 会话号, unmute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
  *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）, outside: [[会话号, 名字, 目标], …] 它没入网的, clicks: 甲节点上等他点「允许」的几条（null 是那台还说不出来）, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）, away: 列不列别的机器报上来、内容要现取的那个（写成几样的，照着改它那一行）,
  *  live: [会话号, 这会儿在做什么] 比清单新的（空的照清单）, heard: 办公室那台刚报过, allow: 那台弹出的框，他点了允许没有, windows: [接下来几句往窗口里打，那台怎么答] 不能打的原因、silent 没应答、lost 打进去了答复没回来、gone 排着的后来没了,
  *  opening: 甲节点上能从网页开在哪（照 GET …/user/session/open 的写法，null 是那台还是旧版）, misses: 接下来几次开会话、批一步怎么不成, lag: 开好了过几毫秒清单才报出来,
- *  agent: [第几个智能体, 工具, 参数] }，会话号写整个的也行；回节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪；跟着它往后看问没问过他的那几次，一次要一百件，不算）、智能体那一下的结果、收到过的开会话和批一步（made） */
+ *  asks: 甲节点给委托，是等他在那台自己的页面上点（true），还是一要就给, uses: [会话号, 用着哪个] 在它自己那边换过（空的是没选过）, refusals: 接下来几次换模型那台怎么不成, unlisted: [哪几家没应答] 能换的一个都列不出来（null 是都好）,
+ *  agent: [第几个智能体, 工具, 参数] }，会话号写整个的也行；回向甲节点要过的委托（wanted）、节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪；跟着它往后看问没问过他的那几次，一次要一百件，不算）、智能体那一下的结果、收到过的开会话、批一步和换模型（made） */
 let agents = [];
 const numbered = (n) => (typeof n === 'number' ? dsh(n) : n);
 const ctl = createServer(async (req, res) => {
@@ -314,6 +355,10 @@ const ctl = createServer(async (req, res) => {
   if (ask.opening !== undefined) opening = ask.opening;
   if (ask.misses) misses = ask.misses;
   lag = ask.lag ?? lag;
+  asksHim = ask.asks ?? asksHim;
+  if (ask.uses) { if (ask.uses[1]) uses.set(numbered(ask.uses[0]), ask.uses[1]); else uses.delete(numbered(ask.uses[0])); }
+  if (ask.refusals) refusals = ask.refusals;
+  if (ask.unlisted !== undefined) unlisted = ask.unlisted ?? undefined;
   if (ask.say) {
     const [n, who, text, more, failed] = ask.say, id = numbered(n), time = Date.now() + ahead;
     if (!id.startsWith('session-')) { for (const e of held.get(id) ?? []) add(short(id), { ...e, time }); held.delete(id); }
@@ -363,15 +408,17 @@ const ctl = createServer(async (req, res) => {
   const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body, by: r.by })));
   res.setHeader('content-type', 'application/json');
   const reads = nodes.乙.requests.filter((r) => r.path.endsWith('/user/session')).map((r) => [Number(r.query.id.slice(-12)), r.query.steps === 'none' && r.query.limit !== '100']);
-  res.end(JSON.stringify({ got, reads, made, did: ask.agent && await agents[ask.agent[0]](...ask.agent.slice(1)) }));
+  const wanted = nodes.甲.requests.filter((r) => r.path.endsWith('/pair') && r.body.action === 'start').map(({ body: { name, scope, days } }) => ({ name, scope, days }));
+  res.end(JSON.stringify({ got, reads, made, wanted, did: ask.agent && await agents[ask.agent[0]](...ask.agent.slice(1)) }));
 });
 
-let code = 1, server, serverErr = '';
+let code = 1, server, serverErr = '', data;
 async function start(i) {
   const TMP = join(WORK, 'on-' + i), PORT = await freePort(), base = `http://127.0.0.1:${PORT}`;
   for (const d of ['data', 'home', 'ext']) mkdirSync(join(TMP, d), { recursive: true });
-  const env = { ...process.env, NODE_ENV: 'test', PORT: String(PORT), DATA_DIR: join(TMP, 'data'), HOME: join(TMP, 'home'), ADMIN_TOKEN, REDIS_URL: '', MCP_GATEWAY: 'on', WM_CONTROL_PORT: '0',
-    IDENTITY_SEAM_ROOT: ROOT, WM_EXTENSIONS_DIR: join(TMP, 'ext'), WM_OUTBOUND: 'on', DSH_VAULT_PASSWORD: 'IsolatedVault!Sessions-Browser-2026' };
+  data = join(TMP, 'data');
+  const env = { ...process.env, NODE_ENV: 'test', PORT: String(PORT), DATA_DIR: data, HOME: join(TMP, 'home'), ADMIN_TOKEN, REDIS_URL: '', MCP_GATEWAY: 'on', WM_CONTROL_PORT: '0',
+    IDENTITY_SEAM_ROOT: ROOT, WM_EXTENSIONS_DIR: join(TMP, 'ext'), WM_OUTBOUND: 'on', DSH_VAULT_PASSWORD: VAULT, WM_SESSION_MODEL_PROVIDERS: 'workshop' };
   for (const k of ['WM_ODOO_URL', 'WM_ODOO_ORIGINS']) delete env[k];
   server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', pathToFileURL(join(ROOT, 'scripts/identity-fake-preload.mjs')).href, 'server/src/index.ts'], { stdio: ['ignore', 'ignore', 'pipe'], env });
   serverErr = '';
@@ -404,6 +451,9 @@ try {
     };
     await pairVoice();
   }
+  // 看会话那一份都是以前配的，没记管到几时：「开通换模型」的时候一起请他续上
+  const vault = await openVault({ masterPassword: VAULT, path: join(data, 'vault', 'default.json'), clearStaleLock: false });
+  for (const { id } of vault.list().filter((e) => e.title.startsWith('Market seat sessions '))) { const { until: _, ...fields } = vault.get(id).fields; await vault.update(id, { fields }); }
   for (const name of ['synthetic-planner', 'synthetic-keeper']) {
     const admin = { 'x-admin-token': ADMIN_TOKEN }, { id, token } = await send(admin, '/api/mcp/sessions', { name, responsibility: 'system' });
     await send(admin, `/api/mcp/sessions/${id}/grants`, { grants: ['session_draft_put', 'session_draft_list', 'session_draft_withdraw'] }, 'PUT');

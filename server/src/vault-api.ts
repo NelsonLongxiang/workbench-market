@@ -237,20 +237,21 @@ export async function vaultCredential(title: string): Promise<{ id: string; secr
   }
 }
 
-/** 只问有没有这样一条服务凭据（标题唯一、账号名和附带字段对得上、有密文）：不交出密钥，不记读取审计 */
-export async function vaultHasCredential(title: string, id: string, expected: Record<string, string>): Promise<boolean> {
+/** 有没有这样一条服务凭据（标题唯一、账号名和附带字段对得上、有密文）：有就给出附带的字段，不交出密钥，不记读取审计 */
+export async function vaultCredentialFields(title: string, id: string, expected: Record<string, string>): Promise<Record<string, unknown> | null> {
   try {
     const o = await unlocked(false);
     const hits = o.store.list().filter((e) => e.title === title && !e.deletedAt);
-    if (hits.length !== 1) return false;
+    if (hits.length !== 1) return null;
     const e = hits[0] as { username?: unknown; password?: unknown; secret?: unknown; apiKey?: unknown; fields?: Record<string, unknown> };
     return (typeof e.username === 'string' ? e.username.trim() : '') === id
       && [e.password, e.secret, e.apiKey].some((v) => typeof v === 'string' && v.length > 0)
-      && Object.entries(expected).every(([k, v]) => e.fields?.[k] === v);
+      && Object.entries(expected).every(([k, v]) => e.fields?.[k] === v) ? { ...e.fields } : null;
   } catch {
-    return false;
+    return null;
   }
 }
+export const vaultHasCredential = async (...asked: Parameters<typeof vaultCredentialFields>): Promise<boolean> => await vaultCredentialFields(...asked) !== null;
 
 /** Service-side credential access uses the same serialized vault writes as its admin routes. */
 export async function vaultAvailable(): Promise<boolean> {
