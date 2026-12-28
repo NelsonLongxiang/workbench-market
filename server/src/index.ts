@@ -104,6 +104,7 @@ import { registerLoginEventRoutes } from './routes/login-events.ts';
 import { registerTaskRoutes } from './routes/tasks.ts';
 import { benchViewsConfig, registerBenchViewRoutes, BENCH_ROWS_PATH } from './routes/bench-views.ts';
 import { registerKnowledgeRoutes } from './routes/knowledge.ts';
+import { registerKnowledgeTreeRoutes } from './routes/knowledge-tree.ts';
 import { BENCH_TOOL_NAMES, BENCH_GRANT_RE } from './bench-mcp-tools.ts';
 import { setRowImageRetention, setRetirePurgeAfterMs } from './services/bench-store.ts';
 import { BenchToolScopeError, benchGrantsOf, benchRequestOfSession, benchRequestsOf, benchRefusalReason, benchToolTarget, hasBenchGrant, requestBenchTools, runBenchTool } from './services/bench-mcp.ts';
@@ -624,6 +625,8 @@ const REMOTE_ALLOW_PREFIX = [
   /^\/api\/knowledge\/remember$/,
   // 经验库的「项目 → 部门」对照：管理层、属主改（他们大多不是管理员；系统管理员、管理口令反而不行）。路由内认人、核同源、按拍板类问判定；只此一条路径
   /^\/api\/knowledge\/project-depts$/,
+  // 知识树全团队共养：新建分叉、补名词解释与本人/管理员撤回（路由内认人、核同源、按统一判定放行；元领域维护与管理员恢复仍走管理门）
+  /^\/api\/knowledge-tree\/(branches|knowledge|(domains|knowledge)\/[1-9]\d{0,15}\/withdraw)$/,
   // 领域的定规范：持本领域 area-spec 授予的人多半不是管理员。路由内认人、核同源、按对象判（routes/areas.ts 的 specSetter）；只此两条子路径
   /^\/api\/areas\/[a-z][a-z0-9-]{0,47}\/specs(\/activate)?$/,
   // 只为领域负责人和属主放行这三条路径；路由内强制登录的人、同源及当前范围。
@@ -2284,6 +2287,8 @@ registerTaskRoutes(http, { wrap, adminGuard, adminHeaderOk, devOriginOk, loginUr
 registerBenchViewRoutes(http, { on: BENCH_VIEWS.on, acceptTicketsOn: BENCH_VIEWS.acceptTicketsOn, acceptReturnOrigins: BENCH_VIEWS.acceptReturnOrigins, imageGalleryBase: BENCH_VIEWS.imageGalleryBase, wrap, adminTokenOk: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined), devOriginOk });
 // 经验库（/knowledge 的接口）：只读；条目按看的人的授予逐条判，管理口令拒（services/knowledge.ts、routes/knowledge.ts）
 registerKnowledgeRoutes(http, { wrap, adminTokenOk: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined), devOriginOk });
+// 知识树（/knowledge-tree 的 Cordis 插件接口）：台库持久化，全团队共养分叉与名词解释，系统/管理员维护元领域
+registerKnowledgeTreeRoutes(http, { wrap, adminTokenOk: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined), devOriginOk });
 
 // 登录探测：前端拿它看现在是谁（顶栏用户 chip 同源）；没登录时给出站内登录页地址
 registerAuthViewerRoutes(http, { wrap, loginUrl });

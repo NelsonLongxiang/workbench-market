@@ -167,6 +167,11 @@ export const BUILTINS: readonly BuiltinIdentity[] = [
       'judgment.report',
       // 经验库的同步状态：运维信息、不带条目内容，属主在本机看（没接入时原因只在这里）
       'knowledge.sync-status',
+      // 知识树：本机命令行可视作属主，读写与元领域维护均可做
+      'knowledge-tree.branch-create',
+      'knowledge-tree.knowledge-write',
+      'knowledge-tree.meta-manage',
+      'knowledge-tree.read',
       'login.begin',
       'login.form',
       'local-account.approve',

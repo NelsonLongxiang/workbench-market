@@ -39,6 +39,7 @@ import WorkItem from './pages/WorkItem';
 import Knowledge from './pages/knowledge/Knowledge';
 import KnowledgeItem from './pages/knowledge/KnowledgeItem';
 import KnowledgeProjects from './pages/knowledge/KnowledgeProjects';
+import KnowledgeTree from './pages/knowledge/KnowledgeTree';
 import Team from './pages/team/Team';
 import Areas from './pages/areas/Areas';
 import Home from './pages/Home';
@@ -138,6 +139,7 @@ const BUILT_IN_ROUTE_ELEMENTS: Readonly<Record<RenderableBuiltInPluginId, () => 
   'wm.page.knowledge': () => <Knowledge />,
   'wm.page.knowledge-projects': () => <KnowledgeProjects />,
   'wm.page.knowledge-item': () => <KnowledgeItem />,
+  'wm.page.knowledge-tree': () => <KnowledgeTree />,
   'wm.page.cockpit': () => <Cockpit />,
   'wm.page.cockpit-detail': () => <Cockpit />,
   'wm.page.market': () => <MarketHome />,

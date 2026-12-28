@@ -18,7 +18,7 @@ export const ROUTE_GROUPS: readonly RouteGroup[] = Object.freeze([
   group('wm.group.accept-handoff', 'wm.page.accept-handoff'),
   group('wm.group.use-entry', 'wm.page.use-entry', 'wm.page.bench-reports'),
   group('wm.group.overview', 'wm.page.home', 'wm.page.team', 'wm.page.areas', 'wm.page.access'),
-  group('wm.group.knowledge', 'wm.page.knowledge', 'wm.page.knowledge-projects', 'wm.page.knowledge-item'),
+  group('wm.group.knowledge', 'wm.page.knowledge', 'wm.page.knowledge-projects', 'wm.page.knowledge-item', 'wm.page.knowledge-tree'),
   group('wm.group.cockpit', 'wm.page.cockpit', 'wm.page.cockpit-detail'),
   group('wm.group.market', 'wm.page.market', 'wm.page.market-manage', 'wm.page.market-workbench-detail', 'wm.page.market-skill-detail'),
   group('wm.group.sops', 'wm.page.sops', 'wm.page.sop-space', 'wm.page.sop-run-detail'),

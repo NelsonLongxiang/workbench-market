@@ -357,7 +357,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "548", "etag": "W/\"224-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "612", "etag": "W/\"264-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "principal": { "id": "user:alpha", "kind": "person", "status": "active", "display_name": "合成甲" },
               "active": [
@@ -365,7 +365,11 @@
                   "id": 2,
                   "role": "member",
                   "role_name": "普通员工",
-                  "permissions": [{ "kinds": ["read"] }, { "actions": ["app-data.submit", "app-data.upload", "sop-run.file-refs", "sop-run.file-upload", "sop-run.finish", "sop-run.save", "sop-run.start"] }, { "kinds": ["decide"], "scope": "self" }],
+                  "permissions": [
+                    { "kinds": ["read"] },
+                    { "actions": ["app-data.submit", "app-data.upload", "knowledge-tree.branch-create", "knowledge-tree.knowledge-write", "sop-run.file-refs", "sop-run.file-upload", "sop-run.finish", "sop-run.save", "sop-run.start"] },
+                    { "kinds": ["decide"], "scope": "self" }
+                  ],
                   "scope": "*",
                   "scope_name": null,
                   "scope_effect": "all",
@@ -389,7 +393,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "658", "etag": "W/\"292-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "722", "etag": "W/\"2d2-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "principal": { "id": "user:alpha", "kind": "person", "status": "active", "display_name": "合成甲" },
               "active": [
@@ -397,7 +401,11 @@
                   "id": 2,
                   "role": "member",
                   "role_name": "普通员工",
-                  "permissions": [{ "kinds": ["read"] }, { "actions": ["app-data.submit", "app-data.upload", "sop-run.file-refs", "sop-run.file-upload", "sop-run.finish", "sop-run.save", "sop-run.start"] }, { "kinds": ["decide"], "scope": "self" }],
+                  "permissions": [
+                    { "kinds": ["read"] },
+                    { "actions": ["app-data.submit", "app-data.upload", "knowledge-tree.branch-create", "knowledge-tree.knowledge-write", "sop-run.file-refs", "sop-run.file-upload", "sop-run.finish", "sop-run.save", "sop-run.start"] },
+                    { "kinds": ["decide"], "scope": "self" }
+                  ],
                   "scope": "*",
                   "scope_name": null,
                   "scope_effect": "all",

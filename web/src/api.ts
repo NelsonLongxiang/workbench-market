@@ -54,6 +54,11 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+/** 通用同源 JSON 请求（与 req 共享口令头、登录重定向与错误口径，供各域 API 文件复用而不散落 fetch）。 */
+export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
+  return req<T>(url, { cache: 'no-store', ...init });
+}
+
 export const api = {
   listWorkbenches: (params: Record<string, string> = {}) =>
     req<Workbench[]>(`/api/workbenches?${new URLSearchParams(params)}`),

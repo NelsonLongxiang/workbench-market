@@ -18,3 +18,7 @@
 | 文件列表 | GET /api/apps/<slug>/files |
 | 文件下载 | GET /api/apps/<slug>/files/<id> |
 | 数据列表 | GET /api/apps/<slug>/data |
+| 知识树页面 | /knowledge-tree |
+| 知识树总账与结构（需登录） | GET /api/knowledge-tree/{state,tree,rings,meta,preview}（未登录 401，跨站 403，经统一判定判权） |
+| 知识树共养写入与撤回（成员/管理员） | POST /api/knowledge-tree/{branches,knowledge}、POST /api/knowledge-tree/{domains,knowledge}/<id>/withdraw |
+| 知识树元领域维护与恢复（管理员） | PUT /api/knowledge-tree/meta、POST /api/knowledge-tree/{domains,knowledge}/<id>/restore |
