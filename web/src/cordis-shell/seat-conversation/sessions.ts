@@ -566,6 +566,11 @@ export function createSeatSessions<Scope>(options: {
     /** 在输入框上面写一句，留到下一次发 */
     note(words: string): void { if (!disposed) { receiptFor = null; patch({ receipt: words }); } },
     setChoice(choice: Choice | null): void { if (!disposed) patch({ choice }); },
+    /** 它交出来的文件里有没有这个：路径照它写的原样，写在第几条里。消息列表把反斜杠都换成了斜杠再问；交过几回的认最近一回 */
+    handed(path: string): { path: string; at: number } | undefined {
+      for (const e of [...held].reverse()) for (const file of e.files ?? []) if (file.path.replaceAll('\\', '/') === path.replaceAll('\\', '/')) return { path: file.path, at: e.seq };
+      return undefined;
+    },
     /** 它在不在干活：决定输入框是发送还是停止、回车是直接说还是排队、最后这一轮算不算完 */
     setStanding(now: Standing): void {
       if (disposed) return;

@@ -23,6 +23,8 @@ export interface SessionRow {
   why?: string;
   /** 别的电脑上开着的窗口，为什么不能从这里对它说：那台没开（off）、不在能代打的窗口里（window）、已经结束（exited） */
   mute?: string;
+  /** 从这里说的话，它当成是别的会话说的（AS_PEER） */
+  as_peer?: true;
   /** 上一轮是怎么断的，DSH 的代号 */
   failed?: string;
   /** null：那台说得出目标走到哪，这个会话没有。没写的，那台说不出来（A2A-NET 0.8.30 以前） */

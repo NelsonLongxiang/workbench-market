@@ -1,7 +1,7 @@
 /**
  * 节点给的会话一页：照认得的字段重写一遍再交出去，有一处对不上就整页不要。
  *
- * A2A-NET 0.8.28 起一件事一条（format=events），从旧到新：两边说的话、它想的、调了什么工具、工具回了什么。
+ * A2A-NET 0.8.28 起一件事一条（format=events），从旧到新：两边说的话、它想的、调了什么工具、工具回了什么；0.8.40 起还有它用「交付」交出来的文件。
  * `seq` 是这件事在记录里的位置：越往后越大，不会变，不连着，也不是第几条。还有更早的就带着 `next`，下一页从它往前读。
  * 更早的版本不认这个写法，照旧给两边说的话（entries）：一句当一件事。它按第几条编号，记录太长时整段会往后挪，所以拿说话的时刻当位置。
  */
@@ -17,6 +17,10 @@ const MAX_EVENTS = 100;
 /** 一件事里最多几块（一口气调几十个工具也远到不了） */
 const MAX_BLOCKS = 500;
 const TYPES = new Set<unknown>(['user/message', 'assistant/message', 'tool/result']);
+/** 它用「交付」交出来的几个文件；一次最多这么多个 */
+const HANDED = 'deliverables/presented', MAX_FILES = 100;
+/** 一个文件的路径写法对不对。超长的不截：少一截就是另一个文件 */
+export const isFilePath = (v: unknown): v is string => typeof v === 'string' && v.length <= 4096 && !/[\x00-\x1f\x7f]/.test(v);
 
 const place = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= MAX_PLACE;
 const moment = (v: unknown): { time?: number } => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? { time: v } : {});
@@ -59,6 +63,15 @@ function eventOf(raw: JsonObject, chars: number, skip?: number): JsonObject | nu
   };
 }
 
+/** 交了哪几个：路径照它写的原样，带一句说明。一个都认不出的就没有这一件 */
+function handedOf({ seq, time, data }: JsonObject): JsonObject | null {
+  const files = (object(data) && Array.isArray(data.files) ? data.files : []).slice(0, MAX_FILES).flatMap((raw: unknown) => {
+    const { path, description } = object(raw) ? raw : {} as JsonObject, words = label(typeof description === 'string' && description.trim(), 500);
+    return isFilePath(path) && path.trim() ? [{ path, ...(words ? { description: words } : {}) }] : [];
+  });
+  return files.length ? { type: HANDED, seq, ...moment(time), content: [], files } : null;
+}
+
 /** 0.8.28 以前的一页，换成同样的写法。同一刻的两句，后一句的位置加一；有一句没写时刻，就都用第几条。哪一句对不上，它的位置就空着，后面照样整页不要 */
 function older({ from, to, entries }: JsonObject, before = Infinity): JsonObject {
   if (!Array.isArray(entries) || !place(from) || entries.length !== (to as number) - from || (to as number) > before) return {};
@@ -74,8 +87,9 @@ function older({ from, to, entries }: JsonObject, before = Infinity): JsonObject
 }
 
 /** said：只要两边说的话。节点该照办，多给了也不交出去：看得到席位会话的不止属主。
- *  steps：节点只给说的话时，会写上每一句后面又调了几个工具；这个数、它此刻在不在干活，也只给属主 */
-export function sessionPage(answer: JsonObject, { before, chars = 500, skip }: PageAsked, { said = false, steps = false } = {}): UserResult<JsonObject> {
+ *  steps：节点只给说的话时，会写上每一句后面又调了几个工具；这个数、它此刻在不在干活，也只给属主。
+ *  files：它交出来的文件也给，只给属主本人的会话页 */
+export function sessionPage(answer: JsonObject, { before, chars = 500, skip }: PageAsked, { said = false, steps = false, files = false } = {}): UserResult<JsonObject> {
   const refused = fail(502, 'seat_session_node_response', '节点返回了无效会话页');
   const old = 'entries' in answer, page = old ? older(answer, before) : answer;
   if (!Array.isArray(page.events) || page.events.length > MAX_EVENTS) return refused;
@@ -84,6 +98,11 @@ export function sessionPage(answer: JsonObject, { before, chars = 500, skip }: P
   for (const raw of page.events as unknown[]) {
     if (!object(raw) || !place(raw.seq) || raw.seq <= last || (!old && raw.seq >= (before ?? Infinity))) return refused;
     last = raw.seq;
+    if (raw.type === HANDED) {
+      const handed = files && !said ? handedOf(raw) : null;
+      if (handed) events.push(handed);
+      continue;
+    }
     // 往后的节点多给出来的种类，这里还不认识：跳过它，不因为它打不开整个会话
     if (!TYPES.has(raw.type)) continue;
     const event = eventOf(raw, chars, skip);

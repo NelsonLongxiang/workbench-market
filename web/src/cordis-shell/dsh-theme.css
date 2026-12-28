@@ -4,14 +4,18 @@
 :root {
   /* 字 */
   --dsw-font-family: var(--wm-font-sans);
+  --dsw-font: var(--wm-font-sans);
+  --dsw-font-mono: var(--wm-font-mono);
   --ds-font-family-code: var(--wm-font-mono);
   --dsh-content-font-size: var(--wm-font-size-body);
   --dsh-content-font-delta: 0px;
   --dsh-content-font-size-secondary: var(--wm-font-size-body-sm);
   --dsh-content-font-delta-secondary: 0px;
+  --dsh-frame-overlay-top: 0px;
   --dsw-font-xs-13: 400 var(--wm-font-size-body-sm) / var(--wm-line-height-body-sm) var(--wm-font-sans);
   --dsw-font-xs-strong-13: 600 var(--wm-font-size-body-sm) / var(--wm-line-height-body-sm) var(--wm-font-sans);
   --dsw-font-xxs-12: 400 var(--wm-font-size-caption) / var(--wm-line-height-caption) var(--wm-font-sans);
+  --dsw-font-markdown-small: 400 var(--wm-font-size-caption) / var(--wm-line-height-caption) var(--wm-font-sans);
   --dsw-font-markdown-h1: 600 var(--wm-font-size-subtitle) / var(--wm-line-height-subtitle) var(--wm-font-sans);
   --dsw-font-markdown-h2: 600 var(--wm-font-size-subtitle) / var(--wm-line-height-subtitle) var(--wm-font-sans);
   --dsw-font-markdown-h3: 600 var(--wm-font-size-body) / var(--wm-line-height-body) var(--wm-font-sans);
@@ -31,7 +35,12 @@
   --dsw-alias-bg-layer-3: var(--wm-color-surface);
   --dsw-alias-bg-layer-4: var(--wm-color-surface);
   --dsw-alias-bg-module-platform: var(--wm-color-page);
+  --dsw-alias-bg-document-preview: var(--wm-color-surface);
+  --dsw-alias-bg-document-selection: var(--wm-color-primary-subtle);
   --dsw-alias-bg-skeleton: var(--wm-color-page);
+  --dsw-alias-card-fill: var(--wm-color-page);
+  --dsw-alias-card-fill-hover: var(--wm-color-row-hover);
+  --dsw-alias-card-tile-fill: var(--wm-color-surface);
   --dsw-alias-bg-mask-1: color-mix(in srgb, var(--wm-color-text) 45%, transparent);
   --dsw-specific-bubble: var(--wm-color-primary-subtle);
   --dsw-specific-input-major: var(--wm-color-surface);
@@ -52,6 +61,7 @@
   --dsw-alias-label-primary: var(--wm-color-text);
   --dsw-alias-label-primary-dimmed: var(--wm-color-text);
   --dsw-alias-label-primary-bluish: var(--wm-color-text);
+  --dsw-alias-label-document-preview: var(--wm-color-text);
   --dsw-alias-label-secondary: var(--wm-color-text-secondary);
   --dsw-alias-label-tertiary: var(--wm-color-text-secondary);
   --dsw-alias-label-caption: var(--wm-color-text-secondary);
@@ -68,6 +78,7 @@
   /* 按钮和悬停 */
   --dsw-alias-interactive-bg-hover: var(--wm-color-row-hover);
   --dsw-alias-interactive-bg-hover-solid: var(--wm-color-row-hover);
+  --dsw-alias-interactive-bg-hover-accent: var(--wm-color-primary-subtle);
   --dsw-alias-interactive-bg-hover-danger: var(--wm-color-danger-bg);
   --dsw-alias-interactive-bg-active: var(--wm-color-primary-subtle);
   --dsw-alias-button-primary-fill: var(--wm-color-primary);
@@ -127,8 +138,10 @@
   --dsw-alias-code-diff-added: var(--wm-color-success-bg);
   --dsw-alias-code-diff-deleted: var(--wm-color-danger-bg);
   --dsw-alias-file-diff-added-bg: var(--wm-color-success-bg);
+  --dsw-alias-file-diff-added-gutter: var(--wm-color-success-bg);
   --dsw-alias-file-diff-added-marker: var(--wm-color-success-text);
   --dsw-alias-file-diff-deleted-bg: var(--wm-color-danger-bg);
+  --dsw-alias-file-diff-deleted-gutter: var(--wm-color-danger-bg);
   --dsw-alias-file-diff-deleted-marker: var(--wm-color-danger-text);
   --dsw-alias-json-tree-hover: var(--wm-color-row-hover);
   --dsw-alias-json-tree-icon: var(--wm-color-text-secondary);

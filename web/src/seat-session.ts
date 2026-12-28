@@ -9,10 +9,10 @@ export type SeatAction = ({ action: 'steer' | 'queue'; text: string } & SaidWith
 /** 一件事里的一块：说的话、它想的（text）、一次调用（id、name、arguments）；别的（图、文件）只写是哪一种。cut：太长，只给了开头 */
 export interface SessionBlock { type: string; text?: string; id?: string; name?: string; arguments?: string; cut?: boolean }
 /** 会话里的一件事（server/src/services/session-page.ts）。seq 是它在记录里的位置：越往后越大，不会变，不连着。from：这句话节点记的是哪种来历；speaker：节点写明了的是谁说的；call：是哪次调用的结果；
- *  steps：只要两边说的话时，这句后面又调了几个工具（只给属主） */
+ *  steps：只要两边说的话时，这句后面又调了几个工具（只给属主）；files：它用「交付」交出来的文件，路径照它写的原样（只给属主的「会话」页） */
 export interface SessionEvent {
-  type: 'user/message' | 'assistant/message' | 'tool/result';
-  seq: number; time?: number; from?: string; speaker?: { kind: 'owner' | 'colleague' | 'agent'; name: string; via?: string; note?: string }; call?: string; failed?: boolean; steps?: number; content: SessionBlock[];
+  type: 'user/message' | 'assistant/message' | 'tool/result' | 'deliverables/presented';
+  seq: number; time?: number; from?: string; speaker?: { kind: 'owner' | 'colleague' | 'agent'; name: string; via?: string; note?: string }; call?: string; failed?: boolean; steps?: number; files?: { path: string; description?: string }[]; content: SessionBlock[];
 }
 /** 从旧到新。next：还有更早的，从它往前读；anew：那边的记录换过了，手上的都不算数；now：读的时候它在做什么；voice：他从这里说的话，那台当他本人说的（true），还是当代办（false）。后两样只给属主 */
 export interface SessionPage { events: SessionEvent[]; next?: number; anew?: boolean; now?: Doing; voice?: boolean }
@@ -27,6 +27,8 @@ export type SessionResult<T> = { ok: true; data: T; decision?: boolean; queued?:
 /** 发之前就写在输入框旁边的：节点太旧，或者还没给市场配「属主本人的话」那份委托 */
 export const AS_PROXY_SHORT = '这台会当成代办的话';
 export const AS_PROXY = '这台现在会把你的话当成代办。要算你本人说的，到它自己的 DSH 里说。';
+/** 话从会话之间的管道送进它的窗口（清单上的 as_peer）：那边写的是别的会话说的，他点的头不算数 */
+export const AS_PEER = '它会当成别的会话说的，要拍板的话请到窗口里说。';
 const ROUTE = '/api/teams/seat-session';
 /** 说一句可能要先把睡着的会话叫醒，服务端最多等节点 45 秒 */
 const READ_MS = 30_000, WRITE_MS = 60_000;

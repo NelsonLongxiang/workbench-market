@@ -21,6 +21,7 @@ export interface DshUiRendererModule {
 
 interface ModuleLoaderRegistration {
   readonly id: string;
+  readonly chunk?: string;
   readonly factory: (require: (specifier: string) => unknown) => unknown;
 }
 
@@ -65,28 +66,29 @@ const factories = new Map<string, Promise<ModuleLoaderRegistration['factory']>>(
 
 /**
  * import 一个 DSH 客户端产物，接住它向 `window.__ModuleLoader__` 登记的工厂。每个包只能成功接一次，所以按 id 记住。
- * 上游产物执行时还装着装载器，执行完把原来的还回去。
+ * 上游产物执行时还装着装载器，执行完把原来的还回去。chunk：包自己按需再取的那一块（`client.pdf.js` 这种），登记时带着这个名字。
  */
-export function captureDshFactory(id: string, importer: () => Promise<unknown>): Promise<ModuleLoaderRegistration['factory']> {
-  let pending = factories.get(id);
+export function captureDshFactory(id: string, importer: () => Promise<unknown>, chunk?: string): Promise<ModuleLoaderRegistration['factory']> {
+  const key = chunk ? `${id}/${chunk}` : id;
+  let pending = factories.get(key);
   if (!pending) {
-    pending = captureOnce(id, importer);
-    factories.set(id, pending);
-    pending.catch(() => factories.delete(id));
+    pending = captureOnce(id, importer, chunk);
+    factories.set(key, pending);
+    pending.catch(() => factories.delete(key));
   }
   return pending;
 }
 
 /** 接管 `__ModuleLoader__` 是全局动作：几个包要一个接一个地装 */
 let queue: Promise<unknown> = Promise.resolve();
-function captureOnce(id: string, importer: () => Promise<unknown>): Promise<ModuleLoaderRegistration['factory']> {
+function captureOnce(id: string, importer: () => Promise<unknown>, chunk?: string): Promise<ModuleLoaderRegistration['factory']> {
   const run = queue.then(async () => {
     const host = (typeof window !== 'undefined' ? window : globalThis) as unknown as ModuleLoaderHost;
     const prevLoader = host.__ModuleLoader__;
     let captured: ModuleLoaderRegistration['factory'] | null = null;
     host.__ModuleLoader__ = {
       load(entry: ModuleLoaderRegistration) {
-        if (entry?.id === id && typeof entry.factory === 'function') {
+        if (entry?.id === id && entry.chunk === chunk && typeof entry.factory === 'function') {
           captured = entry.factory;
           return;
         }
@@ -99,7 +101,7 @@ function captureOnce(id: string, importer: () => Promise<unknown>): Promise<Modu
       if (prevLoader === undefined) delete host.__ModuleLoader__;
       else host.__ModuleLoader__ = prevLoader;
     }
-    if (captured === null) throw new Error(`${id}/client did not register its factory`);
+    if (captured === null) throw new Error(`${id}/${chunk ?? 'client'} did not register its factory`);
     return captured as ModuleLoaderRegistration['factory'];
   });
   queue = run.catch(() => {});

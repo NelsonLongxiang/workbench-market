@@ -1,7 +1,7 @@
 /**
  * 会话里的事件 → DSH 对话组件认的会话事件。
  *
- * 节点给三种：两边说的话、它想的和调的工具、工具回了什么。第几轮、一轮从哪起到哪止，节点没有给；对话组件要靠它把两句话之间
+ * 节点给四种：两边说的话、它想的和调的工具、工具回了什么、它交出来的文件。第几轮、一轮从哪起到哪止，节点没有给；对话组件要靠它把两句话之间
  * 做的事收成一行、写用时，所以在这里照先后推出来（turnsOf）。别家的工具名换成对话组件认得的，被截短的参数补成读得懂的。
  *
  * 一件事在记录里的位置乘上 SEQ_SPAN 就是它占的那段序号，所以往前接更早的，不会和已有的撞号。
@@ -48,6 +48,13 @@ const ownRow = (type: string, kind: string) => ({
   },
 });
 export const QUIET_ROW = ownRow(QUIET, 'wm-quiet'), LEFT_ROW = ownRow(LEFT, 'wm-left');
+interface HandedContext { readonly state?: unknown; readonly matches: readonly { readonly event: { readonly data: Record<string, unknown> } }[] }
+/** 官方的交付卡片从一轮的开头数起：很长的一轮，开头还没读到的，一张卡片都没有。没有开头的，拿手上有的几件数 */
+export const fromHere = <Rule extends { update(c: HandedContext, match: HandedContext['matches'][number]): unknown; buildLocationData(c: HandedContext, ...more: unknown[]): unknown }>(rule: Rule): Rule => ({
+  ...rule,
+  buildLocationData: (c: HandedContext, ...more: unknown[]) => rule.buildLocationData(c.state ? c
+    : { ...c, state: c.matches.reduce<unknown>((state, match) => rule.update({ ...c, state }, match), { turn: c.matches[0].event.data.turn, calls: new Map(), produced: [] }) }, ...more),
+});
 /** 一轮怎么完的：说完了，还是没说完就停了 */
 export type End = 'completed' | 'aborted';
 export const endOf = (last: SessionEvent): End => (answered(last) ? 'completed' : 'aborted');
@@ -165,6 +172,15 @@ export interface Known {
   readonly since?: number;
 }
 
+/** 它每答一次是一步，步号是那一条的号加上这个：0 和 1 留给开头还没轮到它的那几句 */
+const STEP = 2;
+/** 消息列表上的一行是第几条。一行的键是「种类有几个字：种类、是哪一件」：它答的记着第几轮第几步，人说的记着哪个会话第几条；工具那几行记的是它那一步的编号，说不出 */
+export function seqOfRow(key: string, sessionId: string): number | undefined {
+  const n = parseInt(key, 10), from = key.indexOf(':') + 1, id = key.slice(from + n);
+  const seq = key.slice(from, from + n) === 'assistant-step' ? parseInt(id.split(':')[1], 10) - STEP : id.startsWith(`${sessionId}:`) ? parseInt(id.slice(sessionId.length + 1), 10) : NaN;
+  return Number.isSafeInteger(seq) ? seq : undefined;
+}
+
 /** 把手上的事件画成对话组件要的。没有变的那几件，每次给的是同一个对象：谁多出来了，比一比就知道 */
 export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], known: Known) => readonly SeatEventEntry[] {
   /** 这件事的几样，和后面跟着的「这一步、这一轮完了」，分开记：完没完晚一点才知道，那时已经画着的不用重画 */
@@ -199,6 +215,9 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
       calls.forEach((i, n) => { const { id: callId, ...call } = toolCall(e.content[i]); put(3 + n, 'tool/call', { callId, ...call, turn, step }); });
     } else if (e.type === 'tool/result') {
       if (!drop) put(2, 'tool/result', { turn, message: { id, role: 'tool', source: { kind: 'tool', callId: e.call }, content: e.content.flatMap(resultBlocks), ...(e.failed ? { isError: true } : {}) } }, append);
+    } else if (e.type === 'deliverables/presented') {
+      // 是哪次调用，节点没说；上游只看有没有写
+      put(2, e.type, { turn, callId: id, files: e.files });
     } else {
       const text = inputText(e), said = spoken(text, e.from, e.speaker);
       // 没人在说话的（系统塞的提示）给空的来历：消息列表折成一行，点开看原文
@@ -234,7 +253,7 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
       const open = new Map<number, Set<string>>();
       return events.flatMap((e, i) => {
         if (i < from) return [];
-        if (e.type === 'assistant/message') step = e.seq + 2;
+        if (e.type === 'assistant/message') step = e.seq + STEP;
         const calls = e.type !== 'assistant/message' ? [] : e.content.flatMap((b, k) => (b.type === 'tool-call' && b.id && !called.has(b.id) ? [called.add(b.id) && k] : []));
         // 一个调用只留头一个结果；不知道是谁的不画（它的调用在更早的一页里）
         const drop = e.type === 'tool/result' && (!called.has(e.call!) || replied.has(e.call!));

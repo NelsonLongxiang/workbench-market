@@ -77,7 +77,8 @@ const everything = [
   { type: 'tool/result', seq: 2, data: { message: { role: 'tool', toolCallId: 'call-1', content: [{ type: 'text', text: inner }] } } },
   { type: 'assistant/message', seq: 3, data: { message: { role: 'assistant', content: [{ type: 'tool-call', id: 'call-2', name: 'bash', arguments: JSON.stringify({ command: inner }) }] } } },
   { type: 'tool/result', seq: 4, data: { message: { role: 'tool', toolCallId: 'call-2', isError: true, content: [{ type: 'text', text: inner }] } } },
-  spoke(5, 'assistant', '读完了'),
+  { type: 'deliverables/presented', seq: 5, data: { files: [{ path: `/合成/${inner}.md`, description: inner }] } },
+  spoke(6, 'assistant', '读完了'),
 ];
 
 function json(res, status, value) {
@@ -445,7 +446,7 @@ try {
         for (const viewer of [SESSIONS.alpha, SESSIONS.beta]) {
           const got = await read(viewer, {});
           assert.equal(got.status, 200);
-          assert.deepEqual(got.json, { ok: true, events: [shown(0, 'user', line), shown(1, 'assistant', '我去读一下'), shown(5, 'assistant', '读完了')] });
+          assert.deepEqual(got.json, { ok: true, events: [shown(0, 'user', line), shown(1, 'assistant', '我去读一下'), shown(6, 'assistant', '读完了')] });
           assert(!JSON.stringify(got.json).includes(inner));
           assert(!JSON.stringify(got.json).includes('steps'));
         }

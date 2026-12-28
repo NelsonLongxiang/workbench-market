@@ -1820,17 +1820,17 @@ try {
   const hooking = sources.filter(([, code]) => /\.__ModuleLoader__\s*=/.test(code)).map(([f]) => f);
   ok('D2 装载器只有一份：web/src 里只有 dsh-ui-renderer-loader.ts 接管 __ModuleLoader__（上游产物只登记一次工厂）',
     hooking.length === 1 && hooking[0] === 'cordis-shell/dsh-ui-renderer-loader.ts', JSON.stringify(hooking));
-  const hostCode = readFileSync(resolve('web/src/cordis-shell/conversation-host.ts'), 'utf8');
-  ok('D2 宿主不用 Node 专有接口（浏览器里跑得起来），装载走共用入口',
-    !/createRequire|import\(\s*'module'\s*\)|file:\/\//.test(hostCode) && /loadDshUiRenderer\(\)/.test(hostCode));
+  const hosts = ['cordis-shell/conversation-host.ts', 'cordis-shell/file-host.ts', 'cordis-shell/dsh-plugins.ts'], codeOf = (f) => readFileSync(resolve('web/src', f), 'utf8');
+  ok('D2 宿主不用 Node 专有接口（浏览器里跑得起来），装载走共用入口：对话、看文件各装各的，执行上游的包只有 dsh-plugins.ts 一处',
+    hosts.every((f) => !/createRequire|import\(\s*'module'\s*\)|file:\/\/\//.test(codeOf(f))) && hosts.slice(0, 2).every((f) => /loadDshUiRenderer\(\)/.test(codeOf(f)) && /from '\.\/dsh-plugins\.ts'/.test(codeOf(f)) && !/captureDshFactory/.test(codeOf(f))) && /captureDshFactory\(/.test(codeOf(hosts[2])));
   const scoped = sources.filter(([, code]) => /installScope\(\s*'session'/.test(code)).map(([f]) => f).sort();
-  ok('D2 会话作用域由上游 ui-session 装：市场代码里只有 E1 探针自己装，没有第二条装载路径',
-    JSON.stringify(scoped) === JSON.stringify(['cordis-shell/dsh-client-probe.tsx']), JSON.stringify(scoped));
-  const wholesale = ['cordis-shell/conversation-host.ts', 'cordis-shell/dsh-ui-renderer-loader.ts']
+  ok('D2 对话里的会话作用域由上游 ui-session 装：自己装的只有 E1 探针，和看文件的那一块（它只画一个文件，不带会话那一套）',
+    JSON.stringify(scoped) === JSON.stringify(['cordis-shell/dsh-client-probe.tsx', 'cordis-shell/file-host.ts']), JSON.stringify(scoped));
+  const wholesale = [...hosts, 'cordis-shell/FileParts.tsx', 'cordis-shell/dsh-ui-renderer-loader.ts']
     .filter((f) => /^import \* as \w+ from '(@deepseek-ai\/(cordis|dsh-client-store|dsh-client-ui-slots)|zod)'/m.test(readFileSync(resolve('web/src', f), 'utf8')));
   ok('D2 首屏也在用的模块只点名成员给上游（整包 import * 会让首屏的 vendor 块变大）', wholesale.length === 0, JSON.stringify(wholesale));
-  const staticImporters = sources.filter(([, code]) => /^import (?!type)[^;]*from '[^']*cordis-shell\/(conversation-host|dsh-ui-renderer-loader)/m.test(code)).map(([f]) => f);
-  ok('D2 页面只按需 import 对话宿主，不进首屏包', staticImporters.length === 0, JSON.stringify(staticImporters));
+  const staticImporters = sources.filter(([, code]) => /^import (?!type)[^;]*from '[^']*cordis-shell\/(conversation-host|file-host|dsh-plugins|FileParts|dsh-ui-renderer-loader)/m.test(code)).map(([f]) => f);
+  ok('D2 页面只按需 import 对话宿主、看文件的宿主，不进首屏包', staticImporters.length === 0, JSON.stringify(staticImporters));
 }
 
 console.log(`\ncordis-shell-step1-unit: ${pass} 过 / ${fail} 败`);

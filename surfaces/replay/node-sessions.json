@@ -13,6 +13,8 @@
     "POST /api/node-sessions/permits",
     "GET /api/node-sessions/model",
     "POST /api/node-sessions/model",
+    "GET /api/node-sessions/files",
+    "GET /api/node-sessions/file",
     "POST /api/node-sessions/pair"
   ],
   "exempt": [{ "route": "GET /api/node-sessions/drafts", "class": "invalid", "why": "在等他发的草稿一次全给，不读请求里的任何东西", "shown_by": "owner/drafts" }],
@@ -1292,6 +1294,280 @@
               "ok": true,
               "nodes": [{ "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "url": "https://seat-session.synthetic.invalid", "voice": true, "hands": true, "files": false, "paired": true, "until": "<每个实例随机·string·24>" }]
             }
+          }
+        },
+        {
+          "id": "files-anonymous",
+          "route": "GET /api/node-sessions/files",
+          "class": "unauthorized",
+          "what": "没登录看不了会话的文件：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/files?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&path=report.html&at=12", "headers": { "x-forwarded-for": "192.0.2.99" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "files-staff",
+          "route": "GET /api/node-sessions/files",
+          "class": "unauthorized",
+          "what": "普通员工看不了：403",
+          "request": {
+            "method": "GET",
+            "path": "/api/node-sessions/files?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&path=report.html&at=12",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "115", "etag": "W/\"73-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 403, "code": "node_session_owner_required", "error": "只有市场属主能看各节点的会话" }
+          }
+        },
+        {
+          "id": "files-admin-token",
+          "route": "GET /api/node-sessions/files",
+          "class": "unauthorized",
+          "what": "管理口令不是他本人：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/files?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&path=report.html&at=12", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "files-bad",
+          "route": "GET /api/node-sessions/files",
+          "class": "invalid",
+          "what": "路径里有控制字符：400",
+          "request": {
+            "method": "GET",
+            "path": "/api/node-sessions/files?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&path=a%0Ab&at=12",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "51", "etag": "W/\"33-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "path 写法不对", "code": "path_invalid" }
+          }
+        },
+        {
+          "id": "files-shut",
+          "route": "GET /api/node-sessions/files",
+          "class": "invalid",
+          "what": "这台还没开通看文件：409，不拿别的委托顶替",
+          "request": {
+            "method": "GET",
+            "path": "/api/node-sessions/files?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&path=report.html&at=12",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "115", "etag": "W/\"73-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 409, "code": "session_files_refused", "error": "这台还没开通看文件，或者收回了。" }
+          }
+        },
+        {
+          "id": "file-anonymous",
+          "route": "GET /api/node-sessions/file",
+          "class": "unauthorized",
+          "what": "没登录看不了会话的文件：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/file?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&path=report.html&at=12", "headers": { "x-forwarded-for": "192.0.2.99" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "file-staff",
+          "route": "GET /api/node-sessions/file",
+          "class": "unauthorized",
+          "what": "普通员工看不了：403",
+          "request": {
+            "method": "GET",
+            "path": "/api/node-sessions/file?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&path=report.html&at=12",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "115", "etag": "W/\"73-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 403, "code": "node_session_owner_required", "error": "只有市场属主能看各节点的会话" }
+          }
+        },
+        {
+          "id": "file-admin-token",
+          "route": "GET /api/node-sessions/file",
+          "class": "unauthorized",
+          "what": "管理口令不是他本人：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/file?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&path=report.html&at=12", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "file-bad",
+          "route": "GET /api/node-sessions/file",
+          "class": "invalid",
+          "what": "路径里有控制字符：400",
+          "request": {
+            "method": "GET",
+            "path": "/api/node-sessions/file?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&path=a%0Ab&at=12",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "51", "etag": "W/\"33-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "path 写法不对", "code": "path_invalid" }
+          }
+        },
+        {
+          "id": "file-shut",
+          "route": "GET /api/node-sessions/file",
+          "class": "invalid",
+          "what": "这台还没开通看文件：409，不拿别的委托顶替",
+          "request": {
+            "method": "GET",
+            "path": "/api/node-sessions/file?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&path=report.html&at=12",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "115", "etag": "W/\"73-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 409, "code": "session_files_refused", "error": "这台还没开通看文件，或者收回了。" }
+          }
+        },
+        {
+          "id": "files-start",
+          "route": "POST /api/node-sessions/pair",
+          "class": "normal",
+          "what": "请他开通看文件：单独一份",
+          "compare": "status",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/pair",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "use": "files", "action": "start", "node": "peer_f6d0" }
+          },
+          "save": { "files_handle": "handle" },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "files-poll",
+          "route": "POST /api/node-sessions/pair",
+          "class": "normal",
+          "what": "他点过「允许」以后领走",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/pair",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "use": "files", "action": "poll", "handle": "{{files_handle}}" }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "30", "etag": "W/\"1e-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "state": "approved" }
+          }
+        },
+        {
+          "id": "nodes-after-files",
+          "route": "GET /api/node-sessions",
+          "class": "normal",
+          "what": "开通以后：清单上写着这台能看文件",
+          "vary": { "nodes.0.until": "random" },
+          "request": { "method": "GET", "path": "/api/node-sessions", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "218", "etag": "W/\"da-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "nodes": [{ "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "url": "https://seat-session.synthetic.invalid", "voice": true, "hands": true, "files": true, "paired": true, "until": "<每个实例随机·string·24>" }]
+            }
+          }
+        },
+        {
+          "id": "files-folder",
+          "route": "GET /api/node-sessions/files",
+          "class": "normal",
+          "what": "会话的文件夹：列名字，像密钥的写明",
+          "request": { "method": "GET", "path": "/api/node-sessions/files?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&path=", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "216", "etag": "W/\"d8-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "kind": "folder",
+              "path": "",
+              "folder": "/synthetic/work",
+              "entries": [{ "name": "report.html", "kind": "file", "bytes": 20, "at": 1790000000000 }, { "name": ".env", "kind": "file", "bytes": 9, "at": 1790000000000, "sealed": true }]
+            }
+          }
+        },
+        {
+          "id": "files-one",
+          "route": "GET /api/node-sessions/files",
+          "class": "normal",
+          "what": "一个文件：多大、几时改的、真正在哪、是哪一版",
+          "request": {
+            "method": "GET",
+            "path": "/api/node-sessions/files?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&path=report.html&at=12",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "198", "etag": "W/\"c6-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "kind": "file", "path": "report.html", "folder": "/synthetic/work", "bytes": 20, "at": 1790000000000, "type": "text/html; charset=utf-8", "full": "/synthetic/work/report.html", "version": "v-synthetic" }
+          }
+        },
+        {
+          "id": "files-outside",
+          "route": "GET /api/node-sessions/files",
+          "class": "unauthorized",
+          "what": "文件夹外面的：要他再点一样才给",
+          "request": {
+            "method": "GET",
+            "path": "/api/node-sessions/files?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&path=%2Felsewhere%2Fa.html&at=12",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "104", "etag": "W/\"68-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 403, "code": "outside", "error": "outside the working folder", "needs": "session.handed" }
+          }
+        },
+        {
+          "id": "file",
+          "route": "GET /api/node-sessions/file",
+          "class": "normal",
+          "what": "一个文件的字节：按附件给，网页也不说它是网页",
+          "request": {
+            "method": "GET",
+            "path": "/api/node-sessions/file?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&path=report.html&at=12",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/octet-stream",
+            "headers": { "cache-control": "private, no-store", "content-disposition": "attachment; filename*=UTF-8''report.html", "content-length": "20", "content-security-policy": "sandbox; default-src 'none'", "cross-origin-resource-policy": "same-origin", "vary": "Origin", "x-content-type-options": "nosniff", "x-powered-by": "Express" },
+            "body": "<p>synthetic</p>\n   "
           }
         },
         {

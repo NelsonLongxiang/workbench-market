@@ -6,7 +6,7 @@ if (process.env.NODE_ENV !== 'test') throw new Error('seat session fixture requi
 process.env.DSH_VAULT_PASSWORD = 'Replay-only vault password! 2026#Seat';
 const origin = 'https://seat-session.synthetic.invalid';
 const key = createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.alloc(32, 47)]), format: 'der', type: 'pkcs8' });
-const delegate = 'dshod_synthetic-replay-delegate', voice = 'dshod_synthetic-replay-owner-voice', hands = 'dshod_synthetic-replay-owner-hands';
+const delegate = 'dshod_synthetic-replay-delegate', voice = 'dshod_synthetic-replay-owner-voice', hands = 'dshod_synthetic-replay-owner-hands', files = 'dshod_synthetic-replay-files';
 let scope;
 const session = 'session-11223344-0000-0000-0000-aabbccddeeff', typed = 'claude-code:synthetic-1';
 /** 从网页上开会话（0.8.34、0.8.35）：能开在哪；停下来等属主批的一步 */
@@ -33,7 +33,7 @@ globalThis.fetch = async (input, init) => {
       return json({ ok: true, id: 'replay-pair', code: 'REPLAY', secret: 'synthetic-one-time-secret', expiresAt: new Date(Date.now() + 60_000).toISOString(), scope });
     }
     if (body.action === 'poll' && body.id === 'replay-pair' && body.secret === 'synthetic-one-time-secret' && scope) {
-      return json({ state: 'approved', token: String(scope) === 'session.owner-voice' ? voice : scope.includes('session.model') ? hands : delegate, scope });
+      return json({ state: 'approved', token: String(scope) === 'session.owner-voice' ? voice : scope.includes('session.model') ? hands : scope.includes('session.files') ? files : delegate, scope });
     }
   }
   const given = headers.get('x-dsh-owner-delegate'), his = [voice, hands].includes(given);
@@ -42,6 +42,13 @@ globalThis.fetch = async (input, init) => {
     const efforts = [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }];
     if (method === 'GET') return json({ ok: true, id: session, current: { provider: 'workshop', model: 'pump-3', effort: 'low' }, models: [{ provider: 'workshop', id: 'pump-3', name: 'Pump 3', efforts, defaultEffort: 'high' }, { provider: 'elsewhere', id: 'rotor-9', name: 'Rotor 9', efforts: [] }] });
     if (body.speaker?.kind === 'owner') return json({ ok: true, id: session, was: { provider: 'workshop', model: 'pump-3', effort: 'low' }, current: { provider: body.provider, model: body.model, effort: body.effort } });
+  }
+  if (['/__dsh_a2a/user/session/files', '/__dsh_a2a/user/session/file'].includes(url.pathname) && given === files) {
+    // 和 0.8.39 起的一样：一条说是什么，一条给字节；文件夹外面的，要再点一样才给
+    const path = url.searchParams.get('path'), folder = '/synthetic/work', at = { ok: true, id: session, folder, path }, mtimeMs = 1_790_000_000_000;
+    if (path.startsWith('/')) return json({ ok: false, code: 'outside', needs: 'session.handed', error: 'outside the working folder' }, 403);
+    if (url.pathname.endsWith('/files')) return json(path ? { ...at, kind: 'file', bytes: 20, mtimeMs, type: 'text/html; charset=utf-8', absolutePath: folder + '/' + path, version: 'v-synthetic' } : { ...at, kind: 'folder', entries: [{ name: 'report.html', kind: 'file', bytes: 20, mtimeMs }, { name: '.env', kind: 'file', bytes: 9, mtimeMs, sealed: true }] });
+    return new Response('<p>synthetic</p>\n   ', { headers: { 'content-type': 'text/html; charset=utf-8', 'content-length': '20' } });
   }
   if (url.pathname === '/__dsh_a2a/user/session/prompt' && method === 'POST' && body.id === session && (his || given === delegate)) {
     // 和 A2A-NET 0.8.29 起的节点一样：属主本人的话只认单独那份委托，那份也只送本人的话

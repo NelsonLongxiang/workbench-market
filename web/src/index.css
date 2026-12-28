@@ -1452,7 +1452,7 @@ body .wm-dsh-conversation [data-chat-flow] [role=button][aria-expanded] > :first
 body .wm-dsh-conversation button[data-process-activity] [data-step-process-chevron] { order: 1; }
 body .wm-dsh-conversation [data-chat-flow] [role=button][aria-expanded] > :first-child > svg { order: 1; margin: 0 0 0 6px; }
 /* 命令、代码、结果右上角的换行和复制：上游 24px 上下 */
-.wm-dsh-conversation :is([data-step-process-body], [data-code-block-banner]) button { min-width: 32px; min-height: 32px; }
+:is(.wm-dsh-conversation [data-step-process-body], .wm-dsh-conversation [data-code-block-banner], .wm-fp-host [data-code-block-banner]) button { min-width: 32px; min-height: 32px; }
 /* 办完的一轮「已完成，用时 4分」：数字和字一个字体。末尾「在干活，用时…」前面的小图不摆 */
 .wm-dsh-conversation button[data-turn-process] span { font-family: inherit; }
 .wm-dsh-conversation [data-chat-running] [aria-hidden=true]:has(> svg) { display: none; }
@@ -1477,17 +1477,21 @@ body .wm-dsh-conversation [data-chat-flow] [data-clock] { opacity: 1; gap: var(-
 .wm-dsh-conversation [data-context-injection-body] { max-height: 40vh; font: 400 var(--wm-font-size-caption) / var(--wm-line-height-caption) var(--wm-font-sans); }
 .wm-chat-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .wm-chat-more { display: block; min-width: 32px; min-height: 32px; margin: 0 calc(-1 * var(--wm-space-2)) calc(-1 * var(--wm-space-1)); padding: 0 var(--wm-space-2); border: 0; background: none; color: var(--wm-color-primary); cursor: pointer; font: inherit; font-size: var(--wm-font-size-body-sm); }
-/* 表：官方把四列以上的照原宽摆，右边几列要移上去、横着滚才看得见。这里都压进这一栏，每列自己换行；实在放不下的，横滚条一直在 */
-body .wm-dsh-conversation [data-chat-flow] .md-table-wide { overflow-x: auto; width: auto; max-width: 100%; margin-left: 0; padding: 0; }
-body .wm-dsh-conversation [data-chat-flow] .md-table-wide > table { width: 100%; max-width: none; }
-body .wm-dsh-conversation [data-chat-flow] .md-table-wide :is(th, td) { min-width: 4em; padding-inline: 0 var(--wm-space-2); }
-body .wm-dsh-conversation [data-chat-flow] :is(th, td):last-child { padding-inline-end: 0; }
+/* 表：官方把四列以上的照原宽摆，右边几列要移上去、横着滚才看得见。这里都压进这一栏，每列自己换行；实在放不下的，横滚条一直在。旁边打开的 md 也一样 */
+body :is(.wm-dsh-conversation [data-chat-flow], .wm-fp-host [data-document-markdown]) .md-table-wide { overflow-x: auto; width: auto; max-width: 100%; margin-left: 0; padding: 0; }
+body :is(.wm-dsh-conversation [data-chat-flow], .wm-fp-host [data-document-markdown]) .md-table-wide > table { width: 100%; max-width: none; }
+body :is(.wm-dsh-conversation [data-chat-flow], .wm-fp-host [data-document-markdown]) :is(th, td) { min-width: 4em; }
+body :is(.wm-dsh-conversation [data-chat-flow], .wm-fp-host [data-document-markdown]) .md-table-wide :is(th, td) { padding-inline: 0 var(--wm-space-2); }
+body :is(.wm-dsh-conversation [data-chat-flow], .wm-fp-host [data-document-markdown]) :is(th, td):last-child { padding-inline-end: 0; }
 /* 不是网址的链接摘掉了地址（seat-conversation/ChatParts.tsx）：照普通的字写 */
 body .wm-chat-answer a:not([href]) { color: inherit; text-decoration: none; cursor: auto; }
 .wm-chat-answer a:not([href]) > svg { display: none; }
-/* 正文里的文件链接是个按钮，网址是链接：上下各撑出一点，点得中的高度到 32，行距不变。提示里的字小一号，也要够 32 */
-.wm-dsh-conversation button[class*=fileLink] { min-width: 32px; min-height: 32px; margin-block: -5px; padding-block: 5px; }
+/* 正文里的文件（链接、反引号里的）是个按钮，点得中的高度要到 32：写着文件的那一行高一点，挨着的两行都写着文件，也各点各的。网址是链接，上下各撑出一点，行距不变 */
+:is(.wm-dsh-conversation, .wm-fp-host) button[class*=fileMention] { min-width: 32px; min-height: 32px; border-block: 0; }
 .wm-chat-answer a[href] { margin-block: -6px; padding-block: 6px; }
+/* 它交出来的文件，官方的卡片：下面那行说明官方写 10px，「全部 N 个文件」只有 20px 高 */
+.wm-dsh-conversation [data-presented-file] [data-presented-description] { font-size: var(--wm-font-size-caption); }
+.wm-dsh-conversation [data-presented-files-row] + button { min-height: 32px; }
 .wm-chat-task { margin-bottom: var(--wm-space-1); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body-sm); }
 .wm-chat-task > summary { width: max-content; min-width: 32px; min-height: 32px; line-height: 32px; cursor: pointer; }
 .wm-chat-task > p { margin: 0 0 var(--wm-space-1); overflow-wrap: anywhere; }
@@ -1576,7 +1580,7 @@ button.wm-ss-n:hover { box-shadow: inset 0 0 0 1px var(--wm-state); }
 @media (prefers-reduced-motion: reduce) { .wm-ss-sign > i { animation: none; } }
 .wm-ss > .wm-page-body { flex: 1; display: flex; flex-direction: column; gap: var(--wm-space-2); min-height: 0; padding-bottom: var(--wm-space-3); }
 .wm-ss-two { flex: 1; display: grid; grid-template-columns: minmax(280px, 2fr) minmax(0, 5fr); gap: var(--wm-space-4); min-height: 0; }
-.wm-ss-two > .wm-box { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.wm-ss-two > .wm-box { position: relative; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .wm-ss-find { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: var(--wm-space-2); padding: var(--wm-space-2) var(--wm-space-3); border-bottom: 1px solid var(--wm-color-border); }
 .wm-ss-find:has(> a) > :last-child { grid-column: 1 / -1; }
 .wm-ss > .wm-top > .wm-top-actions { order: 3; }
@@ -1690,8 +1694,9 @@ button.wm-ss-row { cursor: pointer; }
 .wm-ss-chat { flex: 1; min-height: 0; padding: 0 var(--wm-space-4); container-type: size; }
 /* 上游的对话面板按「有确定高度的盒子」排：自己滚动消息，输入框贴底 */
 .wm-ss-chat > div, .wm-ss-chat [data-testid=seat-conversation-frame] { height: 100%; }
-/* 底下那一截给输入框挡着：翻一屏、用键盘走到哪个按钮，都停在它上面 */
+/* 底下那一截给输入框挡着：翻一屏、用键盘走到哪个按钮，都停在它上面。光标在输入框里就不留：不然浏览器当光标给挡住了，每打一个字，消息就往下跑一截 */
 .wm-ss-chat [data-conversation-scroll] { overflow-anchor: none; scroll-padding-bottom: 96px; }
+.wm-ss-chat [data-conversation-scroll]:has([data-composer-seat]:focus-within) { scroll-padding-bottom: 0; }
 .wm-ss-chat div:has(> [data-composer-card]) { padding: 0; }
 /* 消息从输入框后面滚过去，圆角外面不能透出来。底下留 1px：窗口的上沿落在半个像素上时，贴底的下边线会被切掉 */
 .wm-ss-chat [data-composer-seat] { padding-bottom: 1px; background: var(--wm-color-surface); }
@@ -1711,8 +1716,11 @@ button.wm-ss-row { cursor: pointer; }
 /* 只能看的会话（它自己的窗口在别处）：不摆输入框 */
 .wm-ss-chat.mute [data-composer-seat] { display: none; }
 .wm-ss-chat .wm-chat-answer > * > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 960px; }
+/* 从这里说的话它当成谁说的：紧挨着输入框 */
+.wm-ss-peer { flex: none; margin: 0; padding: var(--wm-space-2) var(--wm-space-4) 0; }
 .wm-ss-say { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-2) var(--wm-space-4) var(--wm-space-3); }
 .wm-ss-say > .ant-segmented { margin-left: auto; }
+.wm-ss-say > .wm-ss-say-more { display: none; }
 /* 「开一个新会话」（components/OpenSession.tsx）：标题、底下的按钮一直在，中间自己滚 */
 .wm-ss-open { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--wm-space-3); padding: var(--wm-space-3) var(--wm-space-4); }
 .wm-ss-open h3 { margin: 0 0 var(--wm-space-1); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body-sm); font-weight: var(--wm-font-weight-body-strong); }
@@ -1743,7 +1751,63 @@ button.wm-ss-row { cursor: pointer; }
 .wm-permit pre > :is(del, ins) { display: block; text-decoration: none; }
 .wm-permit pre > del { color: var(--wm-color-danger-text); }
 .wm-permit pre > ins { color: var(--wm-color-success-text); }
-@media (max-width: 991px) { .wm-page.wm-ss { height: auto; } .wm-ss-two { grid-template-columns: minmax(0, 1fr); } .wm-ss-two > .wm-box { max-height: 80vh; } }
+/* 旁边打开的文件（components/FilePane.tsx）：清单、对话、文件三块并排。屏幕不够宽的先收起清单，关了文件它还在原处；对话再窄也留 360。文件占多宽，拖它左边那条边（--wm-fp-share） */
+.wm-ss-two:has(> .wm-fp) { grid-template-columns: 280px minmax(360px, 1fr) clamp(360px, var(--wm-fp-share, 42%), calc(100% - 640px - 2 * var(--wm-space-4))); }
+@media (max-width: 1699px) {
+  .wm-ss-two:has(> .wm-fp) { grid-template-columns: minmax(0, 1fr) clamp(360px, var(--wm-fp-share, 50%), calc(100% - 360px - var(--wm-space-4))); }
+  .wm-ss-two:has(> .wm-fp) > :first-child { display: none; }
+}
+/* 屏幕矮的，现成的话只摆头两句，别的点「更多」：对话留得出地方，看着文件也读得到那一句 */
+@media (max-height: 700px) {
+  .wm-ss-two:has(> .wm-fp) .wm-ss-say > .wm-ss-say-more { display: inline-flex; }
+  .wm-ss-two:has(> .wm-fp) .wm-ss-say:not(.every) > :nth-child(n + 3):not(.wm-ss-say-more, .ant-segmented) { display: none; }
+}
+.wm-ss-two > .wm-fp { overflow: visible; }
+.wm-ss-two > .wm-fp.full { position: fixed; inset: 0; z-index: 900; border: 0; border-radius: 0; }
+/* 这条边正好是两块中间的空，中间一小截看得见 */
+.wm-fp-edge { position: absolute; top: 0; bottom: 0; right: 100%; width: var(--wm-space-4); display: grid; place-items: center; cursor: col-resize; touch-action: none; user-select: none; }
+.wm-fp-edge::after { content: ""; width: 4px; height: 48px; border-radius: var(--wm-radius-full); background: var(--wm-color-border-strong); }
+.wm-fp-edge:is(:hover, :active)::after { background: var(--wm-color-primary); }
+.wm-fp:has(> .wm-fp-edge:active) iframe { pointer-events: none; }
+.wm-fp-head { flex: none; display: flex; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-2) var(--wm-space-3); border-bottom: 1px solid var(--wm-color-border); }
+.wm-fp-head h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--wm-font-size-subtitle); }
+.wm-fp-file { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.wm-fp-file[hidden], .wm-fp-host[hidden] { display: none; }
+.wm-fp-about { flex: none; display: flex; align-items: center; gap: var(--wm-space-2); min-height: 32px; padding: 0 var(--wm-space-3); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); white-space: nowrap; }
+/* 在哪个文件夹：放不下的省掉开头，末尾那几层才说得清是哪 */
+.wm-fp-dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+.wm-fp-about .ant-typography-copy { width: auto; min-width: 32px; margin: 0; font-size: var(--wm-font-size-caption); }
+.wm-fp-note { flex: none; margin: 0; padding: var(--wm-space-1) var(--wm-space-3); background: var(--wm-color-warning-bg); color: var(--wm-color-warning-text); font-size: var(--wm-font-size-body-sm); overflow-wrap: anywhere; }
+.wm-fp-no p { margin: 0 0 var(--wm-space-3); }
+.wm-fp-host { flex: 1; min-height: 0; border-top: 1px solid var(--wm-color-border); }
+.wm-fp-host > div { height: 100%; }
+/* 官方的一行按钮：路径上面写过了，不再写；按钮带上字，32 高 */
+.wm-fp-host [data-textpreview-path] { display: none; }
+.wm-fp-host div:has(> [data-textpreview-path]) { justify-content: flex-end; }
+.wm-fp-host div:has(> [data-textpreview-path]):not(:has(> button)) { display: none; }
+.wm-fp-host :is([data-textpreview-tool], [data-document-viewer-menu], [data-textpreview-more], [data-textpreview-retry]) { width: auto; min-width: 32px; height: 32px; gap: var(--wm-space-1); }
+.wm-fp-host [data-textpreview-tool]::after { content: attr(aria-label); font: inherit; font-size: var(--wm-font-size-body-sm); }
+/* 「打开方式」那个菜单上只写着「Markdown」「代码」：加一个往下的箭头，看得出能换 */
+.wm-fp-host [data-document-viewer-menu] { font-size: var(--wm-font-size-body-sm); }
+.wm-fp-host [data-document-viewer-menu]::after { content: ""; flex: none; width: 5px; height: 5px; margin: -3px 1px 0 2px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+/* 缩放的几个按钮：上游要把鼠标放到最下面才露出来，这里一直看得见 */
+.wm-fp-host [data-document-zoom-controls] { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+.wm-fp-host [data-document-zoom-controls] button { min-width: 32px; min-height: 32px; }
+/* 表下面那一条：换工作表、缩放 */
+.wm-fp-host .luckysheet-sheet-area { height: 34px; }
+.wm-fp-host .luckysheet-sheet-area :is(div.luckysheet-sheets-item, .fortune-zoom-button) { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 32px; height: 32px; padding-top: 0; }
+/* 网页自己没写底色的，照平常的浏览器是白的；不跟着市场的深色走 */
+.wm-fp-host iframe { background: Canvas; color-scheme: light; }
+.wm-fp-host [data-document-markdown] a[href] { margin-block: -6px; padding-block: 6px; }
+.wm-fp-host [data-document-markdown] a:not([href]) { color: inherit; text-decoration: none; cursor: auto; }
+.wm-fp-host [data-document-markdown] a:not([href]) > svg { display: none; }
+@media (max-width: 991px) {
+  .wm-page.wm-ss { height: auto; }
+  .wm-ss-two, .wm-ss-two:has(> .wm-fp) { grid-template-columns: minmax(0, 1fr); }
+  .wm-ss-two > .wm-box { max-height: 80vh; }
+  .wm-ss-two > .wm-fp { position: fixed; inset: 0; z-index: 900; max-height: none; border-radius: 0; }
+  .wm-fp-edge { display: none; }
+}
 
 /* ---------- 点理由（components/ReasonPick）：现成的排成一排，点一下选上，前面多一个勾；左右各留出勾的位置，选上时不挪窝 ---------- */
 .wm-reason { display: grid; gap: var(--wm-space-2); }

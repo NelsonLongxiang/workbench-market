@@ -12,11 +12,14 @@
  *   POST /api/node-sessions/permits               答一个会话停下来问的：动手前问的那一步选一个（option，从网页上开的会话才有），让他选的几题一题一份（answers）。也只收亲手点的
  *   GET  /api/node-sessions/model?node&session    一个会话现在用哪个模型、能换成哪几个（services/session-model.ts）
  *   POST /api/node-sessions/model                 换一个。只收本人在页面上亲手点的
- *   POST /api/node-sessions/pair                  给一个节点配一份委托（use：voice 是属主本人的话，hands 是他亲手办的几样：说话、换模型、重置，files 是看会话的文件，sessions 是看会话、替人说话那一份），start 出要对的短码和去哪点，节点上点过「允许」以后 poll 领
+ *   GET  /api/node-sessions/files?node&session&path&at   会话那台电脑上的一个路径是什么：文件夹列名字，文件给大小和时间（services/session-files.ts）
+ *   GET  /api/node-sessions/file?node&session&path&at    一个文件的字节，一律按附件给
+ *   POST /api/node-sessions/pair                  给一个节点配一份委托（use：voice 是属主本人的话，hands 是他亲手办的几样：说话、换模型、重置，files 是看会话文件夹里的文件，handed 再加上会话亲手交给他的，sessions 是看会话、替人说话那一份），start 出要对的短码和去哪点，节点上点过「允许」以后 poll 领
  * 只认请求里的登录凭据认出的本人：管理口令、本机命令行、个人令牌都不是人。是不是属主在服务里判，等过节点之后再判一次。
  * 写请求照旧先过写请求总门（属主本来就是管理员），不进它的放行单。
  */
 import type express from 'express';
+import { pipeline } from 'node:stream/promises';
 import type { HttpService } from '../http.ts';
 import { svc } from '../context.ts';
 import { HttpError } from '../errors.ts';
@@ -28,24 +31,32 @@ import type { SessionDraftService } from '../services/session-drafts.ts';
 import { answersOf, openWhat, type SessionOpenService } from '../services/session-open.ts';
 import { modelChoice, type SessionModelService } from '../services/session-model.ts';
 import type { OwnerHandsService } from '../services/owner-hands.ts';
-import type { SessionFilesService } from '../services/session-files.ts';
+import type { FileFlow, SessionFilesService, SessionHandedService } from '../services/session-files.ts';
 import type { NodeDelegateService } from '../services/node-delegate.ts';
 import { ownWords, type Browser, type OwnerVoiceService, type OwnWords } from '../services/owner-voice.ts';
 import { ownerBrowser } from '../owner-browser.ts';
-import { MAX_PLACE } from '../services/session-page.ts';
+import { isFilePath, MAX_PLACE } from '../services/session-page.ts';
 
 const JUDGED_HERE = '由服务判市场属主，并核节点登记和配对；节点也会拒绝';
 
+/** 文件的字节边收边给。给到一半出了岔子就断开：长度早就写在头里了，浏览器知道没给全 */
+async function give(req: express.Request, res: express.Response, { headers, flow, cancel }: FileFlow): Promise<void> {
+  res.writeHead(200, headers);
+  if (req.method === 'HEAD') { cancel(); res.end(); return; }
+  await pipeline(flow, res).catch(() => undefined);
+}
+
 export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (req: express.Request) => boolean): void {
-  const sessions = () => svc<NodeSessionService>('nodeSessions'), drafts = () => svc<SessionDraftService>('sessionDrafts'), opening = () => svc<SessionOpenService>('sessionOpen'), models = () => svc<SessionModelService>('sessionModel');
+  const sessions = () => svc<NodeSessionService>('nodeSessions'), drafts = () => svc<SessionDraftService>('sessionDrafts'), opening = () => svc<SessionOpenService>('sessionOpen'), models = () => svc<SessionModelService>('sessionModel'), files = () => svc<SessionFilesService>('sessionFiles');
   /** 认人：不是同源、没登录的在这里就回掉 */
-  const route = (fn: (req: express.Request, person: string) => Promise<{ ok: boolean; status?: number }>): express.RequestHandler =>
+  const route = (fn: (req: express.Request, person: string, res: express.Response) => Promise<{ ok: boolean; status?: number } | FileFlow>): express.RequestHandler =>
     (req, res, next) => { void (async () => {
       res.set('Cache-Control', 'private, no-store');
       if (crossOriginDenied(req)) return res.status(403).json({ error: 'node_session_cross_origin_denied' });
       const { principal } = await requestPerson(req);
       if (!principal) return res.status(401).json({ error: 'node_session_login_required' });
-      const result = await fn(req, principal);
+      const result = await fn(req, principal, res);
+      if ('flow' in result) return give(req, res, result);
       return res.status(result.ok ? 200 : result.status ?? 502).json(result);
     })().catch(next); };
   const str = (v: unknown, name: string, re: RegExp, max: number): string => {
@@ -82,7 +93,7 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
   app.get('/api/node-sessions/messages', { action: 'node-session.read', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => {
     const before = page(req.query.before, 'before', 0, MAX_PLACE), after = page(req.query.after, 'after', 0, MAX_PLACE);
     if (before !== undefined && after !== undefined) throw new HttpError(400, 'before 和 after 只能给一个', { code: 'after_invalid' });
-    return sessions().act(person, nodeOf(req.query.node), sessionOf(req.query.session), { kind: 'read', said: saidOnly(req.query.steps), steps: true, page: {
+    return sessions().act(person, nodeOf(req.query.node), sessionOf(req.query.session), { kind: 'read', said: saidOnly(req.query.steps), steps: true, files: true, page: {
       before, after, limit: page(req.query.limit, 'limit', 1, 100), chars: page(req.query.chars, 'chars', 1, 4000),
     } });
   }));
@@ -145,8 +156,20 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
     return models().change(person, node, session, choice, requestId);
   }));
 
+  /** 哪台、哪个会话、哪个路径。路径照会话写的原样递过去，落在哪、给不给看由节点定；空的是会话的文件夹 */
+  const fileOf = ({ node, session, path = '', at }: express.Request['query']) => {
+    if (!isFilePath(path)) throw new HttpError(400, 'path 写法不对', { code: 'path_invalid' });
+    return { node: nodeOf(node), session: sessionOf(session), path, at: page(at, 'at', 0, MAX_PLACE) };
+  };
+  app.get('/api/node-sessions/files', { action: 'node-session.file-list', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => files().look(person, fileOf(req.query))));
+  app.get('/api/node-sessions/file', { action: 'node-session.file-read', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person, res) => {
+    const file = fileOf(req.query), gone = new AbortController();
+    if (res.destroyed) gone.abort(); else res.once('close', () => gone.abort());
+    return files().read(person, file, gone.signal);
+  }));
+
   const uses = new Map<string, () => NodeDelegateService>([
-    ['voice', () => svc<OwnerVoiceService>('ownerVoice')], ['hands', () => svc<OwnerHandsService>('ownerHands')], ['files', () => svc<SessionFilesService>('sessionFiles')], ['sessions', sessions],
+    ['voice', () => svc<OwnerVoiceService>('ownerVoice')], ['hands', () => svc<OwnerHandsService>('ownerHands')], ['files', files], ['handed', () => svc<SessionHandedService>('sessionHanded')], ['sessions', sessions],
   ]);
   // 配的是谁就只认谁，所以只收登录着的本人，管理口令和本机命令行都不行
   app.post('/api/node-sessions/pair', { action: 'node-session.pair', kind: 'admin', statusNotVerdict: JUDGED_HERE }, route((req, person) => {

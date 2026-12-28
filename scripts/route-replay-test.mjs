@@ -968,10 +968,11 @@ async function selftest() {
   check(tidy.etag === 'W/"83e-<指纹>"' && steadyHeaders({ etag: '"1a2b-19c0ffee"' }).etag === '"1a2b-<指纹>"' && steadyHeaders({ etag: '"0123abcd"' }).etag === '"0123abcd"', '整理响应头：按内容算的 ETag 只留长度；别的写法的 ETag 原样比');
   check(tidy.expires === '<时间>' && tidy['set-cookie'][0] === 'sid=abc; Expires=<时间>; HttpOnly' && tidy['set-cookie'][1] === 'theme=dark' && tidy['content-length'] === '2110', '整理响应头：时间换成占位，别的原样');
   // 发请求的那一段是真的：起一个只在回环上听的小服务，看 3xx、Set-Cookie、内容类型各录成什么
+  let streams = 0;
   const wire = createServer((req, res) => {
     if (req.url === '/moved') { res.setHeader('Set-Cookie', ['sid=abc; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly', 'theme=dark; Path=/']); res.writeHead(302, { Location: '/landing', 'Cache-Control': 'no-store' }); res.end(); return; }
     if (req.url === '/landing') { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('followed'); return; }
-    if (req.url === '/stream') { res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' }); res.write(':ok\n\n'); return; }
+    if (req.url === '/stream') { res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Date: new Date(1_790_000_000_000 + 1000 * streams++).toUTCString() }); res.write(':ok\n\n'); return; }
     if (req.url.startsWith('/echo/')) { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify({ url: req.url, x: req.headers['x-echo'] ?? null })); return; }
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', ETag: 'W/"2f-AAAAAAAAAAAAAAAAAAAAAAAAAAA"' });
     res.end(JSON.stringify({ at: '2026-01-02 03:04:05', echo: req.headers['x-echo'] ?? null }));
@@ -994,7 +995,8 @@ async function selftest() {
     const began = Date.now();
     const streamed = await send(base, { method: 'GET', path: '/stream', stream: true }, {});
     check(streamed.status === 200 && streamed.type === 'text/event-stream' && streamed.body === ':ok\n\n' && streamed.headers['cache-control'] === 'no-cache' && Date.now() - began < 5000, '流式应答：读到状态码、响应头和第一块数据就断开，不等到超时');
-    check(await send(base, { method: 'GET', path: '/stream', stream: true }, {}).then((x) => JSON.stringify(x) === JSON.stringify(streamed)), '流式应答：再发一次，录到的一样');
+    const again = await send(base, { method: 'GET', path: '/stream', stream: true }, {});
+    check(again.headers.date !== streamed.headers.date && JSON.stringify(steadyResponse(again)) === JSON.stringify(steadyResponse(streamed)), '流式应答：过了一秒再发一次，录到的一样');
   } finally { wire.closeAllConnections(); wire.close(); }
   check(checkCassette(withSteps([a, b, c, { id: 's', request: { method: 'GET', path: '/api/x', stream: 'yes' } }]), known).some((p) => p.includes('stream')) && checkCassette(withSteps([a, b, c, { id: 's', request: { method: 'GET', path: '/api/x', stream: true, raw: true } }]), known).some((p) => p.includes('stream')) && checkCassette(withSteps([a, b, c, { id: 's', request: { method: 'GET', path: '/api/x', stream: true } }]), known).length === 0, '流式应答：stream 只收 true，不和 raw 一起用，写别的静态检查就拦');
   check(checkCassette(withSteps([a, b, c, { id: 'r', request: { method: 'GET', path: '/api/x', raw: 'yes' } }]), known).some((p) => p.includes('raw')) && checkCassette(withSteps([a, b, c, { id: 'r', request: { method: 'GET', path: '/api/x', raw: true } }]), known).length === 0, '原样发路径：raw 只收 true，写别的静态检查拦下');

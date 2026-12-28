@@ -2,6 +2,7 @@
 /**
  * #1107 D2 适配层：市场读到的会话事件 → `sessions` 服务 → 官方的拼装器（`ui-conversation`）和消息列表（`ui-chat`）。
  * 两个都是安装下来的上游产物（`lib/client.js`），不是仿的：哪条算一句话、一步、一轮，先后怎么排，由它们自己定；这里不画，组件库打了桩。
+ * 它交出来的文件另装一个官方的包（`ui-deliverables`），卡片画哪几张、名字认成哪个文件，也由它定。
  * 第五段核 dsh-theme.css：上游读的颜色、字号、间距都有着落。最后一段是智能体拟好的草稿怎么进输入框。全部合成数据。
  */
 import assert from 'node:assert/strict';
@@ -11,7 +12,7 @@ import { join, resolve } from 'node:path';
 import { mock } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { createDesk, keptIn } from '../web/src/cordis-shell/seat-conversation/drafts.ts';
-import { LEFT_ROW, QUIET_ROW, SEQ_SPAN, UNTIMED, wholeJson } from '../web/src/cordis-shell/seat-conversation/events.ts';
+import { fromHere, LEFT_ROW, QUIET_ROW, seqOfRow, SEQ_SPAN, UNTIMED, wholeJson } from '../web/src/cordis-shell/seat-conversation/events.ts';
 import { createSeatSessions } from '../web/src/cordis-shell/seat-conversation/sessions.ts';
 import { UNSEEN_KEY, unseenIn } from '../web/src/unseen.ts';
 
@@ -45,7 +46,7 @@ async function loadClients(...ids) {
   return ids.map((id) => factories.get(id)(require));
 }
 
-const [{ UiConversation }, Chat] = await loadClients('@deepseek-ai/dsh-client-ui-conversation', '@deepseek-ai/dsh-client-ui-chat');
+const [{ UiConversation }, Chat, Cards] = await loadClients('@deepseek-ai/dsh-client-ui-conversation', '@deepseek-ai/dsh-client-ui-chat', '@deepseek-ai/dsh-client-ui-deliverables');
 const { Context, Service } = await load('@deepseek-ai/cordis');
 
 const TOTAL = 8, T0 = 1_790_000_000_000;
@@ -57,6 +58,8 @@ const answer = (seq, text, { time, calls = [], think } = {}) => ({ type: 'assist
   ...(think ? [{ type: 'reasoning', text: think }] : []), ...(text ? [words(text)] : []),
   ...calls.map(([id, name, args, cut]) => ({ type: 'tool-call', id, name, arguments: typeof args === 'string' ? args : JSON.stringify(args), ...(cut ? { cut } : {}) })),
 ] });
+/** 它用「交付」交出来的文件：在调用和结果中间 */
+const handed = (seq, ...files) => ({ type: 'deliverables/presented', seq, content: [], files });
 const result = (seq, call, text, { time, failed, cut } = {}) => ({ type: 'tool/result', seq, call, ...(time === undefined ? {} : { time }), ...(failed ? { failed } : {}), content: [words(text, cut && { cut })] });
 
 const LOG = Array.from({ length: TOTAL }, (_, i) => (i % 2 ? answer : said)(i, `合成第 ${i} 条`));
@@ -102,12 +105,16 @@ async function open(extra = {}) {
       for (const [name, value] of Object.entries({ sessions: seat.sessions, ...UNUSED })) ctx.provide(name, value);
       const ui = new UiConversation(ctx, seat.sessions);
       for (const row of [QUIET_ROW, LEFT_ROW]) ui.events.register(row);
-      made = { seat, ui, list: ctx.plugin({ name: 'wm.test.ui-chat', inject: Chat.inject, apply: Chat.apply }) };
+      const apart = ctx.isolate('sidebarRightTabs').isolate('uiConversation');
+      apart.provide('sidebarRightTabs', { register: () => () => {} });
+      apart.provide('uiConversation', { events: { register: (rule) => ui.events.register(fromHere(rule)) } });
+      made = { seat, ui, list: ctx.plugin({ name: 'wm.test.ui-chat', inject: Chat.inject, apply: Chat.apply }), cards: apart.plugin({ name: 'wm.test.ui-deliverables', inject: Cards.inject, apply: Cards.apply }) };
     },
   });
   await fiber.await();
   assert.ok(made, '插件没装起来');
   await made.list.await();
+  await made.cards.await();
   const chat = made.ui.binding('seat-1').target('chat');
   chat.subscribe(() => {});
   const all = () => { const now = chat.getSnapshot(); return (now?.order ?? []).map((key) => now.nodes.get(key)); };
@@ -118,9 +125,13 @@ async function open(extra = {}) {
   const turns = () => [...chat.getSnapshot().timeline.turns.values()].map((t) => [t.status, t.end?.data.reason.kind, t.start?.time, t.end?.time]);
   /** 画出来的全部：拿两个窗口比是不是一模一样 */
   const drawn = () => JSON.stringify([all().map((n) => [n.key, n.kind, n.anchorSeq, n.location?.turn?.turn, n.location?.step?.step, n.data]), [...chat.getSnapshot().timeline.turns.values()].map((t) => [t.turn, t.status, t.steps.map((x) => [x.step, x.status])]), turns()]);
+  /** 最后一轮交出来的文件，官方的卡片画的就是这几张；名字认成哪个文件 */
+  const last = () => [...chat.getSnapshot().timeline.turns.values()].at(-1);
+  const cards = () => [...new Map((last().data.get('deliverables')?.presented ?? []).map((f) => [f.path, [f.path, f.description, Math.floor(f.seq / SEQ_SPAN)]])).values()];
+  const named = (words) => { let to; root.get('chatFileMentions').forClosing({ turn: last(), openFile: (path) => { to = path; } }, 'seat-1')?.resolve(words)?.open(); return to; };
   /** 清单上说它在不在干活；at 是它的记录最后动过的时刻 */
   const stands = (running, at, waiting = false) => made.seat.setStanding({ running, stopped: !running && !waiting, at, asked: Date.now() });
-  return { ...made, root, datasource, all, rows, texts, turns, drawn, stands, snap: () => made.seat.binding.session.getSnapshot(), close: async () => { made.seat.dispose(); await fiber.dispose(); } };
+  return { ...made, root, datasource, all, rows, texts, turns, cards, named, drawn, stands, snap: () => made.seat.binding.session.getSnapshot(), close: async () => { made.seat.dispose(); await fiber.dispose(); } };
 }
 /** 会话里有了的那几句，晚一帧才从清单里撤 */
 const frame = () => new Promise((r) => setTimeout(r, 5));
@@ -638,6 +649,13 @@ await test('做的每一件都在两句话中间，挂在它调的那个工具�
   assert.deepEqual([first.messageCount, first.toolCallCount, second.toolCallCount], [1, 3, 0]);
   await s.close();
 });
+await test('从画着的一行认得出是第几条：要会话里写着的文件，得说清写在哪一条里。工具那几行认的是它那一步的编号，说不出', async () => {
+  const s = await give(await open(), [...WORK, said(212, '没写几点的'), answer(219, '也没写')]), at = (kind) => s.rows().filter((n) => n.kind === kind).map((n) => seqOfRow(n.key, 'seat-1'));
+  assert.deepEqual([at('user'), at('context'), at('assistant-step'), at('tool-call')], [[1, 6, 10, 212], [2], [3, 9, 11, 219], [undefined, undefined, undefined]]);
+  for (const n of s.rows()) assert.ok([undefined, Math.floor(n.anchorSeq / SEQ_SPAN)].includes(seqOfRow(n.key, 'seat-1')), n.key);
+  assert.deepEqual([seqOfRow('', 'seat-1'), seqOfRow('4:userseat-2:5', 'seat-1'), seqOfRow('4:userseat-1:甲', 'seat-1'), seqOfRow('14:assistant-step7', 'seat-1')], [undefined, undefined, undefined, undefined]);
+  await s.close();
+});
 await test('一件一件接上，和一次读完，画出来的一模一样', async () => {
   const LONG = [...WORK, said(12, '再查一下丙', at(200)),
     answer(13, '查', { ...at(201), calls: [['c4', 'grep', { pattern: '丙' }], ['c5', 'glob', { pattern: '*.csv' }]] }), result(14, 'c5', '一个', at(202)), result(15, 'c5', '又回了一遍', at(203)), result(16, '没见过', '不知道是谁的', at(204)),
@@ -874,6 +892,43 @@ await test('只给了开头的参数补成读得懂的；只给了开头的结�
   assert.equal(wholeJson('不是 JSON'), '不是 JSON…');
   const s = await give(await open(), [said(1, '跑一下', at(1)), answer(2, '', { ...at(2), calls: [['a', 'bash', '{"command":"ls -l /合成', true]] }), result(3, 'a', '第一行', { ...at(3), cut: true })]);
   assert.deepEqual([tools(s)[0].args.chunks, tools(s)[0].content.map((b) => b.text)], [['{"command":"ls -l /合成…"}'], ['第一行', '（太长，这里只有开头）']]);
+  await s.close();
+});
+
+const CODE = { code: 'await tools.present({ files })' };
+await test('它交出来的文件：官方的卡片拿得到路径和那句说明，照它写的原样，算在那一轮里，不另占一行；交了两回的认后一回', async () => {
+  const report = 'D:\\合成\\巡检\\报告.md', plot = 'D:\\合成\\巡检\\图.png';
+  const s = await give(await open(), [said(0, '出一份报告'), answer(1, '', { calls: [['c1', 'run_code', CODE]] }), handed(2, { path: report, description: '第一稿' }, { path: plot }), result(3, 'c1', 'ok'),
+    answer(4, '', { calls: [['c2', 'run_code', CODE]] }), handed(5, { path: report, description: '改过的' }), result(6, 'c2', 'ok'), answer(7, '做好了：`报告.md`。')]);
+  assert.deepEqual(s.cards(), [[report, '改过的', 5], [plot, undefined, 2]]);
+  assert.deepEqual(s.texts(), ['user:出一份报告', 'tool-call:run_code', 'tool-call:run_code', 'assistant-step:做好了：`报告.md`。']);
+  assert.deepEqual([s.named('报告.md'), s.named('图.png'), s.named('别的.md')], [report, plot, undefined]);
+  assert.deepEqual([s.seat.handed('D:/合成/巡检/报告.md'), s.seat.handed(plot), s.seat.handed('D:/合成/巡检/别的.md')], [{ path: report, at: 5 }, { path: plot, at: 2 }, undefined], '点了去问那台：路径照它写的原样，写明在哪一条里');
+  s.datasource.log.push(said(8, '谢谢'), answer(9, '好的。'));
+  await s.seat.refresh();
+  assert.deepEqual([s.cards(), s.named('报告.md')], [[], undefined], '只算它交的那一轮');
+  assert.deepEqual(s.seat.handed(report), { path: report, at: 5 });
+  await s.close();
+});
+await test('它这一轮写过、改过的文件：回话里只写了名字的，认成那条路径；同名的有两个就不认', async () => {
+  const s = await give(await open(), [said(0, '写两份'), answer(1, '', { calls: [['w1', 'Write', { file_path: '/合成/甲/读数.md', content: '一' }], ['w2', 'Write', { file_path: '/合成/甲/说明.md', content: '二' }], ['e1', 'edit_file', { Path: '/合成/乙/说明.md', Target: '旧', Replacement: '新' }]] }),
+    result(2, 'w1', 'ok'), result(3, 'w2', 'ok'), result(4, 'e1', 'ok'), answer(5, '写好了：`读数.md`、`说明.md`。')]);
+  assert.deepEqual([s.cards(), s.named('读数.md'), s.named('说明.md')], [[], '/合成/甲/读数.md', undefined]);
+  await s.close();
+});
+await test('很长的一轮，开头还没读到：手上有的几件里交出来的，照样有卡片；往前翻到开头，还是那几张', async () => {
+  const s = await open({ slow: true }), file = '/合成/巡检/报告.md';
+  s.datasource.size = 6;
+  s.datasource.log = [said(0, '出一份报告'), answer(1, '', { calls: [['c1', 'run_code', CODE]] }), result(2, 'c1', 'ok'), answer(3, '', { calls: [['c2', 'run_code', CODE]] }), result(4, 'c2', 'ok'),
+    answer(5, '', { calls: [['c3', 'run_code', CODE]] }), handed(6, { path: file }), result(7, 'c3', 'ok'), answer(8, '做好了。')];
+  await s.seat.refresh();
+  s.stands(false, T0);
+  assert.deepEqual([s.turns()[0], s.cards(), s.named('报告.md')], [['closed', 'completed', undefined, undefined], [[file, undefined, 6]], file]);
+  s.datasource.log.push(said(9, '再来一份'), answer(10, '', { calls: [['c4', 'run_code', CODE]] }), handed(11, { path: '/合成/巡检/第二份.md' }));
+  await s.seat.refresh();
+  assert.deepEqual(s.cards(), [['/合成/巡检/第二份.md', undefined, 11]]);
+  await s.seat.binding.session.loadOlder();
+  assert.deepEqual([[...s.ui.binding('seat-1').target('chat').getSnapshot().timeline.turns.values()][0].data.get('deliverables').presented.map((f) => f.path)], [[file]]);
   await s.close();
 });
 
@@ -1577,12 +1632,12 @@ console.log('五、颜色、字号、间距');
 await test('上游读的每个样式变量都有着落：它自己定义的，或者 dsh-theme.css 给的；dsh-theme.css 只用市场自己的那套', () => {
   const css = (file) => readFileSync(join('web/src', file), 'utf8'), names = (text) => new Set([...text.matchAll(/^\s*(--[\w-]+):/gm)].map((m) => m[1]));
   const theme = css('cordis-shell/dsh-theme.css'), given = names(theme), read = new Map();
-  for (const name of ['ui-chat', 'ui-tool', 'ui-conversation', 'ui-model-selection', 'ui-primitives', 'ui-context-menu', 'ui-session', 'ui-renderer', 'locale']) {
+  for (const name of ['ui-chat', 'ui-tool', 'ui-deliverables', 'ui-conversation', 'ui-model-selection', 'ui-sidebar-documentpreview', 'ui-primitives', 'ui-context-menu', 'ui-session', 'ui-renderer', 'locale']) {
     const dir = resolve(`web/node_modules/@deepseek-ai/dsh-client-${name}/lib`);
     for (const file of readdirSync(dir, { recursive: true }).map(String).filter((f) => /\.(js|css)$/.test(f) && !f.includes('types'))) {
       const source = readFileSync(join(dir, file), 'utf8');
-      // 写了备用值的（var(--x, …)）没给也画得出来，不算
-      for (const [, variable] of source.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)) read.set(variable, name);
+      // 写了备用值的（var(--x, …)）没给也画得出来，不算；PDF 库自带的批注编辑，上游没有接上
+      for (const [, variable] of source.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)) if (!(file === 'client.pdf.js' && /^--(comment|editor-toolbar)-/.test(variable))) read.set(variable, name);
       for (const [, variable] of source.matchAll(/(--[\w-]+)\s*["'`]?\s*\]?\s*:|setProperty\(\s*["'`](--[\w-]+)/g)) given.add(variable);
       for (const [, variable] of source.matchAll(/setProperty\(\s*["'`](--[\w-]+)/g)) given.add(variable);
     }
