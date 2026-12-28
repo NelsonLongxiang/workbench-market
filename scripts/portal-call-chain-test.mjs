@@ -3,6 +3,7 @@ import {readFileSync,writeFileSync,mkdirSync,cpSync,symlinkSync} from 'node:fs';
 import {resolve,join} from 'node:path';import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';import {DatabaseSync} from 'node:sqlite';
 import {portalCallChainPresent,readPortalCallChainFact,PORTAL_CALL_CHAIN_FACT} from './portal-call-chain-fact.mjs';
+import {tidy,keeps} from './lib/tidy-dirs.mjs';
 const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
 const page=readFileSync(join(root,'web/src/pages/UseWorkbench.tsx'),'utf8').replaceAll('\r\n','\n'),frame=readFileSync(join(root,'web/src/components/GoFrame.tsx'),'utf8').replaceAll('\r\n','\n');
 let passed=0;const check=(name,f)=>{f();passed++;console.log('PASS '+name)};
@@ -54,7 +55,7 @@ const variants=[
 for(const [name,p,f,want]of variants)check(name,()=>assert.equal(Number(portalCallChainPresent(p,f)),want));
 // Actual generator + actual snapshot extraction on an entirely synthetic fixture.
 // Do not run make-submission against the real server/data, or change frozen runs.
-const fixture=join(root,'tmp','portal-call-chain-'+Date.now());mkdirSync(fixture,{recursive:true});
+const fixture=tidy(join(root,'tmp','portal-call-chain-'+Date.now()));mkdirSync(fixture,{recursive:true});
 for(const f of ['README.md','package.json','pnpm-workspace.yaml','server/package.json','web/package.json','ADMIN-TOKEN-SETUP.md']){mkdirSync(join(fixture,f,'..'),{recursive:true});cpSync(join(root,f),join(fixture,f));}
 for(const d of ['scripts','web/src','server/src','design-system'])cpSync(join(root,d),join(fixture,d),{recursive:true});
 mkdirSync(join(fixture,'web/dist'),{recursive:true});mkdirSync(join(fixture,'evidence'));cpSync(join(root,'evidence/e2e_test.py'),join(fixture,'evidence/e2e_test.py'));
@@ -73,4 +74,4 @@ for(const [name,p,f,want]of variants){
  check('real snapshot extraction: '+name,()=>assert.equal(row?.present,want));extraction.push({name,present:row.present});
 }
 writeFileSync(join(fixture,'result.json'),JSON.stringify({passed,extraction,production_data_used:false,scope:'structural development tests, not full formal verifier PASS'},null,2));
-console.log(JSON.stringify({passed,evidence:fixture}));
+console.log(JSON.stringify({passed,...(keeps()?{evidence:fixture}:{})}));

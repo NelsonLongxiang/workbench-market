@@ -1,6 +1,6 @@
 /** v69.3 criterion111: real route callback + SQLite transactions, generator/extractor on copies. No listener. */
 import assert from 'node:assert/strict';import vm from 'node:vm';import{createRequire}from'node:module';
-import{readFileSync,writeFileSync,mkdirSync,cpSync,symlinkSync}from'node:fs';import{resolve,join}from'node:path';import{execFileSync}from'node:child_process';import{DatabaseSync}from'node:sqlite';
+import{readFileSync,writeFileSync,mkdirSync,cpSync,symlinkSync}from'node:fs';import{resolve,join}from'node:path';import{execFileSync}from'node:child_process';import{DatabaseSync}from'node:sqlite';import{tidy,keeps}from'./lib/tidy-dirs.mjs';
 const root=resolve('.'),ts=createRequire(new URL('../web/package.json',import.meta.url))('typescript'),ROUTE_FILE='server/src/routes/export-import.ts',source=readFileSync(ROUTE_FILE,'utf8');
 const ast=ts.createSourceFile('export-import.ts',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
 // 路由搬进了域模块：app.post('/api/import', …) 在注册函数里面，往下找
@@ -24,7 +24,7 @@ check('valid query replace takes precedence over body merge',()=>{const f=fixtur
 check('replace: a prune failure after commit is only a warning, the import stays committed with the same reply',()=>{const f=fixture();try{f.setPruneThrows();const r=f.call({workbenches:[good]},{mode:'replace'});assert.equal(r.status,200);assert.equal(JSON.stringify(r.body),JSON.stringify({ok:true,mode:'replace',imported:1,skipped:0}));assert.equal(f.db.prepare('SELECT COUNT(*) n FROM workbenches').get().n,1);assert.equal(f.warned.length,1);assert.ok(f.warned[0].includes('synthetic prune failure'))}finally{f.close()}});
 check('mid-write failure rolls back replace workbenches/types/layout',()=>{const f=fixture();try{const before=f.snapshot();f.setInject();const r=f.call({mode:'replace',types:[{key:'new',name:'New'}],workbenches:[good,{...good,name:'reject-insert'}]});assert.equal(r.status,500);assert.equal(r.body.error,'import_failed');assert.equal(f.snapshot(),before);assert.deepEqual(f.pruned,[])}finally{f.close()}});
 check('mutation: removing mask guard permits batch and is detected',()=>{const mutated=callback.replace(/if [(]url[.]includes[(]'=[*]{4}'[)] [|][|] w[.]auth[?][.]value === '[*]{4}'[)] importErr[(]400, 'masked_import_value', i, '[^']*'[)];/,'');assert.notEqual(mutated,callback);const f=fixture(mutated);try{const before=f.snapshot(),r=f.call({workbenches:[good,{...good,url:'http://fixture.invalid/?token=****'}]});assert.equal(r.status,200);assert.notEqual(f.snapshot(),before)}finally{f.close()}});
-const out=join(root,'tmp','verifier-masked-v693-'+Date.now());mkdirSync(out,{recursive:true});
+const out=tidy(join(root,'tmp','verifier-masked-v693-'+Date.now()));mkdirSync(out,{recursive:true});
 for(const p of ['README.md','package.json','pnpm-workspace.yaml','server/package.json','web/package.json','ADMIN-TOKEN-SETUP.md']){mkdirSync(join(out,p,'..'),{recursive:true});cpSync(p,join(out,p))}
 for(const p of ['scripts','server/src','web/src','design-system'])cpSync(p,join(out,p),{recursive:true});
 mkdirSync(join(out,'web/dist'),{recursive:true});mkdirSync(join(out,'evidence'));cpSync('evidence/e2e_test.py',join(out,'evidence/e2e_test.py'));
@@ -40,4 +40,4 @@ check('real snapshot extraction new error code fact present',()=>assert.equal(fa
 writeFileSync(join(out,ROUTE_FILE),source.replaceAll('masked_import_value','removed_mask_code'));
 execFileSync(process.execPath,['scripts/make-submission.mjs','--source-db',join(out,'synthetic-data/workbench-market.db'),'--target-mode','isolated','--isolated-root',out],{cwd:out,stdio:'pipe'});
 check('removing code fact yields present0, never hand-filled',()=>assert.equal(fact(),0));
-writeFileSync(join(out,'result.json'),JSON.stringify({checks,production_data_used:false,network_connections:0,scope:'route callback with SQLite and material/extraction copies; not formal175 or real HTTP E2E'},null,2));console.log(JSON.stringify({checks,evidence:out}));
+writeFileSync(join(out,'result.json'),JSON.stringify({checks,production_data_used:false,network_connections:0,scope:'route callback with SQLite and material/extraction copies; not formal175 or real HTTP E2E'},null,2));console.log(JSON.stringify({checks,...(keeps()?{evidence:out}:{})}));
