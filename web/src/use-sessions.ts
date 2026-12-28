@@ -14,7 +14,7 @@ import type { Watching } from './owner-asks';
 import type { SessionProblem } from './seat-session';
 import { allRows, MARKS_KEY, marksText, near, newMarks, parseMarks, seenTo, withChoice, withDrafts, withLive, withTail, worthAsk, worthLook, worthScan, type Live, type Looked, type Marks, type NodeList, type NodeRow, type Row, type Tail } from './sessions-view';
 import { takenOut } from './todo-send';
-import { sideTodos, type Placed } from './todo-view';
+import { inOrder, isOlder, sideTodos, type Placed } from './todo-view';
 import { useAsks } from './use-asks';
 import { useRepeat } from './use-repeat';
 
@@ -204,9 +204,12 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
   if (looks) begun.current = true;
   const { rows, begin, all: asks, shown, recalling } = useAsks(useMemo(() => withDrafts(looked, placed?.list ?? []), [looked, placed]), marks, begun.current);
   if (looks && (late || !recalling)) clear.current = true;
-  /** 要他动手的几件；一台都没接通的，没有这张单子 */
-  const todos = useMemo(() => (lists?.some((l) => l.node.paired) ? sideTodos(lists, rows, placed?.list ?? [], marks).filter((t) => !out.has(t.key)) : undefined), [lists, rows, placed, marks, out]);
+  /** 要他动手的几件；一台都没接通的，没有这张单子。older：早先没答的，收成一行，不算在数里 */
+  const { todos, older } = useMemo(() => {
+    const list = lists?.some((l) => l.node.paired) ? sideTodos(lists, rows, placed?.list ?? [], marks).filter((t) => !out.has(t.key)) : undefined, now = Date.now();
+    return { todos: list?.filter((t) => !isOlder(t, now)), older: inOrder((list ?? []).filter((t) => isOlder(t, now))) };
+  }, [lists, rows, placed, marks, out]);
   useEffect(() => { if (on && known && clear.current) tellSide(todos?.length); }, [on, known, todos, reading, looking, asking, late]);
   useEffect(() => { if (known && lists) carry.set(KEPT, { who: who.current, lists, drafts, found, read: read.current, asks: asks.current } satisfies Kept); }, [known, lists, drafts, found, who, asks, shown]);
-  return { lists, problem, rows, drafts: placed, todos, me: who.current, marks, change, reading, looking, asking, clear: clear.current, note, noteChoice, again, draftsAgain: useCallback(() => void readDrafts(page.current.signal), [readDrafts]) };
+  return { lists, problem, rows, drafts: placed, todos, older, me: who.current, marks, change, reading, looking, asking, clear: clear.current, note, noteChoice, again, draftsAgain: useCallback(() => void readDrafts(page.current.signal), [readDrafts]) };
 }

@@ -5,8 +5,8 @@
  */
 import assert from 'node:assert/strict';
 import { offeredIn } from '../web/src/choice-view.ts';
-import { allRows, askedIn, movedAt, needsOf, newMarks, partOf, parts, signOf, withDrafts, withTail } from '../web/src/sessions-view.ts';
-import { clickLines, clickTitle, decideTodos, dueText, handledOf, inOrder, replyText, sideTodos, titleOf, todoLine } from '../web/src/todo-view.ts';
+import { allRows, askedIn, forget, letNeed, movedAt, needsOf, newMarks, noteReplied, partOf, parts, signOf, withDrafts, withSeen, withTail } from '../web/src/sessions-view.ts';
+import { clickLines, clickTitle, decideTodos, dueText, handledOf, inOrder, isOlder, olderCount, olderMarks, replyText, sideTodos, titleOf, todoLine } from '../web/src/todo-view.ts';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -118,7 +118,52 @@ test('会话页「等你」那一组：请他办的事有期限的，照它的�
   assert.deepEqual(parts(rows, look).find((g) => g.part === 'waiting').rows.map((r) => r.id), ['s2', 's1']);
 });
 
-console.log('三、写什么话');
+console.log('三、早先没答的收成一行');
+/** 本地时间几号几点：哪个时区跑都一样 */
+const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).getTime(), asks = (when, ask, more = {}) => ({ kind: 'talk', key: `talk ${when} ${ask}`, at: when, row: { key: 'peer_a s1', name: '会话s1' }, need: { kind: 'asks', key: `asks ${when}`, ask, options: [], rest: '', at: when, ...more } });
+test('昨天以前问的才算早先；半天以内的都算今天的，昨晚问的早上打开还在单子上', () => {
+  const old = (when, now) => isOlder(asks(when, '旧表留不留？'), now);
+  assert.deepEqual([old(at(23, 23, 59), at(24, 20)), old(at(24, 0), at(24, 20)), old(at(24, 7), at(24, 20))], [true, false, false], '晚上看：过了零点的都是今天的');
+  assert.deepEqual([old(at(23, 20, 59), at(24, 9)), old(at(23, 21), at(24, 9)), old(at(23, 23, 59), at(24, 9))], [true, false, false], '早上看：昨晚九点以后问的还在');
+});
+test('写着期限的不收：句子里写的、它前面说的、几件里哪一件写的、另起一行写的都算；说的是多久以前、哪几样的，不当期限', () => {
+  const old = (ask, more) => isOlder(asks(at(22, 9), ask, more), at(24, 20));
+  for (const ask of ['旧表留不留？最晚周三告诉我。', '旧表留不留？周五前要定。', '12-31 前定一下：旧表留不留？', '旧表留不留？月底之前要清。', '今天 18:00 前回一句：旧表留不留？', '旧表留不留？三十日前要交。', '旧表留不留？委托 1 月 9 日到期。', '旧表留不留？这一批截止到周末。'])
+    assert.equal(old(ask), false, ask);
+  for (const ask of ['旧表留不留？', '三天前说的那张旧表留不留？', '以前的旧表留不留？', '前面几张旧表留不留？', '今天前面三张旧表留不留？', '周三前面那几张留不留？']) assert.equal(old(ask), true, ask);
+  const whole = '柜子的锁坏了。\n\n要你定：二号柜换不换新锁？\n\n- 建议：换。\n';
+  assert.deepEqual([old('订近的那家，可以吗？', { about: '前面说的是：最晚周四要答复。' }), old('要你定两件', { replies: [{ text: '换', says: '1. 换锁。' }, { text: '拆', says: '2. 拆货架，周五前。' }] }), old('二号柜换不换新锁？', { whole: `${whole}- **最晚**：周三。` }), old('二号柜换不换新锁？', { whole: `${whole}* 期限：周三。` })], [false, false, false, false]);
+  assert.equal(old('二号柜换不换新锁？', { whole: `${whole}日报 12-30 前补齐，我来办。` }), true, '别处写的日子不是这一件的');
+});
+test('会话问他的几种都收：用平常的话问的、没答完的、另外记着的；停在那里等的、有期限的、请他办的、等他点的、等他拍板的不收', () => {
+  const kind = (more) => isOlder(asks(at(22, 9), '旧表留不留？', more), at(24, 20)), when = at(22, 9);
+  assert.deepEqual([kind({}), kind({ kind: 'left' }), kind({ kind: 'asked', stops: false })], [true, true, true]);
+  assert.deepEqual([kind({ kind: 'asked', stops: true }), kind({ kind: 'permit', stops: true }), kind({ kind: 'choice', stops: true }), kind({ kind: 'choice' }), kind({ kind: 'dialog', stops: true }), kind({ kind: 'draft' })], [false, false, false, false, false, false]);
+  assert.equal(isOlder({ ...asks(when, '旧表留不留？', { kind: 'asked' }), until: at(26, 9) }, at(24, 20)), false);
+  for (const other of [{ kind: 'entry', key: 'entry d1', at: when, entry: entry('d1', 's1') }, { kind: 'click', key: 'click p1', at: when }, { kind: 'decide', key: 'decide x', at: when }]) assert.equal(isOlder(other, at(24, 20)), false, other.kind);
+});
+test('几件：摆不下的更早几件也数进去；都不用管了，摆着的、摆不下的各记各的，撤回全都回来', () => {
+  const row = { key: 'peer_a s1', older: [{ at: 7, ask: '丙？' }, { at: 5, ask: '丁？' }] }, all = [asks(9, '甲？', { more: 2 }), asks(8, '乙？', { kind: 'left' })].map((t) => ({ ...t, row }));
+  assert.deepEqual([olderCount(all), olderCount([all[1]]), olderCount([])], [4, 1, 0]);
+  assert.deepEqual([olderMarks(all, NOW), olderMarks([all[1]], NOW)], [{ 'peer_a s1 ask 9': NOW, 'peer_a s1 ask 7': NOW, 'peer_a s1 ask 5': NOW, 'peer_a s1 left': 8 }, { 'peer_a s1 left': 8 }]);
+});
+test('它另外记着的一件，不用管了：那边一直挂着也不再提，它后来又说了话也一样；同一件事它用平常的话问的，不会跟着冒出来；回过的那种照旧，还挂着就再提', () => {
+  const what = '三号库的旧货架拆不拆？', said = { text: '三号库的旧货架拆不拆？', at: ago(30) }, lists = (more) => on([session('s1', { harness: 'claude-code', machine: { id: 'm1', name: '合成 Mac', seen_at: NOW }, ...waits(what, 30), said, at: ago(30), ...more })]);
+  const rows = (m, more) => allRows(lists(more)).map((r) => withTail(r, undefined, m, NOW)), left = (m, more) => sideTodos(lists(more), rows(m, more), [], m, NOW), [one] = left(marks), later = { said: { text: '归档好了。', at: NOW + MIN }, at: NOW + MIN };
+  const gone = withSeen(marks, olderMarks([one], NOW)), told = withSeen(marks, noteReplied(one.row, one.need, [], NOW));
+  assert.deepEqual([keys(left(marks)), isOlder(one, NOW), Object.keys(gone.seen).length], [['talk s1 asked'], true, 2]);
+  assert.deepEqual([keys(left(gone)), keys(left(gone, later)), keys(left(gone, { waiting: [] }))], [[], [], []]);
+  assert.deepEqual([keys(left(told)), keys(left(told, later))], [[], ['talk s1 asked']]);
+  const [still] = left(told, later); assert.deepEqual([still.need.key.endsWith(' still'), keys(left(withSeen(told, letNeed(still.row, still.need, NOW)), later))], [true, []], '回过又提起来的，也收得走');
+  assert.deepEqual(keys(left(forget(gone, olderMarks([one], NOW)))), ['talk s1 asked'], '撤回就回来');
+  assert.deepEqual(keys(left(gone, waits('五号库的旧货架拆不拆？', 1))), ['talk s1 asked'], '换了一件的照样提');
+  const dsh = { harness: 'dsh', machine: undefined }, [two] = left(marks, dsh), off = withSeen(marks, olderMarks([two], NOW)); assert.deepEqual([keys(left(off, dsh)), keys(left(off, { ...dsh, state: 'stopped', why: 'dialog' }))], [[], ['talk s1 asked']], '真停在这一件上了，照样提');
+});
+test('那一句里另说有几件早先没答的，不算在要他动手的数里', () => {
+  assert.deepEqual([todoLine(2, { older: 20, done: 1 }), todoLine(0, { older: 3 })], ['有 2 件要你动手。另有 20 件早先没答的，1 件别的会话替你答了。', '眼下没有要你动手的，另有 3 件早先没答的。']);
+});
+
+console.log('四、写什么话');
 test('那一句：几件要他动手，别的另说；都没有才说「没有」', () => {
   assert.deepEqual([todoLine(3, {}), todoLine(0, {}), todoLine(2, { news: 4 }, { proxy: 1, others: 5, stuck: 2, stale: 7 }), todoLine(0, { news: 4 })], [
     '有 3 件要你动手。', '眼下没有要你动手的。', '有 2 件要你动手。另有 4 个会话说完了你还没看，1 件别人的事你可以代办，5 件别人的事要到别处处理，2 件停太久，7 件陈旧 SOP 运行（已折叠）。', '眼下没有要你动手的，另有 4 个会话说完了你还没看。']);
@@ -154,10 +199,12 @@ test('点了现成的回答，发出去的写明答的是哪一件：它写着�
   assert.equal(replyText(need, [{ text: '按你推荐的做' }]), '「三号泵停不停？」：按你推荐的做', '写在那一条上的期限不算它问的话');
   assert.equal(replyText({ ask: '**停**三号，还是「四号」？' }, [{ text: '按你推荐的做' }]), '「停三号，还是『四号』？」：按你推荐的做');
   assert.equal(replyText(need, [stop]), '「1. 三号泵今晚停两小时。同意就回『今晚停』」：今晚停', '只点了其中一件，也不写成答的是另一件');
+  const job = (n) => ({ text: '按你推荐的做', says: `${n}. ${n} 号柜换锁。` });
+  assert.equal(replyText(need, [job(1), job(2)]), '「1. 1 号柜换锁。」：按你推荐的做\n「2. 2 号柜换锁。」：按你推荐的做', '几件都照它建议的办，也看得出各答哪一件');
   assert.equal(replyText(need, [stop, later]), `「1. 三号泵今晚停两小时。同意就回『今晚停』」：今晚停\n「${later.says.slice(0, 40)}…」：周五做`);
 });
 
-console.log('四、别家的会话把选择题写成一句话');
+console.log('五、别家的会话把选择题写成一句话');
 const ASKED = '第 1 题：先换哪一台？（可多选） 选项：1. 二号（推荐）：轴承已经到货；可以今晚换；2. 三号；3. 两台一起：要停一整天。去它在合成 Mac 上的窗口里点。';
 test('拆成题目、几样选项、去哪答；说明里自己带着分号、句号的不拆错', () => {
   assert.deepEqual(offeredIn(ASKED), { question: '第 1 题：先换哪一台？（可多选）', rest: '去它在合成 Mac 上的窗口里点', options: [{ label: '二号（推荐）', description: '轴承已经到货；可以今晚换' }, { label: '三号' }, { label: '两台一起', description: '要停一整天' }] });
@@ -179,7 +226,7 @@ test('清单和单子上只写题目，几样选项另列；期限照写', () =>
   assert.deepEqual([first({ ...r, choice }), needsOf({ ...r, choice }, NOW).length], [['甲？', 1, '一共 2 题'], 1], 'DSH 的题目先列第一题，写明一共几题；节点说它停在这里问人的，是同一件');
 });
 
-console.log('五、「会话」页的清单上');
+console.log('六、「会话」页的清单上');
 test('有事请他办的归在「等你」，写的是做什么、几时放的；只能看的会话也一样，草稿不提', () => {
   const only = session('s1', { can: ['read'] }), draft = { id: 'd2', node: 'peer_a', session: 's1', by: '合成智能体', text: '接着做', at: ago(2) };
   const [r] = withDrafts(allRows(on([only])), [draft, entry('d1', 's1', { at: ago(4) }), entry('d3', 's1')]);

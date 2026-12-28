@@ -33,11 +33,12 @@ import type { ConversationStopParams } from '../cordis-shell/dialogs/dsh-convers
 import { useConversation } from '../cordis-shell/use-conversation';
 import { createDesk, keptIn } from '../cordis-shell/seat-conversation/drafts';
 import { nameOf, type Choice } from '../choice-view';
+import { DONE } from '../closing-view';
 import { decideDraft, sessionChannel } from '../node-session';
 import { noteSaid } from '../owner-asks';
 import { newerIn, type Doing, type SessionEvent, type SessionResult } from '../seat-session';
 import { OPENERS, pathParts } from '../session-open';
-import { addPhrase, answeredBy, badgeOf, beside, choosing, countText, elsewhere, ENDLESS, far, firstUp, fromWeb, goalLine, harnessText, inPlace, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, movedAt, muteText, needOfAsk, needsOf, nextRead, noteAsleep, noteStopped, offerText, outsideRows, partOf, parts, PHRASES, placesOf, plain, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
+import { addPhrase, answeredBy, badgeOf, beside, choosing, countText, elsewhere, ENDLESS, far, firstUp, fromWeb, goalLine, harnessText, inPlace, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, movedAt, muteText, needOfAsk, needsOf, nextRead, noteAsleep, noteStopped, offerText, outsideRows, partOf, parts, PHRASES, phrasesFor, placesOf, plain, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
   pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toneOf, unread, withGoal, withPin, withSeen, wordsFor, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type Part, type Row, type TaskSaid } from '../sessions-view';
 import { letAskGo } from '../todo-send';
 import type { Todo } from '../todo-view';
@@ -410,7 +411,7 @@ function Conversation({ row, me, onOpened, why, was, onRead, onActed, onStopped,
   /** 还没说过话的，给头一句的现成话 */
   const blank = useSyncExternalStore(onState, () => !!conversation?.state.getSnapshot().empty);
   /** 点一下就填进输入框的现成话：还没动过的换成新点的这句 */
-  const ready = [...PHRASES, ...OPENERS, ENDLESS, MORE_ROUNDS, ...taskWords(task), ...taskWords(row.asks?.task)];
+  const ready = [DONE, ...PHRASES, ...OPENERS, ENDLESS, MORE_ROUNDS, ...taskWords(task), ...taskWords(row.asks?.task)];
   const put = (words: string) => conversation?.edit((draft) => addPhrase(draft, words, ready));
   const choosing = choose.current = (words: string, was: string) => conversation?.edit((draft) => swapPhrase(draft, was, words, ready));
   useEffect(() => { if (conversation && words) { choosing(words, was ?? ''); if (why) conversation.setUnsent(why); onPlaced(); } }, [conversation, words]);
@@ -425,7 +426,7 @@ function Conversation({ row, me, onOpened, why, was, onRead, onActed, onStopped,
     {!says && <p className="wm-ss-pad wm-ss-quiet" data-testid="session-mute">{muteText(row, voice !== false)}</p>}
     {row.mute === 'exited' && <TakeUp row={row} me={me} onOpened={onOpened} />}
     {conversation && says && <div className="wm-ss-say" data-testid="session-phrases">
-      {(blank ? OPENERS : PHRASES).map((p) => <Button key={p} onClick={() => put(p)}>{p}</Button>)}
+      {(blank ? OPENERS : phrasesFor(row)).map((p) => <Button key={p} onClick={() => put(p)}>{p}</Button>)}
       {/* 复制成了再开，不然新开的那一页抢走焦点，剪贴板写不进 */}
       {more && !blank && (voice ? <Button onClick={() => put(more)} data-testid="session-endless">{called}</Button>
         : voice === false && row.site && <ToDsh row={row} first={async () => { const done = await conversation.copy(more); setCopied(done); return done; }} data-testid="session-endless-there">
