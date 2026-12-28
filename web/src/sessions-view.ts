@@ -7,7 +7,7 @@ import { besidesTask, nextOf, taskIn, type Task } from '../../server/src/task-li
 import { waited } from './attention-view.ts';
 import { findText, findWords, hasWords } from './bench-blocks/blocks-view.ts';
 import { choiceText, leftText, offeredIn, type Choice, type Option } from './choice-view.ts';
-import { askIn, quietOf, repliesTo, troubled, type Quiet, type Reply } from './closing-view.ts';
+import { askIn, isIt, matterOf, mattersIn, quietOf, repliesTo, troubled, type Ask, type Quiet, type Reply } from './closing-view.ts';
 import { permitLine, type Permit } from './permit-view.ts';
 import type { SessionEvent } from './seat-session.ts';
 
@@ -45,10 +45,17 @@ export interface NodeList { node: NodeRow; machine?: Machine; sessions: SessionR
 export interface Place { where: string; place: string }
 /** 人问了一句，它没答完就停了：问的是什么、几时问的 */
 export interface Left { ask: string; at: number }
-/** 它说完了，在等人回话：问的是哪一句、几时说的；about：那句太短、单看不懂的，它前面说的是什么；task：等的是它的「建议改成」，那份「当前任务」都带着；replies：能直接点的几个回答，whole：它说的整段，看全了才好点；只读到一部分的两样都没有 */
-export interface Asks extends Left { about?: string; task?: Task; replies?: readonly Reply[]; whole?: string }
-/** 清单里的一行：哪个节点报的、在哪台机器、这份清单几时去读的；site：它那台 DSH 的网页，direct：能直接打开这个会话，别家的会话两样都没有；held：智能体放在这里等他的几份；calm：最后这句没有要你看的，是哪一种；wrong：这一行写的那句说出了事；choice：它停下来让人选的一次；dialog：停在它自己窗口的弹窗上等人点，那台没说里面问的是什么 */
-export interface Row extends SessionRow, Place { node: string; key: string; asked: number; site?: string; direct?: boolean; left?: Left; asks?: Asks; calm?: Quiet; wrong?: true; result?: Words; held?: readonly Held[]; choice?: Choice; dialog?: true }
+/** 它说完了，在等人回话：问的是哪一句、几时说的；about：那句太短、单看不懂的，它前面说的是什么；kind：列全了几件的、顺带一提的（closing-view.ts 的 Ask）；task：等的是它的「建议改成」，那份「当前任务」都带着；
+ *  step：写在那份「当前任务」的「下一步」里；past：那以后它又收过尾，这句不在对话末尾了；
+ *  replies：能直接点的几个回答，part：写着好几件、他回过其中几件，这是剩下的；whole：它说的整段，看全了才好点。只读到一部分的，没有回答、没有整段 */
+export interface Asks extends Left { about?: string; kind?: Ask['kind']; task?: Task; step?: true; past?: true; replies?: readonly Reply[]; part?: true; whole?: string }
+/** 它以前问过、他还没答的一件（web/src/owner-asks.ts）。seq：写在第几件里；agent：是别的智能体叫它做的那一轮里问的 */
+export interface Asked extends Asks { seq: number; agent?: true }
+/** 别的会话替他答了的一件：who 几时、哪一行说的；ask：答的是哪一件，那一件是第几件（asked）、几时问的 */
+export interface Handled { seq: number; at: number; who: string; text: string; ask: string; asked: number; askedAt: number; agent?: true }
+/** 清单里的一行：哪个节点报的、在哪台机器、这份清单几时去读的；site：它那台 DSH 的网页，direct：能直接打开这个会话，别家的会话两样都没有；held：智能体放在这里等他的几份；calm：最后这句没有要你看的，是哪一种；wrong：这一行写的那句说出了事；choice：它停下来让人选的一次；dialog：停在它自己窗口的弹窗上等人点，那台没说里面问的是什么；
+ *  owed：它以前问过、他还没答的几件，新的在前，older：更早的几件，handled：别的会话替他答了、他还没看过的几件 */
+export interface Row extends SessionRow, Place { node: string; key: string; asked: number; site?: string; direct?: boolean; left?: Left; asks?: Asks; owed?: readonly Asked[]; older?: readonly Asked[]; handled?: readonly Handled[]; calm?: Quiet; wrong?: true; result?: Words; held?: readonly Held[]; choice?: Choice; dialog?: true }
 /** 智能体放在一个会话上等他的一份：替他拟好的一句，或者请他办的一件事（todo，by 是几点前） */
 export interface Held { id: string; session: string; by: string; at: number; todo?: { title: string; by?: number } }
 
@@ -151,20 +158,49 @@ export function withSeen(m: Marks, read: Readonly<Record<string, number>>): Mark
   const all = Object.entries({ ...m.seen, ...Object.fromEntries(news) }).sort((a, b) => b[1] - a[1]);
   return { ...m, since: Math.max(m.since, all[SEEN_MAX]?.[1] ?? 0), seen: Object.fromEntries(all.slice(0, SEEN_MAX)) };
 }
+/** 撤回刚才记的几条 */
+export const forget = (m: Marks, keys: Readonly<Record<string, number>>): Marks => ({ ...m, seen: Object.fromEntries(Object.entries(m.seen).filter(([key]) => !(key in keys))) });
 export const withPin = (m: Marks, key: string, on: boolean): Marks => ({ ...m, pins: [...m.pins.filter((p) => p !== key), ...(on ? [key] : [])] });
 
-/** 没答完的、它在等回话的、让人选的，不用管了：和看到哪儿记在同一处，这个会话里那以前的都不再提 */
+/** 没答完的、让人选的，不用管了：和看到哪儿记在同一处，这个会话里那以前的都不再提 */
 export const letGo = (key: string, at: number): Record<string, number> => ({ [`${key} left`]: at });
+/** 他按了停：没答完的那句、停在弹窗上的，不再提。它问他的几件还挂着，按停不算答 */
+export const noteStopped = (key: string, at: number): Record<string, number> => ({ [`${key} stopped`]: at });
 /** 一句话的短记号：记下回过哪一件时用，原话不存 */
 const tagOf = (text: string): string => { let h = 0x811c9dc5; for (const c of text) h = Math.imul(h ^ c.codePointAt(0)!, 0x01000193) >>> 0; return h.toString(36); };
 type Waiting = NonNullable<SessionRow['waiting']>[number];
 const askedKey = ({ since, what }: Waiting): string => `${since ?? ''} ${tagOf(what)}`;
-/** 他从全景回过一个会话的一件。最后问的那句，和「不用管了」记在一起，那一段他看过全文了。它记着等他定的，那台要等它自己收起来，单独记这一件；
- *  它最后那句多半问的是同一件，也算回过了，不然这一件刚走、那一句又冒出来 */
-export const noteReplied = (r: Pick<Row, 'key' | 'said'>, need: Pick<Need, 'key' | 'kind' | 'at'>, now = Date.now()): Record<string, number> =>
-  (need.kind === 'asked' ? { ...letGo(r.key, r.said?.at ?? 0), [`${r.key} told ${need.key}`]: now } : { ...letGo(r.key, need.at), [r.key]: need.at });
-/** 点了「不用管了」就过去的几样，最晚的那样是几时的 */
-export const askedAt = ({ left, asks, choice, dialog, at }: Row): number => Math.max(left?.at ?? 0, asks?.at ?? 0, choice?.at ?? 0, (dialog && at) || 0);
+/** 它用平常的话问他的一件，答过了、不用管了、别人替他答的看过了：几时问的写在名字里，记的是这会儿，早就问了的也记得住 */
+const askMark = (key: string, at: number): string => `${key} ask ${at}`;
+export const letAsk = (key: string, at: number, now = Date.now()): Record<string, number> => ({ [askMark(key, at)]: now });
+/** 一段里写着好几件怎么回的，去掉回过的几件（keeps 为否的），还剩哪几件。都回过了的，没有了 */
+export function partLeft<T extends Asks>(a: T, keeps: (r: Reply) => boolean): T | undefined {
+  const all = a.replies ?? [], rest = all.filter(keeps);
+  if (rest.length === all.length) return a;
+  return rest.length ? { ...a, about: undefined, part: true, replies: rest, ask: [...new Set(rest.map((r) => r.says))].join(' ') } : undefined;
+}
+/** 这一件他在这个浏览器里答过、点过「不用管了」没有。写着好几件、只回了其中几件的，留剩下的 */
+export const stillAsks = <T extends Asks>(a: T, key: string, m: Marks): T | undefined =>
+  (m.seen[askMark(key, a.at)] ? undefined : partLeft(a, (r) => !m.seen[`${askMark(key, a.at)} ${tagOf(matterOf(r))}`]));
+/** 他从全景回过一个会话的一件，picked 是点了哪几个。它用平常的话问的，那一段他看过全文了；写着好几件、只回了几件的，只记那几件。
+ *  它记着等他定的，要等它自己收起来，单独记这一件；它最后那句问的要是同一件，也算回过了，不然这一件刚走、那一句又冒出来 */
+export function noteReplied(r: Row, need: Pick<Need, 'key' | 'kind' | 'at' | 'replies'>, picked: readonly Reply[] = [], now = Date.now()): Record<string, number> {
+  if (need.kind === 'asked') return { [`${r.key} told ${need.key}`]: now, ...(r.asks && covered(r.asks, r) ? letAsk(r.key, r.asks.at, now) : {}) };
+  const some = picked.length > 0 && mattersIn(picked).length < mattersIn(need.replies).length;
+  return { ...(some ? Object.fromEntries(picked.map((x) => [`${askMark(r.key, need.at)} ${tagOf(matterOf(x))}`, now])) : letAsk(r.key, need.at, now)), [r.key]: need.at };
+}
+/** 标题栏上的「不用管了」：没答完的、没等到他选的、停在弹窗上的，和它问着他的几件，都过去了 */
+export const letAllGo = (r: Row, now = Date.now()): Record<string, number> => Object.assign(
+  letGo(r.key, Math.max(r.left?.at ?? 0, r.choice?.at ?? 0, (r.dialog && r.at) || 0)), ...[...(r.asks ? [r.asks] : []), ...(r.owed ?? []), ...(r.older ?? [])].map((a) => letAsk(r.key, a.at, now)));
+/** 自己写着已经挂到首页上的：「我也挂上首页了」「在首页等你回一句」「首页那条你点头」。问首页怎么改的不是 */
+const HUNG = /(?:挂|放|写|列)[^。；;，,]{0,8}(?:首页|全景|要你动手)|(?:首页|全景)[上里]?也?(?:挂|那[条件]|第[一二三四五六七八九十\d]+[条件]|等你)/;
+/** 它另外记着等他定的、请他办的事里就有这一件：不数两遍。那边记着几件、这边总说一句「等你定」、写着已经挂到首页的，说的就是那几件 */
+export function covered(a: Pick<Asks, 'ask' | 'about' | 'kind'>, { waiting = [], held = [] }: Pick<Row, 'waiting' | 'held'>): boolean {
+  const named = [...waiting.map((w) => w.what), ...held.flatMap((d) => d.todo?.title ?? [])];
+  return named.some((what) => isIt(a, what)) || (named.length > 0 && (a.kind === 'aside' || (a.kind === 'list' && a.ask.length <= 16) || HUNG.test(a.ask)));
+}
+/** 它问过以后，有人照着替他拟了一句：等他发的就是那一句 */
+export const drafted = ({ at }: Pick<Asks, 'at'>, { held = [] }: Pick<Row, 'held'>): boolean => held.some((d) => !d.todo && d.at > at);
 
 /** 它自己最后有动静是什么时候；几时放了东西等他的不算。空着的看最后一句是几时说的：宿主插的提示、重启也会改记录的时刻，不算它动过 */
 export const movedAt = (r: Pick<Row, 'state' | 'said' | 'at' | 'left' | 'asks'>): number | undefined => (r.state === 'idle' ? r.left?.at ?? r.asks?.at ?? r.said?.at ?? r.at : r.at ?? r.said?.at);
@@ -263,7 +299,7 @@ function closings(events: readonly SessionEvent[]): { all: { e: SessionEvent; by
  *  wrong：最后这句说出了事；calm：最后这句没有要他看的，是哪一种，result 是它前面最近一次有的 */
 export interface Tail { said?: Words; left?: Left; asks?: Asks; spoke?: number; calm?: Quiet; wrong?: true; result?: Words }
 /** 整段都读到了的，才给现成的回答：没看全就点，说不清答的是什么 */
-const answerable = ({ replies, ...ask }: NonNullable<ReturnType<typeof askIn>>, text: string, cut: boolean): Omit<Asks, 'at'> => ({ ...ask, ask: ask.ask.slice(0, 200), ...(replies && !cut ? { replies, whole: text.trim() } : {}) });
+export const answerable = ({ replies, ...ask }: Ask, text: string, cut: boolean): Omit<Asks, 'at'> => ({ ...ask, ask: ask.ask.slice(0, 200), ...(cut ? {} : { whole: text.trim(), ...(replies ? { replies } : {}) }) });
 /** 照一段会话看它停在哪。sure：人问没问过、它答没答完都看清了；没看清的，更早问的那句可能不在这一段里，不拿它盖掉看得更全的那一次。
  *  more：这一段里没有一件要他看的，也没翻到他本人说过话，更早的说不定有 */
 export function tailOf(events: readonly SessionEvent[]): { tail: Tail; sure: boolean; more: boolean } {
@@ -272,13 +308,13 @@ export function tailOf(events: readonly SessionEvent[]): { tail: Tail; sure: boo
   // 新写的一份「当前任务」顶掉旧的：旧的那份里「建议改成」「下一步」等人回的不算了，话里问的还算
   const fresh = read.find((x) => x.task);
   let asks: Asks | undefined;
-  for (const { e, by, past, task, text } of read) {
+  for (const [n, { e, by, past, task, text }] of read.entries()) {
     if (past) break;
     const own = e === fresh?.e ? task : undefined, agent = by === 'agent';
     // 四行里只看这两处：「能动什么」「做成什么样」里提到人的不是在问
     const inText = own?.offer ? undefined : askIn(text, agent), found = own?.offer ? { ask: own.offer } : inText ?? (own && askIn(nextOf(own)[1], agent));
     // 「下一步」里问的，摆不出它前后说了什么，不给现成的回答
-    if (found) { asks = { ...answerable(found, text, !inText || e.content.some((b) => b.cut)), at: e.time!, ...(own?.offer ? { task: own } : {}) }; break; }
+    if (found) { asks = { ...answerable(found, text, !inText || e.content.some((b) => b.cut)), at: e.time!, ...(own?.offer ? { task: own } : !inText ? { step: true as const } : n ? { past: true as const } : {}) }; break; }
   }
   const quiet = (x: typeof read[number]) => quietOf(x.text, x.by), wrong = (x: typeof read[number]) => (troubled(x.text) ? { wrong: true as const } : {});
   const calm = read.length ? quiet(read[0]) : undefined, result = calm && read.find((x) => (x.by ? !quiet(x) : troubled(x.text)));
@@ -298,13 +334,14 @@ const tailIn = ({ said }: Row): Tail => {
 /** 刚问的一句先等它这么久：叫醒、排上队都要一会儿 */
 export const SOON = 60_000;
 /** 清单上的一行，添上去会话里看到的；at 是看的时候清单上的时刻。那以后它又说过话、或者正在干活，看到的就不作数了。
- *  最后这句没有要你看的、它前面还有一次你没看过的，这一行写那一次的；看过了的留在 result 里，正开着的那一行还要用。停在弹窗上的，点了「不用管了」以后又动过才再提 */
+ *  最后这句没有要你看的、它前面还有一次你没看过的，这一行写那一次的；看过了的留在 result 里，正开着的那一行还要用。停在弹窗上的，点了「不用管了」、按过停以后又动过才再提 */
 export function withTail(r: Row, tail: (Tail & { at?: number }) | undefined, m: Marks, now = Date.now()): Row {
-  const { left, asks, calm, wrong, result }: Tail = !resting(r) ? {} : tail && (r.said?.at ?? 0) <= (tail.at ?? 0) ? tail : far(r) ? tailIn(r) : {}, gone = seenTo(m, `${r.key} left`);
+  const { left, asks, calm, wrong, result }: Tail = !resting(r) ? {} : tail && (r.said?.at ?? 0) <= (tail.at ?? 0) ? tail : far(r) ? tailIn(r) : {}, dropped = m.seen[`${r.key} left`] ?? 0, gone = Math.max(dropped, m.seen[`${r.key} stopped`] ?? 0);
+  const ask = asks && asks.at > dropped ? stillAsks(asks, r.key, m) : undefined;
   const said = result && result.at > seenTo(m, r.key) && lasts(result, result.wrong, now) ? result : undefined;
   const waiting = r.waiting?.map((w) => { const told = m.seen[`${r.key} told asked ${askedKey(w)}`]; return told ? { ...w, told } : w; });
-  return { ...r, ...(waiting ? { waiting } : {}), said: said ?? r.said ?? tail?.said, ...(left && now - left.at >= SOON && left.at > gone ? { left } : {}), ...(asks && asks.at > gone ? { asks } : {}), ...(calm && !said ? { calm, ...(result ? { result } : {}) } : {}), ...((said ? said.wrong : wrong) ? { wrong: true } : {}),
-    ...(r.state === 'stopped' && r.why === 'dialog' && !fromWeb(r) && !r.waiting?.some((w) => blocks(r, w)) && (r.at ?? now) > (m.seen[`${r.key} left`] ?? 0) ? { dialog: true } : {}) };
+  return { ...r, ...(waiting ? { waiting } : {}), said: said ?? r.said ?? tail?.said, ...(left && now - left.at >= SOON && left.at > Math.max(gone, m.since) ? { left } : {}), ...(ask ? { asks: ask } : {}), ...(calm && !said ? { calm, ...(result ? { result } : {}) } : {}), ...((said ? said.wrong : wrong) ? { wrong: true } : {}),
+    ...(r.state === 'stopped' && r.why === 'dialog' && !fromWeb(r) && !r.waiting?.some((w) => blocks(r, w)) && (r.at ?? now) > gone ? { dialog: true } : {}) };
 }
 /** 清单上的一行，添上它停下来让人选的那一次。以后有人说过话的不作数；停下了的，也不再等人选。
  *  他回过话、点了「不用管了」的（told）：还在等的留着，窗口里要写它几时才读得到；过了时间的不提。那以后它又在问别的，写新的那句 */
@@ -315,9 +352,11 @@ export function withChoice(r: Row, saw: Pick<Tail, 'spoke'> & Looked | undefined
   // 节点也说它停在这里问人（0.8.30 起）：他回过了，就不再当成在等他
   return choice.over ? r : { ...r, ...(r.waiting?.length ? { state: 'working', why: undefined, waiting: undefined } : {}), choice: { ...choice, told: true } };
 }
-/** 过了时间、没人选的，你看过就不再提；正开着的按打开那一刻算，不在眼前收走 */
-export const stillAsked = (r: Row, { marks, open }: Pick<Look, 'marks' | 'open'>): Row =>
-  (r.choice?.over && r.choice.over <= (r.key === open?.key ? open.from : seenTo(marks, r.key)) ? { ...r, choice: undefined } : r);
+/** 过了时间、没人选的，别的会话替他答了的，你看过就不再提；正开着的按打开那一刻算，不在眼前收走 */
+export function stillAsked(r: Row, { marks, open }: Pick<Look, 'marks' | 'open'>): Row {
+  const from = r.key === open?.key ? open.from : seenTo(marks, r.key), over = !!r.choice?.over && r.choice.over <= from, handled = r.handled?.filter((h) => h.at > from);
+  return over || handled?.length !== r.handled?.length ? { ...r, ...(over ? { choice: undefined } : {}), handled: handled?.length ? handled : undefined } : r;
+}
 /** 正开着、还留在原来位置的：打开时写着前面那一次的，看过了也还写那一次的，不在眼前换成例行的那句、挪进收着的那一行 */
 export const stillTold = (r: Row, { open, now = Date.now() }: Look): Row =>
   (r.key === open?.key && open.stay && r.result && r.result.at > open.from && lasts(r.result, r.result.wrong, now) ? { ...r, said: r.result, calm: undefined } : r);
@@ -346,7 +385,8 @@ const selfOf = (r: Row): Part => (unheard(r) ? 'lost' : idle(r) ? (stuck(r) ? 's
 export function partOf(r: Row, look: Look): Part {
   const now = look.now ?? Date.now(), self = selfOf(r);
   if (needsOf(r, now).length) return 'waiting';
-  if (self !== 'lost' && idle(r) && isNew(r, look)) return r.calm ? 'routine' : 'unread';
+  // 别的会话替他答了一件的，收尾再平常也要他看一眼
+  if (self !== 'lost' && idle(r) && isNew(r, look)) return r.calm && !r.handled ? 'routine' : 'unread';
   return self === 'working' || recent(r, now) ? self : 'old';
 }
 
@@ -354,9 +394,9 @@ export function partOf(r: Row, look: Look): Part {
 
 /** 一个会话里等他本人的一件。permit：动手前等他批的一步；choice：停下来让他选的；asked：它问的、记着等他定的；dialog：停在它自己窗口的弹窗上；todo：请他办的事；draft：替他拟好的话；left：他问了没答完的；asks：它最后在问他的。
  *  ask：清单上写的那一句，alone：单独摆出来时怎么写，about：那句太短、单看不懂的，它前面说的；options、rest：几样选项、到哪去答；
- *  replies：能直接点的几个回答，whole：点之前给他看的整段（没有的，ask 就是全部）；
+ *  replies：能直接点的几个回答，whole：点之前给他看的整段（没有的，ask 就是全部）；past：它后来又说了别的，这一件是以前问的；more：更早还有几件没答，没单独摆出来；
  *  at：从几时等起；until：到几时为止；stops：不答这一件，它就停在那里动不了 */
-export interface Need { key: string; kind: 'permit' | 'choice' | 'asked' | 'dialog' | 'todo' | 'draft' | 'left' | 'asks'; ask: string; alone?: string; about?: string; options: readonly Option[]; rest: string; replies?: readonly Reply[]; whole?: string; at: number; until?: number; stops?: boolean }
+export interface Need { key: string; kind: 'permit' | 'choice' | 'asked' | 'dialog' | 'todo' | 'draft' | 'left' | 'asks'; ask: string; alone?: string; about?: string; options: readonly Option[]; rest: string; replies?: readonly Reply[]; whole?: string; past?: true; more?: number; at: number; until?: number; stops?: boolean }
 /** 歇着，最后那句在问他，或者他问的没答完；三天没动的不算 */
 const hangs = (r: Row, now: number): boolean => r.state === 'idle' && !!(r.left || r.asks) && recent(r, now);
 /** 期限写成字的：只写了哪天的，算到那天结束；认不出是几时的，没有 */
@@ -366,6 +406,11 @@ function endOf(by = ''): number | undefined {
 }
 /** 节点给的一件最多这么长；满了的，多半后面还有 */
 const WHAT_MAX = 500;
+/** 它用平常的话问他的一件，摆出来是什么样 */
+export const needOfAsk = (a: Asks, more: Partial<Need> = {}): Need => ({
+  kind: 'asks', key: `asks ${a.at}${a.part ? ` ${tagOf(a.ask)}` : ''}`, at: a.at, ask: `${a.task ? '建议改成：' : ''}${plain(a.ask)}`, options: [], rest: '',
+  ...(a.about ? { about: `前面说的是：${a.about}` } : {}), ...(a.whole ? { whole: a.whole } : {}), ...(a.replies ? { replies: a.replies } : {}), ...more,
+});
 /** 等他本人的几件，最要紧的在前：等他批的几步（照它问的先后），别的不答它就动不了的，再是有期限的、近的更前，其余新挂的在前——清单上只写得下一件，后来的急事不能被早先放着没理的盖住 */
 export function needsOf(r: Row, now = Date.now()): Need[] {
   const all: Need[] = [], choice = choosing(r), { left, asks } = r;
@@ -386,11 +431,12 @@ export function needsOf(r: Row, now = Date.now()): Need[] {
   });
   if (r.dialog) add('dialog', '', r.at, AT_DIALOG, { stops: true });
   for (const { id, by, at, todo } of r.held ?? []) if (todo) add('todo', id, at, todo.title, { until: todo.by }); else add('draft', id, at, draftText({ by }));
-  // 只是看着像在等他的：上面一件都没有才算，免得一件事数成两件
-  if (!all.length && hangs(r, now)) {
-    if (left) add('left', left.at, left.at, `问的是：${plain(left.ask)}`, { alone: `没答完就停了，问的是：${plain(left.ask)}` });
-    else add('asks', asks!.at, asks!.at, `${asks!.task ? '建议改成：' : ''}${plain(asks!.ask)}`, { ...(asks!.about ? { about: `前面说的是：${asks!.about}` } : {}), ...(asks!.replies ? { replies: asks!.replies, whole: asks!.whole } : {}) });
-  }
+  const hung = hangs(r, now), last = hung && !left ? asks : undefined;
+  // 他问了、它没答完的：上面一件都没有才算，免得一件事数成两件
+  if (hung && left && !all.length) add('left', left.at, left.at, `问的是：${plain(left.ask)}`, { alone: `没答完就停了，问的是：${plain(left.ask)}` });
+  // 它用平常的话问他的：最后那句正问着的，和以前问过、他还没答的
+  const owed = [...(last ? [last] : []), ...(r.owed ?? []).filter((a) => a.at !== last?.at)].filter((a) => !covered(a, r) && !drafted(a, r));
+  owed.forEach((a, n) => all.push(needOfAsk(a, { ...(a === last && !a.past ? {} : { past: true }), ...(n === owed.length - 1 && r.older?.length ? { more: r.older.length } : {}) })));
   const rank = ({ kind, stops }: Need): number => (kind === 'permit' ? 0 : stops ? 1 : 2);
   return all.sort((a, b) => rank(a) - rank(b) || (a.kind === 'permit' ? a.at - b.at : (a.until ?? Infinity) - (b.until ?? Infinity) || b.at - a.at));
 }
@@ -398,8 +444,8 @@ export function needsOf(r: Row, now = Date.now()): Need[] {
 export const canReply = (r: Row, m: Marks, voice?: boolean): boolean => !elsewhere(r) && r.why !== 'dialog' && !r.permits?.length && !helpless(r) && !stillAsleep(r, m) && (!far(r) || !!voice);
 /** 摆出来的不挪位置，后来的接在后面：手上正要点的不会跳走 */
 export const inPlace = <T extends { key: string }>(was: readonly string[], now: readonly T[]): T[] => [...was.flatMap((key) => now.filter((x) => x.key === key)), ...now.filter((x) => !was.includes(x.key))];
-/** 它真停下来等他，不答就动不了。那台好几分钟没报过的，说不准 */
-const halted = (r: Row, now: number): boolean => !unheard(r) && (hangs(r, now) || needsOf(r, now).some((n) => n.stops));
+/** 它真停下来等他，不答就动不了：最后那句在问他，或者停在一道题、一个弹窗上。问过以后又办了别的，不算停着。那台好几分钟没报过的，说不准 */
+const halted = (r: Row, now: number): boolean => !unheard(r) && ((hangs(r, now) && !!(r.left || !r.asks?.past)) || needsOf(r, now).some((n) => n.stops));
 /** 有几件等他，另放一个小标。只有一件、签上又写着「停着等你」的，不再说一遍 */
 export const countText = (r: Row, now = Date.now()): string => { const n = needsOf(r, now).length; return n > 1 || (n && !halted(r, now)) ? `${n} 件等你定` : ''; };
 /** 点过去办什么。这里回不了话的，只能去看 */
@@ -501,6 +547,14 @@ export const plain = (text: string): string => text
   .replace(/```\w*|\*\*|`/g, '')
   .replace(/[\s|]+/g, ' ').trim();
 
+/** 点了现成的回答，答的是哪一件：引它写着的那句，长的只引开头。发的时候照它写（todo-view.ts 的 replyText），认的时候照它比（owner-asks.ts 的 stillOpen） */
+export const quoteOf = (text: string): string => { const what = inner(text); return what.length > 40 ? `${what.slice(0, 40)}…` : what; };
+
+/** 引一句原话放进「」里：原话里自己的引号换成里层的 */
+const inner = (text: string): string => plain(text).replace(/[「」]/g, (c) => (c === '「' ? '『' : '』'));
+/** 别的会话替他答了的一件怎么写：谁、怎么答的，照它的原话引（那句里的「你」说的是会话）。名字后面的说明（「（替属主说）」）去掉，以字母、数字结尾的隔开一格 */
+export const answeredBy = ({ who, text }: Pick<Handled, 'who' | 'text'>): string => `${who.replace(/（[^（）]*）$/, '').replace(/\w$/, '$& ')}替你答了：「${inner(text)}」`;
+
 /** 清单里等他发的草稿怎么写 */
 export const draftText = ({ by }: { by: string }): string => `${by}替你拟了一句，等你发`;
 /** 等你定的一件事：有期限的先写期限 */
@@ -527,7 +581,7 @@ const urgent = (a: Row, b: Row, now: number): number => {
 export function parts(rows: readonly Row[], look: Look): { part: Part; title: string; rows: Row[] }[] {
   const words = findWords(look.find ?? ''), pins = look.marks.pins, now = look.now ?? Date.now(), just = now - STILL;
   const moved = (part: Part, r: Row): number => Math.min(movedAt(r) ?? 0, part === 'working' ? just : Infinity);
-  const hit = words.length ? rows.filter((r) => hasWords(findText([r.name, r.where, r.place, harnessText(r.harness), r.harness === 'antigravity' ? 'agy' : '', ...(r.waiting ?? []).map((w) => w.what), ...(r.held ?? []).flatMap((d) => [d.by, d.todo?.title ?? '']), r.choice ? choiceText(r.choice) : '', r.left?.ask ?? '', r.asks?.ask ?? '', r.said?.text ?? '']), words)) : rows;
+  const hit = words.length ? rows.filter((r) => hasWords(findText([r.name, r.where, r.place, harnessText(r.harness), r.harness === 'antigravity' ? 'agy' : '', ...(r.waiting ?? []).map((w) => w.what), ...(r.held ?? []).flatMap((d) => [d.by, d.todo?.title ?? '']), r.choice ? choiceText(r.choice) : '', r.left?.ask ?? '', r.asks?.ask ?? '', ...[...(r.owed ?? []), ...(r.older ?? [])].map((a) => a.ask), r.said?.text ?? '']), words)) : rows;
   const order = (part: Part) => (a: Row, b: Row): number => (part === 'pinned' ? pins.indexOf(a.key) - pins.indexOf(b.key)
     : part === 'waiting' ? urgent(a, b, now) : moved(part, b) - moved(part, a) || (part === 'working' ? a.name.localeCompare(b.name, 'zh') : 0));
   return PARTS.flatMap(([part, title]) => {

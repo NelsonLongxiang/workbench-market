@@ -289,11 +289,11 @@ const answers = (name) => ({
 const nodes = { 甲: fakeDshNode('jia', [SCOPE, VOICE], answers('甲')), 乙: fakeDshNode('yi', SCOPE, answers('乙')), 丙: fakeDshNode('bing', SCOPE, {}) };
 nodes.甲.version = '0.8.30'; nodes.乙.version = '0.8.27';
 
-/** 浏览器脚本用的口子：{ down, up, mute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
+/** 浏览器脚本用的口子：{ down, up, mute: 会话号, unmute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
  *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）, outside: [[会话号, 名字, 目标], …] 它没入网的, clicks: 甲节点上等他点「允许」的几条（null 是那台还说不出来）, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）, away: 列不列别的机器报上来、内容要现取的那个（写成几样的，照着改它那一行）,
  *  live: [会话号, 这会儿在做什么] 比清单新的（空的照清单）, heard: 办公室那台刚报过, allow: 那台弹出的框，他点了允许没有, windows: [接下来几句往窗口里打，那台怎么答] 不能打的原因、silent 没应答、lost 打进去了答复没回来、gone 排着的后来没了,
  *  opening: 甲节点上能从网页开在哪（照 GET …/user/session/open 的写法，null 是那台还是旧版）, misses: 接下来几次开会话、批一步怎么不成, lag: 开好了过几毫秒清单才报出来,
- *  agent: [第几个智能体, 工具, 参数] }，会话号写整个的也行；回节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪）、智能体那一下的结果、收到过的开会话和批一步（made） */
+ *  agent: [第几个智能体, 工具, 参数] }，会话号写整个的也行；回节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪；跟着它往后看问没问过他的那几次，一次要一百件，不算）、智能体那一下的结果、收到过的开会话和批一步（made） */
 let agents = [];
 const numbered = (n) => (typeof n === 'number' ? dsh(n) : n);
 const ctl = createServer(async (req, res) => {
@@ -304,6 +304,7 @@ const ctl = createServer(async (req, res) => {
   if (ask.down) down.add(ask.down);
   if (ask.up) down.delete(ask.up);
   if (ask.mute) mute.add(numbered(ask.mute));
+  if (ask.unmute) mute.delete(numbered(ask.unmute));
   if (ask.live) { if (ask.live[1]) lives.set(ask.live[0], ask.live[1]); else lives.delete(ask.live[0]); }
   if (ask.heard) office.seenAt = new Date(Date.now() + ahead).toISOString();
   if (ask.allow !== undefined) allow = ask.allow;
@@ -359,7 +360,7 @@ const ctl = createServer(async (req, res) => {
   if (ask.row) Object.assign(LISTS[ask.row[0]].find((s) => [ask.row[1], dsh(ask.row[1])].includes(s.id)), ask.row[2]);
   const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body, by: r.by })));
   res.setHeader('content-type', 'application/json');
-  const reads = nodes.乙.requests.filter((r) => r.path.endsWith('/user/session')).map((r) => [Number(r.query.id.slice(-12)), r.query.steps === 'none']);
+  const reads = nodes.乙.requests.filter((r) => r.path.endsWith('/user/session')).map((r) => [Number(r.query.id.slice(-12)), r.query.steps === 'none' && r.query.limit !== '100']);
   res.end(JSON.stringify({ got, reads, made, did: ask.agent && await agents[ask.agent[0]](...ask.agent.slice(1)) }));
 });
 

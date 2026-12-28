@@ -1,4 +1,4 @@
-/** 点一下选上、再点取消的一样，两行：叫什么，在哪、什么意思。「开一个新会话」和全景的单子用同一个 */
+/** 点一下选上、再点取消的一样，两行：叫什么，在哪、什么意思。「开一个新会话」用它 */
 import type { ReactNode } from 'react';
 import { CheckOutlined } from '@ant-design/icons';
 

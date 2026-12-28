@@ -5,10 +5,10 @@
  */
 import { splitElsewhereStale, groupCards, isMine, waitingSince, type AttentionItem } from './attention-view.ts';
 import { leftText } from './choice-view.ts';
-import type { Reply } from './closing-view.ts';
+import { mattersIn, type Reply } from './closing-view.ts';
 import type { Draft } from './cordis-shell/seat-conversation/drafts.ts';
 import type { Talks } from './home-view.ts';
-import { canReply, clockOf, needsOf, parts, placesOf, plain, stillAsked, type Click, type Marks, type Need, type NodeList, type Row } from './sessions-view.ts';
+import { canReply, clockOf, needsOf, parts, placesOf, quoteOf, stillAsked, type Click, type Handled, type Marks, type Need, type NodeList, type Row } from './sessions-view.ts';
 
 /** 智能体请他办的一件事（server/src/services/session-drafts.ts 核过长短、看不见的字、去处）。by：几点前；answers：能点的回答，按钮写 label，点了发 text */
 export interface TodoAsk { title: string; advice?: string; why?: string; by?: number; link?: string; steps?: string[]; answers?: { label: string; text: string }[] }
@@ -17,7 +17,7 @@ export interface Placed extends Draft { readonly node: string; readonly todo?: T
 
 /** at：从几时等起；until：到几时为止；from：排先后照哪一刻，没有就照 at */
 export type Todo = { key: string; at: number; until?: number; from?: number } & (
-  /** 一个会话等着他的一件；一个会话有几件，就是几条。voice：那台认不认是他本人说的。need 里的 replies 是当场就能点的，点不了的已经去掉 */
+  /** 一个会话等着他的一件；一个会话有几件，就是几条。voice：那台认不认是他本人说的。need 里的 replies 是当场就能点的，点不了的已经去掉；整段照样留着给他看 */
   | { kind: 'talk'; row: Row; need: Need; voice?: boolean }
   /** name、where：说给哪个会话听、在哪台机器，row：清单上的那一行；voice：那台认不认是他本人说的 */
   | { kind: 'entry'; entry: Placed; row?: Row; name: string; where: string; voice?: boolean }
@@ -44,7 +44,7 @@ export function sideTodos(lists: readonly NodeList[], rows: readonly Row[], plac
       // 等他批的几步先问的在前，和窗口里一样；排到哪，照最后问的那一步
       const needs = needsOf(row, now).filter((need) => need.kind !== 'todo'), last = Math.max(...needs.filter((need) => need.kind === 'permit').map((need) => need.at));
       const voice = lists.find((l) => l.node.id === row.node)?.node.voice, here = canReply(row, marks, voice);
-      return needs.map((need): Todo => ({ kind: 'talk', key: `talk ${row.key} ${need.key}`, at: need.at, until: need.until, ...(need.kind === 'permit' ? { from: last } : {}), row, need: here ? need : { ...need, replies: undefined, whole: undefined }, voice }));
+      return needs.map((need): Todo => ({ kind: 'talk', key: `talk ${row.key} ${need.key}`, at: need.at, until: need.until, ...(need.kind === 'permit' ? { from: last } : {}), row, need: here ? need : { ...need, replies: undefined }, voice }));
     }),
     ...placed.filter((d) => d.todo).map((d) => entryOf(d, lists, rows)),
     ...lists.flatMap(({ node, clicks }) => (clicks ?? []).flatMap((click): Todo[] => {
@@ -54,11 +54,13 @@ export function sideTodos(lists: readonly NodeList[], rows: readonly Row[], plac
     })),
   ];
 }
+/** 别的会话替他答了、他还没看过的几件，新的在前：不要他动手，单子下面另列，他点「知道了」、或者进去看过才退 */
+export const handledOf = (rows: readonly Row[]): { key: string; row: Row; done: Handled }[] =>
+  rows.flatMap((row) => (row.handled ?? []).map((done) => ({ key: `${row.key} ${done.askedAt}`, row, done }))).sort((a, b) => b.done.at - a.done.at);
+/** 一段里写着好几件、各有各的回答的，题目只说有几件，是哪几件写在下面 */
+export const titleOf = ({ ask, alone, replies }: Need): string => { const n = mattersIn(replies).length; return n > 1 ? `有 ${n} 件等你答` : alone ?? ask; };
 /** 点了现成的回答，发出去的是哪几个字：答的是哪一件写在前面，它后来又说了别的也对得上。它写明了回哪几个字的，引的就是写着的那句；几件一起答的，一件一行 */
-export const replyText = ({ ask, alone }: Pick<Need, 'ask' | 'alone'>, picked: readonly Reply[]): string => picked.map(({ text, says }) => {
-  const what = plain(says ?? alone ?? ask).replace(/[「」]/g, (c) => (c === '「' ? '『' : '』'));
-  return `「${what.length > 40 ? `${what.slice(0, 40)}…` : what}」：${text}`;
-}).join('\n');
+export const replyText = ({ ask, alone }: Pick<Need, 'ask' | 'alone'>, picked: readonly Reply[]): string => picked.map(({ text, says }) => `「${quoteOf(says ?? alone ?? ask)}」：${text}`).join('\n');
 /** 「关注」里等他本人的：等他拍板的，和要到别处办的（折起来的陈旧运行、别人的事不算） */
 export function decideTodos(items: AttentionItem[], choicesOf: (x: AttentionItem) => string[], now = Date.now()): Todo[] {
   const { now: here, elsewhere } = groupCards(items, choicesOf);
@@ -66,9 +68,9 @@ export function decideTodos(items: AttentionItem[], choicesOf: (x: AttentionItem
 }
 
 /** 全景的那一句：几件要他动手，后面另说别的有几件。有机器没读到、会话读不成，就不说「没有」 */
-export function todoLine(n: number, { news = 0, missed = 0, busy = false, down = false }: Partial<Talks>, { proxy = 0, others = 0, stuck = 0, stale = 0 } = {}): string {
+export function todoLine(n: number, { news = 0, done = 0, missed = 0, busy = false, down = false }: Partial<Talks>, { proxy = 0, others = 0, stuck = 0, stale = 0 } = {}): string {
   const more = [
-    news > 0 ? `${news} 个会话说完了你还没看` : '', proxy > 0 ? `${proxy} 件别人的事你可以代办` : '', others > 0 ? `${others} 件别人的事要到别处处理` : '',
+    done > 0 ? `${done} 件别的会话替你答了` : '', news > 0 ? `${news} 个会话说完了你还没看` : '', proxy > 0 ? `${proxy} 件别人的事你可以代办` : '', others > 0 ? `${others} 件别人的事要到别处处理` : '',
     stuck > 0 ? `${stuck} 件停太久` : '', stale > 0 ? `${stale} 件陈旧 SOP 运行（已折叠）` : '',
   ].filter(Boolean).join('，'), gap = down ? '会话这会儿读不到。' : busy ? '会话还在读。' : missed > 0 ? `${missed} 台机器的会话没读到。` : '';
   if (n > 0) return `有 ${n} 件要你动手。${more ? `另有 ${more}。` : ''}${gap}`;

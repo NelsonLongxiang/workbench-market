@@ -997,10 +997,10 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-todos .wm-decision, .wm-ss-todo .wm-decision { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(46%); gap: 0 var(--wm-space-4); padding: var(--wm-space-3) var(--wm-space-4); border: 0; border-radius: 0; background: none; }
 :is(.wm-todos, .wm-ss-todo) .wm-decision > * { grid-column: 1 / -1; min-width: 0; }
 :is(.wm-todos, .wm-ss-todo) .wm-decision > * + * { margin-top: var(--wm-space-1); }
-:is(.wm-todos, .wm-ss-todo) .wm-decision > :is(.wm-decision-title, .wm-decision-lines, .wm-todo-options) { grid-column: 1; }
+:is(.wm-todos, .wm-ss-todo) .wm-decision > :is(.wm-decision-title, .wm-decision-lines, .wm-todo-options, .wm-matters) { grid-column: 1; }
 :is(.wm-todos, .wm-ss-todo) .wm-decision-actions { justify-self: end; justify-content: flex-end; }
-:is(.wm-todos, .wm-ss-todo) :is(.wm-decision-title, .wm-decision-lines, .wm-todo-options) + .wm-decision-actions { grid-column: 2; grid-row: 2 / span 5; align-self: start; }
-:is(.wm-todos, .wm-ss-todo) .wm-decision-actions .ant-btn { height: 32px; padding-inline: var(--wm-space-3); }
+:is(.wm-todos, .wm-ss-todo) :is(.wm-decision-title, .wm-decision-lines, .wm-todo-options, .wm-matters) + .wm-decision-actions { grid-column: 2; grid-row: 2 / span 5; align-self: start; }
+:is(.wm-todos, .wm-ss-todo) :is(.wm-decision-actions, .wm-matters) .ant-btn { height: 32px; padding-inline: var(--wm-space-3); }
 .wm-todos :is(.wm-talk-said, .wm-decision-title), .wm-ss-todo .wm-decision-title { font-size: var(--wm-font-size-body); font-weight: var(--wm-font-weight-body-strong); overflow-wrap: anywhere; }
 .wm-todos .wm-talk-who b { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
 .wm-todo-card { overflow-wrap: anywhere; }
@@ -1008,7 +1008,7 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 /* 这一类是什么：蓝的读起来像「说完没看」，在橙卡上跟着卡走 */
 :is(.wm-todos, .wm-ss-todo) .wm-decision-head > .ant-tag:first-child { border-color: var(--wm-state); background: var(--wm-color-surface); color: var(--wm-state-ink); }
 .wm-todo-card > .wm-decision-lines { gap: 0; color: var(--wm-color-text-secondary); }
-:is(.wm-todo-card, .wm-permit) > .wm-decision-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); }
+:is(.wm-todo-card, .wm-permit, .wm-ss-todo .wm-decision) > .wm-decision-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); }
 /* 会话问他的，它说的整段：摊开在问的那句下面，按钮跟在它后面，看完正好点 */
 .wm-told { margin-top: var(--wm-space-2) !important; padding: var(--wm-space-2) var(--wm-space-3); border-radius: var(--wm-radius-md); background: var(--wm-color-surface); font-size: var(--wm-font-size-body-sm); line-height: 1.7; }
 .wm-told :is(h1, h2, h3, h4, h5, h6) { margin: var(--wm-space-2) 0 var(--wm-space-1); font-size: inherit; }
@@ -1021,15 +1021,24 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-told pre { padding: var(--wm-space-2); border-radius: var(--wm-radius-sm); background: var(--wm-color-page); white-space: pre-wrap; }
 .wm-told table { display: block; width: fit-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
 .wm-told :is(th, td) { padding: 2px var(--wm-space-2); border: 1px solid var(--wm-color-border); text-align: left; vertical-align: top; }
-:is(.wm-told, .wm-told + .wm-pick-grid) + .wm-decision-actions { margin-top: var(--wm-space-2) !important; justify-self: start; justify-content: flex-start; }
-.wm-told + .wm-pick-grid { margin-top: var(--wm-space-2) !important; }
+:is(.wm-todos, .wm-ss-todo) :is(.wm-told, .wm-told + .wm-matters) + .wm-decision-actions { grid-column: 1 / -1; grid-row: auto; margin-top: var(--wm-space-2); justify-self: start; justify-content: flex-start; }
+/* 一段里写着几件的，一件一行：说的是什么，紧跟着它的几个回法，几行对齐 */
+.wm-matters { display: grid; grid-template-columns: fit-content(66%) minmax(0, 1fr); gap: var(--wm-space-1) var(--wm-space-4); margin: 0; padding: 0; list-style: none; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); overflow-wrap: anywhere; }
+.wm-matters > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.wm-matters > li > span:only-child { grid-column: 1 / -1; }
+.wm-matters > li > div { display: flex; flex-wrap: wrap; gap: var(--wm-space-1) var(--wm-space-2); }
+.wm-matters .wm-pick { font-size: var(--wm-font-size-body); }
+:is(.wm-todos, .wm-ss-todo) .wm-told + .wm-matters { grid-column: 1 / -1; margin-top: var(--wm-space-2); }
 .wm-todo-options { margin: 0; padding-left: 1.6em; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); overflow-wrap: anywhere; }
 .wm-todo-options b { color: var(--wm-color-text); font-weight: var(--wm-font-weight-body-strong); }
 .wm-todo-options i { margin-left: var(--wm-space-2); color: var(--wm-color-primary); font-style: normal; }
 .wm-todo-options span { margin-left: var(--wm-space-2); }
 .wm-todo-trouble { margin-top: var(--wm-space-3); }
-/* 会话窗口最上面，等他的几件，一件一张 */
-.wm-ss-todo { flex: none; max-height: 40vh; overflow: auto; border-bottom: 1px solid var(--wm-state); background: var(--wm-state-bg); }
+/* 会话窗口最上面，等他的几件，一件一张。窗口里不够放时它也自己缩、自己滚，至少露着一件 */
+.wm-ss-todo { flex: 0 9 auto; min-height: 56px; max-height: 40vh; overflow: auto; border-bottom: 1px solid var(--wm-state); background: var(--wm-state-bg); }
+/* 等他定的在上面，别的会话替他答了的在它下面，矮一些：对话还要看得见。屏幕矮的，两样都再让一点 */
+.wm-ss-todo + .wm-ss-todo { max-height: 18vh; }
+@media (max-height: 700px) { .wm-ss-todo { max-height: 30vh; } }
 .wm-ss-todo > .wm-decision + .wm-decision { border-top: 1px solid var(--wm-color-border); }
 .wm-ss-todo .wm-decision-title .ant-typography { margin-left: var(--wm-space-1); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-body); }
 .wm-home-sum { margin: var(--wm-space-1) 0 var(--wm-space-6) !important; }
@@ -1599,8 +1608,10 @@ button.wm-ss-row { cursor: pointer; }
 .wm-ss-quiet > b { color: var(--wm-state-ink); font-weight: var(--wm-font-weight-body-strong); }
 .wm-state-card .wm-ss-quiet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wm-ss-ask, .wm-ss-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--wm-font-size-body-sm); line-height: 1.5; }
+.wm-ss-ask > .wm-ss-n { vertical-align: top; }
 .wm-ss-ask { color: var(--wm-color-warning-text); font-size: var(--wm-font-size-body); font-weight: var(--wm-font-weight-body-strong); }
-.wm-ss-ask i { margin-left: var(--wm-space-2); color: var(--wm-color-text-secondary); font-style: normal; }
+:is(.wm-ss-ask, .wm-ss-said) i { margin-left: var(--wm-space-2); color: var(--wm-color-text-secondary); font-style: normal; }
+.wm-ss-said b { color: var(--wm-color-text); }
 .wm-ss-said { color: var(--wm-color-text-secondary); }
 .wm-ss-words { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* 空着的、好几天没动的，那一句只留一行 */
@@ -1616,6 +1627,11 @@ button.wm-ss-row { cursor: pointer; }
   /* 件数按钮独占一列，32px 点击范围不与第一排操作重叠。 */
   .wm-ss-head:has(> .wm-ss-n) { grid-template-columns: auto minmax(0, 1fr) auto auto; }
   .wm-ss-head > .wm-ss-n { grid-area: 1 / 4 / 3 / 5; }
+  /* 名字旁边放不下了：状态签移到按钮下方，和更窄时一样 */
+  .wm-ss-head:has(> .wm-ss-n) .wm-ss-who { display: contents; }
+  .wm-ss-head:has(> .wm-ss-n) .wm-ss-who h2 { grid-area: 1 / 2; }
+  .wm-ss-head:has(> .wm-ss-n) .wm-ss-who .wm-ss-sign { grid-area: 2 / 3; justify-self: end; }
+  .wm-ss-head:has(> .wm-ss-n) .wm-session-origin { margin-right: 6em; }
   .wm-ss-head .wm-session-identity { --wm-mark-size: 28px; display: contents; }
   .wm-ss-head .wm-session-identity > :is(svg, img) { margin: 0; }
   .wm-ss-who { grid-area: 1 / 2; }
@@ -1630,7 +1646,7 @@ button.wm-ss-row { cursor: pointer; }
   .wm-ss-head .wm-session-origin { margin-right: 6em; }
 }
 /* 窗口最上面的「当前任务」：一件一行，放不下的截断，点了「看全」才折行。窗口里不够放时是它自己缩、自己滚，对话、输入框和「发出」一直留着 */
-.wm-ss-task { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 41px; padding: var(--wm-space-1) var(--wm-space-4); border-bottom: 1px solid var(--wm-color-border); font-size: var(--wm-font-size-body-sm); }
+.wm-ss-task { flex: 0 9 auto; display: flex; flex-direction: column; min-height: 41px; padding: var(--wm-space-1) var(--wm-space-4); border-bottom: 1px solid var(--wm-color-border); font-size: var(--wm-font-size-body-sm); }
 .wm-ss-task > header, .wm-ss-task > div > div { flex: none; display: flex; align-items: center; gap: var(--wm-space-2); min-height: 24px; }
 .wm-ss-task > div { min-height: 0; overflow-y: auto; }
 .wm-ss-task > div > div > b { flex: none; width: 5.5em; color: var(--wm-color-text-secondary); font-weight: inherit; }
@@ -1639,23 +1655,25 @@ button.wm-ss-row { cursor: pointer; }
 .wm-ss-task.full > div { max-height: 40vh; }
 .wm-ss-task.full > div > div { align-items: baseline; }
 .wm-ss-task.full > div > div > span { overflow-wrap: anywhere; white-space: normal; }
-.wm-ss-task ~ .wm-ss-chat { min-height: 260px; }
-.wm-ss-task ~ .wm-ss-chat [data-input-scroll] { max-height: min(336px, 22vh); }
+/* 上面摆着这两样的，对话这一块先留这么高，摆着几个选项的再高一些。窗口不够高时上面两样先缩，缩到底了它才让；常用的话一直露着 */
+:is(.wm-ss-todo:not([hidden]), .wm-ss-task) ~ .wm-ss-chat { flex-basis: calc(22vh + 88px); min-height: 190px; }
+:is(.wm-ss-todo:not([hidden]), .wm-ss-task) ~ .wm-ss-chat:has(.wm-chat-choice) { flex-basis: 320px; }
 .wm-ss-pad { margin: 0; padding: var(--wm-space-4); }
 /* 过程还没取来，先摆着清单上带的最后一句 */
 .wm-ss-first { flex: none; max-height: 45vh; overflow: auto; }
-.wm-ss-chat { flex: 1; min-height: 0; padding: 0 var(--wm-space-4); }
+.wm-ss-chat { flex: 1; min-height: 0; padding: 0 var(--wm-space-4); container-type: size; }
 /* 上游的对话面板按「有确定高度的盒子」排：自己滚动消息，输入框贴底 */
 .wm-ss-chat > div, .wm-ss-chat [data-testid=seat-conversation-frame] { height: 100%; }
-.wm-ss-chat [data-conversation-scroll] { overflow-anchor: none; }
+/* 底下那一截给输入框挡着：翻一屏、用键盘走到哪个按钮，都停在它上面 */
+.wm-ss-chat [data-conversation-scroll] { overflow-anchor: none; scroll-padding-bottom: 96px; }
 .wm-ss-chat div:has(> [data-composer-card]) { padding: 0; }
 /* 消息从输入框后面滚过去，圆角外面不能透出来。底下留 1px：窗口的上沿落在半个像素上时，贴底的下边线会被切掉 */
 .wm-ss-chat [data-composer-seat] { padding-bottom: 1px; background: var(--wm-color-surface); }
 /* 字和「发出」一行；停下另有一个一直看得见的按钮（在窗口标题那一行） */
 .wm-ss-chat [data-composer-card] { flex-direction: row; align-items: flex-end; gap: 0; min-height: 42px; padding: 0; }
 .wm-ss-chat [data-composer-card] > :last-child { flex: none; container-type: normal; padding: var(--wm-space-1); }
-/* 高到窗口的三分之一为止：再长在框里滚。撑满了，上面写着「谁替你拟的」「当成代办」的那一行就被顶出去了 */
-.wm-ss-chat [data-input-scroll] { flex: 1; align-self: center; max-height: min(336px, 32vh); }
+/* 高到窗口的三分之一为止，对话这一块矮的还要留出三行和上面写着「谁替你拟的」「当成代办」的那一行（一共 120px）：再长在框里滚 */
+.wm-ss-chat [data-input-scroll] { flex: 1; align-self: center; max-height: min(336px, 32vh, 100cqh - 120px); }
 /* 摆着它让他选的题目：窗口再矮，对话至少露三行，输入框和「发出」都在，让出地方的是题目 */
 .wm-ss-chat [data-composer-seat]:has(.wm-chat-choice) { max-height: calc(100% - 64px); }
 .wm-ss-chat [data-composer-seat] div:has(.wm-chat-choice) { min-height: 0; }

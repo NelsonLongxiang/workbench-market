@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
-import { decideDraft, getTail, pickAnswer, sessionChannel } from '../web/src/node-session.ts';
+import { decideDraft, getChoice, getSaid, getTail, getThose, pickAnswer, sessionChannel } from '../web/src/node-session.ts';
 
 let passed = 0, failed = 0;
 async function test(name, fn) {
@@ -17,7 +17,7 @@ mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-12-24T1
 /** 市场那一头收到的（POST 的内容、GET 的地址；left：页面关掉也照样送完的是哪几次），和接下来依次怎么答：[状态, 内容]；'断' 是没收到答复，'等' 是等人叫它答；读的可以照地址答（函数）。答完了的照最后一样答 */
 let sent = [], left = [], queries = [], replies = [], held = [];
 globalThis.fetch = async (url, init = {}) => {
-  if (init.method !== 'POST') { const q = new URL(url, 'http://market.example').searchParams, [status, body] = typeof replies[0] === 'function' ? replies[0](q) : replies[0]; queries.push(q); return Response.json(body, { status }); }
+  if (init.method !== 'POST') { const q = new URL(url, 'http://market.example').searchParams; queries.push(q); const [status, body] = await (typeof replies[0] === 'function' ? replies[0](q) : replies[0]); return Response.json(body, { status }); }
   sent.push(JSON.parse(init.body)); left.push(!!init.keepalive);
   const how = replies.length > 1 ? replies.shift() : replies[0];
   if (how === '断') throw new TypeError('fetch failed');
@@ -228,6 +228,41 @@ await test('看它停在哪：整页没有一件要他看的，再往前翻一�
   for (const [since, first] of [[51_000], [0, page(newest)], [0, page([timer(49), it(50, bad), ...newest], 49)], [0, page([{ ...timer(49), from: 'user', content: content('接着核') }, ...newest], 49)]]) { await look(since, page([it(42, bad)]), first); assert.equal(queries.length, 1); }
   assert.deepEqual(await look(0, [502, { code: 'node-unavailable', error: 'synthetic' }]), { said: { text: same, at: 54_000 }, calm: 'same' });
   start([502, { code: 'node-unavailable', error: 'synthetic' }]); assert.equal((await getTail('peer_a', DSH, live())).ok, false);
+});
+const words = (text) => [{ type: 'text', text }], one = (seq, from) => ({ seq, time: seq * 1000, type: from ? 'user/message' : 'assistant/message', ...(from ? { from } : {}), content: words(from ? '接着做' : '好了。') });
+const pageOf = (events, next, more = {}) => [200, { ok: true, events, ...(next === undefined ? {} : { next }), ...more }];
+await test('跟着看它又说了什么：接着上次那一件往后读；差着的往前翻，翻到接上、翻到他本人说话的地方、到头了为止；一整页只有步骤、一句话也没有的，接着翻', async () => {
+  const look = async (ask, first, ...older) => { start((q) => (q.has('before') ? older.shift() : first)); const r = await getSaid('peer_a', DSH, live(), { since: 0, most: 5, ...ask }); return [r.ok, r.data?.events.map((e) => e.seq), r.data?.whole, !!r.data?.anew]; }, asked = () => queries.map((q) => [q.get('after'), q.get('before')]);
+  assert.deepEqual(await look({ after: 41 }, pageOf([one(42), one(43)])), [true, [42, 43], true, false]);
+  assert.deepEqual([asked(), ['limit', 'chars', 'steps'].map((k) => queries[0].get(k))], [[['41', null]], ['100', '4000', 'none']]);
+  assert.deepEqual([await look({ after: 41 }, pageOf([one(90)], 80), pageOf([], 60), pageOf([one(42), one(50)], 42)), asked()], [[true, [42, 50, 90], true, false], [['41', null], [null, '80'], [null, '60']]]);
+  assert.deepEqual([await look({ after: 41 }, pageOf([one(90)], 43), pageOf([one(42)], 42)), await look({ after: 41 }, pageOf([one(90)], 42)), queries.length], [[true, [42, 90], true, false], [true, [90], true, false], 1], '差一件也没接上');
+  assert.deepEqual([await look({ after: 41 }, pageOf([one(85, 'user'), one(90)], 80)), queries.length], [[true, [85, 90], true, false], 1], '他说过话，那以前问的都算答过了');
+  assert.deepEqual([await look({ after: 41 }, pageOf([one(85, 'schedule'), one(90)], 80), pageOf([one(60)], 42)), queries.length], [[true, [60, 85, 90], true, false], 2], '定时叫它的不算');
+  // 头一次看：翻到那么久以前为止
+  assert.deepEqual([await look({ since: 60_000 }, pageOf([one(90)], 80), pageOf([one(60), one(70)], 60)), asked()], [[true, [60, 70, 90], true, false], [[null, null], [null, '80']]]);
+  // 那边的记录换过：上次看到哪不作数了，从头看
+  assert.deepEqual([await look({ after: 900 }, pageOf([one(30)], 20, { anew: true }), pageOf([one(1)])), await look({ after: 41 }, pageOf([one(90)], 42, { anew: true }), pageOf([one(20)]))], [[true, [1, 30], true, true], [true, [20, 90], true, true]], '新的编号比上次的大，也一样');
+  assert.deepEqual([await look({ after: 900 }, pageOf([one(1), one(30)])), await look({ after: 41 }, pageOf([one(90)], 60), pageOf([one(30)], 20))], [[true, [1, 30], true, true], [true, [30, 90], true, false]], '旧版的不会说换过了，看编号；往前翻到的比它小，不是换过');
+  assert.deepEqual([await look({ after: 1, most: 2 }, pageOf([one(90)], 80), pageOf([one(70)], 60)), queries.length], [[true, [70, 90], false, false], 2], '翻了这么多页还没接上，写明中间漏了一段');
+  assert.equal((await look({ after: 1 }, pageOf([one(90)], 80), [502, { code: 'node-unavailable', error: 'synthetic' }]))[0], false);
+});
+await test('照编号把几句原话读回来：一件问一次；那边没有这一件了，给回来的是更早的一件，不当成它；有一件没读到，这一批都等下次', async () => {
+  start((q) => { const seq = +q.get('before') - 1; return pageOf([one(seq === 7 ? 6 : seq)]); });
+  const { data } = await getThose('peer_a', DSH, live(), [5, 7]);
+  assert.deepEqual([[...data.keys()], data.get(5).seq, data.get(7), queries.map((q) => [q.get('before'), q.get('limit')])], [[5, 7], 5, undefined, [['6', '1'], ['8', '1']]]);
+  start((q) => (q.get('before') === '6' ? pageOf([one(5)]) : [502, { code: 'node-unavailable', error: 'synthetic' }]));
+  assert.equal((await getThose('peer_a', DSH, live(), [5, 7])).ok, false);
+});
+await test('后台一次不占满：补看以前说过什么的最不急，已经有两条在读就等着；看停在哪的到三条为止；问是不是在等他选的还能再上一条', async () => {
+  const go = [], free = async () => { go.shift()(); await settle(); }; start(() => new Promise((ok) => go.push(() => ok(pageOf([])))));
+  const at = () => queries.map((q) => (!q.get('steps') ? '选择题' : q.get('limit') === '100' ? '补看' : '停在哪'));
+  const all = [...['a', 'b', 'c'].map((s) => getSaid('peer_a', s, live(), { since: 0, most: 1 })), ...['d', 'e'].map((s) => getTail('peer_a', s, live())), getChoice('peer_a', 'f', live())];
+  await settle(); assert.deepEqual(at(), ['补看', '补看', '停在哪', '选择题']);
+  await free(); assert.deepEqual(at().slice(4), [], '还有三条在读');
+  await free(); assert.deepEqual(at().slice(4), ['停在哪'], '剩两条了，先轮到急的');
+  while (go.length) await free();
+  assert.deepEqual([at().slice(5), (await Promise.all(all)).every((r) => r.ok)], [['补看'], true]);
 });
 await test('首页上点一个回答，那台要他点「允许」：写明去哪点、短码是什么，点完再点一次', async () => {
   start(ASKS);
