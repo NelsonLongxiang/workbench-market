@@ -315,6 +315,13 @@ const differ = (a: string, b: string): boolean => { const [x, y] = [wordsOf(a), 
 /** 两次问的是同一件：换了说法的，一样的词够多就算 */
 export const same = (a: string, b: string): boolean => { const { n, share } = alike(a, b); return !apart(a, b) && (n >= 10 ? share >= .4 : share >= .6 && !differ(a, b)); };
 /** 单看说不出是哪一件的：只写着选哪种、行不行的，短到只有「停不停？」的 */
+/** 二选一的、要写进哪里、要发出去、要花钱、要他定的：不只是问要不要接着做 */
+const WEIGHTY = /还是|或者|写(?:进|入|到|回|库)|[进入]系统|发(?:给|出|布|送|版)|付|买|钱|费用|采购|下单|删|撤|停掉|换掉|合并|合入|上线|部署|重启|登录|授权|账号|密码|对外|批准|审批|点头|确认|定(?:一|哪|下)|选哪/;
+/** 问的只是要不要接着做：「要我继续找下一个吗？」「接着往下做，可以吗？」。拿不准的不算：多摆一件，不漏一件 */
+export function asksToGoOn({ ask, about = '', kind }: Pick<Ask, 'ask' | 'about' | 'kind'>): boolean {
+  const said = bare(ask).replace(/[*_`]/g, '').trim();
+  return kind !== 'list' && said.length <= 40 && /^[^。！!？?；;：:]*(?:继续|接着|往下)[^。！!？?；;：:]{0,20}(?:吗|么|吧|不要|行不行|好不好|可不可以)?[？?]$/.test(said) && !WEIGHTY.test(said) && !WEIGHTY.test(bare(about));
+}
 const unclear = (ask: string): boolean => mute(ask) || pairs(ask).size < 4;
 /** 另外记着的一件，是不是就是它问的这一句。自己说得清的单比它；太短的、只写着什么情形回什么的，连着它前面说的一起比，它自己也得沾上边：「三号泵停过了。备件订哪家？」问的不是三号泵 */
 export const isIt = ({ ask, about }: Pick<Ask, 'ask' | 'about'>, what: string): boolean => (same(ask, what) && !(about && unclear(ask)))

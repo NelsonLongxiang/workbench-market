@@ -132,6 +132,12 @@ test('新问的在前，最多摆三件，更早的收在一处；最后那句�
   const [need] = needsOf(withAsks(row({ asks: { ask: '另一件？', at: at(12) } }), five, NONE, NOW), NOW);
   assert.deepEqual([need.ask, need.past, needsOf(withAsks(row(), five, NONE, NOW), NOW).map((n) => [n.past, n.more])], ['另一件？', undefined, [[true, undefined], [true, undefined], [true, 2]]]);
 });
+test('目标在转的，以前问过的「要不要接着做」不摆，问着别的那件还在；目标停了又摆回来', () => {
+  const w = { ...see(he(1, at(8), '一张一张排'), it(2, at(9), '第 44 张排好了。\n\n要我继续找第 45 张吗？'), it(3, at(9, 1), TWO)), at: at(12), looked: NOW, rested: true };
+  const on = (state, why) => { const r = withAsks(row({ goal: { state, why, rounds: 3, maxRounds: 9 } }), w, NONE, NOW); return [...(r.owed ?? []), ...(r.older ?? [])].filter((a) => a.ask.includes('第 45 张')).length; }, all = (r) => (r.owed ?? []).length;
+  assert.deepEqual([on('active'), on('stopped', 'paused')], [0, 1]);
+  assert.equal(all(withAsks(row({ goal: { state: 'stopped', why: 'paused', rounds: 3, maxRounds: 9 } }), w, NONE, NOW)) - all(withAsks(row({ goal: { state: 'active', rounds: 3, maxRounds: 9 } }), w, NONE, NOW)), 1);
+});
 test('点了「不用管了」的那一件、在全景上回过的，不再提；标题栏上一起收走的，那以前的都不提', () => {
   const names = (m) => { const x = withAsks(row(), five, m, NOW); return [...(x.owed ?? []), ...(x.older ?? [])].map((a) => a.ask[0]).join(''); }, one = five.open[3];
   assert.deepEqual([names(withSeen(NONE, letAsk(KEY, one.at, NOW))), names(withSeen(NONE, letGo(KEY, at(9, 2))))], ['名报备三', '名图']);

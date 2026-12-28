@@ -5,7 +5,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { App, Button } from 'antd';
 import { CheckOutlined, RightOutlined } from '@ant-design/icons';
-import { goOf, plain, sessionParams, signOf, toneOf, type Marks, type Row } from '../sessions-view';
+import { goOf, plain, signOf, toneOf, type Marks } from '../sessions-view';
 import { nameOf, type Option } from '../choice-view';
 import { findNav } from '../nav';
 import { pageLink } from '../page-paths';
@@ -16,14 +16,14 @@ import { answer, letAskGo, letDrop, letOlderGo, reply } from '../todo-send';
 import { clickLines, clickTitle, dueText, olderCount, replyText, titleOf, type Todo } from '../todo-view';
 import DecisionCard from './DecisionCard';
 import { Told } from './markdown';
-import RelTime from './RelTime';
+import QuestionCard from './QuestionCard';
 import Sign from './Sign';
 import { TalkWho } from './SessionOrigin';
+import { ago, BRIEF, Card, placeOf } from './TodoCard';
 
 /** 先摆这么多件，其余的点一下在原处展开 */
 const SHOWN = 8;
 
-const ago = (at: number) => <RelTime value={new Date(at).toISOString()} />;
 /** 几样选项：只给他看有哪几样、哪一样是它推荐的，到会话里才点 */
 export const Options = ({ options }: { options: readonly Option[] }) => <ol className="wm-todo-options" data-testid="todo-options">{options.map((o, i) => {
   const { name, best } = nameOf(o);
@@ -39,7 +39,6 @@ export const Matters = ({ replies, act }: { replies: readonly Answer[]; act?: (r
 /** 认得出是哪一个回答：几件都写着「按你推荐的做」的，字一样，答的不是一件 */
 const idOf = (r: Answer): string => `${matterOf(r)}\n${r.text}`;
 type TalkTodo = Extract<Todo, { kind: 'talk' }>;
-export const placeOf = (row: Row): string => `/sessions?${new URLSearchParams(sessionParams(row))}`;
 /** 一个会话等着他的一件，在这里答不了的：整行都能点，直接到那个会话。名字前面写它自己此刻怎样 */
 function Talk({ row, need, until, at, lead }: TalkTodo & { lead: boolean }) {
   const { ask, alone, about, options, rest } = need;
@@ -53,17 +52,8 @@ function Talk({ row, need, until, at, lead }: TalkTodo & { lead: boolean }) {
   </Link>;
 }
 
-/** 卡片那样的一件：谁、几时；做什么；几行说明；按钮；最下面一行小字 */
-export const Card = ({ head, when, title, children, acts, foot }: { head: ReactNode; when: ReactNode; title: string; children?: ReactNode; acts: ReactNode; foot?: string }) => <div className="wm-decision wm-todo-card">
-  <div className="wm-decision-head">{head}<span className="wm-talk-at">{when}</span></div>
-  <div className="wm-decision-title">{title}</div>
-  {children}
-  <div className="wm-decision-actions">{acts}</div>
-  {foot && <div className="wm-decision-lines">{foot}</div>}
-</div>;
-
-/** 它说的整段这么短，直接摆；第一件不超过这么多字、这么多行的，自己摊开，一屏放得下 */
-const BRIEF = 160, ONE_SCREEN = 600, LINES = 14;
+/** 第一件不超过这么多字、这么多行的，自己摊开，一屏放得下 */
+const ONE_SCREEN = 600, LINES = 14;
 /** 一个会话问他的，在这里点一下就能答。先看整段，按钮在它下面：没看全就点，说不清答的是什么。答完上面一件，下一件自己摊开。
  *  只问一件的，点了就发；一段里写着几件、各有各的回答的，先选上再一起发，同一件的几个回法只选一个。没有现成回答的，看过再进去说；用平常的话问的、早先没答的（older），都能「不用管了」 */
 function Reply({ todo, lead = false, older = false, onReplied, change }: { todo: TalkTodo; lead?: boolean; older?: boolean } & Pick<Acts, 'onReplied' | 'change'>) {
@@ -147,11 +137,11 @@ function Older({ items, onReplied, change }: { items: readonly Todo[] } & Pick<A
   </div>;
 }
 
-/** older：早先没答的；again：办了请他办的事，再读一遍；onReplied：发成了，picked 是点了哪几个；change：记下哪一件不用管了 */
-interface Acts { items: readonly Todo[]; older: readonly Todo[]; admin: boolean; again: () => void; onReplied: (todo: TalkTodo, picked: readonly Answer[]) => void; change: (to: (m: Marks) => Marks) => void }
-export default function TodoList({ items, older, admin, again, onReplied, change }: Acts) {
+/** older：早先没答的；again：办了请他办的事，再读一遍；onTaken：答了它停下来问的，那台的清单再读一遍；onReplied：发成了，picked 是点了哪几个；change：记下哪一件不用管了 */
+interface Acts { items: readonly Todo[]; older: readonly Todo[]; admin: boolean; again: () => void; onTaken: (node: string) => void; onReplied: (todo: TalkTodo, picked: readonly Answer[]) => void; change: (to: (m: Marks) => Marks) => void }
+export default function TodoList({ items, older, admin, again, onTaken, onReplied, change }: Acts) {
   const one = (x: Todo, lead: boolean) => (x.kind === 'entry' ? <Entry todo={x} lead={lead} again={again} /> : x.kind === 'click' ? <Ask {...x} lead={lead} /> : x.kind === 'decide' ? <DecisionCard item={x.item} admin={admin} onDone={() => undefined} lead={lead} />
-    : x.need.kind === 'asks' || x.need.replies?.length ? <Reply todo={x} lead={lead} onReplied={onReplied} change={change} /> : <Talk {...x} lead={lead} />);
+    : x.need.choose ? <QuestionCard row={x.row} need={x.need} lead={lead} again={onTaken} /> : x.need.kind === 'asks' || x.need.replies?.length ? <Reply todo={x} lead={lead} onReplied={onReplied} change={change} /> : <Talk {...x} lead={lead} />);
   if (!items.length && !older.length) return null;
   return <section aria-label="要你动手" data-testid="home-todo">
     {items.length > 0 && <><div className="wm-sec-h"><h3>要你动手</h3><span className="wm-sec-n" data-testid="home-todo-n">{items.length}</span></div>

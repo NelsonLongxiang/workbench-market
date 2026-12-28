@@ -69,6 +69,10 @@ test('会话以前问过、他还没答的几件：一件一条，各有各的�
   assert.deepEqual(at().map((t) => [t.key, t.at, t.need.past, t.need.replies?.length]), [[`talk peer_a s1 asks ${ago(3)}`, ago(3), true, 1], [`talk peer_a s1 asks ${ago(5)}`, ago(5), true, undefined]]);
   assert.deepEqual(at({ can: ['read'] }).map((t) => [t.need.whole, t.need.replies]), [['三号泵停不停？', undefined], [undefined, undefined]]);
 });
+test('停下来让他选的几题：那台认他本人的，单子上当场就能选，说不了话的窗口也一样；不认的只写去哪答。键和窗口里收走它用的是同一个', () => {
+  const ask = { what: '停哪台？', key: 'k1', since: ago(0.1), questions: [{ id: 'a', question: '停哪台？', options: [{ label: '三号' }, { label: '四号' }] }] }, at = (voice, more) => sideTodos(...[on([session('claude-code:1', { harness: 'claude-code', machine: { id: 'm1', name: '合成 Mac', seen_at: NOW }, state: 'stopped', why: 'dialog', waiting: [ask], ...more })], { node: node('peer_a', { voice }) })].flatMap((l) => [l, allRows(l)]), [], marks, NOW).map((t) => [t.key, t.need.kind, t.need.choose?.key, t.need.options.length]);
+  assert.deepEqual([at(true), at(true, { can: ['read'], mute: 'access' }), at(false)], [[['talk m1 claude-code:1 choice k1', 'choice', 'k1', 2]], [['talk m1 claude-code:1 choice k1', 'choice', 'k1', 2]], [['talk m1 claude-code:1 choice k1', 'choice', undefined, 2]]]);
+});
 test('钉在「会话」页最上面的，在等他就照样上单子', () => {
   const lists = on([session('s1', waits('选哪家？', 3))]), pinned = { ...marks, pins: [allRows(lists)[0].key] };
   assert.deepEqual(parts(allRows(lists), { marks: pinned, now: NOW }).map((g) => g.part), ['pinned']);

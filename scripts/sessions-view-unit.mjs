@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, firstUp, forget, goalLine, goalOpen, goOf, harnessText, inlineOnly, inPlace, lastSaid, letAllGo, letAsk, letGo, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, PHRASES, phrasesFor, pickedSession, placesOf, plain, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, toneOf, unanswered, unread, withChoice, withDrafts, withGoal, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, firstUp, forget, goalLine, goalOpen, goOf, harnessText, inlineOnly, inPlace, lastSaid, letAllGo, letAsk, letGo, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, PHRASES, phrasesFor, pickedSession, placesOf, plain, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toneOf, unanswered, unread, withAnswered, withChoice, withDrafts, withGoal, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
 import { notWoken } from '../web/src/seat-session.ts';
@@ -101,6 +101,30 @@ test('一个会话里等他的几件：不答就动不了的在前，再是有�
   assert.deepEqual([badgeOf(rest, look).text, badgeOf({ ...rest, held }, look).text, badgeOf({ ...rest, asks: undefined, held }, look).text], ['停着等你', '停着等你', '空着'], '它最后在问他，记着别的事也一样是停着等他');
   const stand = { ...listOf(session('s', { at: NOW, state: 'stopped', why: 'dialog', waiting: [{ what: '停哪台？', since: ago(0.1) }] }))[0], choice: { at: ago(0.1), until: NOW + HOUR, questions: [{ question: '停哪台？', options: [] }] } };
   assert.deepEqual([needsOf(stand, NOW).map((n) => n.kind), needsOf({ ...stand, choice: { ...stand.choice, over: NOW } }, NOW).map((n) => n.kind)], [['choice'], ['asked', 'choice']], '停在那道题上，节点也说了：是同一件；过了时间没人答的，另有在问的照算');
+});
+const Q = (key, more = {}) => ({ what: '停哪台？', key, since: ago(0.1), questions: [{ id: 'a', question: '停哪台？', options: [{ label: '三号（推荐）' }, { label: '四号' }] }], ...more }), MAC = { harness: 'claude-code', machine: { id: 'm1', name: '合成 Mac', seen_at: NOW } };
+test('那台给了编号和选项的几题：停在弹窗上的，不答它就动不了，几题、还剩多久写在状态旁边；问了没停手的（Codex）几件各是一件，签上照写它在干活', () => {
+  const say = (more) => { const [r] = listOf(session('s', more)); return [needsOf(r, NOW).map((n) => [n.key, n.stops, n.until, n.rest, n.choose?.questions.length]), sign(r), partOf(r, look)]; }, stop = { state: 'stopped', why: 'dialog', at: ago(0.1) };
+  assert.deepEqual(say({ ...stop, waiting: [Q('k1', { until: NOW + 9 * 60_000 })] }), [[['choice k1', true, NOW + 9 * 60_000, '', 1]], '停着等你｜还剩 9 分钟', 'waiting']);
+  assert.deepEqual(say({ ...stop, ...MAC, can: ['read'], mute: 'window', waiting: [Q('k2', { questions: [...Q().questions, { id: 'b', question: '几点？', options: [] }] })] }), [[['choice k2', true, undefined, '一共 2 题', 2]], '停着等你｜2 题', 'waiting']);
+  assert.deepEqual(say({ state: 'working', at: NOW, harness: 'codex', machine: MAC.machine, waiting: [Q('k3', { since: ago(1) }), Q('k4')] }), [[['choice k4', false, undefined, '', 1], ['choice k3', false, undefined, '', 1]], '在干活｜2 件等你定', 'waiting']);
+});
+test('同一道题两种写法都报了，留带编号的；写成一句话的那份、记录里认出来的那份，都不再当成另一件', () => {
+  const line = { what: '第 1 题：停哪台？ 选项：1. 三号；2. 四号。去它的窗口里点。', since: ago(0.1) }, noted = { what: '留不留旧表？', since: ago(3) }, at = (more) => listOf(session('s', { ...MAC, state: 'stopped', why: 'dialog', at: ago(0.1), ...more }))[0];
+  assert.deepEqual([needsOf(at({ waiting: [line, Q('k1'), noted] }), NOW).map((n) => n.key.split(' ')[0]), needsOf(at({ waiting: [line] }), NOW).map((n) => n.kind)], [['choice', 'asked'], ['asked']]);
+  const choice = { seq: 9, at: ago(0.1), questions: Q().questions, what: '' }, near = (more) => withChoice(listOf(session('s', { goal: null, state: 'working', at: ago(0.1), ...more }))[0], { choice }, { ...SEEN, since: ago(9) });
+  assert.deepEqual([near({ waiting: [Q('k1')], state: 'stopped', why: 'dialog' }).choice, near({}).choice, near({ goal: undefined }).choice?.seq, near({ waiting: [{ what: '选停机窗口' }] }).choice?.seq], [undefined, undefined, 9, 9], '说得出题目的那台以它为准；说不出来的、只给了一句话的，照记录');
+  assert.deepEqual([{ goal: null }, { goal: { state: 'active', rounds: 1, maxRounds: 9 } }, {}, { goal: null, waiting: [{ what: '选' }] }, { goal: null, waiting: [Q('k')] }].map(tellsAsks), [true, true, false, false, true]);
+});
+test('在这里答了的先收走：它停着等的都答了，就算接着干活；还有别的在等的照旧停着；没答的那几件不动', () => {
+  const at = (...waiting) => listOf(session('s', { state: 'stopped', why: 'dialog', at: ago(0.1), waiting }))[0], out = new Set(['talk peer_a s choice k1']), say = (r) => [r.state, r.why, r.waiting?.map((w) => w.key ?? w.what)];
+  assert.deepEqual([say(withAnswered(at(Q('k1')), out)), say(withAnswered(at(Q('k1'), Q('k2')), out)), say(withAnswered(at(Q('k2')), out))], [['working', undefined, []], ['stopped', 'dialog', ['k2']], ['stopped', 'dialog', ['k2']]]);
+  const one = at(Q('k2')); assert.equal(withAnswered(one, out), one, '没变的原样还回去');
+  const permit = { ...at(Q('k1')), permits: [{ key: 'p', options: [] }] }; assert.equal(withAnswered(permit, out).state, 'stopped', '还等他批一步的');
+});
+test('先打开哪个：能在这里答的题，它自己的窗口说不了话也先打开；写成一句话、要去别处点的不先开', () => {
+  const at = (id, more) => session(id, { ...MAC, can: ['read'], state: 'stopped', why: 'dialog', at: ago(0.1), ...more });
+  assert.equal(first(listOf(at('claude-code:1', { waiting: [{ what: '选哪家？ 选项：1. 甲；2. 乙。去它的窗口里点。' }] }), at('claude-code:2', { at: ago(0.2), waiting: [Q('k1', { since: ago(0.2) })] })), SEEN).id, 'claude-code:2');
 });
 test('摆出来的不挪位置，后来的接在后面；没了的拿掉，回来了也算后来的', () => {
   const at = (was, ...keys) => inPlace(was, keys.map((key) => ({ key }))).map((x) => x.key).join('');
@@ -295,6 +319,10 @@ test('上一轮怎么断的，照 DSH 的代号写成一句话；它自己也没
   assert.deepEqual([undefined, 'SERVER'].map((code) => sign(listOf(broke(code, code && { why: 'limit' }))[0])), ['停了｜出错', '停了｜额度用完']);
 });
 const goal = (why, rounds = 3) => ({ state: why ? 'stopped' : 'active', ...(why ? { why } : {}), rounds, maxRounds: 9 });
+test('目标在转的，问的只是要不要接着做：不当成在等他；目标停了、没有目标、问的是别的事，照旧', () => {
+  const see = (now, ask) => { const r = withTail(listOf(session('s', { goal: now, at: ago(0.2), said: { text: ask, at: ago(0.2) } }))[0], { asks: { ask, at: ago(0.2) }, at: ago(0.2) }, { ...SEEN, since: ago(9) }, NOW); return [!!r.asks, badgeOf(r, look).text]; }, more = '要我继续找第 45 张吗？';
+  assert.deepEqual([see(goal(), more), see(goal('paused'), more), see(goal('round-limit', 9), more), see(null, more), see(undefined, more), see(goal(), '四号泵停不停？')], [[false, '空着'], [true, '停着等你'], [true, '停着等你'], [true, '停着等你'], [true, '停着等你'], [true, '停着等你']]);
+});
 test('目标走到哪写在状态后面：在转、按停了、停着、它说做不下去、轮数用完，都带着转了几轮；没有目标的、做完了的不写；没见过的停法只写停着', () => {
   assert.deepEqual([goal(), goal('paused'), goal('disarmed'), goal('blocked'), goal('round-limit', 9), goal('将来的停法'), { state: 'stopped', rounds: 0, maxRounds: 9 }].map(goalLine),
     ['目标在转 3/9 轮', '目标按停了 3/9 轮', '目标停着 3/9 轮', '它说目标做不下去 3/9 轮', '目标的轮数用完了 9/9 轮', '目标停着 3/9 轮', '目标停着 0/9 轮']);

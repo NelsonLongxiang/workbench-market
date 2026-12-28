@@ -11,6 +11,7 @@
  * 还没报 harness、state、can 的节点，按它现有的 live、status 推；没见过的 harness、state、why 原样交出去。
  * 别的电脑上开着的窗口（也是 0.8.32 起），那台肯代他打字的，can 里有 say；不肯的写着为什么（mute）。那里只认他本人亲手发的话。
  * 从网页上开的会话（0.8.34 起，session-open.ts）不在窗口里：行上写着文件夹、动手前问不问（asks_first），正问着的几步在 permits 里，别处没有地方答。
+ * 停下来让他选的（DSH 0.8.31 起，Claude Code 的窗口 0.8.38 起），waiting 的那一条带着编号和几题（key、questions），也在页面上答（session-open.ts）；没有这两样的，只能到它自己那里答。
  */
 import type { UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { vaultHasCredential } from '../vault-api.ts';
@@ -84,6 +85,25 @@ const permitsOf = (v: unknown): JsonObject[] => (Array.isArray(v) ? v.slice(0, 8
   return [{ key: x.key, at: instant(x.at), kind: clip(x.kind, 40), title: clip(x.title, 200), ...(command?.trim() ? { command } : {}), ...(changes.length ? { changes } : {}), ...(cut ? { cut } : {}), options }];
 });
 
+/** 一次最多问这么多题，一题最多这么多个选项 */
+export const QUESTIONS_MAX = 20, OPTIONS_MAX = 50;
+/** 选项的原文：答的时候一个字不差地还给那边 */
+export const labelled = (v: unknown): v is string => typeof v === 'string' && !!v.trim() && v.length <= 2000;
+/** 停下来问他的几题。选项原样给，别的太长的截短、写明。有一题认不全的整次都不给：少答一题那边不收，猜着答更不行 */
+const questionsOf = (v: unknown): JsonObject[] | undefined => {
+  if (!Array.isArray(v) || v.length > QUESTIONS_MAX) return undefined;
+  const all = v.flatMap((q) => {
+    if (!object(q) || !exact(q.id)) return [];
+    let cut = q.cut === true;
+    const part = (text: unknown, max: number): string | undefined => { cut ||= typeof text === 'string' && [...text.trim()].length > max; return clip(text, max); };
+    const { id, options = [] } = q, question = part(q.question, 2000), header = part(q.header, 200), detail = part(q.detail, 8000);
+    if (!question || !Array.isArray(options) || options.length > OPTIONS_MAX || !options.every((o) => object(o) && labelled(o.label))) return [];
+    const given = options.map(({ label, description }) => ({ label, description: part(description, 500) }));
+    return [{ id, question, header, detail, options: given, ...(q.multiSelect === true ? { multiSelect: true } : {}), ...(cut ? { cut } : {}) }];
+  });
+  return all.length && all.length === v.length && new Set(all.map(({ id }) => id)).size === all.length ? all : undefined;
+};
+
 /** 页面上能对一个会话办的几样：翻看、说一句、停下这一轮 */
 const ABILITIES = ['read', 'say', 'stop'];
 /** 别的电脑上的窗口，为什么不能代他打字：那台没开、不在能代打的窗口里、会话已经结束、那台 Mac 的「终端」这会儿不收字（0.8.37 起） */
@@ -97,7 +117,9 @@ function rowOf(raw: unknown, tells = false): JsonObject | null {
   const waiting = Array.isArray(raw.waiting) ? raw.waiting.slice(0, 20).flatMap((x) => {
     // 动手前问的那几步，这里也有一行；页面照 permits 画，不重复列
     const what = object(x) && !permits.some((p) => p.key === x.key) ? clip(x.what, 500) : undefined;
-    return what ? [{ what, by: clip((x as JsonObject).by, 40), since: instant((x as JsonObject).since) }] : [];
+    if (!what) return [];
+    const { by, since, key, questions, until } = x as JsonObject, asked = exact(key) ? questionsOf(questions) : undefined;
+    return [{ what, by: clip(by, 40), since: instant(since), ...(asked ? { key, questions: asked, until: instant(until) } : {}) }];
   }) : [];
   const chat = indexedReport(raw.id);
   const allowed = chat ? (acceptsIndexedText(raw, raw.id, machine) ? ['read', 'say'] : ['read']) : ABILITIES;

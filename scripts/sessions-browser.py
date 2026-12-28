@@ -810,7 +810,7 @@ def walk(p):
     FOUR, shows = '第 8 张先放着。', []
     for why in ('dialog', 'draft', 'view', 'closed', 'access', 'unsent'):
         ctl(windows=[why]); was = unsent.all_inner_texts(); left_in() or box.fill(FOUR); out.click(); until(pg, lambda: unsent.count() == 1 and unsent.all_inner_texts() != was); shows.append([unsent.inner_text(), left_in()])
-    check('打不进去的，一样一样写明为什么、去哪弄好；字都还在', shows == [[t, FOUR] for t in ('那个窗口弹着一道题，要先去那里答它。这句没有送过去。', '那个窗口里有你打了一半没发的字，先去发掉或删掉。这句没有送过去。', '那个窗口停在别的画面，看不到输入框。这句没有送过去。', '那个会话已经不在它的窗口里了，这句没有送过去。', '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，这句没有送过去。', '看不出它收下了：可能还停在它的输入框里，也可能没打进去。去那个窗口看一眼。')] and says(FOUR) == 0, shows)
+    check('打不进去的，一样一样写明为什么、去哪弄好；字都还在', shows == [[t, FOUR] for t in ('那个窗口弹着一道题，要先答它。这句没有送过去。', '那个窗口里有你打了一半没发的字，先去发掉或删掉。这句没有送过去。', '那个窗口停在别的画面，看不到输入框。这句没有送过去。', '那个会话已经不在它的窗口里了，这句没有送过去。', '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，这句没有送过去。', '看不出它收下了：可能还停在它的输入框里，也可能没打进去。去那个窗口看一眼。')] and says(FOUR) == 0, shows)
     box.fill('/clear'); out.click(); command = until(pg, lambda: unsent.all_inner_texts() == ['「/」「!」开头的是命令，要去它自己的窗口里打，这句没有送过去。']); box.fill(FOUR); n = len(into()); by_script(pg, '[data-composer-card] button:not([disabled])')
     check('命令不替他打；页面脚本点的「发出」不送，写明要他本人亲手点', command and until(pg, lambda: unsent.all_inner_texts() == ['别的电脑上开着的窗口只认市场属主本人亲手点：这句没有送过去。']) and len(into()) == n and left_in() == FOUR and not pg.errors, [command, unsent.all_inner_texts(), words()[n:], left_in(), pg.errors])
     listed_as(state='stopped', why='dialog'); ctl(live=[FAR, {'state': 'stopped', 'why': 'dialog'}]); pg.clock.fast_forward(31_000)

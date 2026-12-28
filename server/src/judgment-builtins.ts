@@ -290,7 +290,7 @@ export const NARROWED: readonly NarrowedAction[] = [
   { action: 'node-session.says', only: ['owner'], why: '智能体用自己的名字对会话说过哪些话，只给属主本人看：话里是各处的业务内容' },
   { action: 'node-session.open-list', only: ['owner'], why: '能在哪开会话只给属主本人看：里面有各台电脑的文件夹，和关掉的会话叫什么，那可能就是他说过的话' },
   { action: 'node-session.open', only: ['owner'], why: '开会话、把关掉的接着用只有属主本人能做：开出来的会话能在那台电脑上改文件、跑命令，节点上写的是他本人开的' },
-  { action: 'node-session.permit', only: ['owner'], why: '会话动手前问的那一步只有属主本人能批：批了，它就在那台电脑上照做' },
+  { action: 'node-session.permit', only: ['owner'], why: '会话停下来问的只有属主本人能答：动手前问的那一步批了，它就在那台电脑上照做；让他选的几题，答案写进会话，就是他选的' },
   { action: 'mcp.grants-update-sessions', only: ['owner'], why: '进会话的工具（看清单、读、说一句）只有登录着的属主本人给得出去：别的管理员、管理口令自己也看不了会话，不能先给出去再借它的令牌看' },
   { action: 'mcp.access-approve-sessions', only: ['owner'], why: '批准申请和直接给是同一条规矩：进会话的工具只有登录着的属主本人批得了' },
   { action: 'node-session.pair', only: ['owner'], why: '给节点配「属主本人的话」只有属主本人能做：配的是谁，节点以后就把谁的话当成本人说的；管理口令、本机命令行都不是属主本人' },

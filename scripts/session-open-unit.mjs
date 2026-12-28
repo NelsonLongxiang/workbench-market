@@ -1,13 +1,15 @@
 /**
  * 「开一个新会话」：能开在哪几处、没开成怎么说、没收到准信的再点不会开出两个（web/src/session-open.ts），
- * 选到哪、写到哪记在浏览器里（web/src/open-draft.ts），它动手前问的那一步怎么写、怎么答（web/src/permit-view.ts）。接口、钟、浏览器的存储都是假的，例子是现编的。
+ * 选到哪、写到哪记在浏览器里（web/src/open-draft.ts），它动手前问的那一步怎么写、怎么答（web/src/permit-view.ts）；它停下来让人选的几题，点了怎么记、怎么一次交齐（web/src/choice-view.ts）。
+ * 接口、钟、浏览器的存储都是假的，例子是现编的。
  *   node scripts/session-open-unit.mjs
  */
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
+import { answerText, answerTo, pickOne, skips, writeOne } from '../web/src/choice-view.ts';
 import { OPEN_KEY, openDraft } from '../web/src/open-draft.ts';
 import { answersOf, namedIn, permitLine, permitTitle, shown } from '../web/src/permit-view.ts';
-import { answerPermit, asksFirst, getOffer, newIn, openSession, pathParts, shutIn, spotsIn, startSession, takeUp } from '../web/src/session-open.ts';
+import { answerPermit, answerQuestion, asksFirst, getOffer, newIn, openSession, pathParts, shutIn, spotsIn, startSession, takeUp } from '../web/src/session-open.ts';
 
 let passed = 0, failed = 0;
 async function test(name, fn) {
@@ -278,6 +280,44 @@ await test('答的时候那台电脑也要先认这个浏览器：给出短码�
   assert.deepEqual([await done(answer(w), 4), w.codes], [{ ok: true }, ['KQXD', null]]);
   const stop = waits(); start(ASKS); const going = answer(stop); await later(3_000); stop.quit();
   assert.deepEqual(await done(going), { ok: false, text: '没有再等，没有答上，再点一次。' });
+});
+
+const SHELF = { id: '0', header: '货架', question: '旧货架拆掉还是留着？', options: [{ label: '拆掉（推荐）' }, { label: '留着' }] }, DAYS = { id: '1', question: '哪几天方便关库？', multiSelect: true, options: [{ label: '周六' }, { label: '周日' }, { label: '元旦' }] }, FREE = { id: '2', question: '新的超时写多少秒？', options: [] };
+await test('点了哪几样：只能选一样的换成新点的那样，再点一次是不选；能选几样的一样一样加；自己写的那句，只能选一样的写了就不算选的', () => {
+  const tap = (q, ...labels) => labels.reduce((p, l) => pickOne(q, p, l), undefined);
+  assert.deepEqual([tap(SHELF, '留着').selected, tap(SHELF, '留着', '拆掉（推荐）').selected, tap(SHELF, '留着', '留着').selected, tap(DAYS, '元旦', '周六').selected, tap(DAYS, '元旦', '周六', '元旦').selected], [['留着'], ['拆掉（推荐）'], [], ['元旦', '周六'], ['周六']]);
+  const wrote = { ...writeOne(SHELF, tap(SHELF, '留着'), true), words: '卖给三号库' };
+  assert.deepEqual([wrote.selected, answerTo(SHELF, wrote), answerTo(SHELF, pickOne(SHELF, wrote, '留着')), answerTo(SHELF, writeOne(SHELF, wrote, false))], [[], { id: '0', selected: [], custom: '卖给三号库' }, { id: '0', selected: ['留着'] }, { id: '0', selected: [] }], '收起来的、换成选项的，写过的字不交');
+  assert.deepEqual(answerTo(DAYS, { ...writeOne(DAYS, tap(DAYS, '周日'), true), words: ' 下午 ' }), { id: '1', selected: ['周日'], custom: '下午' }, '能选几样的，选的和写的都算');
+});
+await test('交回去的照题目里的先后、照选项的原文；没给选项的直接写；一样没选、也没写字的是跳过', () => {
+  assert.deepEqual([answerTo(DAYS, { selected: ['元旦', '周六', '早就没有的'] }), answerTo(FREE, { selected: [], words: '30 秒' }), answerTo(FREE), answerTo(SHELF, { selected: [], words: '  ', writes: true })], [{ id: '1', selected: ['周六', '元旦'] }, { id: '2', selected: [], custom: '30 秒' }, { id: '2', selected: [] }, { id: '0', selected: [] }]);
+  assert.deepEqual([answerTo(DAYS), answerTo(FREE, { selected: [], words: '30 秒' }), answerTo(SHELF, { selected: ['留着'] })].map(skips), [true, false, false]);
+  const twice = { ...DAYS, options: [{ label: '周六' }, { label: '周六' }] }; assert.deepEqual(answerTo(twice, { selected: ['周六'] }).selected, ['周六'], '两样写着一样的字，只交一次');
+});
+await test('写在「撤回」旁边的那一句：只有一题的不重复题目，几题的写明各答什么、跳过几题；自己写的长了只引开头', () => {
+  const all = [SHELF, DAYS, FREE], says = (...a) => answerText(all, a), shelf = { id: '0', selected: ['拆掉（推荐）'] }, none = (id) => ({ id, selected: [] });
+  assert.equal(says(shelf, { id: '1', selected: ['周六', '周日'], custom: '只要下午' }, none('2')), '货架：拆掉；哪几天方便关库？：周六、周日，「只要下午」；另 1 题跳过');
+  assert.deepEqual([says(none('0'), none('1'), none('2')), answerText([SHELF], [shelf]), answerText([SHELF], [none('0')]), answerText([FREE], [{ id: '2', selected: [], custom: '长'.repeat(80) }])], ['跳过，让它自己定', '拆掉', '跳过，让它自己定', `「${'长'.repeat(60)}…」`]);
+});
+const ANSWERS = [{ id: 'when', selected: ['明早 6:00'] }], put = (last) => answerQuestion('peer_a', ID, 'k9', ANSWERS, HAND, last);
+await test('答它问的几题：一次交齐，和批一步走同一个地址；收下了、排着的各写一句，没说清的不算答上；没收到准信的用同一个编号再送', async () => {
+  start([200, { ok: true, taken: true }]); assert.deepEqual(await done(put()), { ok: true, text: '收下了，接着往下做。' });
+  const { request_id: id, ...body } = sent[0]; assert.deepEqual([body, typeof id], [{ to: '/api/node-sessions/permits', node: 'peer_a', session: ID, key: 'k9', answers: ANSWERS, ...HAND }, 'string']);
+  const queued = async (more) => { start([200, { ok: true, taken: false, delivered: 'queued', ...more }]); return (await done(put())).text; };
+  assert.deepEqual([await queued({ until: 'turn' }), await queued({})], ['在忙，手上这一轮完了就看到。', '那边排着，轮到就看到。']);
+  start([200, { ok: true, taken: false }]); assert.equal((await done(put())).ok, false);
+  start('断', SILENT, [200, { ok: true, taken: true }]); assert.deepEqual([(await done(put(), 4)).ok, new Set(ids()).size, ids().length], [true, 1, 3]);
+  start('断'); assert.match((await done(put(), 4)).text, /^没收到结果，不知道答上没有/);
+});
+await test('答不上的写明为什么：过去了的不用再答；头一次从这个浏览器办的，写明短码，不在这里干等；别的都能再点', async () => {
+  const says = async (status, code, more) => { start([status, { ok: false, code, error: 'x', ...more }]); const r = await done(put()); assert.equal(sent.length, 1, code); return [r.ok, r.text, !!r.gone]; };
+  assert.deepEqual(await says(409, 'gone'), [false, '这道题已经过去了：在它那边答了，或者它已经自己往下做了。', true]);
+  assert.deepEqual(await says(409, 'browser-asks', { confirm: 'KQXD' }), [false, '第一次从这个浏览器在那台电脑上办事，没有答上。去那台电脑上点「允许」（短码 KQXD），再点一次。', false]);
+  assert.match((await says(409, 'browser-asks'))[1], /点「允许」，再点一次。$/);
+  assert.deepEqual([(await says(400, 'answers'))[1], (await says(502, 'failed'))[1], (await says(409, 'constructor'))[1]], ['题目变了，过几秒看看再点。', '送过去了，看不出它收下了没有。去那个窗口看一眼。', '没有答上，再点一次。']);
+  assert.match((await says(403, 'browser-refused'))[1], /「不允许」，没有答上/); assert.match((await says(409, 'ambiguous-session'))[1], /分不清是哪一台的/); assert.match((await says(503, 'audit'))[1], /记不了账/);
+  assert.match((await says(403, 'node_session_owner_required'))[1], /只有市场属主/);
 });
 
 mock.timers.reset();

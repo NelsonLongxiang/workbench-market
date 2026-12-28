@@ -4,7 +4,7 @@
  *   node scripts/closing-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { askIn, askOf, forHim, isAbout, isIt, matterOf, mattersIn, quietOf, repliesTo, same, sameAsk, takesBack, troubled } from '../web/src/closing-view.ts';
+import { askIn, askOf, asksToGoOn, forHim, isAbout, isIt, matterOf, mattersIn, quietOf, repliesTo, same, sameAsk, takesBack, troubled } from '../web/src/closing-view.ts';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -379,6 +379,13 @@ test('说的就是出了事：头两行里写着的才算，后面顺带提到�
   says(['甲表没取到。', '三台排好了。\n四号泵的温度没取到。', '采集部分成功，只写了三行', '复验做完了。\n还不能上线', '来源停在 12 月 17 日', '三道检查过了两道，一道没过', '节点返回 401', '登录已过期', '写入被拦下'], true);
   says(['三台排好了。\n图也传了。\n去年失败过两次。', '没有异常。', '一共 401 行，都核过了', '异常处理也写好了', '还没过期', '没过多久就好了', '一共 1,502 件', '累计 1,502。', '三台都排好了。', ''], false);
   assert.equal(troubled(`${'三号泵温度七十一度，'.repeat(30)}没取到`), false, '一行很长的只看开头');
+});
+test('问的只是要不要接着做的认得出；二选一的、要写进哪里、发出去、花钱、要他定的，还是要他答', () => {
+  const on = (texts, want) => { for (const t of texts) { const a = askIn(t); assert.ok(a, `没认出在问：${t}`); assert.equal(asksToGoOn(a), want, t); } };
+  on(['第 44 张排好了。\n\n要我继续找第 45 张吗？', '这一批核完了，都对得上。\n\n要不要继续？', '三号泵记完了，需要我接着看四号泵吗？', '接着往下做，可以吗？', '**要继续核剩下的 3 家吗？**'], true);
+  on(['要我继续找下一家，还是先停下来核价？', '要我接着把这批数写进台账吗？', '要我继续把报价单发给供方吗？', '要不要继续付这一家的定金？', '要你定：要不要继续留着旧货架？', '要继续删旧表吗？', '旧货架拆不拆？'], false);
+  assert.equal(asksToGoOn({ ask: '要不要继续？', about: '下一步要付 300 元定金。' }), false, '前面说着要花钱的');
+  assert.equal(asksToGoOn({ ask: '要不要继续？', kind: 'list' }), false, '列着几件的');
 });
 
 console.log(`\nclosing-view-unit: ${passed} 过 / ${failed} 败`);

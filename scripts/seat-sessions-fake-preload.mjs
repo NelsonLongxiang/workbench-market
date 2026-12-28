@@ -56,6 +56,8 @@ globalThis.fetch = async (input, init) => {
         : json({ ok: true, id: body.session ?? 'claude-code:synthetic-new', harness: 'claude-code', machine: desk, folder: '/synthetic/project', asksFirst: true, speaker: body.speaker, request_id: body.request_id });
     }
   }
+  // 停下来让他选的几题：那台自己的会话，不用写浏览器
+  if (url.pathname === '/__dsh_a2a/user/session/answer' && byHim && body.id === session && Array.isArray(body.answers)) return json({ ok: true, id: session, key: body.key, taken: true, speaker: body.speaker, request_id: body.request_id });
   if (url.pathname === '/__dsh_a2a/user/session/answer' && byHim && browser) {
     return body.key === step.key ? json({ ok: true, id: body.id, key: body.key, option: body.option, taken: true, speaker: body.speaker, request_id: body.request_id }) : json({ ok: false, code: 'gone', error: 'this ask is no longer open' }, 409);
   }

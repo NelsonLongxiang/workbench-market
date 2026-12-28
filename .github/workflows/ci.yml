@@ -251,6 +251,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/sessions-browser.mjs scripts/session-asks-browser.py
+      - name: 会话停下来让他选的几题（真服务端、假节点、合成数据、两档屏幕·点一样就答，几题一次交齐·撤回、头一次对短码都不丢选过的·问了没停手的几件分开答·过去了、快到点的写明·普通员工看不到）
+        env:
+          PYTHON: python
+        run: node scripts/sessions-browser.mjs scripts/session-choice-browser.py
       - name: 失败归因
         if: failure()
         run: |

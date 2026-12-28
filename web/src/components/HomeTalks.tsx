@@ -9,7 +9,7 @@ import type { handledOf } from '../todo-view';
 import RelTime from './RelTime';
 import { TalkWho } from './SessionOrigin';
 import Sign from './Sign';
-import { Card, placeOf } from './TodoList';
+import { Card, placeOf } from './TodoCard';
 
 /** 替他答了的先摆这么几件 */
 const DONE = 3;

@@ -26,6 +26,7 @@ import SessionReportDrawer from './sessions/SessionReportDrawer';
 import RelTime from '../components/RelTime';
 import Sign, { Count } from '../components/Sign';
 import TaskLines from '../components/TaskLines';
+import QuestionCard, { LostPicks } from '../components/QuestionCard';
 import { Entry, Options } from '../components/TodoList';
 import { useDialog } from '../cordis-shell/ShellContext';
 import { conversationDataSource } from '../cordis-shell/conversation-datasource';
@@ -143,12 +144,13 @@ export default function Sessions() {
       {lists.some((l) => l.node.paired && l.node.voice) && <Button type="primary" disabled={opening} onClick={() => { setUndo(null); setParams({ new: '1', ...here }, { replace: true }); }} data-testid="session-new">开一个新会话</Button>}
     </>}>
     {problem && <Alert showIcon type="warning" message={problem.text} data-testid="sessions-problem" />}
+    <LostPicks rows={rows} />
     {!problem?.unavailable && <div className="wm-ss-two">
       <section className="wm-box" aria-label="会话清单" ref={list}><List lists={lists} rows={rows} look={look} sift={sift} onSift={setSift} reading={reading} clear={clear} picked={row?.key} onPick={pick} onAllSeen={allSeen} undone={undo?.text} onUndo={unsee} /></section>
       <section className="wm-box" aria-label="这个会话" data-testid="session-window">
         {opening ? lists && (me || !reading) ? <OpenSession lists={lists} me={me} onOpened={land} onBack={() => setParams(here ?? {}, { replace: true })} /> : <Skeleton active className="wm-ss-pad" />
           : arriving ? <div className="wm-ss-pad" data-testid="session-opening"><p role="status" className="wm-ss-quiet">开好了，正在取它的窗口。</p><Skeleton active title={false} /></div>
-          : row ? <Window key={row.key} row={row} badge={badgeOf(row, { ...look, open: { ...open.current, stay: false } })} asks={(todos ?? []).filter((t) => t.kind === 'entry' && t.entry.session === row.id) as AskHim[]} pinned={marks.pins.includes(row.key)} onPin={(on) => change((m) => withPin(m, row.key, on))} onRead={onRead} onLetGo={() => dismiss(row)} change={change} onPut={(words, was) => setReady({ id: row.id, words, was })}
+          : row ? <Window key={row.key} row={row} voice={lists?.find((l) => l.node.id === row.node)?.node.voice} badge={badgeOf(row, { ...look, open: { ...open.current, stay: false } })} asks={(todos ?? []).filter((t) => t.kind === 'entry' && t.entry.session === row.id) as AskHim[]} pinned={marks.pins.includes(row.key)} onPin={(on) => change((m) => withPin(m, row.key, on))} onRead={onRead} onLetGo={() => dismiss(row)} change={change} onPut={(words, was) => setReady({ id: row.id, words, was })}
           drafts={drafts} onDrafted={draftsAgain} words={ready?.id === row.id ? ready.words : undefined} was={ready?.id === row.id ? ready.was : undefined} why={ready?.id === row.id ? ready.why : undefined} onPlaced={() => setReady(null)} onOpened={land} onTaken={() => { again(row.node); setChase({ node: row.node, till: Date.now() + 10_000 }); }} fold={marks.fold} onFold={(fold) => change((m) => ({ ...m, fold }))}
           onStopped={() => change((m) => withSeen(m, noteStopped(row.key, Math.max(Date.now(), row.at ?? 0))))} onSaid={(r, text) => change((m) => withSeen(m, noteSaid(r, text)))} onChoice={noteChoice} onTold={(at) => change((m) => withSeen(m, letGo(row.key, at)))}
           me={me} asleep={stillAsleep(row, marks)} onAsleep={() => change((m) => withSeen(m, noteAsleep(row.key, Date.now())))} onActed={() => again(row.node)} />
@@ -247,9 +249,9 @@ const Asked = ({ need: { ask, at, options }, children, ...rest }: { need: Need; 
   {options.length > 0 && <Options options={options} />}
   {children && <div className="wm-decision-lines"><span>{children}</span></div>}
 </div>;
-/** change：记下哪一件不用管了；onPut：最上面点的回答，放进输入框 */
+/** change：记下哪一件不用管了；onPut：最上面点的回答，放进输入框；voice：那台认不认是他本人说的，停下来让他选的，认了才能在这里答 */
 interface Marked { change: (to: (m: Marks) => Marks) => void; onPut: (words: string, was?: string) => void }
-function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPut, ...acts }: Acts & Marked & { row: Row; badge: Badge; asks: readonly AskHim[]; pinned: boolean; onPin: (on: boolean) => void; onLetGo: () => void }) {
+function Window({ row, voice, badge, asks, pinned, onPin, onLetGo, onRead, change, onPut, ...acts }: Acts & Marked & { row: Row; voice?: boolean; badge: Badge; asks: readonly AskHim[]; pinned: boolean; onPin: (on: boolean) => void; onLetGo: () => void }) {
   const { message } = App.useApp();
   const [stop, setStop] = useState<(() => void) | null>(null), [shut, setShut] = useState(false), laid = useRef<readonly string[]>([]);
   // 在这里打不开的，它最后说的就摆在窗口里：摆出来就算看过
@@ -257,16 +259,18 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
   /** 在这里回不了的，写明到哪去答 */
   const there = !elsewhere(row) ? undefined : row.url ? '点右上角「去它自己的界面」，在那边答。' : `到 ${row.place} 上，找叫「${row.name}」的 ${harnessText(row.harness)} 窗口，在里面答。答完，这一条自己消失。`;
   /** 在输入框那里就办得了的：选项摆在它上面，拟好的话放在它里面，刚问的那句在对话末尾。只有这一件的，最上面不再摆一遍 */
-  const below = ({ kind, past }: Need) => (kind === 'choice' ? says : kind === 'draft' || kind === 'left' || (kind === 'asks' && !past)), strip = inPlace(laid.current, needs.length > 1 || !needs.every(below) ? needs : []);
+  const below = ({ kind, past, choose }: Need) => (kind === 'choice' ? says && !choose : kind === 'draft' || kind === 'left' || (kind === 'asks' && !past)), strip = inPlace(laid.current, needs.length > 1 || !needs.every(below) ? needs : []);
   laid.current = strip.map(({ key }) => key);
   const owed = (need: Need) => <AskCard key={need.key} need={need} says={says} there={there} onPut={onPut} onLetGo={() => letAskGo(row, need, change, message)} />;
   /** 标题栏上的「不用管了」一起收走的；摆在最上面的几件问话，各有自己的「不用管了」，只有它们的时候标题栏上不再放一个 */
-  const loose = needs.filter(({ kind }) => ['left', 'asks', 'dialog', 'choice'].includes(kind)).length, own = strip.filter(({ kind }) => kind === 'asks').length;
+  const loose = needs.filter(({ kind, choose }) => ['left', 'asks', 'dialog', 'choice'].includes(kind) && !choose).length, own = strip.filter(({ kind }) => kind === 'asks').length;
   const card = (need: Need, i: number) => {
     const { key, kind, rest } = need, entry = kind === 'todo' && asks.find((t) => key === `todo ${t.entry.id}`), permit = kind === 'permit' && row.permits?.find((p) => key === `permit ${p.key}`);
     if (kind === 'permit') return permit && <PermitCard key={key} permit={permit} node={row.node} session={row.id} when={ago(need.at)} lead={i === 0} onTaken={acts.onTaken} />;
     if (kind === 'todo') return entry && <Entry key={key} todo={entry} lead={i === 0} inside again={acts.onDrafted} />;
     if (kind === 'asks') return owed(need);
+    if (need.choose && voice) return <QuestionCard key={key} row={row} need={need} lead={i === 0} inside again={acts.onTaken} />;
+    if (need.choose) return <Asked key={key} need={need} data-testid="session-waiting">{there ?? '点右上角「在 DSH 打开」，在那边答。'}</Asked>;
     if (kind === 'choice') return <Asked key={key} need={{ ...need, options: [] }} data-testid="session-choice">{says ? '选项在下面，输入框上面：点一个就写进去。' : choice!.questions.map((q) => q.options.map((o) => nameOf(o).name).join(' / ')).join('；')}</Asked>;
     return <Asked key={key} need={need} data-testid="session-waiting">{kind === 'draft' ? '拟好的话放在下面的输入框里，看过再点「发出」。' : there ?? rest}</Asked>;
   };
@@ -311,7 +315,7 @@ function Conversation({ row, me, onOpened, why, was, onRead, onActed, onStopped,
   useEffect(() => () => close(), [close]);
   const box = useRef<HTMLDivElement>(null);
   const readAt = useRef(0), saidAt = useRef(0);
-  const working = row.state === 'working', slow = far(row);
+  const working = row.state === 'working', slow = far(row), held = needsOf(row).some((need) => need.choose && need.stops);
   /** 最新一页读成的那一次，清单上它的记录是几时的；还没读成过是 null */
   const upTo = useRef<number | undefined | null>(null);
   /** 最近读到的几件，后来的接在后面；heavy：线路慢，那台又不会只给新的（0.8.31 和更早），读一次就是一整页 */
@@ -425,7 +429,8 @@ function Conversation({ row, me, onOpened, why, was, onRead, onActed, onStopped,
     {/* 还在取的时候就写上，不等他找输入框 */}
     {!says && <p className="wm-ss-pad wm-ss-quiet" data-testid="session-mute">{muteText(row, voice !== false)}</p>}
     {row.mute === 'exited' && <TakeUp row={row} me={me} onOpened={onOpened} />}
-    {conversation && says && <div className="wm-ss-say" data-testid="session-phrases">
+    {/* 停在一道题上的，说什么它都还读不到：先答上面那道 */}
+    {conversation && says && !held && <div className="wm-ss-say" data-testid="session-phrases">
       {(blank ? OPENERS : phrasesFor(row)).map((p) => <Button key={p} onClick={() => put(p)}>{p}</Button>)}
       {/* 复制成了再开，不然新开的那一页抢走焦点，剪贴板写不进 */}
       {more && !blank && (voice ? <Button onClick={() => put(more)} data-testid="session-endless">{called}</Button>

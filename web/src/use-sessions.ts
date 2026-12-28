@@ -12,7 +12,7 @@ import type { Choice } from './choice-view';
 import { getChoice, getDrafts, getNodes, getSessions, getTail } from './node-session';
 import type { Watching } from './owner-asks';
 import type { SessionProblem } from './seat-session';
-import { allRows, MARKS_KEY, marksText, near, newMarks, parseMarks, seenTo, withChoice, withDrafts, withLive, withTail, worthAsk, worthLook, worthScan, type Live, type Looked, type Marks, type NodeList, type NodeRow, type Row, type Tail } from './sessions-view';
+import { allRows, MARKS_KEY, marksText, near, newMarks, parseMarks, seenTo, tellsAsks, withAnswered, withChoice, withDrafts, withLive, withTail, worthAsk, worthLook, worthScan, type Live, type Looked, type Marks, type NodeList, type NodeRow, type Row, type Tail } from './sessions-view';
 import { takenOut } from './todo-send';
 import { inOrder, isOlder, sideTodos, type Placed } from './todo-view';
 import { useAsks } from './use-asks';
@@ -130,7 +130,7 @@ function useLooks(rows: Row[], marks: Marks, reading: boolean, picked: string, r
   /** 摆出来过的样子。停着的又动过了，等去看清楚再换：在等你的那个又被别的智能体插了一句，不先跳走再跳回来；在等你选的也一样 */
   const shown = useRef(new Map<string, Row>());
   const now = useMemo(() => rows.map((r) => {
-    const was = shown.current.get(r.key), saw = found[r.key], chose = saw?.choice && !saw.choice.over && saw.upTo !== r.at && !told(found, r);
+    const was = shown.current.get(r.key), saw = found[r.key], chose = saw?.choice && !saw.choice.over && saw.upTo !== r.at && !tellsAsks(r) && !told(found, r);
     return was && ((worthLook(r, marks) && saw?.at !== r.at) || chose) && !saw?.again ? was : withChoice(withTail(r, saw, marks), saw, marks);
   }), [rows, found, marks, picked]);
   useEffect(() => { shown.current = new Map(now.map((r) => [r.key, r])); }, [now]);
@@ -195,10 +195,11 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
 
   // 看没看过是按人记的：还没问清是谁，先不列，免得把看过的当没看过、替人开错一个
   const reading = !problem && (!known || lists === null || (lists.length > 0 && !drafts) || lists.some((l) => l.sessions === null && !l.problem));
-  const all = useMemo(() => (known ? allRows(lists ?? []).map((r) => withLive(r, live)) : []), [known, lists, live]);
-  const { rows: looked, looking, asking, note, noteChoice, found, setFound } = useLooks(all, marks, reading, pickOf(all)?.key ?? '', read);
   /** 点了回答的、不用了的，先从单子上拿走 */
-  const out = useSyncExternalStore(takenOut.subscribe, takenOut.get), placed = useMemo(() => drafts && { ...drafts, list: drafts.list.filter((d) => !out.has(d.id)) }, [drafts, out]);
+  const out = useSyncExternalStore(takenOut.subscribe, takenOut.get);
+  const all = useMemo(() => (known ? allRows(lists ?? []).map((r) => withAnswered(withLive(r, live), out)) : []), [known, lists, live, out]);
+  const { rows: looked, looking, asking, note, noteChoice, found, setFound } = useLooks(all, marks, reading, pickOf(all)?.key ?? '', read);
+  const placed = useMemo(() => drafts && { ...drafts, list: drafts.list.filter((d) => !out.has(d.id)) }, [drafts, out]);
   /** 都看清了再一起摆，免得刚摆上就换位置，手上正要点的跳走；摆出来过就一直摆着。begun：停在哪都看过第一遍了，以前问过的可以在后面慢慢补 */
   const clear = useRef(false), begun = useRef(false), looks = late || (!reading && !looking && !asking);
   if (looks) begun.current = true;

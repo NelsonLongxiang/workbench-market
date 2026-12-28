@@ -192,7 +192,7 @@ await test('窗口关了（换了一个会话）：马上收住，不在后面�
   assert.equal(sent.length, 2);
 });
 await test('明说没打进去的，写明为什么，不自己再送；再点是另一句', async () => {
-  const said = { off: /没开「替你打字」/, window: /不在能代打的窗口里/, exited: /已经结束了/, dialog: /先去那里答它/, draft: /打了一半没发的字/, view: /看不到输入框/, closed: /已经不在它的窗口里/, access: /「终端」现在不收字/, unsent: /去那个窗口看一眼/ };
+  const said = { off: /没开「替你打字」/, window: /不在能代打的窗口里/, exited: /已经结束了/, dialog: /弹着一道题，要先答它/, draft: /打了一半没发的字/, view: /看不到输入框/, closed: /已经不在它的窗口里/, access: /「终端」现在不收字/, unsent: /去那个窗口看一眼/ };
   for (const [answer, words] of [...Object.entries(said).map(([why, w]) => [no(409, 'window', { why }), w]), [no(409, 'window'), /去那边看一眼/], [no(403, 'browser-refused'), /点了「不允许」.*十分钟后/], [no(422, 'command'), /开头的是命令/], [no(503, 'audit'), /稍后再试/]]) {
     const id = fresh(WINDOW); start(answer);
     const got = await done(sessionChannel('peer_a', id).act(say('接着做', 'steer'), live(), waits()), 9);
