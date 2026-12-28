@@ -1719,7 +1719,7 @@ button.wm-ss-row { cursor: pointer; }
 /* 从这里说的话它当成谁说的：紧挨着输入框 */
 .wm-ss-peer { flex: none; margin: 0; padding: var(--wm-space-2) var(--wm-space-4) 0; }
 .wm-ss-say { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-2) var(--wm-space-4) var(--wm-space-3); }
-.wm-ss-say > .ant-segmented { margin-left: auto; }
+.wm-ss-say > :is(.ant-segmented, .wm-ss-when) { margin-left: auto; }
 .wm-ss-say > .wm-ss-say-more { display: none; }
 /* 「开一个新会话」（components/OpenSession.tsx）：标题、底下的按钮一直在，中间自己滚 */
 .wm-ss-open { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--wm-space-3); padding: var(--wm-space-3) var(--wm-space-4); }
@@ -1760,7 +1760,7 @@ button.wm-ss-row { cursor: pointer; }
 /* 屏幕矮的，现成的话只摆头两句，别的点「更多」：对话留得出地方，看着文件也读得到那一句 */
 @media (max-height: 700px) {
   .wm-ss-two:has(> .wm-fp) .wm-ss-say > .wm-ss-say-more { display: inline-flex; }
-  .wm-ss-two:has(> .wm-fp) .wm-ss-say:not(.every) > :nth-child(n + 3):not(.wm-ss-say-more, .ant-segmented) { display: none; }
+  .wm-ss-two:has(> .wm-fp) .wm-ss-say:not(.every) > :nth-child(n + 3):not(.wm-ss-say-more, .ant-segmented, .wm-ss-when) { display: none; }
 }
 .wm-ss-two > .wm-fp { overflow: visible; }
 .wm-ss-two > .wm-fp.full { position: fixed; inset: 0; z-index: 900; border: 0; border-radius: 0; }

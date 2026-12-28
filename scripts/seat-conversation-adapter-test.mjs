@@ -1212,6 +1212,35 @@ await test('走开的工夫它做了一大段：回头只找说过的话，收�
     await s.close(); mem.clear();
   }
 }));
+await test('停下以后那台马上接着看排着的话：不写「排着的它还没看」；没接着看的才写', async () => {
+  mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  try {
+    for (const [resumed, parked] of [[true, 0], [undefined, 1]]) {
+      const s = await open(); await s.seat.refresh(); s.stands(true); await say(s, '先核三号仓'); mock.timers.tick(5);
+      const more = resumed ? { resumed } : {}; s.datasource.stop = async () => ({ ok: true, data: '停下了。', ...more });
+      const out = await s.seat.binding.session.cancel(); await frame();
+      assert.deepEqual([out, s.snap().parked, sentOf(s)], [{ ok: true, value: { accepted: true, text: '停下了。', ...more } }, parked, ['queued:先核三号仓']]);
+      await s.close();
+    }
+  } finally { mock.timers.reset(); }
+});
+await test('没停成的：不当成停下了，排着的那句照旧写着排着', async () => {
+  const s = await open(); await s.seat.refresh(); s.stands(true); await say(s, '先核三号仓'); const reads = s.datasource.calls.length;
+  s.datasource.stop = async () => ({ ok: false, text: '按了停，还没看到它停下来。', unavailable: false });
+  const out = await s.seat.binding.session.cancel(); await frame();
+  assert.deepEqual([out.ok, out.error.message, s.snap().parked, s.snap().running, s.datasource.calls.length], [false, '按了停，还没看到它停下来。', 0, true, reads]);
+  await s.close();
+});
+await test('排在那台队里的，那一行自己写着，不重复；打进别的电脑上窗口的，几时读到照那台说的写', async () => {
+  const words = '送到了。它在忙，手上这一轮完了就看到。';
+  for (const [more, receipt] of [[{}, null], [{ queued: true }, words]]) {
+    const s = await open(); await s.seat.refresh(); s.stands(true);
+    s.datasource.send = async () => ({ ok: true, data: words, ...more });
+    await say(s, '七号单也查一下。');
+    assert.deepEqual([s.snap().receipt, sentOf(s)], [receipt, ['queued:七号单也查一下。']]);
+    await s.close();
+  }
+});
 await test('回头找的时候那台没应答：先不列，也不丢，下一次读的时候再找', async () => inBrowser(async (mem) => {
   let s = await open({ slow: true, shelf: shelf() });
   s.datasource.size = 4;
@@ -1305,6 +1334,18 @@ await test('那边把排着的几句并成一件交给它：都算收下了；�
   arrive(s, '核一下五号仓');
   await s.seat.refresh(true); await frame();
   assert.deepEqual(sentOf(s), ['transcript:核一下']);
+  await s.close();
+});
+await test('宿主替目标补的那一行里写着「停下」：他还排着的「停下」照旧列着，到了才收', async () => {
+  const s = await open();
+  await s.seat.refresh(); s.stands(true);
+  await say(s, '先核三号仓'); await say(s, '停下');
+  arrive(s, '先核三号仓');
+  s.datasource.log = [...s.datasource.log, said(s.datasource.log.at(-1).seq + 1, '[宿主提示 · 目标还开着]\n上面这句话要是叫你停（停下、先别做了），先停目标。', { from: 'goal-open' })];
+  await s.seat.refresh(true); await frame();
+  assert.deepEqual(sentOf(s), ['queued:停下']);
+  arrive(s, '停下'); await s.seat.refresh(true); await frame();
+  assert.deepEqual(sentOf(s), []);
   await s.close();
 });
 await test('那边把换行、空格改过的也认得', async () => {

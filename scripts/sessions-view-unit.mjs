@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, firstUp, forget, goalLine, goalOpen, goOf, harnessText, inlineOnly, inPlace, lastSaid, letAllGo, letAsk, letGo, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, placesOf, plain, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toneOf, unanswered, unread, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, firstUp, forget, goalLine, goalOpen, goOf, harnessText, inlineOnly, inPlace, lastSaid, letAllGo, letAsk, letGo, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noStopText, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, placesOf, plain, readsWhen, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toneOf, unanswered, unread, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
 import { notWoken } from '../web/src/seat-session.ts';
@@ -500,6 +500,11 @@ test('它说完了、话里在问他：记下问的是哪一句、几时说的�
   assert.equal(tail(they('把周期排成一张表', 1), it([words(ASK), use], 2)).asks, undefined, '说了一句又接着干活的，不是停下来问');
   assert.equal(tail(they('排', 1), { ...it('长'.repeat(300) + '，三号泵要不要先停？', 2) }).asks.ask.length, 200);
 });
+test('目标还开着的，宿主在他那句后面补一行：不算谁说的话；他那句没答完照旧写着，答完了算他叫它做的', () => {
+  const him = { ...they('先停三号。', 1), from: 'user' }, note = { ...they('[宿主提示 · 目标还开着]\n上面这句话要是叫你停，先停目标。', 2), from: 'goal-open' };
+  assert.deepEqual(tail(him, note), { said: undefined, left: { ask: '先停三号。', at: 1 }, spoke: 1 });
+  assert.deepEqual(tail(him, note, it(five, 3)), tail(him, it(five, 3)));
+});
 test('在问他的那段话里有现成的回答：整段都读到了才给，带着整段；只读到一截的、问在「下一步」里的只写问的那句', () => {
   const asked = '两台都量完了。\n\n建议先停三号。\n\n先停三号可以吗？', best = [{ text: '按你推荐的做' }], start = they('量一下', 1);
   const plainly = { ask: '先停三号可以吗？', about: '两台都量完了。 建议先停三号。', at: 2 };
@@ -779,7 +784,7 @@ test('别的会话发来的：写它的名字，外面那层标签拿掉；节�
   assert.deepEqual([say(quoted, 'user').by, say(quoted, 'user').text], ['person', quoted]);
 });
 test('节点写了来历的先照来历：不是谁在说话的（宿主、目标、交接、后台任务）都算系统提示，哪怕开头看不出来', () => {
-  for (const from of ['host', 'goal', 'inject', 'subagent-settled', '没见过的来历']) assert.equal(say('接着做第二步', from), null, from);
+  for (const from of ['host', 'goal', 'goal-open', 'inject', 'subagent-settled', '没见过的来历']) assert.equal(say('接着做第二步', from), null, from);
   for (const from of ['user', 'user-question-reply', 'a2a-owner-proxy', 'a2a-relay']) assert.equal(say('接着做第二步', from).text, '接着做第二步', from);
   assert.equal(say('[Request interrupted by user]', 'user'), null);
   assert.equal(say('<command-name>/compact</command-name>', 'user'), null);
@@ -1081,11 +1086,27 @@ test('别的电脑上开着的窗口，能说话的在这里就回得了；停�
   const rows = [onList(farRow({ state: 'stopped', why: 'dialog', at: NOW }, 'claude-code:1')), onList(farRow({ waiting: [{ what: '选哪家？', since: ago(3) }] }, 'claude-code:2'))];
   assert.deepEqual([first(rows, SEEN)?.id, first(rows.slice(0, 1), SEEN)?.id], ['claude-code:2', 'claude-code:1'], '先替他开在这里回得了的');
 });
+test('它在忙的时候说一句，几时读得到：两种都行的给他挑，只有一种的写明是哪种；没说的（旧版）不猜', () => {
+  const can = (...more) => readsWhen(farRow({ can: ['read', 'say', ...more] }));
+  assert.deepEqual([can('steer', 'queue', 'stop'), can('queue', 'steer'), can('steer', 'stop'), can('queue'), can(), can('stop')], ['both', 'both', 'step', 'turn', undefined, undefined]);
+  assert.deepEqual(['codex:1', 'pi-web:1', 'antigravity:1'].map((id) => readsWhen(farRow({ harness: id.split(':')[0], can: ['read', 'say', 'queue'] }, id))), ['turn', 'turn', 'turn'], '哪一家都照行上写的');
+  assert.equal(readsWhen(listOf(session('session-1', { can: ['read', 'say', 'stop'] }))[0]), 'both', '节点自己的会话两种都行，行上不写');
+});
+test('停不了的写明为什么、去哪停；没说的、说了别的都不写。它闲着的时候也摆着，不说「现在」', () => {
+  const told = ['no-entry', 'no-server', 'older'].map((why) => noStopText(why));
+  assert.deepEqual(told, ['要停下它，去它的窗口里按 Esc：这个程序没留从外面停的入口。', '要停下它，去它自己的窗口里停：这个 Codex 没开共用服务，从外面停不了，也插不了话。', '要停下它，去它自己的窗口里停：那台电脑上的程序还是旧的，换成新的才能从这里停、插话。']);
+  for (const why of [undefined, '', 'off', 'window', 'access', 'exited', 'dialog', 'lost', 'ambiguous', 'new-one', 'constructor', '__proto__', 'toString']) assert.equal(noStopText(why), undefined, String(why));
+});
 test('只能看的，写明为什么：那台没打开、窗口不对、结束了、「终端」不收字、那台不认他从这里说的话；没说为什么的照旧', () => {
   const at = (mute, heard = true) => muteText(farRow({ can: ['read'], ...(mute ? { mute } : {}) }), heard);
-  assert.deepEqual([at('off'), at('window'), at('exited'), at(undefined, false), at(), at('new-one')], ['那台电脑上还没打开「替你打字」，在这里只能看。要说话，去它自己的窗口里说。', '它不在能代打的窗口里（只认 Mac 的「终端」和 tmux），在这里只能看。要说话，去它自己的窗口里说。', '它已经结束了，在这里只能看。',
+  assert.deepEqual([at('off'), at('window'), at('exited'), at(undefined, false), at(), at('new-one')], ['那台电脑上还没打开「替你打字」，在这里只能看。要说话，去它自己的窗口里说。', '它不在能代打的窗口里（Mac 上只认「终端」和 tmux），在这里只能看。要说话，去它自己的窗口里说。', '它已经结束了，在这里只能看。',
     '那台现在不认你从这里说的话，在这里只能看。要说话，去它自己的窗口里说。', '这个会话在这里只能看。要说话，去它自己的窗口里说。', '这个会话在这里只能看。要说话，去它自己的窗口里说。']);
   assert.equal(at('access'), '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，在这里只能看。点过以后一两分钟，这里就又能说了。要说话，去它自己的窗口里说。');
+  // 弹着一道题、一个框的：题和要批的上面就能答，先答；这里答不了的，写去哪答
+  assert.equal(at('dialog'), '它的窗口里弹着一道题，或者一个要你点的框，在这里只能看。答了以后一两分钟，这里就又能说了。要说话，去它自己的窗口里说。');
+  const above = '先答上面那一件。答了以后一两分钟，这里就又能说了。', asks = (more) => muteText(farRow({ can: ['read'], mute: 'dialog', state: 'stopped', why: 'dialog', ...more }), true);
+  assert.deepEqual([asks({ waiting: [{ what: '选哪家？', since: ago(3), key: 'k1', questions: [{ id: 'a', question: '选哪家？', options: [{ label: '近的' }, { label: '远的' }] }] }] }), asks({ permits: [{ key: 'p1', tool: 'Bash', at: ago(3) }] })], [above, above]);
+  for (const more of [{ waiting: [{ what: '选哪家？\n1. 近的\n2. 远的', since: ago(3) }] }, { held: [{ id: 1, by: '合成备料席', at: ago(3), todo: { title: '领两套轴承' } }] }]) assert.equal(asks(more), at('dialog'), '上面写着、可是在这里答不了的，或者说的是另一件');
   const other = (harness, mute, heard = true) => muteText(farRow({ harness, can: ['read'], ...(mute ? { mute } : {}) }), heard);
   assert.deepEqual([other('codex'), other('pi-web'), other('codex', 'off'), other('pi-web', undefined, false), other('codex', 'exited')], ['Codex 的会话在这里只能看。要说话，去 机器一 的 Codex 里说。', 'Pi Web 的会话在这里只能看。要说话，去 机器一 的 Pi Web 里说。',
     '那台电脑上还没打开「替你打字」，在这里只能看。要说话，去 机器一 的 Codex 里说。', '那台现在不认你从这里说的话，在这里只能看。要说话，去 机器一 的 Pi Web 里说。', '它已经结束了，在这里只能看。'], '一个程序管着好些会话的，写去哪台的哪一个里说');

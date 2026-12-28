@@ -46,7 +46,7 @@ import { noteSaid } from '../owner-asks';
 import { AS_PEER, byHand, newerIn, type Doing, type SessionEvent, type SessionResult } from '../seat-session';
 import { changeModel, readModels } from '../session-model';
 import { OPENERS, pathParts } from '../session-open';
-import { addPhrase, answeredBy, badgeOf, beside, choosing, countText, elsewhere, ENDLESS, far, firstUp, fromWeb, goalLine, harnessText, inPlace, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, movedAt, muteText, needOfAsk, needsOf, nextRead, noteAsleep, noteStopped, offerText, outsideRows, partOf, parts, pauseFirst, PHRASES, phrasesFor, placesOf, plain, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
+import { addPhrase, answeredBy, badgeOf, beside, choosing, countText, elsewhere, ENDLESS, far, firstUp, fromWeb, goalLine, harnessText, inPlace, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, movedAt, muteText, needOfAsk, needsOf, nextRead, noStopText, noteAsleep, noteStopped, offerText, outsideRows, partOf, parts, pauseFirst, PHRASES, phrasesFor, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
   pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toneOf, unread, withPin, withSeen, wordsFor, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type TaskSaid } from '../sessions-view';
 import { letAskGo } from '../todo-send';
 import type { Todo } from '../todo-view';
@@ -271,7 +271,7 @@ const Asked = ({ need: { ask, at, options }, children, ...rest }: { need: Need; 
 interface Marked { change: (to: (m: Marks) => Marks) => void; onPut: (words: string, was?: string) => void }
 function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPut, ...acts }: Acts & Marked & { row: Row; badge: Badge; asks: readonly AskHim[]; pinned: boolean; onPin: (on: boolean) => void; onLetGo: () => void }) {
   const { message } = App.useApp();
-  const [stop, setStop] = useState<(() => void) | null>(null), [shut, setShut] = useState(false), laid = useRef<readonly string[]>([]);
+  const [stop, setStop] = useState<(() => void) | null>(null), [halting, setHalting] = useState(false), [shut, setShut] = useState(false), laid = useRef<readonly string[]>([]);
   // 在这里打不开的，它最后说的就摆在窗口里：摆出来就算看过
   const opens = row.can.includes('read'), says = row.can.includes('say'), choice = choosing(row), needs = needsOf(row), count = countText(row);
   /** 在这里回不了的，写明到哪去答 */
@@ -308,7 +308,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
           : row.site && <ToDsh size="small" row={row} asleep={acts.asleep}>在 DSH 打开</ToDsh>}
         {/* 它问的、停在弹窗上的，点了就不算等他；草稿、请他办的事，各有自己的「不用」 */}
         {loose > own && <Button size="small" onClick={onLetGo} title="不再放在「等你」里" data-testid="session-let-go">{loose > 1 ? '都不用管了' : '不用管了'}</Button>}
-        {stop && (row.state === 'working' || row.permits?.length) && row.can.includes('stop') && <Button size="small" danger onClick={stop} data-testid="session-stop">停下这一轮</Button>}
+        {stop && (row.state === 'working' || row.permits?.length) && row.can.includes('stop') && <Button size="small" danger loading={halting} onClick={stop} data-testid="session-stop">{halting ? '正在停' : '停下这一轮'}</Button>}
       </div>
     </header>
     {strip.length > 0 && <div className="wm-state wm-ss-todo" data-tone={toneOf('waiting')} hidden={shut} data-testid="session-todo">{strip.map(card)}
@@ -319,7 +319,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
       <div className="wm-decision-lines"><span>问的是：{plain(h.ask)}</span></div>
       <div className="wm-decision-actions"><Button onClick={() => letAskGo(row, { ask: h.ask, at: h.askedAt }, change, message, '知道了，收起来了')} data-testid="answered-seen">知道了</Button></div>
     </div>)}</div>}
-    {opens ? <Conversation row={row} onRead={onRead} {...acts} onStop={setStop} />
+    {opens ? <Conversation row={row} onRead={onRead} {...acts} onStop={setStop} onHalting={setHalting} />
       : <div className="wm-ss-pad" data-testid="session-said">
         {lastWords(row)}
         <p className="wm-ss-quiet">{row.ambiguous ? '多台机器上报了同一编号，无法确定正文来自哪台。请在原来的窗口里查看。'
@@ -328,7 +328,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
   </>;
 }
 
-function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, was, onRead, onActed, onStopped, onChoice, onTold, onSaid, asleep, onAsleep, onStop, onFile, hold, drafts, onDrafted, words, onPlaced, fold, onFold }: Acts & { row: Row; onStop: (stop: (() => () => void) | null) => void }) {
+function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, was, onRead, onActed, onStopped, onChoice, onTold, onSaid, asleep, onAsleep, onStop, onHalting, onFile, hold, drafts, onDrafted, words, onPlaced, fold, onFold }: Acts & { row: Row; onStop: (stop: (() => () => void) | null) => void; onHalting: (on: boolean) => void }) {
   const { message } = App.useApp();
   const { show, close } = useDialog<ConversationStopParams>('dsh-conversation-stop');
   useEffect(() => () => close(), [close]);
@@ -392,10 +392,12 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
           if (!r.ok && r.asleep) slept.current();
           return r;
         },
+        // 别的电脑上的，要看到它真停了才有答复，常要几秒。没停成的，为什么、去哪办，留久一点让他看完
         stop: async (signal) => {
+          onHalting(true);
           const r = done(await source.stop(signal));
           if (r.ok) stopped.current();
-          if (!signal.aborted) void message[r.ok ? 'info' : 'warning'](r.ok ? r.data : r.text);
+          if (!signal.aborted) void (r.ok ? message.info(r.data) : message.warning(r.text, 8));
           return r;
         },
       },
@@ -408,8 +410,9 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
   useEffect(() => { conversation?.setStanding(standing.current); }, [conversation, row.state, row.at, row.asked, row.waiting?.length, asleep]);
   useEffect(() => { conversation?.setFiles(files); }, [conversation, files]);
   useEffect(() => { hold.current = () => conversation?.hold(); }, [conversation, hold]);
-  // 打进窗口的没有先后可选：它在忙，话就排在它自己那里
-  useEffect(() => { conversation?.setSendMode(slow ? 'steer' : how); }, [conversation, slow, how]);
+  /** 它在忙的时候，这一句几时读得到。只有一种的不用他挑；那台没说的旧版，一律当插话送 */
+  const when = readsWhen(row), mode = when === 'both' ? how : when === 'turn' ? 'queue' : 'steer';
+  useEffect(() => { conversation?.setSendMode(mode); }, [conversation, mode]);
   const onState = useCallback((on: () => void) => conversation?.state.subscribe(on) ?? (() => {}), [conversation]);
   /** 那台把他从这里说的话当他本人说的（true），还是当代办的（false）；还没读到是 null。别的电脑上的窗口只认他本人说的 */
   const voice = useSyncExternalStore(onState, () => conversation?.state.getSnapshot().voice ?? null), says = row.can.includes('say') && !(slow && voice === false);
@@ -422,9 +425,9 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
     conversation?.setModel(seat === 'none' ? null : seat === 'pick' ? { pick: true } : seat === 'open' ? { open: () => openHands.current() } : { title: fromWeb(row) ? '现在还不能从这里换' : '要换，在它自己的窗口里换' });
   }, [conversation, seat]);
   useEffect(() => {
-    onStop(conversation && (() => () => { void conversation.stop(); }));
+    onStop(conversation && (() => () => { void conversation.stop().finally(() => onHalting(false)); }));
     return () => onStop(null);
-  }, [conversation, onStop]);
+  }, [conversation, onStop, onHalting]);
   useRepeat(async () => {
     if (!conversation) return;
     // 刷新以后，还没看到的那几句也算刚说的
@@ -450,6 +453,8 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
   /** 点一下就填进输入框的现成话：还没动过的换成新点的这句 */
   const ready = [DONE, ...PHRASES, ...OPENERS, ENDLESS, MORE_ROUNDS, ...taskWords(task), ...taskWords(row.asks?.task)];
   const put = (words: string) => conversation?.edit((draft) => addPhrase(draft, words, ready));
+  /** 停不了它的，去哪停 */
+  const there = says && !row.can.includes('stop') ? noStopText(row.cannot?.stop) : undefined;
   const choosing = choose.current = (words: string, was: string) => conversation?.edit((draft) => swapPhrase(draft, was, words, ready));
   useEffect(() => { if (conversation && words) { choosing(words, was ?? ''); if (why) conversation.setUnsent(why); onPlaced(); } }, [conversation, words]);
   return <>
@@ -462,7 +467,7 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
     {/* 还在取的时候就写上，不等他找输入框 */}
     {!says && <p className="wm-ss-pad wm-ss-quiet" data-testid="session-mute">{muteText(row, voice !== false)}</p>}
     {row.mute === 'exited' && <TakeUp row={row} me={me} onOpened={onOpened} />}
-    {says && row.as_peer && <p className="wm-ss-peer wm-ss-quiet" data-testid="session-as-peer">{AS_PEER}</p>}
+    {says && (row.as_peer || there) && <p className="wm-ss-peer wm-ss-quiet">{row.as_peer && <span data-testid="session-as-peer">{AS_PEER}</span>}{there && <span data-testid="session-no-stop">{there}</span>}</p>}
     {/* 停在一道题上的，说什么它都还读不到：先答上面那道 */}
     {conversation && says && !held && <div className={every ? 'wm-ss-say every' : 'wm-ss-say'} data-testid="session-phrases">
       {(blank ? OPENERS : phrasesFor(row)).map((p) => <Button key={p} onClick={() => put(p)}>{p}</Button>)}
@@ -471,7 +476,8 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
         : voice === false && row.site && <ToDsh row={row} first={async () => { const done = await conversation.copy(more); setCopied(done); return done; }} data-testid="session-endless-there">
           {copied === undefined ? `${called}（复制好，去 DSH 说）` : copied ? '已复制，在那边贴上、发出' : '没复制成，再点一次'}</ToDsh>)}
       <Button className="wm-ss-say-more" onClick={() => setEvery(!every)} data-testid="session-phrases-more">{every ? '收起' : '更多'}</Button>
-      {working && !slow && <Segmented value={how} onChange={setHow} options={[{ value: 'queue', label: '排在后面' }, { value: 'steer', label: '现在插话' }]} data-testid="session-how" />}
+      {working && (when === 'both' ? <Segmented value={how} onChange={setHow} options={[{ value: 'queue', label: '排在后面' }, { value: 'steer', label: '现在插话' }]} data-testid="session-how" />
+        : when && <span className="wm-ss-when wm-ss-quiet" data-testid="session-when">{when === 'step' ? '它做完手上这一步就读到' : '这一轮完了它才读到'}</span>)}
     </div>}
   </>;
 }

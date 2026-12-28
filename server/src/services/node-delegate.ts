@@ -57,7 +57,7 @@ function validPin(peer: PinnedPeer | undefined): peer is PinnedPeer {
 const READ_TIMEOUT_MS = 8_000;
 /** 读一页：会话在别的机器上的，节点转头去问那台机器，自己最多等十秒 */
 export const PAGE_TIMEOUT_MS = 12_000;
-/** 说话要等得久一点：闲着的会话已经从内存里收起来了，节点先把它叫醒再送话，最长要半分钟 */
+/** 说话、停下要等得久一点：闲着的会话已经从内存里收起来了，节点先把它叫醒再送话；停别的电脑上的，要看到它真停了才回。最长都要半分钟 */
 export const PROMPT_TIMEOUT_MS = 45_000;
 
 // Bound the node response before giving it to a JSON reader.
@@ -94,8 +94,11 @@ const asEvents = (send: typeof fetch, said: boolean, places: { after?: number; s
 const NOT_WOKEN = ['memory', 'excluded', 'loading', 'reset', 'failed'];
 /** 话没打进别的电脑上开着的窗口（0.8.32 起），那台说的是为什么。页面照着写成人话（web/src/node-session.ts 的 NOT_TYPED） */
 const NOT_TYPED = ['off', 'window', 'exited', 'dialog', 'draft', 'view', 'closed', 'access', 'unsent'];
+/** 别的电脑上的会话，现在插不了话、停不下来，为什么（0.8.41 起）：那个程序没留入口；那个 Codex 没接共用的后台服务；那台的程序是旧版；后面几样和不能打字的同义；两台都报了它；那台没声了。
+ *  清单那一行上写的，和停的时候回的，是同一套 */
+export const CANNOT = ['no-entry', 'no-server', 'older', 'off', 'window', 'access', 'exited', 'dialog', 'ambiguous', 'lost'];
 /** 文件读不出来（0.8.40 起）：那台电脑的屏幕上正问让不让读这个文件夹 */
-const REASONS = new Map<string, readonly string[]>([['not-live', NOT_WOKEN], ['window', NOT_TYPED], ['unreadable', ['asks']]]);
+const REASONS = new Map<string, readonly string[]>([['not-live', NOT_WOKEN], ['window', NOT_TYPED], ['no-stop', CANNOT], ['unreadable', ['asks']]]);
 /** 文件在会话的文件夹外面，要他再点一样才给看（0.8.39 起） */
 export const HANDED = 'session.handed';
 type Refusal = UserFailure & { why?: unknown; confirm?: unknown; needs?: unknown; bytes?: unknown; most?: unknown };
@@ -187,7 +190,7 @@ export abstract class NodeDelegateService extends Service {
     } catch { return silent(); }
   }
 
-  /** 节点客户端。代办人只用于节点留痕，不参与授权。SDK 回失败时只留代号和说法，没叫醒的原因（why）从节点的答复里另外取 */
+  /** 节点客户端。代办人只用于节点留痕，不参与授权。SDK 回失败时只留代号和说法，为什么没送到、没停成（why）从节点的答复里另外取 */
   protected clientFor(node: PinnedPeer, delegate: NonNullable<Awaited<ReturnType<NodeDelegateService['storedDelegate']>>>['delegate'],
     actor: { principal: string; display_name: string }, { timeoutMs = READ_TIMEOUT_MS, said = false, after, skip }: { timeoutMs?: number; said?: boolean; after?: number; skip?: number } = {}) {
     const send = asEvents(boundedFetch(timeoutMs), said, { after, skip });
@@ -200,7 +203,8 @@ export abstract class NodeDelegateService extends Service {
         return reply;
       },
     });
-    return { ...client, prompt: async (...ask: Parameters<typeof client.prompt>) => { const result = await client.prompt(...ask); return result.ok ? result : { ...result, why }; } };
+    const telling = <A extends unknown[], R extends { ok: boolean }>(send: (...ask: A) => Promise<R>) => async (...ask: A) => { const result = await send(...ask); return result.ok ? result : { ...result, why }; };
+    return { ...client, prompt: telling(client.prompt), stop: telling(client.stop) };
   }
 
   private async pairingRequest(peer: PinnedPeer, fields: JsonObject): Promise<UserResult<{ body: JsonObject }>> {
