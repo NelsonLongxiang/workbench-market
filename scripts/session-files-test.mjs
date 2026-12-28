@@ -71,7 +71,7 @@ try {
     assert.deepEqual((await pair({ action: 'poll', handle: started.json.handle, use }, opts)).json, { ok: true, state: 'approved' });
   };
   /** 清单上写的：哪几台看得了文件 */
-  const canSee = async (opts = owner) => (await srv.call('GET', LIST, opts)).json.nodes.filter((n) => n.files === true).map((n) => n.id);
+  const canSee = async (opts = owner) => (await srv.call('GET', LIST, opts)).json.nodes.filter((n) => n.files === true).map((n) => n.id).sort();   // 清单按地址排，端口每次不同
   /** 要一个文件：状态、头、字节 */
   const take = async (path = '交付/报告.html', opts = owner) => { const r = await srv.send('GET', q('file', path), opts); return { status: r.status, headers: r.headers, bytes: Buffer.from(await r.arrayBuffer()) }; };
   const codes = (got) => got.map((r) => [r.status, r.json.code]), twice = (x) => [x, x];

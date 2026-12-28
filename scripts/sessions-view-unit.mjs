@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, firstUp, forget, goalLine, goalOpen, goOf, harnessText, inlineOnly, inPlace, lastSaid, letAllGo, letAsk, letGo, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, PHRASES, phrasesFor, pickedSession, placesOf, plain, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toneOf, unanswered, unread, withAnswered, withChoice, withDrafts, withGoal, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, firstUp, forget, goalLine, goalOpen, goOf, harnessText, inlineOnly, inPlace, lastSaid, letAllGo, letAsk, letGo, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, placesOf, plain, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toneOf, unanswered, unread, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
 import { notWoken } from '../web/src/seat-session.ts';
@@ -339,10 +339,10 @@ test('目标没做完、停在那里要他说一声的，算「停了」；他�
   const said = { said: { text: '做了一半', at: ago(5) } };
   assert.deepEqual([at({ ...said, goal: goal('blocked') }, { ...SEEN, since: ago(9) }), at({ goal: goal('blocked'), waiting: [{ what: '选' }] }), at({ goal: goal('blocked'), at: ago(90) })], ['unread', 'waiting', 'old']);
 });
-test('「恢复目标」只给一声就接着转的：按停了、停着；别的停法、在转、没有目标的不给；那台说不出来的照记录认；叫不醒的、模型用不了的都不给', () => {
+test('「恢复目标」给一声就接着转的：按停了、停着，它自己说做不下去的另写一句；别的停法、在转、没有目标的不给；那台说不出来的照记录认；叫不醒的、模型用不了的都不给', () => {
   const at = (more, asleep) => standingOf(listOf(session('s', more))[0], asleep).goal;
-  assert.deepEqual(['paused', 'disarmed', 'blocked', 'round-limit', 'complete', '将来的停法'].map((why) => at({ goal: goal(why) })), [true, true, false, false, false, false]);
-  assert.deepEqual([at({ goal: goal() }), at({ goal: null }), at({}), at({}, true), at({ goal: goal('paused') }, true)], [false, false, undefined, false, false]);
+  assert.deepEqual(['paused', 'disarmed', 'blocked', 'round-limit', 'complete', '将来的停法'].map((why) => at({ goal: goal(why) })), [true, true, 'blocked', false, false, false]);
+  assert.deepEqual([at({ goal: goal() }), at({ goal: null }), at({}), at({}, true), at({ goal: goal('paused') }, true), at({ goal: goal('blocked') }, true)], [false, false, undefined, false, false, false]);
   assert.deepEqual([at(broke('AUTH')), at(broke('NO_ADAPTER', { goal: goal('disarmed') })), at(broke('SERVER', { goal: goal('disarmed') })), at(broke('SERVER'))], [false, false, true, undefined]);
 });
 test('输入框上面那一排：等着他的只有一件、又要他亲手办的，头一句换成「我弄好了」；还等着别的、是以前问的、不用他动手的，照旧', () => {
@@ -350,30 +350,24 @@ test('输入框上面那一排：等着他的只有一件、又要他亲手办�
   assert.deepEqual([of({ asks: by('我弄好了') }), of({ waiting: [{ what: said }] })], Array(2).fill(['我弄好了', ...PHRASES.slice(1)]));
   for (const more of [{}, { asks: by(PHRASES[0]) }, { asks: by('我弄好了', { past: true }) }, { asks: by('我弄好了'), waiting: [{ what: '备件换不换？建议换。' }] }, { waiting: [{ what: said }, { what: '备件换不换？建议换。' }] }, { asks: by('', { replies: [{ text: '我弄好了', says: '1. 登录' }, { text: PHRASES[0], says: '2. 换锁' }] }) }]) assert.equal(of(more), PHRASES, JSON.stringify(more));
 });
-test('常用的话后面再给一段：没有目标、做完了的叫它自己一直做，轮数用完的再加几轮；恢复一下就行的、它说做不下去的、在转的不给；在干活、在等人、叫不醒、模型用不了的也不给', () => {
+test('常用的话后面再给一段：没有目标、做完了的叫它自己一直做，轮数用完的再加几轮；有「恢复目标」的、在转的不给；在干活、在等人、叫不醒、模型用不了的也不给', () => {
   const at = (more, seen = false, asleep = false) => wordsFor(listOf(session('s', more))[0], seen, asleep);
   assert.deepEqual([at({ goal: null }), at({ goal: goal('complete') }), at({ goal: goal('round-limit') })], [ENDLESS, ENDLESS, MORE_ROUNDS]);
   assert.deepEqual(['paused', 'disarmed', 'blocked', '将来的停法', undefined].map((why) => at({ goal: goal(why) })), Array(5).fill(undefined));
   assert.deepEqual([at({}), at({}, true), at({ goal: null }, true)], [ENDLESS, undefined, ENDLESS], '说不出来的看记录，说得出来的照它说的');
   assert.deepEqual([at({ state: 'working' }), at({ waiting: [{ what: '选' }] }), at({ state: 'lost' }), at({}, false, true), at(broke('AUTH')), at(broke('UNKNOWN_MODEL')), at(broke('RATE_LIMIT'))], [...Array(6).fill(undefined), ENDLESS]);
 });
-test('「先别动，等我看完」：目标在转、停着随时会接着转的，先按停目标再说这一句；别的只说这一句', () => {
-  const stop = PHRASES[3], plan = (goal) => withGoal(stop, goal, true);
-  for (const at of [goal(), goal('disarmed')]) {
-    const { command, text, done, refused } = plan(at);
-    assert.deepEqual([command, text], ['/goal pause', stop]);
-    assert(done.startsWith('目标先按停了') && refused.startsWith('目标没停住'));
+const GOALS = [undefined, null, goal(), ...['paused', 'disarmed', 'blocked', 'round-limit', 'complete', '将来的停法'].map(goal)];
+test('「先别动，等我看完」：目标在转、停着随时会接着转的，先按停目标；别的不用按', () => {
+  for (const words of [PHRASES[3], ` ${PHRASES[3]}。\n`]) for (const at of GOALS) {
+    const plan = pauseFirst(words, at);
+    if (at?.state !== 'active' && at?.why !== 'disarmed') { assert.equal(plan, undefined, JSON.stringify(at)); continue; }
+    assert.equal(plan.command, '/goal pause');
+    assert(plan.done.startsWith('目标先按停了') && plan.refused.startsWith('目标没停住'));
   }
-  for (const at of [undefined, null, ...['paused', 'blocked', 'round-limit', 'complete', '将来的停法'].map(goal)]) assert.deepEqual(plan(at), { text: stop }, JSON.stringify(at));
 });
-test('「接着做」：停着的目标接上，不另说；轮数用完的先加轮数；没有目标、在转、做完了的只说这一句。那台说不出来的照记录认。他自己打的「继续」一样算，别的话一个字不动', () => {
-  const go = PHRASES[1], plan = (goal, words = go, seen = false) => { const { refused, ...p } = withGoal(words, goal, seen); assert.equal(!!p.command, !!refused?.startsWith('目标没接上')); return p; }, resume = { command: '/goal resume' };
-  assert.deepEqual(['disarmed', 'paused', 'blocked'].map((why) => plan(goal(why))), [resume, resume, resume]);
-  assert.deepEqual(plan(goal('round-limit')), { text: MORE_ROUNDS });
-  for (const at of [null, goal(), goal('complete'), goal('将来的停法')]) assert.deepEqual(plan(at), { text: go }, JSON.stringify(at));
-  assert.deepEqual([plan(undefined), plan(undefined, go, true), plan(null, go, true), plan(goal('complete'), go, true)], [{ text: go }, resume, { text: go }, { text: go }], '说不出来的看记录，说得出来的照它说的');
-  assert.deepEqual(['继续', ' 继续。\n', '接着做！'].map((words) => plan(goal('paused'), words)), [resume, resume, resume]);
-  for (const words of ['接着做第二件', '先别动', '继续继续', '/goal resume', PHRASES[0], `${go}\n${PHRASES[2]}`]) assert.deepEqual(plan(goal('disarmed'), words), { text: words });
+test('「继续」「接着做」和别的话，不管目标停没停、怎么停的，都不替他动目标', () => {
+  for (const words of ['继续', ' 继续。\n', PHRASES[1], `${PHRASES[1]}！`, '接着做第二件', '先别动', `${PHRASES[3]}这一页`, '/goal resume', '/goal pause', MORE_ROUNDS, ENDLESS, PHRASES[0], PHRASES[2]]) for (const at of GOALS) assert.equal(pauseFirst(words, at), undefined, `${words} ${JSON.stringify(at)}`);
 });
 test('没入网、目标没做完的另列：写着在哪台、那台认得就直接开到它；按机器、按名字一样找；没报的没有', () => {
   const list = (id, address, more) => ({ node: node(id, address), sessions: [], ...more }), one = (id, name) => ({ id, name, goal: goal('disarmed') });

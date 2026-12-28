@@ -46,8 +46,8 @@ import { noteSaid } from '../owner-asks';
 import { AS_PEER, byHand, newerIn, type Doing, type SessionEvent, type SessionResult } from '../seat-session';
 import { changeModel, readModels } from '../session-model';
 import { OPENERS, pathParts } from '../session-open';
-import { addPhrase, answeredBy, badgeOf, beside, choosing, countText, elsewhere, ENDLESS, far, firstUp, fromWeb, goalLine, harnessText, inPlace, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, movedAt, muteText, needOfAsk, needsOf, nextRead, noteAsleep, noteStopped, offerText, outsideRows, partOf, parts, PHRASES, phrasesFor, placesOf, plain, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
-  pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toneOf, unread, withGoal, withPin, withSeen, wordsFor, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type TaskSaid } from '../sessions-view';
+import { addPhrase, answeredBy, badgeOf, beside, choosing, countText, elsewhere, ENDLESS, far, firstUp, fromWeb, goalLine, harnessText, inPlace, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, movedAt, muteText, needOfAsk, needsOf, nextRead, noteAsleep, noteStopped, offerText, outsideRows, partOf, parts, pauseFirst, PHRASES, phrasesFor, placesOf, plain, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
+  pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toneOf, unread, withPin, withSeen, wordsFor, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type TaskSaid } from '../sessions-view';
 import { letAskGo } from '../todo-send';
 import type { Todo } from '../todo-view';
 import { doneWithUndo } from '../undo-message';
@@ -400,8 +400,7 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
         },
       },
       confirmStop: () => new Promise((yes) => { show({ confirm: async () => yes(true), cancel: () => yes(false) }); }),
-      // 框里放着智能体替他拟的：那句总要说出去，不然那份草稿还在等他发
-      plan: (text, seen) => { const p = withGoal(text, latest.current.goal, seen); return desk.view.getSnapshot().held ? { ...p, text } : p; },
+      plan: (text) => pauseFirst(text, latest.current.goal),
     });
     readAt.current = Date.now(); acted.current();
     return mounted;
@@ -440,7 +439,7 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
     if (recent.current.at(-1)?.seq !== was || Date.now() - listedAt.current >= 5_000) { listedAt.current = Date.now(); acted.current(); }
   }, 2_000, conversation !== null);
   /** 目标的事只认他本人的话。那台认的（voice 是 true）就放进输入框；当代办的（false），复制好，到它自己的 DSH 里说；还不知道的不给 */
-  const more = useSyncExternalStore(onState, () => conversation && wordsFor(row, conversation.state.getSnapshot().goal, asleep)), called = more === ENDLESS ? '让它自己一直做' : '再加 20 轮，接着做';
+  const more = useSyncExternalStore(onState, () => conversation && wordsFor(row, !!conversation.state.getSnapshot().goal, asleep)), called = more === ENDLESS ? '让它自己一直做' : '再加 20 轮，接着做';
   const [copied, setCopied] = useState<boolean>();
   /** 旁边开着文件、窗口又矮的，只摆头两句现成话（index.css 的 .wm-ss-say），点了「更多」才都摆出来 */
   const [every, setEvery] = useState(false);

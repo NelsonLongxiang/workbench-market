@@ -64,8 +64,8 @@ export interface SeatSnapshot {
   readonly left: number | null;
   /** 往前补读了几段，还没见到最近一次有人对它说的那句 */
   readonly long: boolean;
-  /** 停着，它的目标还没做完 */
-  readonly goal: boolean;
+  /** 停着，它的目标还没做完；blocked 是它自己说做不下去的 */
+  readonly goal: boolean | 'blocked';
   /** 停着，说了它还没看的有几句：要等人再说一句，它才接着看 */
   readonly parked: number;
   /** 它停下来让他选的一次。摆不摆由页面定（setChoice） */
@@ -98,7 +98,7 @@ const FIRST: PageAsk = { limit: 40, chars: 2000 }, FILL = 3;
 const MOST = 600, KEEP = 200, WHOLE = 1000;
 
 /** 页面从别处知道的：它在不在干活、停没停（在等人的不算停）、歇没歇着（rests，对它说过的都该在记录里了）；at 是它的记录最后动过的时刻（它那台机器的钟），asked 是几时去问的（这个浏览器的钟），queued 是那台说它那里还排着几句 */
-export interface Standing { readonly running: boolean; readonly stopped: boolean; readonly rests?: boolean; readonly aborted?: true; readonly at?: number; readonly asked: number; readonly goal?: boolean; readonly queued?: number }
+export interface Standing { readonly running: boolean; readonly stopped: boolean; readonly rests?: boolean; readonly aborted?: true; readonly at?: number; readonly asked: number; readonly goal?: boolean | 'blocked'; readonly queued?: number }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /** 同一件事，两次要的长短不一样：短的那份正好是长的那份的开头，也算一样 */
@@ -131,8 +131,8 @@ export function createSeatSessions<Scope>(options: {
   sendMode?: () => 'queue' | 'steer' | undefined;
   /** 停之前先问一句；回 false 就不停 */
   confirmStop?: () => Promise<boolean>;
-  /** 他亲手发的这句，要不要先动它的目标；goal：照记录看，它有没有停着、没做完的 */
-  plan?: (text: string, goal: boolean) => Plan;
+  /** 他亲手发的这句，送去之前要不要先叫那台办一条目标命令。这句话自己总是原样送 */
+  plan?: (text: string) => Plan | undefined;
   /** 它自己写的「当前任务」，读到了更新的一份、或者没有了就说一声 */
   onTask?: (task: TaskSaid | undefined) => void;
   /** 它停下来让人选了、有人理了、过了时间，都说一声；手上这一段看不出来就不说 */
@@ -230,7 +230,7 @@ export function createSeatSessions<Scope>(options: {
   const draw = () => {
     const entries = drawEvents(held, { more: next !== undefined, ends, sentAs, since }), end = entries.at(-2)?.event;
     const left = standing?.stopped && end?.type === LEFT ? end.seq : null;
-    const was = snapshot.getSnapshot(), at = tucked(), long = (was.long || (at > 0 && held[at].type === 'assistant/message' && !standing?.running)) && older() && !opened(held, next !== undefined, since), goal = !!standing?.stopped && (standing.goal ?? goalOpen(held)), parked = parkedNow();
+    const was = snapshot.getSnapshot(), at = tucked(), long = (was.long || (at > 0 && held[at].type === 'assistant/message' && !standing?.running)) && older() && !opened(held, next !== undefined, since), goal = standing?.stopped ? standing.goal ?? goalOpen(held) : false, parked = parkedNow();
     if (was.left !== left || was.long !== long || was.goal !== goal || was.parked !== parked) patch({ left, long, goal, parked });
     const task = options.onTask && taskOf(held);
     if (task?.seq !== wrote?.seq || task?.offer !== wrote?.offer) options.onTask?.(wrote = task);
@@ -468,17 +468,17 @@ export function createSeatSessions<Scope>(options: {
       const how = chosen ?? mode;
       // 页面不知道它在不在忙的（席位会话的抽屉），按人选的算
       const placement: Unseen['placement'] = !chosen && !snapshot.getSnapshot().running ? 'transcript' : how === 'steer' ? 'steering' : 'queued';
-      const typed = content.map((part) => part.text).join('');
+      const text = content.map((part) => part.text).join('');
       const after = held.at(-1)?.seq ?? -1;
       const hand = byHand(snapshot.getSnapshot().voice);
-      // 目标只认他本人的话：代办的照原样说
-      const plan: Plan = (hand.own && options.plan?.(typed, snapshot.getSnapshot().goal)) || { text: typed }, text = plan.text ?? typed;
+      // 目标只认他本人的话：代办的只送这一句
+      const plan = hand.own ? options.plan?.(text) : undefined;
       const asking = new AbortController(), asks: Waits = { stop: asking.signal, confirm: (confirm) => { if (!disposed && confirm !== snapshot.getSnapshot().confirm) patch({ confirm, unsent: null }); } };
       giveUp = () => asking.abort();
       const say = (words: string) => act(() => datasource.send(words, how, abort.signal, hand, asks));
-      let result = await say(plan.command ?? text), told: string | undefined;
-      // 目标那一下有了答复，再说这一句：办成了、没有要说的就到这里；说办不了的，这句照样说。没送到的到此为止，字还留着
-      if (plan.command && !disposed && (result.ok ? plan.text !== undefined : result.error.code === REFUSED)) {
+      let result = await say(plan?.command ?? text), told: string | undefined;
+      // 目标那一下有了答复，再原样说这一句：办成了、那台说办不了，都照样说。没送到的到此为止，字还留着
+      if (plan && !disposed && (result.ok || result.error.code === REFUSED)) {
         told = result.ok ? plan.done : plan.refused;
         result = await say(text);
       }

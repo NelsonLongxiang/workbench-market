@@ -102,7 +102,7 @@ export function SayLine({ useSession, say, giveUp, back }: { useSession: UseSess
   const confirm = useSession((s) => s.confirm), empty = useSession((s) => s.empty);
   const unread = useSession((s) => s.readError?.message);
   const long = useSession((s) => s.long);
-  const voice = useSession((s) => s.voice), goal = useSession((s) => s.goal) && voice === true;
+  const voice = useSession((s) => s.voice), goal = useSession((s) => (s.voice === true ? s.goal : false));
   const [saying, setSaying] = useState(false);
   const resume = async () => { setSaying(true); try { await say('/goal resume'); } finally { setSaying(false); } };
   if (!receipt && !parked && !unsent && !missed && !unread && !long && !goal && !empty && confirm === null && voice !== false) return null;
@@ -118,7 +118,7 @@ export function SayLine({ useSession, say, giveUp, back }: { useSession: UseSess
       : receipt && <p role="status" data-testid="seat-conversation-receipt">{receipt}</p>}
     {empty && <p role="status" data-testid="seat-conversation-empty">还没说过话。在下面说第一句。</p>}
     {long && <p role="status" data-testid="seat-conversation-long">这一轮较长，开头没摆出来：往上翻到头，点「加载更早」</p>}
-    {goal && <p role="status" className="wm-chat-goal" data-testid="seat-conversation-goal">它的目标还没做完，现在停着
+    {goal && <p role="status" className="wm-chat-goal" data-testid="seat-conversation-goal">{goal === 'blocked' ? '它说目标做不下去。先答它缺什么，再点' : '它的目标还没做完，现在停着'}
       <button type="button" className="wm-chat-more" disabled={saying} onClick={() => { void resume(); }}>恢复目标</button></p>}
     {voice === false && <p className="wm-chat-proxy" data-testid="seat-conversation-proxy">{AS_PROXY}</p>}
   </div>;

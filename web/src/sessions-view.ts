@@ -213,13 +213,13 @@ export const drafted = ({ at }: Pick<Asks, 'at'>, { held = [] }: Pick<Row, 'held
 /** 它自己最后有动静是什么时候；几时放了东西等他的不算。空着的看最后一句是几时说的：宿主插的提示、重启也会改记录的时刻，不算它动过 */
 export const movedAt = (r: Pick<Row, 'state' | 'said' | 'at' | 'left' | 'asks'>): number | undefined => (r.state === 'idle' ? r.left?.at ?? r.asks?.at ?? r.said?.at ?? r.at : r.at ?? r.said?.at);
 /** 窗口要知道的：它在不在干活、停没停、清单是几时的、它那里还排着几句。停在一道题上等他答的不算停；断了联系的不知道停没停，也不替它说「已停止」。
- *  goal：它停着的目标，一条命令（/goal resume）就接着转；那台说不出来的不写，窗口照记录认。asleep：从这里叫不醒它，命令也送不到 */
-export const standingOf = (r: Row, asleep = false): { running: boolean; stopped: boolean; rests: boolean; aborted?: true; at?: number; asked: number; goal?: boolean; queued?: number } => ({
+ *  goal：它停着的目标，一条命令（/goal resume）就接着转；blocked 是它自己说做不下去、停在那里的，要先答它；那台说不出来的不写，窗口照记录认。asleep：从这里叫不醒它，命令也送不到 */
+export const standingOf = (r: Row, asleep = false): { running: boolean; stopped: boolean; rests: boolean; aborted?: true; at?: number; asked: number; goal?: boolean | 'blocked'; queued?: number } => ({
   running: r.state === 'working' && !unheard(r), stopped: (r.state === 'idle' || r.state === 'stopped') && !needsOf(r).some((n) => n.stops), at: r.at, asked: r.asked,
   // 歇着：没停在弹窗上，那台队里也没有排着的话。对它说过的都该在记录里了
   rests: (r.state === 'idle' || (r.state === 'stopped' && r.why !== 'dialog')) && !unheard(r) && !r.queued, ...(r.queued ? { queued: r.queued } : {}),
   ...(reportedChat(r) && r.state === 'stopped' && ['interrupted', 'error', 'limit'].includes(r.why ?? '') ? { aborted: true } : {}),
-  ...(asleep || helpless(r) || far(r) ? { goal: false } : r.goal === undefined ? {} : { goal: r.goal?.why === 'paused' || r.goal?.why === 'disarmed' }),
+  ...(asleep || helpless(r) || far(r) ? { goal: false } : r.goal === undefined ? {} : { goal: r.goal?.why === 'blocked' ? 'blocked' : r.goal?.why === 'paused' || r.goal?.why === 'disarmed' }),
 });
 /** 这一轮停下了。记着有事等他的也算：那是另一回事 */
 export const resting = (r: Row): boolean => r.state === 'idle';
@@ -639,21 +639,15 @@ export function phrasesFor(r: Row, now = Date.now()): readonly string[] {
 export const ENDLESS = '照你的系统提示词，给自己建一个长期目标，只管你该管的那一段，内容你自己写：什么算成果、下一件从哪里取。每轮先看上一轮的真实结果，改一条自己的规则，再接下一件。连着三轮没有新成果就换方法，再不行就收住，告诉我缺什么。写业务系统、对外发送仍等我点头。现在就开始。';
 /** 目标的轮数用完了，要他说加几轮，会话自己先加上再接着转 */
 export const MORE_ROUNDS = '目标再加 20 轮，接着做。';
-/** 他说的这一句怎么办。command：先叫那台办的一条目标命令；text：接着说的那句，没有就不说了；done、refused：命令办成了、那台答办不了的时候，写在输入框上面的 */
-export interface Plan { readonly command?: string; readonly text?: string; readonly done?: string; readonly refused?: string }
-/** 「先别动，等我看完」「接着做」连它的目标一起办。目标在转的时候，只说一句停不住它：答完这句，那台马上开下一轮；目标停着的时候，只说一句也只多做一轮。
- *  整句就是这几个字才算，他自己打的也算，别的话原样说。seen：那台说不出目标走到哪的，照记录看有没有停着、没做完的 */
-export function withGoal(words: string, goal: Goal | null | undefined, seen: boolean): Plan {
-  const said = words.trim().replace(/[。！!]$/, ''), why = goal?.state === 'stopped' ? goal.why : undefined;
-  if (said === PHRASES[3] && (goal?.state === 'active' || why === 'disarmed')) {
-    return { command: '/goal pause', text: words, done: '目标先按停了，它不会自己开下一轮。', refused: '目标没停住：那台说现在停不了，可能它已经停着，或者做完了。' };
-  }
-  if (said !== PHRASES[1] && said !== '继续') return { text: words };
-  if (why === 'round-limit') return { text: MORE_ROUNDS };
-  return why === 'disarmed' || why === 'paused' || why === 'blocked' || (goal === undefined && seen)
-    ? { command: '/goal resume', refused: '目标没接上：那台说现在接不了，可能它已经在做、做完了，或者轮数用完了。' } : { text: words };
+/** 他这一句送去之前，先叫那台办的一条目标命令。done、refused：办成了、那台答办不了的时候，写在输入框上面的 */
+export interface Plan { readonly command: string; readonly done: string; readonly refused: string }
+/** 他说的话都原样送到：不换成别的，也不替他多办一件事。「继续」「接着做」就只做这一轮，停着的目标照旧停着，轮数用完的也不替他加；要它接着转，得是他点了写着「恢复目标」「再加 20 轮」的按钮，或者自己打 /goal。
+ *  只有「先别动，等我看完」要先办一件：目标在转的时候，只说一句停不住它，答完这句，那台马上开下一轮。所以先按停目标，再原样说这句。整句就是这几个字才算 */
+export function pauseFirst(words: string, goal: Goal | null | undefined): Plan | undefined {
+  if (words.trim().replace(/[。！!]$/, '') !== PHRASES[3] || !(goal?.state === 'active' || (goal?.state === 'stopped' && goal.why === 'disarmed'))) return undefined;
+  return { command: '/goal pause', done: '目标先按停了，它不会自己开下一轮。', refused: '目标没停住：那台说现在停不了，可能它已经停着，或者做完了。' };
 }
-/** 停着的会话，常用的话后面再给哪一段：没有目标的叫它自己一直做，轮数用完的再加几轮。别的电脑上的窗口没有这种目标，不给。一条命令就接着转的有「恢复目标」，它说做不下去的先答它，都不另给；说了也送不到、做不了的也不给。
+/** 停着的会话，常用的话后面再给哪一段：没有目标的叫它自己一直做，轮数用完的再加几轮。别的电脑上的窗口没有这种目标，不给。一条命令就接着转的、它说做不下去的有「恢复目标」，不另给；说了也送不到、做不了的也不给。
  *  seen：那台说不出目标走到哪的，照记录看有没有没做完的 */
 export function wordsFor(r: Row, seen: boolean, asleep: boolean): string | undefined {
   if (!standingOf(r).stopped || r.waiting?.length || asleep || helpless(r) || far(r)) return undefined;
