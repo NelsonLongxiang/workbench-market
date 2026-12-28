@@ -10,8 +10,8 @@
  *   POST /api/knowledge-tree/knowledge               全团队共养：向已有领域补充知识名词解释
  *   POST /api/knowledge-tree/domains/:id/withdraw    撤回自己建且无子分叉的领域（管理员可撤回任意无子分叉领域）
  *   POST /api/knowledge-tree/knowledge/:id/withdraw  撤回自己写的词条（管理员可撤回任意词条）
- *   POST /api/knowledge-tree/domains/:id/restore     管理员恢复已撤回领域
- *   POST /api/knowledge-tree/knowledge/:id/restore   管理员恢复已撤回词条
+ *   POST /api/knowledge-tree/domains/:id/restore     恢复已撤回领域（本人 5 分钟内可撤销恢复，管理员可随时恢复）
+ *   POST /api/knowledge-tree/knowledge/:id/restore   恢复已撤回词条（本人 5 分钟内可撤销恢复，管理员可随时恢复）
  *   PUT  /api/knowledge-tree/meta                    系统/管理员维护：新增或更新元领域与元领域知识
  *
  * 认人与判权（照 routes/knowledge.ts 口径）：
@@ -209,22 +209,24 @@ export function registerKnowledgeTreeRoutes(app: HttpService, deps: KnowledgeTre
     res.json(out);
   }));
 
-  app.post('/api/knowledge-tree/domains/:id/restore', { action: 'knowledge-tree.meta-manage', kind: 'admin', unauthenticated: 401 }, wrap(async (req, res) => {
-    const c = await decide(req, res, 'knowledge-tree.meta-manage', 'admin');
+  app.post('/api/knowledge-tree/domains/:id/restore', { action: 'knowledge-tree.branch-create', kind: 'write', unauthenticated: 401 }, wrap(async (req, res) => {
+    const c = await decide(req, res, 'knowledge-tree.branch-create', 'write');
     if (!c) return;
     const domainId = parsePosInt(req.params.id);
     if (!domainId) return void res.status(400).json({ error: 'domain_id_invalid', message: '领域编号须为正整数' });
-    const out = await ktree().restoreDomain(domainId, c.display, Date.now());
+    const isAdmin = may(c.actor, 'knowledge-tree.meta-manage', 'admin');
+    const out = await ktree().restoreDomain(domainId, c.display, isAdmin, Date.now());
     if (!out.ok) return void refused(res, out);
     res.json(out);
   }));
 
-  app.post('/api/knowledge-tree/knowledge/:id/restore', { action: 'knowledge-tree.meta-manage', kind: 'admin', unauthenticated: 401 }, wrap(async (req, res) => {
-    const c = await decide(req, res, 'knowledge-tree.meta-manage', 'admin');
+  app.post('/api/knowledge-tree/knowledge/:id/restore', { action: 'knowledge-tree.knowledge-write', kind: 'write', unauthenticated: 401 }, wrap(async (req, res) => {
+    const c = await decide(req, res, 'knowledge-tree.knowledge-write', 'write');
     if (!c) return;
     const entryId = parsePosInt(req.params.id);
     if (!entryId) return void res.status(400).json({ error: 'entry_id_invalid', message: '词条编号须为正整数' });
-    const out = await ktree().restoreKnowledge(entryId, c.display, Date.now());
+    const isAdmin = may(c.actor, 'knowledge-tree.meta-manage', 'admin');
+    const out = await ktree().restoreKnowledge(entryId, c.display, isAdmin, Date.now());
     if (!out.ok) return void refused(res, out);
     res.json(out);
   }));

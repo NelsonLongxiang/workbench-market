@@ -4,12 +4,13 @@
  *   · 三主视角：「知识树视图」（横着看 / 圆着看 / 大纲）、「年轮生长视图」（首屏完整年轮 + 破层/撤回流水 + 贡献榜）、「系统元领域」（全员只读，管理员可维护与恢复已撤回记录）；
  *   · 节点右侧抽屉：绑定元领域、名词解释、补充词条（带字数统计）、向下分叉、本人/管理员撤回。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, App, Button, Card, Col, Descriptions, Divider, Drawer, Empty, Form, Input, List, Modal, Popconfirm, Progress, Row, Segmented, Select, Skeleton, Space, Table, Tag, Typography,
+  Alert, App, Button, Card, Col, Divider, Drawer, Dropdown, Empty, Form, Input, List, Modal, Popconfirm, Progress, Row, Segmented, Select, Skeleton, Space, Table, Tag, Typography,
 } from 'antd';
+import type { InputRef } from 'antd';
 import {
-  ApartmentOutlined, BranchesOutlined, CompassOutlined, EditOutlined, LockOutlined, PlusOutlined, QuestionCircleOutlined, ReloadOutlined, RollbackOutlined, SearchOutlined, StarFilled, UndoOutlined, UnorderedListOutlined,
+  ApartmentOutlined, BranchesOutlined, CompassOutlined, DownOutlined, EditOutlined, LockOutlined, MoreOutlined, PlusOutlined, QuestionCircleOutlined, ReloadOutlined, RightOutlined, RollbackOutlined, SearchOutlined, StarFilled, UndoOutlined, UnorderedListOutlined,
 } from '@ant-design/icons';
 import WmPage from '../../components/WmPage';
 import RelTime from '../../components/RelTime';
@@ -28,7 +29,7 @@ function formatRings(rings: string, exact: boolean): string {
 }
 
 export default function KnowledgeTree() {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [state, setState] = useState<KnowledgeTreeStateResponse | null>(null);
@@ -44,6 +45,7 @@ export default function KnowledgeTree() {
 
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerMetaExpanded, setDrawerMetaExpanded] = useState(false);
 
   // 分叉弹窗状态
   const [branchModalOpen, setBranchModalOpen] = useState(false);
@@ -51,16 +53,86 @@ export default function KnowledgeTree() {
   const [branchPreview, setBranchPreview] = useState<BranchPreview | null>(null);
   const [branchSubmitting, setBranchSubmitting] = useState(false);
   const [branchForm] = Form.useForm();
+  const watchedBranchMetaId = Form.useWatch('meta_domain_id', branchForm) as string | undefined;
+  const metaTouchedRef = useRef(false);
+  const previewSeqRef = useRef(0);
 
-  // 补充知识表单
+  // 补充知识表单（写完清空并把光标放回名词框，不设快捷键）
   const [knowSubmitting, setKnowSubmitting] = useState(false);
   const [knowForm] = Form.useForm();
+  const termInputRef = useRef<InputRef>(null);
+
+  // 新建破层时的年轮卡短暂回报（两秒内收住；减少动态效果时直接换数）
+  const [ringsCelebration, setRingsCelebration] = useState<{ depth: number; ringsAdded: string; exact: boolean } | null>(null);
+  const [animatedRings, setAnimatedRings] = useState<string | null>(null);
+  const celebrateRafRef = useRef<number | null>(null);
+  const celebrateTimerRef = useRef<number | null>(null);
 
   // 系统维护元领域弹窗
   const [metaModalOpen, setMetaModalOpen] = useState(false);
   const [metaEditing, setMetaEditing] = useState<MetaDomain | null>(null);
   const [metaSubmitting, setMetaSubmitting] = useState(false);
   const [metaForm] = Form.useForm();
+
+  const stopCelebration = useCallback(() => {
+    if (celebrateRafRef.current !== null) {
+      cancelAnimationFrame(celebrateRafRef.current);
+      celebrateRafRef.current = null;
+    }
+    if (celebrateTimerRef.current !== null) {
+      window.clearTimeout(celebrateTimerRef.current);
+      celebrateTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => stopCelebration(), [stopCelebration]);
+
+  const triggerRingsCelebration = useCallback((
+    prevRings: string,
+    nextRings: string,
+    depth: number,
+    ringsAdded: string,
+    exact: boolean,
+  ) => {
+    stopCelebration();
+    setRingsCelebration({ depth, ringsAdded, exact });
+
+    const reducedMotion = typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (reducedMotion || prevRings === nextRings) {
+      setAnimatedRings(null);
+    } else {
+      const fromBig = BigInt(prevRings);
+      const toBig = BigInt(nextRings);
+      const deltaBig = toBig - fromBig;
+      const durationMs = 1100;
+      const startedAt = performance.now();
+      setAnimatedRings(prevRings);
+
+      const step = (nowTs: number) => {
+        const progress = Math.min(1, (nowTs - startedAt) / durationMs);
+        const eased = 1 - ((1 - progress) ** 3);
+        const scaled = BigInt(Math.round(eased * 1000));
+        const cur = fromBig + (deltaBig * scaled) / 1000n;
+        if (progress < 1) {
+          setAnimatedRings(cur.toString());
+          celebrateRafRef.current = requestAnimationFrame(step);
+        } else {
+          setAnimatedRings(null);
+          celebrateRafRef.current = null;
+        }
+      };
+      celebrateRafRef.current = requestAnimationFrame(step);
+    }
+
+    celebrateTimerRef.current = window.setTimeout(() => {
+      setRingsCelebration(null);
+      setAnimatedRings(null);
+      celebrateTimerRef.current = null;
+    }, 2000);
+  }, [stopCelebration]);
 
   const loadAll = useCallback(async (opts?: { q?: string; depth?: number; meta_domain_id?: string }) => {
     setError(null);
@@ -89,6 +161,26 @@ export default function KnowledgeTree() {
 
   const metaMap = useMemo(() => new Map((tree?.meta_domains ?? []).map((m) => [m.id, m])), [tree]);
   const activeMeta = useMemo(() => (tree?.meta_domains ?? []).filter((m) => m.status === 'active'), [tree]);
+  const activeMetaIds = useMemo(() => new Set(activeMeta.map((m) => m.id)), [activeMeta]);
+  const domainById = useMemo(() => new Map((tree?.domains ?? []).map((d) => [d.id, d])), [tree]);
+  const branchParentOptions = useMemo(() => {
+    const sorted = [...(tree?.domains ?? [])].sort((a, b) => a.depth - b.depth || a.id - b.id);
+    return [
+      { value: 0, label: '根目录（第 0 层 · 系统元领域）' },
+      ...sorted.map((d) => ({ value: d.id, label: `第 ${d.depth} 层 · ${d.name}` })),
+    ];
+  }, [tree]);
+  const branchMetaOptions = useMemo(
+    () => activeMeta.map((m) => ({
+      value: m.id,
+      label: `${m.name} · ${m.meta_term}`,
+      title: `${m.name} · ${m.meta_term}`,
+      category: m.category,
+      desc: m.meta_def,
+    })),
+    [activeMeta],
+  );
+  const selectedBranchMeta = watchedBranchMetaId ? metaMap.get(watchedBranchMetaId) : undefined;
   const selectedDomain = useMemo<DomainTreeNode | null>(
     () => (selectedId && selectedId > 0 ? (tree?.domains ?? []).find((d) => d.id === selectedId) ?? null : null),
     [selectedId, tree],
@@ -98,47 +190,81 @@ export default function KnowledgeTree() {
     [selectedId, tree],
   );
 
+  const defaultMetaForParent = useCallback((parentId: number): string | undefined => {
+    if (parentId > 0) {
+      const parent = domainById.get(parentId);
+      if (parent && activeMetaIds.has(parent.meta_domain_id)) return parent.meta_domain_id;
+    }
+    return activeMeta[0]?.id;
+  }, [domainById, activeMetaIds, activeMeta]);
+
+  const fetchBranchPreview = useCallback(async (parentId: number) => {
+    const seq = ++previewSeqRef.current;
+    setBranchPreview(null);
+    try {
+      const p = await knowledgeTreeApi.previewBranch(parentId);
+      if (previewSeqRef.current === seq) setBranchPreview(p);
+    } catch (e) {
+      if (previewSeqRef.current === seq) void message.error((e as Error).message);
+    }
+  }, [message]);
+
   const openNode = (nodeId: number) => {
     setSelectedId(nodeId);
     setDrawerOpen(true);
+    setDrawerMetaExpanded(false);
     knowForm.resetFields();
   };
 
   const openBranchModal = async (parentId: number) => {
     setBranchParentId(parentId);
     setBranchModalOpen(true);
-    setBranchPreview(null);
+    metaTouchedRef.current = false;
     branchForm.resetFields();
     branchForm.setFieldsValue({
-      meta_domain_id: activeMeta[0]?.id,
+      parent_id: parentId,
+      meta_domain_id: defaultMetaForParent(parentId),
       initial_knowledge: [{ term: '', definition: '' }],
     });
-    try {
-      const p = await knowledgeTreeApi.previewBranch(parentId);
-      setBranchPreview(p);
-    } catch (e) {
-      void message.error((e as Error).message);
+    await fetchBranchPreview(parentId);
+  };
+
+  const handleBranchParentChange = (nextParentId: number) => {
+    setBranchParentId(nextParentId);
+    if (!metaTouchedRef.current) {
+      branchForm.setFieldValue('meta_domain_id', defaultMetaForParent(nextParentId));
     }
+    void fetchBranchPreview(nextParentId);
   };
 
   const handleCreateBranch = async () => {
     try {
       const vals = await branchForm.validateFields();
+      const prevRings = state?.formula.rings_total ?? '23';
+      const chosenParentId = typeof vals.parent_id === 'number' ? vals.parent_id : branchParentId;
       setBranchSubmitting(true);
       const res = await knowledgeTreeApi.createBranch({
-        parent_id: branchParentId,
+        parent_id: chosenParentId,
         name: vals.name,
         meta_domain_id: vals.meta_domain_id,
         initial_knowledge: vals.initial_knowledge,
       });
       setBranchModalOpen(false);
-      if (res.growth_event) {
-        void message.success(`长到第 ${res.growth_event.depth} 层！合值 ${fmtBig(res.growth_event.sum_value)}，新增 ${fmtBig(res.growth_event.rings_added)} 圈年轮`);
-      } else {
-        void message.success(`已新增分叉领域「${res.domain.name}」`);
-      }
       await loadAll();
+      if (res.growth_event) {
+        triggerRingsCelebration(
+          prevRings,
+          res.state.formula.rings_total,
+          res.growth_event.depth,
+          res.growth_event.rings_added,
+          res.state.formula.exact,
+        );
+        void message.success(`树长到第 ${res.growth_event.depth} 层，多了 ${res.state.formula.exact ? '' : '约 '}${fmtBig(res.growth_event.rings_added)} 圈年轮`);
+      } else {
+        void message.success(`已创建领域「${res.domain.name}」`);
+      }
       setSelectedId(res.domain.id);
+      setDrawerMetaExpanded(false);
       setDrawerOpen(true);
     } catch (e) {
       if ((e as { errorFields?: unknown }).errorFields) return;
@@ -159,8 +285,9 @@ export default function KnowledgeTree() {
         definition: vals.definition,
       });
       knowForm.resetFields();
-      void message.success(`已为「${selectedDomain.name}」补充名词解释`);
+      void message.success(`已为「${selectedDomain.name}」写入词条`);
       await loadAll();
+      requestAnimationFrame(() => termInputRef.current?.focus());
     } catch (e) {
       if ((e as { errorFields?: unknown }).errorFields) return;
       void message.error((e as Error).message);
@@ -169,37 +296,15 @@ export default function KnowledgeTree() {
     }
   };
 
-  const handleWithdrawDomain = async (domain: DomainTreeNode) => {
-    try {
-      const res = await knowledgeTreeApi.withdrawDomain(domain.id);
-      if (res.rollback_event) {
-        void message.success(`已撤回「${domain.name}」，树退回第 ${res.state.max_depth} 层`);
-      } else {
-        void message.success(`已撤回领域「${domain.name}」`);
-      }
-      setDrawerOpen(false);
-      setSelectedId(null);
-      await loadAll();
-    } catch (e) {
-      void message.error((e as Error).message);
-    }
-  };
-
-  const handleWithdrawKnowledge = async (entryId: number, term: string) => {
-    try {
-      await knowledgeTreeApi.withdrawKnowledge(entryId);
-      void message.success(`已撤回词条「${term}」`);
-      await loadAll();
-    } catch (e) {
-      void message.error((e as Error).message);
-    }
-  };
-
-  const handleRestoreDomain = async (domainId: number, name: string) => {
+  const handleRestoreDomain = async (domainId: number, name: string, reopenDrawer = false) => {
     try {
       await knowledgeTreeApi.restoreDomain(domainId);
       void message.success(`已恢复领域「${name}」`);
       await loadAll();
+      if (reopenDrawer) {
+        setSelectedId(domainId);
+        setDrawerOpen(true);
+      }
     } catch (e) {
       void message.error((e as Error).message);
     }
@@ -210,6 +315,84 @@ export default function KnowledgeTree() {
       await knowledgeTreeApi.restoreKnowledge(entryId);
       void message.success(`已恢复词条「${term}」`);
       await loadAll();
+    } catch (e) {
+      void message.error((e as Error).message);
+    }
+  };
+
+  const handleWithdrawDomain = async (domain: DomainTreeNode) => {
+    try {
+      const res = await knowledgeTreeApi.withdrawDomain(domain.id);
+      setDrawerOpen(false);
+      setSelectedId(null);
+      await loadAll();
+      const toastKey = `kt-undo-domain-${domain.id}`;
+      const label = res.rollback_event
+        ? `已撤回「${domain.name}」，树退回第 ${res.state.max_depth} 层`
+        : `已撤回领域「${domain.name}」`;
+      void message.open({
+        key: toastKey,
+        type: 'success',
+        duration: 8,
+        content: (
+          <Space size={8}>
+            <span>{label}</span>
+            <Button
+              size="small"
+              type="link"
+              className="wm-kt-undo-btn"
+              onClick={() => {
+                message.destroy(toastKey);
+                void handleRestoreDomain(domain.id, domain.name, true);
+              }}
+            >
+              撤销
+            </Button>
+          </Space>
+        ),
+      });
+    } catch (e) {
+      void message.error((e as Error).message);
+    }
+  };
+
+  const confirmWithdrawDomain = (domain: DomainTreeNode) => {
+    modal.confirm({
+      title: `撤回领域「${domain.name}」？`,
+      content: '撤回后别人看不到，5 分钟内可点提示条上的「撤销」恢复，超时后管理员仍可恢复。若它是唯一最深层节点，年轮将随层数退回。',
+      okText: '确认撤回',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: () => handleWithdrawDomain(domain),
+    });
+  };
+
+  const handleWithdrawKnowledge = async (entryId: number, term: string) => {
+    try {
+      await knowledgeTreeApi.withdrawKnowledge(entryId);
+      await loadAll();
+      const toastKey = `kt-undo-know-${entryId}`;
+      void message.open({
+        key: toastKey,
+        type: 'success',
+        duration: 8,
+        content: (
+          <Space size={8}>
+            <span>已撤回词条「{term}」</span>
+            <Button
+              size="small"
+              type="link"
+              className="wm-kt-undo-btn"
+              onClick={() => {
+                message.destroy(toastKey);
+                void handleRestoreKnowledge(entryId, term);
+              }}
+            >
+              撤销
+            </Button>
+          </Space>
+        ),
+      });
     } catch (e) {
       void message.error((e as Error).message);
     }
@@ -260,7 +443,7 @@ export default function KnowledgeTree() {
           <Button size="small" icon={<QuestionCircleOutlined />} onClick={() => setRulesOpen(true)}>玩法</Button>
           <Button size="small" icon={<ReloadOutlined />} onClick={() => void loadAll()}>刷新</Button>
           {canContribute && (
-            <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => void openBranchModal(0)}>
+            <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => void openBranchModal(selectedDomain?.id ?? 0)}>
               新增分叉
             </Button>
           )}
@@ -301,14 +484,23 @@ export default function KnowledgeTree() {
                 </Card>
               </Col>
               <Col span={6} className="wm-kt-stat-col">
-                <Card size="small" className="wm-kt-stat-card">
+                <Card
+                  size="small"
+                  className={ringsCelebration ? 'wm-kt-stat-card wm-kt-stat-card-celebrate' : 'wm-kt-stat-card'}
+                >
                   <div className="wm-stat-label">年轮</div>
                   <div className="wm-num wm-display wm-kt-stat-value wm-kt-stat-success">
-                    {formatRings(state.formula.rings_total, state.formula.exact)}
+                    {formatRings(animatedRings ?? state.formula.rings_total, state.formula.exact)}
                   </div>
-                  <Typography.Text type="secondary" className="wm-caption">
-                    已跨质数 <span className="wm-num">{fmtBig(state.formula.last_prime)}</span> · 下一质数 <span className="wm-num">{fmtBig(state.formula.next_prime)}</span>
-                  </Typography.Text>
+                  {ringsCelebration ? (
+                    <Typography.Text className="wm-caption wm-kt-celebrate-note">
+                      树长到第 {ringsCelebration.depth} 层，多了 <span className="wm-num">{ringsCelebration.exact ? '' : '约 '}{fmtBig(ringsCelebration.ringsAdded)}</span> 圈
+                    </Typography.Text>
+                  ) : (
+                    <Typography.Text type="secondary" className="wm-caption wm-kt-prime-caption">
+                      已跨质数 <span className="wm-num">{fmtBig(state.formula.last_prime)}</span> · 下一质数 <span className="wm-num">{fmtBig(state.formula.next_prime)}</span>
+                    </Typography.Text>
+                  )}
                 </Card>
               </Col>
               <Col span={6} className="wm-kt-stat-col">
@@ -624,7 +816,7 @@ export default function KnowledgeTree() {
           <li><strong>大家共养</strong>：每位成员都可以从任意已有领域往下新建分叉，也可以随时往已有领域补充名词解释；系统元领域由管理员统一维护。</li>
           <li><strong>按树长到第几层结算</strong>：树每突破新的一层，各层计数按固定规则增长——领域 12×3^层 + 知识 7 + 元领域 55×2^层 + 元领域知识 10，合值每跨过一个质数就多 1 圈年轮，不设上限（第 0～24 层精确计算，第 25 层起显示「约」）。</li>
           <li><strong>横向扩展与纵向破层</strong>：在现有层内横向新增分叉不改年轮，只在突破更深一层时触发整树年轮跃迁。</li>
-          <li><strong>撤回与恢复</strong>：本人可以撤回自己写的词条，以及自己新建且下面还没有子分叉的领域（管理员可撤回任意无子分叉领域并在「系统元领域」页恢复）。撤回唯一最深的领域时，树的层数与年轮会自动退回并在流水里记一行「撤回」；同层若还有别的领域，最早的那个会自动顶上。</li>
+          <li><strong>撤回与恢复</strong>：本人可以撤回自己写的词条，以及自己新建且下面还没有子分叉的领域；撤回后 5 分钟内可点提示条上的「撤销」自己恢复，超时后管理员仍可在「系统元领域」页恢复。撤回唯一最深的领域时，树的层数与年轮会自动退回并在流水里记一行「撤回」；同层若还有别的领域，最早的那个会自动顶上。</li>
         </ul>
       </Modal>
 
@@ -645,15 +837,20 @@ export default function KnowledgeTree() {
         extra={(
           <Space size={8}>
             {canWithdrawSelectedDomain && selectedDomain && (
-              <Popconfirm
-                title={`撤回领域「${selectedDomain.name}」？`}
-                description="撤回后不会真删，管理员可恢复；若它是唯一最深层节点，年轮将随层数退回。"
-                okText="确认撤回"
-                cancelText="取消"
-                onConfirm={() => void handleWithdrawDomain(selectedDomain)}
+              <Dropdown
+                trigger={['click']}
+                menu={{
+                  items: [{
+                    key: 'withdraw-domain',
+                    danger: true,
+                    icon: <UndoOutlined />,
+                    label: '撤回领域',
+                    onClick: () => confirmWithdrawDomain(selectedDomain),
+                  }],
+                }}
               >
-                <Button size="small" danger icon={<UndoOutlined />}>撤回领域</Button>
-              </Popconfirm>
+                <Button size="small" icon={<MoreOutlined />} aria-label="更多操作" />
+              </Dropdown>
             )}
             {canContribute && (
               <Button size="small" type="primary" icon={<BranchesOutlined />} onClick={() => void openBranchModal(selectedDomain?.id ?? 0)}>
@@ -664,47 +861,57 @@ export default function KnowledgeTree() {
         )}
       >
         {selectedDomain ? (
-          <Space direction="vertical" size={16} className="wm-w-full">
-            <Descriptions size="small" column={2} bordered>
-              <Descriptions.Item label="创建人">{selectedDomain.created_by_name}</Descriptions.Item>
-              <Descriptions.Item label="创建时间"><RelTime value={new Date(selectedDomain.created_at).toISOString()} /></Descriptions.Item>
-              <Descriptions.Item label="直接子分叉">{selectedChildren.length} 个</Descriptions.Item>
-              <Descriptions.Item label="知识词条">{selectedDomain.knowledge_count} 条</Descriptions.Item>
-            </Descriptions>
+          <Space direction="vertical" size={10} className="wm-w-full">
+            <div className="wm-kt-drawer-meta">
+              <span>{selectedDomain.created_by_name} 建于 <RelTime value={new Date(selectedDomain.created_at).toISOString()} /></span>
+              <span>· {selectedChildren.length} 个子分叉</span>
+              <span>· {selectedDomain.knowledge_count} 条词</span>
+            </div>
 
-            {/* 绑定的系统元领域知识 */}
+            {/* 绑定分类折叠条（默认收起一行，不挤占词条与写词区） */}
             {(() => {
               const m = metaMap.get(selectedDomain.meta_domain_id);
               return (
-                <Card size="small" className="wm-kt-meta-card">
-                  <Space direction="vertical" size={4}>
-                    <Typography.Text strong className="wm-kt-meta-title">
-                      <LockOutlined /> 绑定元领域知识 · {m ? `${m.name} / ${m.meta_term}` : selectedDomain.meta_domain_id}
-                    </Typography.Text>
-                    <Typography.Text type="secondary" className="wm-kt-body-sm">
+                <div className="wm-kt-meta-strip-wrap">
+                  <button
+                    type="button"
+                    className="wm-kt-meta-strip"
+                    aria-expanded={drawerMetaExpanded}
+                    onClick={() => setDrawerMetaExpanded((v) => !v)}
+                  >
+                    <span className="wm-kt-meta-strip-label">
+                      <LockOutlined /> 归类：{m ? `${m.name} · ${m.meta_term}` : selectedDomain.meta_domain_id}
+                    </span>
+                    <span className="wm-kt-meta-strip-toggle">
+                      {drawerMetaExpanded ? <DownOutlined /> : <RightOutlined />}
+                    </span>
+                  </button>
+                  {drawerMetaExpanded && (
+                    <div className="wm-kt-meta-strip-body">
                       {m?.meta_def ?? '（系统元领域定义）'}
-                    </Typography.Text>
-                  </Space>
-                </Card>
+                    </div>
+                  )}
+                </div>
               );
             })()}
 
             <div>
-              <Typography.Text strong>领域知识（名词解释 · {selectedDomain.knowledge.length} 条）</Typography.Text>
+              <Typography.Text strong>已有词条（{selectedDomain.knowledge.length} 条）</Typography.Text>
               <List
                 size="small"
-                className="wm-mt-2"
+                className="wm-mt-2 wm-kt-drawer-list"
                 dataSource={selectedDomain.knowledge}
                 locale={{ emptyText: '暂无词条' }}
                 renderItem={(k) => {
                   const canWithdrawEntry = canManageMeta || (canContribute && k.created_by === actorBy);
                   return (
                     <List.Item
-                      className="wm-kt-list-flush"
+                      className="wm-kt-list-flush wm-kt-drawer-item"
                       actions={canWithdrawEntry ? [
                         <Popconfirm
                           key="withdraw"
                           title={`撤回词条「${k.term}」？`}
+                          description="撤回后别人看不到，5 分钟内可点提示条上的「撤销」恢复。"
                           okText="撤回"
                           cancelText="取消"
                           onConfirm={() => void handleWithdrawKnowledge(k.id, k.term)}
@@ -727,13 +934,13 @@ export default function KnowledgeTree() {
               <>
                 <Divider className="wm-kt-divider" />
                 <div>
-                  <Typography.Text strong>补充知识名词解释</Typography.Text>
+                  <Typography.Text strong>补充词条</Typography.Text>
                   <Form form={knowForm} layout="vertical" size="small" className="wm-mt-2">
-                    <Form.Item name="term" label="名词（最多 120 字）" rules={[{ required: true, message: '请输入名词' }]}>
-                      <Input placeholder="例如：素数定理、上下文边界…" maxLength={120} showCount />
+                    <Form.Item name="term" label="名词（最多 120 字）" rules={[{ required: true, message: '请输入名词' }]} className="wm-kt-drawer-field">
+                      <Input ref={termInputRef} placeholder="例如：签收率、补货周期…" maxLength={120} showCount />
                     </Form.Item>
-                    <Form.Item name="definition" label="名词解释（最多 4000 字）" rules={[{ required: true, message: '请输入名词解释' }]}>
-                      <Input.TextArea rows={3} placeholder="写清该名词在本领域中的准确定义与适用语境" maxLength={4000} showCount />
+                    <Form.Item name="definition" label="名词解释（最多 4000 字）" rules={[{ required: true, message: '请输入名词解释' }]} className="wm-kt-drawer-field">
+                      <Input.TextArea rows={2} placeholder="写清这个词在当前领域的意思和用法" maxLength={4000} showCount />
                     </Form.Item>
                     <Button type="primary" size="small" loading={knowSubmitting} onClick={() => void handleAddKnowledge()}>
                       写入知识词条
@@ -768,8 +975,10 @@ export default function KnowledgeTree() {
       {/* 新建分叉领域弹窗 */}
       <Modal
         open={branchModalOpen}
+        centered
+        className="wm-kt-branch-modal"
         title="新建分叉领域"
-        okText="确认分叉并落库"
+        okText="创建领域"
         cancelText="取消"
         width={600}
         confirmLoading={branchSubmitting}
@@ -788,23 +997,45 @@ export default function KnowledgeTree() {
           )}
 
           <Form form={branchForm} layout="vertical" size="middle">
+            <Form.Item name="parent_id" label="挂在哪个领域下" rules={[{ required: true, message: '请选择上级领域' }]}>
+              <Select<number>
+                showSearch
+                optionFilterProp="label"
+                placeholder="选择挂在根目录还是已有领域下"
+                options={branchParentOptions}
+                onChange={handleBranchParentChange}
+              />
+            </Form.Item>
+
             <Form.Item name="name" label="新分叉领域名称（最多 80 字）" rules={[{ required: true, message: '请输入新领域名称' }]}>
-              <Input placeholder="例如：分布式一致协议、供应链风控指标…" maxLength={80} showCount />
+              <Input placeholder="例如：跨境履约、库存盘点、客户回访…" maxLength={80} showCount />
             </Form.Item>
 
             <Form.Item
               name="meta_domain_id"
-              label="绑定系统元领域知识（必选，由系统维护）"
-              rules={[{ required: true, message: '每个分叉必须绑定一条系统元领域知识' }]}
+              label="归到哪一类（必选）"
+              rules={[{ required: true, message: '请选择一个分类' }]}
             >
               <Select
-                placeholder="选择一条生效中的系统元领域知识"
-                options={activeMeta.map((m) => ({
-                  value: m.id,
-                  label: `${m.name} · ${m.meta_term}（${m.category}）`,
-                }))}
+                placeholder="选择最贴近的一类"
+                options={branchMetaOptions}
+                onChange={() => { metaTouchedRef.current = true; }}
+                optionRender={(opt) => (
+                  <div className="wm-kt-meta-option">
+                    <div className="wm-kt-meta-option-head">
+                      <span className="wm-kt-meta-option-title">{opt.data.title}</span>
+                      <span className="wm-kt-meta-option-cat">{opt.data.category}</span>
+                    </div>
+                    <div className="wm-kt-meta-option-desc">{opt.data.desc}</div>
+                  </div>
+                )}
               />
             </Form.Item>
+            {selectedBranchMeta && (
+              <div className="wm-kt-meta-selected-desc">
+                {selectedBranchMeta.meta_def}
+              </div>
+            )}
 
             <Form.List name="initial_knowledge">
               {(fields, { add, remove }) => (
