@@ -7,8 +7,8 @@ import type { MessageInstance } from 'antd/es/message/interface';
 import type { Reply } from './closing-view';
 import { decideDraft, pickAnswer, sessionChannel } from './node-session';
 import { byHand } from './seat-session';
-import { forget, fromWeb, letAsk, quoteOf, withSeen, type Marks, type Need, type Row } from './sessions-view';
-import { replyText, type Todo } from './todo-view';
+import { forget, fromWeb, letNeed, quoteOf, withSeen, type Marks, type Need, type Row } from './sessions-view';
+import { olderCount, olderMarks, replyText, type Todo } from './todo-view';
 import { doneWithUndo, UNDO_KEY } from './undo-message';
 
 type Entry = Extract<Todo, { kind: 'entry' }>;
@@ -66,12 +66,20 @@ export function reply({ key, row, need, voice }: Talk, picked: readonly Reply[],
   });
 }
 
-/** 会话问过他的一件，不用管了、别人替他答的看过了：只在他自己的浏览器里收起来，还能要回来 */
-export function letAskGo(row: Row, { ask, at }: Pick<Need, 'ask' | 'at'>, change: (to: (m: Marks) => Marks) => void, message: MessageInstance, say = `「${quoteOf(ask)}」不用管了`): void {
+/** 会话等他的一件，不用管了、别人替他答的看过了：只在他自己的浏览器里收起来，还能要回来 */
+export function letAskGo(row: Row, need: Pick<Need, 'ask' | 'at'> & Partial<Pick<Need, 'kind' | 'key'>>, change: (to: (m: Marks) => Marks) => void, message: MessageInstance, say = `「${quoteOf(need.ask)}」不用管了`): void {
   if (twice()) return;
-  const mark = letAsk(row.key, at);
+  const mark = letNeed(row, need);
   change((m) => withSeen(m, mark));
   doneWithUndo(message, say, () => change((m) => forget(m, mark)));
+}
+
+/** 早先没答的几件，一起不用管了：也只在他自己的浏览器里收起来，还能一起要回来 */
+export function letOlderGo(all: readonly Todo[], change: (to: (m: Marks) => Marks) => void, message: MessageInstance): void {
+  if (twice()) return;
+  const mark = olderMarks(all);
+  change((m) => withSeen(m, mark));
+  doneWithUndo(message, `早先没答的 ${olderCount(all)} 件都收起来了`, () => change((m) => forget(m, mark)));
 }
 
 /** 这件事不用办了：马上收起来，还能要回来 */

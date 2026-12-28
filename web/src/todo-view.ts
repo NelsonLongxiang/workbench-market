@@ -1,6 +1,6 @@
 /**
  * 全景上的一张单子「要你动手」，只给市场属主：凡是等他本人的都在这一张上——会话在等的、智能体请他办的、等他点「允许」的配对、等他拍板的。
- * 有期限的按期限，没有的新来的在前；办完自己消失。这里只管判断：哪些上单子、怎么排、写什么话，画在 components/TodoList.tsx。
+ * 有期限的按期限，没有的新来的在前；办完自己消失。会话早先问过、没写期限的收成一行，另外数。这里只管判断：哪些上单子、怎么排、写什么话，画在 components/TodoList.tsx。
  * 件数只有一个：全景的那一句、单子的标题、侧栏的角标，都数这里给出来的。不碰 React，scripts/todo-view-unit.mjs 直接测。
  */
 import { splitElsewhereStale, groupCards, isMine, waitingSince, type AttentionItem } from './attention-view.ts';
@@ -8,7 +8,7 @@ import { leftText } from './choice-view.ts';
 import { mattersIn, type Reply } from './closing-view.ts';
 import type { Draft } from './cordis-shell/seat-conversation/drafts.ts';
 import type { Talks } from './home-view.ts';
-import { canReply, clockOf, needsOf, parts, placesOf, quoteOf, stillAsked, type Click, type Handled, type Marks, type Need, type NodeList, type Row } from './sessions-view.ts';
+import { canReply, clockOf, letAsk, letNeed, needsOf, parts, placesOf, quoteOf, stillAsked, type Click, type Handled, type Marks, type Need, type NodeList, type Row } from './sessions-view.ts';
 
 /** 智能体请他办的一件事（server/src/services/session-drafts.ts 核过长短、看不见的字、去处）。by：几点前；answers：能点的回答，按钮写 label，点了发 text */
 export interface TodoAsk { title: string; advice?: string; why?: string; by?: number; link?: string; steps?: string[]; answers?: { label: string; text: string }[] }
@@ -54,6 +54,19 @@ export function sideTodos(lists: readonly NodeList[], rows: readonly Row[], plac
     })),
   ];
 }
+/** 写着几时前要的：「最晚周三」「12-31 前」「今天 18:00 前」，或者下面另起一行「最晚：…」。拿不准的当是期限：多摆一件，不漏一件 */
+const DUE = /最晚|截止|到期|(?:今[天晚早日]|明[天早晚日]|后天|[周月]末|[月年]底|周[一二三四五六日天]|[\d一二三四五六七八九十] ?[日号点]|\d[-/:：]\d{1,2}) ?(?:之|以)?前(?![面几天])/, DUE_ROW = /^[\s>*•·-]*(?:最晚|期限|截止|到期)/m;
+const dated = ({ ask, about = '', replies = [], whole = '' }: Need): boolean => DUE_ROW.test(whole) || [ask, about, ...replies.map((r) => r.says ?? '')].some((said) => DUE.test(said));
+/** 早先没答的：会话昨天以前问他的、没写期限的。不答它就停在那里动不了的不算。单子上只摆今天的和有期限的，这些收成一行，点开才列。
+ *  半天以内的都算今天的：昨晚问的，早上打开就看得到 */
+export const isOlder = (t: Todo, now = Date.now()): boolean => t.kind === 'talk' && ['asks', 'left', 'asked'].includes(t.need.kind) && !t.until && !t.need.stops
+  && t.at < Math.min(new Date(now).setHours(0, 0, 0, 0), now - 12 * 3_600_000) && !dated(t.need);
+/** 早先没答的一共几件：一个会话只摆得下最近几件，更早的也算在里面 */
+export const olderCount = (all: readonly Todo[]): number => all.reduce((n, t) => n + 1 + ((t.kind === 'talk' && t.need.more) || 0), 0);
+/** 都不用管了：摆着的、摆不下的，一件一件记下 */
+export const olderMarks = (all: readonly Todo[], now = Date.now()): Record<string, number> => Object.assign({}, ...all.flatMap((t) => (t.kind !== 'talk' ? [] : [
+  letNeed(t.row, t.need, now), ...(t.need.more ? t.row.older ?? [] : []).map((a) => letAsk(t.row.key, a.at, now)),
+])));
 /** 别的会话替他答了、他还没看过的几件，新的在前：不要他动手，单子下面另列，他点「知道了」、或者进去看过才退 */
 export const handledOf = (rows: readonly Row[]): { key: string; row: Row; done: Handled }[] =>
   rows.flatMap((row) => (row.handled ?? []).map((done) => ({ key: `${row.key} ${done.askedAt}`, row, done }))).sort((a, b) => b.done.at - a.done.at);
@@ -68,9 +81,9 @@ export function decideTodos(items: AttentionItem[], choicesOf: (x: AttentionItem
 }
 
 /** 全景的那一句：几件要他动手，后面另说别的有几件。有机器没读到、会话读不成，就不说「没有」 */
-export function todoLine(n: number, { news = 0, done = 0, missed = 0, busy = false, down = false }: Partial<Talks>, { proxy = 0, others = 0, stuck = 0, stale = 0 } = {}): string {
+export function todoLine(n: number, { news = 0, done = 0, older = 0, missed = 0, busy = false, down = false }: Partial<Talks>, { proxy = 0, others = 0, stuck = 0, stale = 0 } = {}): string {
   const more = [
-    done > 0 ? `${done} 件别的会话替你答了` : '', news > 0 ? `${news} 个会话说完了你还没看` : '', proxy > 0 ? `${proxy} 件别人的事你可以代办` : '', others > 0 ? `${others} 件别人的事要到别处处理` : '',
+    older > 0 ? `${older} 件早先没答的` : '', done > 0 ? `${done} 件别的会话替你答了` : '', news > 0 ? `${news} 个会话说完了你还没看` : '', proxy > 0 ? `${proxy} 件别人的事你可以代办` : '', others > 0 ? `${others} 件别人的事要到别处处理` : '',
     stuck > 0 ? `${stuck} 件停太久` : '', stale > 0 ? `${stale} 件陈旧 SOP 运行（已折叠）` : '',
   ].filter(Boolean).join('，'), gap = down ? '会话这会儿读不到。' : busy ? '会话还在读。' : missed > 0 ? `${missed} 台机器的会话没读到。` : '';
   if (n > 0) return `有 ${n} 件要你动手。${more ? `另有 ${more}。` : ''}${gap}`;

@@ -6,6 +6,8 @@
   · 别的会话替他答了的，从「要你动手」挪出来另列，写明是谁、怎么答的、答的是哪一件；他看过、点过「知道了」才退；
   · 刷新以后照样，头一句说的就是对的数；浏览器里只记编号和时刻，照着编号读回来，不从头翻；
   · 在它的窗口里：那几件摆在最上面，看得到它那时说的；点了回答只放进输入框；他自己说了一句，以前问的都算答过，马上收走；
+  · 一张单子列着几件、每件各有建议的，一件一个按钮，字一样也只勾一件；要他亲手办的写「我弄好了」，窗口里那排现成的话也跟着换；
+  · 昨天以前问的、没写期限的收成一行「早先没答的 N 件」，不算进件数；点开才列，在原处能答；「都不用管了」一下全收，点错了能撤回；
   · 他在别处答了的、它自己说不用定了的，也跟着撤；「不用管了」只收那一件，点错了能撤回，刷新也不回来；
   · 别的电脑上的一次只看一个，读不到的过一分钟再试；
   · 两档桌面视口：上面摆着几件，下面又有选项、四行「当前任务」或者长草稿，对话至少还露着三行，「发出」看得见；点得中，不横着滚，浅色深色都看得清；
@@ -131,6 +133,19 @@ def walk(p):
     left = until(pg, lambda: item(pg, STORE).count() == item(pg, LIST).count() == 0); pg.reload(); land(pg); look(pg)
     check('他在别处答了的、它自己说不用定了的，这里跟着撤；收走的几件刷新以后也不回来', left and [item(pg, x).count() for x in (NIGHT, STORE, LIST)] == [0, 0, 0] and answered(pg).count() == 0 and not pg.errors and outside == [], [left, [title(pg, x) for x in (NIGHT, STORE, LIST)], answered(pg).all_inner_texts(), pg.errors, outside]); pg.context.close()
 
+    # —— 一张单子列着几件，每件各有建议的；要他亲手办的 ——
+    THREE = ['1. 二号柜换一把新锁。', '2. 门禁的登录过期了，领用单传不上去。', '3. 旧货架月底前拆掉：建议拆，腾出来放滤芯。']; BEST, DONE = '按你推荐的做', '我弄好了'
+    talk((42, 'they', '库房还有哪些要我办的？', 'user'), (42, 'it', f'等你定的三件，每件都附了建议：\n\n{THREE[0]}\n   - 建议：换。\n   - 理由：旧锁上个月卡了两回。\n{THREE[1]}\n   - 建议：你有空时在值班室那台电脑上点一下登录。\n{THREE[2]}'))
+    talk((41, 'they', '昨晚的采集怎么停了？', 'user'), (41, 'it', '采集停了两小时，是登录过期了，别的都正常。\n\n请你到二号库的电脑上点一下「重新登录」，建议今天下班前。'))
+    pg = page(cfg['owner']); pg.goto(M + '/'); land(pg); up = until(pg, lambda: title(pg, STORE) == ['有 3 件等你答'] and acts(pg, NIGHT) == [DONE, '去回话', '不用管了'], 9000)
+    says = item(pg, STORE).get_by_test_id('todo-matters').locator('li'); lines = [t.split('\n') for t in says.all_inner_texts()]; tap = lambda i: says.nth(i).get_by_role('button').click(); on = lambda: [b.get_attribute('aria-pressed') for b in item(pg, STORE).get_by_test_id('todo-say').all()]
+    tap(0); one = on(); tap(2); two = on(); tap(2); back = on()
+    check('一张单子列着三件、每件各有建议的，一件一个按钮：字一样，勾的也只是那一件；要他亲手办的写「我弄好了」', up and lines == [[THREE[0], BEST], [THREE[1], DONE], [THREE[2], BEST]] and [one, two, back] == [['true', 'false', 'false'], ['true', 'false', 'true'], ['true', 'false', 'false']], [title(pg, STORE), acts(pg, NIGHT), lines, one, two, back])
+    n = heard(); item(pg, STORE).get_by_test_id('todo-reply').click(); pg.clock.fast_forward(5_100); sent = until(pg, lambda: since(n) == [[quoted(THREE[0], BEST), 1, '042']]); look(pg); rest = until(pg, lambda: title(pg, STORE) == ['有 2 件等你答']); tap(0); m = heard(); item(pg, STORE).get_by_test_id('todo-reply').click(); pg.clock.fast_forward(5_100); then = until(pg, lambda: since(m) == [[quoted(THREE[1], DONE), 1, '042']]); look(pg)
+    check('答一件走一件：发出去的写明答的是哪一件，剩下的还在；只剩一件了，按钮摆在下面', sent and rest and then and until(pg, lambda: title(pg, STORE) == [THREE[2]]) and acts(pg, STORE) == [BEST, '去回话', '不用管了'], [since(n), rest, then, title(pg, STORE), acts(pg, STORE)])
+    phrase = lambda: pg.get_by_test_id('session-phrases').get_by_role('button').all_inner_texts()[:2]; item(pg, NIGHT).get_by_role('link', name='去回话', exact=True).click(); until(pg, lambda: opened(pg, NIGHT) and phrase() != []); first = phrase(); put = lambda what: (pg.get_by_test_id('session-phrases').get_by_role('button', name=what).click(), until(pg, lambda: box(pg).inner_text().strip().endswith(what)), box(pg).inner_text().strip())[2]; draft = [put(DONE), put('接着做'), put(DONE)]; n = heard(); out(pg).click(); sent = until(pg, lambda: since(n) == [[DONE, 1, '041']])
+    talk((41, 'it', '核过了，登录是好的，采集接着跑。')); look(pg); check('在它的窗口里，那排现成的话头一句也是「我弄好了」：点了先放进输入框，换点别的一句就换掉；发出去，它核过了，又换回平常那几句', first == [DONE, '接着做'] and draft == [DONE, '接着做', DONE] and sent and until(pg, lambda: phrase() == [BEST, '接着做']) and not pg.errors, [first, draft, since(n), phrase(), pg.errors]); pg.context.close(); talk((42, 'they', '货架也拆。', 'user'), (42, 'it', '好，月底前拆。'))
+
     # —— 读得省：别的电脑上的一次一个，读不到的过一分钟再试 ——
     talk((105, 'they', '第七章译到哪了？', 'user'), (105, 'it', '第七章译完了。\n\n图上的英文标注留不留？'), (105, 'they', relay('第八章的原稿到了。'), 'a2a-relay'), (105, 'it', '第八章的原稿存好了。')); ctl(mute=105, away={}, heard=True); pg = page(cfg['owner']); late, go = [], []
     pg.route('**/api/node-sessions/messages?*', lambda r: r.fallback() if go or not ('limit=100' in r.request.url and 'steps=none' in r.request.url and 'claude-code' in r.request.url) else late.append(r))
@@ -168,6 +183,26 @@ def walk(p):
         row(pg, OIL).click(); until(pg, lambda: opened(pg, OIL) and owed(pg).count() == 1); open_it = pg.get_by_test_id('session-task-open'); h < 700 and until(pg, lambda: open_it.count() == 1) and open_it.click(); owed(pg).get_by_test_id('owed-read').click(); box(pg).fill('\n'.join(f'{i}. 第 {i} 台照这个周期排。' for i in range(1, 16))); pg.wait_for_timeout(300); fits, (small, pale) = pg.evaluate(FITS), measure(pg)
         check(f'{w}×{h}：下面还有「当前任务」四行的，也一样', fine(fits) and pg.locator('.wm-ss-task').bounding_box()['height'] >= 56 and small == [] and pale == [], [fits, small[:6], pale[:6]])
         check(f'{w}×{h}：没有脚本错误', not pg.errors, pg.errors); pg.context.close()
+
+    # —— 早先问的、没写期限的，收成一行 ——
+    SPARE, ROUTE, POWER, FILES = '备件库存核对 2', '巡检路线更新 2', '能耗日报 2', '工单归档 2'; LACK, DATED = '少的两套轴承要不要补？我建议补。', '新路线要不要加上五号库？最晚周三要定。'   # 旧版节点上的 106 到 109，本来就一天多没动了
+    def past(hours, *all): ctl(ahead=clock[0] - hours * 3_600_000); talk(*all); keep()
+    past(34, (108, 'they', '日报改版的事说一下。', 'user'), (108, 'it', '新版排好了。\n\n旧版的日报还留不留？')); past(33, (108, 'they', relay('日报的抄送加一个人。'), 'a2a-relay'), (108, 'it', '抄送加好了。')); past(32, (107, 'they', '路线改了吗？', 'user'), (107, 'it', f'改好了一半。\n\n{DATED}')); past(30, (106, 'they', '库存核一遍。', 'user'), (106, 'it', f'库存核完了，别的都对。\n\n{LACK}'))
+    ctl(row=['乙', 109, {'waiting': [{'what': '前年的纸质工单要不要清掉？', 'since': time.time() * 1000 + clock[0] - 36 * 3_600_000}]}])
+    folded, cards = lambda pg: pg.get_by_test_id('older-open').all_inner_texts(), lambda pg: [[x.locator('.wm-decision-title').inner_text(), *x.locator('.wm-decision-actions .ant-btn').all_inner_texts()] for x in pg.get_by_test_id('home-older-item').all()]
+    pg = page(cfg['owner']); home(pg); up = until(pg, lambda: folded(pg) == ['早先没答的 3 件'] and title(pg, ROUTE) == [DATED] and len(set(total(pg))) == 1, 12_000); was = total(pg)
+    check('昨天以前问的、没写期限的收成一行：写明几件，不算进要他动手的数；写着最晚哪天的，照旧摆着', up and [item(pg, x).count() for x in (SPARE, POWER, FILES)] == [0, 0, 0] and cards(pg) == [] and '3 件早先没答的' in line(pg), [folded(pg), title(pg, ROUTE), [title(pg, x) for x in (SPARE, POWER, FILES)], cards(pg), was, line(pg)])
+    pg.get_by_test_id('older-open').click(); wide = until(pg, lambda: cards(pg) == [[LACK, BEST, '去回话', '不用管了'], ['旧版的日报还留不留？', '去回话', '不用管了'], ['前年的纸质工单要不要清掉？', '去回话', '不用管了']]); listed = cards(pg); small, pale = measure(pg); pg.set_viewport_size({'width': 1093, 'height': 614}); narrow = measure(pg); pg.set_viewport_size({'width': 1366, 'height': 768})
+    check('点开才列，新的在前，每一件都能「不用管了」；两档视口都点得中，浅色深色都看得清', wide and small == narrow[0] == [] and pale == narrow[1] == [], [listed, small[:6], pale[:6], narrow[0][:6], narrow[1][:6]])
+    n = heard(); pg.get_by_test_id('home-older-item').first.get_by_test_id('todo-reply').click(); pg.clock.fast_forward(5_100); sent = until(pg, lambda: [[h[0], h[2]] for h in since(n)] == [[quoted(LACK, BEST), '106']] and folded(pg) == ['早先没答的 2 件']); pg.wait_for_timeout(700)
+    pg.get_by_test_id('home-older-item').first.get_by_test_id('todo-let-go').click(); less = until(pg, lambda: folded(pg) == ['早先没答的 1 件'] and '「旧版的日报还留不留？」不用管了' in toasts(pg)); pg.get_by_test_id('undo-last').click(); more = until(pg, lambda: folded(pg) == ['早先没答的 2 件']); pg.wait_for_timeout(700)
+    check('在这里也能答：写明答的是哪一件，发出去就从这一行里走；「不用管了」只收那一件，能撤回；要他动手的数没变', sent and less and more and total(pg) == was, [since(n), folded(pg), less, more, toasts(pg), was, total(pg)])
+    pg.get_by_test_id('older-let-go').click(); gone = until(pg, lambda: folded(pg) == [] and '早先没答的 2 件都收起来了' in toasts(pg) and '早先没答的' not in line(pg)); pg.get_by_test_id('undo-last').click(); back = until(pg, lambda: folded(pg) == ['早先没答的 2 件'] and cards(pg) == []); pg.wait_for_timeout(700); pg.get_by_test_id('older-let-go').click(); again = until(pg, lambda: folded(pg) == []); pg.reload(); land(pg); look(pg)
+    check('「都不用管了」一下全收起来，点错了能一起要回来；刷新以后不回来，写着期限的那件还在', gone and back and again and folded(pg) == [] and title(pg, ROUTE) == [DATED] and total(pg) == was, [gone, back, again, folded(pg), title(pg, ROUTE), was, total(pg), toasts(pg)])
+    pg.goto(M + '/sessions'); until(pg, lambda: ROUTE in waiting(pg)); check('收掉的几件，「会话」页也不再当成在等他', ROUTE in waiting(pg) and not {SPARE, POWER, FILES} & set(waiting(pg)) and not pg.errors, [waiting(pg), pg.errors]); pg.context.close()
+    talk((40, 'they', '隔天轮。', 'user'), (40, 'it', '照隔天轮排好了。'), (41, 'they', '都照旧。', 'user'), (41, 'it', '好，都照旧。'), (44, 'they', '换新的。', 'user'), (44, 'it', '换好了。'), (106, 'it', '补上了。'), (107, 'they', '加上五号库。', 'user'), (107, 'it', '加好了。')); ctl(row=['甲', 40, {'waiting': []}]); ctl(row=['甲', 'claude-code:c2', {'waiting': []}])
+    pg = page(cfg['owner']); home(pg); only = until(pg, lambda: folded(pg) == ['早先没答的 2 件'] and item(pg, NIGHT).count() == pg.get_by_test_id('home-todo-n').count() == pg.get_by_test_id('nav-pending').count() == 0, 12_000)
+    check('只剩早先没答的：不说有要他动手的，左边的数也没有，那一行还在', only and line(pg).startswith('眼下没有要你动手的，另有 2 件早先没答的'), [folded(pg), line(pg), [t.split('\n')[:6] for t in pg.get_by_test_id('home-todo-item').all_inner_texts()]]); pg.context.close()
 
     # —— 普通员工 ——
     pg = page(cfg['person']); asked = []; pg.on('request', lambda r: '/node-sessions' in r.url and asked.append(r.url)); pg.goto(M + '/'); pg.get_by_test_id('home-summary').wait_for(); pg.clock.fast_forward(31_000); pg.wait_for_timeout(700)

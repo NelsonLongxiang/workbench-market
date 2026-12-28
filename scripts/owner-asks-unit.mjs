@@ -103,6 +103,9 @@ test('点的回答只答它引着的那一件：别的还在，那一件里另�
   const ways = see(he(1, at(8), '都看一下'), it(2, at(9), TWO.replace('同意就回「今晚停」', '回「今晚停」或者「先不停」'))).open, one = see(he(1, at(8), '都看一下'), it(2, at(9), '停机和备件那两件你回「停」「订」就行。')).open;
   assert.deepEqual(stillOpen(ways, replyText(need(ways[0]), [ways[0].replies[1]])).map((a) => a.replies.map((r) => r.text)), [['周五做']]);
   assert.deepEqual(['停', '订'].map((words, n) => stillOpen(one, replyText(need(one[0]), [one[0].replies[n]])).map((a) => a.replies.map((r) => r.text))), [[['订']], [['停']]]);
+  // 三件都照它建议的办，回的字一样：看引的是哪一句，只撤那一件
+  const same = see(he(1, at(8), '都看一下'), it(2, at(9), '等你定的三件：\n1. 二号柜换锁，建议换。\n2. 旧货架拆掉，建议拆。\n3. 门禁过期了，建议在值班室点一下「登录」。')).open, [lock, , gate] = same[0].replies;
+  assert.deepEqual([[lock], [lock, gate]].map((picked) => stillOpen(same, replyText(need(same[0]), picked)).map((a) => a.replies.map((r) => r.says))), [[['2. 旧货架拆掉，建议拆。', '3. 门禁过期了，建议在值班室点一下「登录」。']], [['2. 旧货架拆掉，建议拆。']]]);
   // 记录里也是这样写着的：读到这一句，只撤它引着的
   assert.deepEqual(open(follow(w, [he(4, at(10), replyText(need(both), [stop]))], true)), [WHO, move.says]);
   assert.ok(!settles(he(4, at(10), replyText(need(both), [stop]))), '更早的还没看，要接着往前翻');

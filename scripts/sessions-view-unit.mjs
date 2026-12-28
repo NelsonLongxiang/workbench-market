@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, firstUp, forget, goalLine, goalOpen, goOf, harnessText, inlineOnly, inPlace, lastSaid, letAllGo, letAsk, letGo, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, PHRASES, pickedSession, placesOf, plain, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, toneOf, unanswered, unread, withChoice, withDrafts, withGoal, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, firstUp, forget, goalLine, goalOpen, goOf, harnessText, inlineOnly, inPlace, lastSaid, letAllGo, letAsk, letGo, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, PHRASES, phrasesFor, pickedSession, placesOf, plain, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, toneOf, unanswered, unread, withChoice, withDrafts, withGoal, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
 import { notWoken } from '../web/src/seat-session.ts';
@@ -316,6 +316,11 @@ test('「恢复目标」只给一声就接着转的：按停了、停着；别�
   assert.deepEqual(['paused', 'disarmed', 'blocked', 'round-limit', 'complete', '将来的停法'].map((why) => at({ goal: goal(why) })), [true, true, false, false, false, false]);
   assert.deepEqual([at({ goal: goal() }), at({ goal: null }), at({}), at({}, true), at({ goal: goal('paused') }, true)], [false, false, undefined, false, false]);
   assert.deepEqual([at(broke('AUTH')), at(broke('NO_ADAPTER', { goal: goal('disarmed') })), at(broke('SERVER', { goal: goal('disarmed') })), at(broke('SERVER'))], [false, false, true, undefined]);
+});
+test('输入框上面那一排：等着他的只有一件、又要他亲手办的，头一句换成「我弄好了」；还等着别的、是以前问的、不用他动手的，照旧', () => {
+  const by = (text, more) => ({ ask: '请你到值班室的电脑上点一下「登录」。', at: NOW, replies: [{ text }], ...more }), of = (more) => phrasesFor({ ...listOf(session('s'))[0], ...more }, NOW), said = '登录过期了。建议：在值班室的电脑上点一下「登录」。';
+  assert.deepEqual([of({ asks: by('我弄好了') }), of({ waiting: [{ what: said }] })], Array(2).fill(['我弄好了', ...PHRASES.slice(1)]));
+  for (const more of [{}, { asks: by(PHRASES[0]) }, { asks: by('我弄好了', { past: true }) }, { asks: by('我弄好了'), waiting: [{ what: '备件换不换？建议换。' }] }, { waiting: [{ what: said }, { what: '备件换不换？建议换。' }] }, { asks: by('', { replies: [{ text: '我弄好了', says: '1. 登录' }, { text: PHRASES[0], says: '2. 换锁' }] }) }]) assert.equal(of(more), PHRASES, JSON.stringify(more));
 });
 test('常用的话后面再给一段：没有目标、做完了的叫它自己一直做，轮数用完的再加几轮；恢复一下就行的、它说做不下去的、在转的不给；在干活、在等人、叫不醒、模型用不了的也不给', () => {
   const at = (more, seen = false, asleep = false) => wordsFor(listOf(session('s', more))[0], seen, asleep);

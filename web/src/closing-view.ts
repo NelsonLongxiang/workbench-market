@@ -26,10 +26,14 @@ const sentences = (line: string): string[] => line.match(/[^。！!？?；;]+[�
 
 const HIM = '(?:你(?!们)|您|属主)', SOFT = '(?:本人|亲口|直接|先|再|来|也|就|的)*';
 const DO = '(?:做|定|选|挑|回|批|裁|补|决定|确认|拍板|授权|提供|完成|点头|审阅|过目)';
-/** 没用问号，也是在等他：请你确认、请二选一、需要你定、你选、你告诉我、回「同意」我就办、你点头我再动 */
+/** 他亲手做的几样：在屏幕上点什么，登录、扫码、插拔；重启、开关机。「22 点一次重启完」是钟点，「点一下就能答」是说法 */
+const PRESS = '(?<![\\d几两半] ?)点(?:掉|「|一(?:下|次|个))(?!就|即|便|也|才|再|能)', SIT = `${PRESS}|登(?:录(?!失效|失败|过期|不上|态|名|页)|一[下次])|扫码|扫一下|输入?密码|断电|[拔插换][^，。；]{0,4}网线`, POWER = '重启|开机|关机';
+const WHEN = '(?:先|再|现在|有空时?|方便时?|抽空)*';
+/** 没用问号，也是在等他：请你确认、请你去哪里点一下、请二选一、需要你定、你选、你告诉我、回「同意」我就办、你点头我再动 */
 const WAITS = [
   new RegExp(`(?:^|[\\s，,、：:（(—-])请${HIM}?${SOFT}(?:[二三四]选一|选|定|挑|确认|拍板|告诉|回复|回一|回我|回「|提供|上传|决定|批准|授权|指定|补充|审阅|过目)`),
   new RegExp(`(?:^|[\\s，,、：:（(—-])请${HIM}?在.{1,60}?(?:授权|上传|登录|确认|回复|勾选)`),
+  new RegExp(`(?:^|[\\s，,、：:（(—-])请${HIM}(?:本人|亲自)?${WHEN}(?:到|去)[^。；;]{1,60}?(?:${SIT}|${POWER})`),
   new RegExp(`(?:需要|需|须|等|待|由|要|还缺|还差)${HIM}(?:在.{1,12}?)?${SOFT}${DO}`),
   new RegExp(`${HIM}(?:可以|可|直接|先)*(?:选[^了过定择]|定顺序|挑|回一句|回我|回复(?:[：:]|「|我)|告诉我(?![过了的])|点头|拍板|说一声)`),
   new RegExp(`${HIM}(?:先)?(?:确认|点头|同意|批准|拍板|回复?)\\s*(?:「」)?\\s*(?:之?前|之?后|以后|了)?[，,]?\\s*我?(?:再|才|就|不)`),
@@ -38,13 +42,14 @@ const WAITS = [
 ];
 /** 不是在等：你现在不用做什么、按你确认的、上次请你的、打不开再告诉我 */
 const SETTLED = new RegExp(`${HIM}(?:现在|目前|暂时|眼下|这次|这边|先|都|就)*(?:不用|无需|不必|不需要)再?(?:做|管|动|操作|处理|回)|(?:按|照|经|据|因为|已|替)${HIM}|(?:上次|之前|此前|已经|刚才)请|(?:如|若|万一|要是|有问题|不对|打不开|不行)[^。；]*(?:告诉|说一声)`);
-/** 说的正是不用他：「不用你定」「无需等待属主决定」「现在没有要你定的事」「没有别的等你拍板」「等你定的：无」。这几个字先去掉再看，同一句里另有在问他的照样认得出 */
+/** 说的正是不用他：「不用你定」「无需等待属主决定」「现在没有要你定的事」「没有别的等你拍板」「等你定的：无」「要你点头的两件都办完了」。这几个字先去掉再看，同一句里另有在问他的照样认得出 */
 const WANT = `(?:需要|需|须|等|待|由|要|让)${HIM}`, NIL = '(?:这会儿|现在|目前|眼下|暂时|仍|都|还|已经?)*(?:没有|[暂尚]?无|0 ?[件条项个])(?:了|呢)?(?=$|[\\s。！!；;，,、（(])';
 const NONE = new RegExp([
   `(?:不|无|没|未|别)(?:再|需|用|必|替|劳|等|待|要|须)*${HIM}`,
   `(?:没有?|无)(?:什么|任何|别的|其[他它余]的?|另外|新增?的?|更多|剩下?的?|[一哪几]?[件条项个]|事情?|东西|人|会话|卡片?|真正?|卡在|停在|正?在|是|还){0,5}${WANT}`,
   `不(?:算|是)(?:真正?的?|在)?${WANT}`, `不(?:会|再)[^。；，,]{0,8}(?:当成|当作|列进|列成|列入|算作)${WANT}`,
-  `${WANT}${SOFT}${DO}的?(?:[一二两三四五六七八九十几\\d]*[件条项个])?(?:事情?|事项)?[：:]?\\s*${NIL}`,
+  `${WANT}(?:${SOFT}${DO}的?|的)(?:[一二两三四五六七八九十几\\d]*[件条项个])?(?:事情?|事项)?[：:]?\\s*${NIL}`,
+  `${WANT}(?:${SOFT}${DO})?的(?:事情?)?[^。；;，,：:]{0,8}[，,]?(?:都|已经?|全部?)(?:改|修|办|做|处理|解决|撤|关|删|结|换|定)(?:好|完|掉|过|结)?了(?=[，,。；;：:！!]|$)`,
 ].join('|'), 'g'), EMPTY = new RegExp(`^${NIL}`);
 /** 真在问人的问句：有你我、有得选（「停不停」「要不要」）、有「哪」「谁」「怎么」。没有的多半是把题目念一遍；「先问一句：」是它在问自己 */
 const ASKING = /你(?!们)|您|我|属主|是否|还是|哪|谁|几[点号时]|[周期拜]几|多少|(?<!为)什么|怎么|吗|([\u4e00-\u9fff])不\1/;
@@ -62,13 +67,13 @@ const asks = (sentence: string): boolean => {
   const rest = sentence.replace(NONE, '');
   return ![SETTLED, OTHERS].some((not) => not.test(sentence)) && !LATER.test(rest) && WAITS.some((way) => way.test(rest));
 };
-/** 它把等他的几件列全了：「等你定的：」「还在等你定的一件：」「要你定的两件：」。单写「要你定：」的是新的一件，不是一张单子 */
+/** 它把等他的几件列全了：「等你定的：」「等你的两件：」「还在等你定的一件：」「要你定的两件：」。单写「要你定：」的是新的一件，不是一张单子 */
 const COUNT = ' ?(?:还|就|只|仍)*(?:有|剩|是|在)?(?:原来|那|这)* ?[一二两三四五六七八九十\\d]+ ?[件条项个]';
-const LIST = new RegExp(`(?:等|待)${HIM}${SOFT}${DO}的(?:事情?)?(?:${COUNT}|$|[：:（(])|(?:需要|要)${HIM}${SOFT}${DO}的(?:事情?)?${COUNT}|(?:等|待|需要|要|差)${HIM}${SOFT}${DO}(?:这|那)? ?[二两三四五六七八九十\\d]+ ?[件条项个]`);
+const LIST = new RegExp(`(?:等|待)${HIM}(?:${SOFT}${DO})?的(?:事情?)?(?:${COUNT}|$|[：:（(])|(?:需要|要)${HIM}${SOFT}${DO}的(?:事情?)?${COUNT}|(?:等|待|需要|要|差)${HIM}${SOFT}${DO}(?:这|那)? ?[二两三四五六七八九十\\d]+ ?[件条项个]`);
 /** 你点头以后它办什么：说的是下一步，前面多半还有真在问的那句 */
 const THEN = new RegExp(`^${HIM}(?:先)?(?:确认|点头|同意|批准|拍板|回复?)\\s*(?:「」)?\\s*(?:之?后|以后|了)?[：:，,]`);
 /** 写成小标题、单独一行的：「需要你定的两件事」「请属主定：」「等属主一句话」「第三批：需要你定」，后面的话隔得再远也算 */
-const TITLE = new RegExp(`^(?:\\d+[.、]\\s*|[^。！？；：:]{1,18}[：:]\\s*)?(?:还|仍|现在|目前|正)*在?(?:需要|要|等|待|请|还?差)(?:${HIM}|本人)${SOFT}(?:一句|[两二三]句|${DO})`);
+const TITLE = new RegExp(`^(?:\\d+[.、]\\s*|[^。！？；：:]{1,18}[：:]\\s*)?(?:还|仍|现在|目前|正)*在?(?:(?:需要|要|等|待|请|还?差)(?:${HIM}|本人)${SOFT}(?:一句|[两二三]句|${DO})|等${HIM}的(?:${COUNT})?\\s*(?:$|[：:（(]))`);
 const titled = (line: string): boolean => TITLE.test(bare(line).replace(NONE, '')) && ![LATER, SETTLED].some((not) => not.test(bare(sentences(line)[0] ?? '')));
 /** 题头和它下面那一行，连成一句 */
 const joined = (head: string, line: string): string => `${head.replace(/[：:]$/, '')}：${line}`;
@@ -82,7 +87,7 @@ const ITEM = /^(?:\d{1,2}|[A-Za-z])[.、)）]/;
 /** 它前面说的那几句：最近的一行，太短就再往前；一串选项连着上面那句说明一起给。「还在等你定的一件：」这样的题头什么都没说，跳过 */
 function before(lines: readonly string[]): string {
   const got: string[] = [];
-  for (const line of lines.filter((l) => !(HEADS.test(l) && LIST.test(bare(l)))).reverse()) {
+  for (const line of lines.filter((l) => !(isHead(l) && LIST.test(bare(l)))).reverse()) {
     got.unshift(line);
     if (!ITEM.test(line) && got.join('').length >= 2 * SHORT) break;
   }
@@ -90,8 +95,8 @@ function before(lines: readonly string[]): string {
   return all.length > 160 ? `${all.slice(0, 160)}…` : all;
 }
 
-/** 不用打字的回答：照它自己的建议办 */
-export const AS_ADVISED = '按你推荐的做';
+/** 不用打字的回答：照它自己的建议办；要他本人动手的，办完了说一声，它收到就去核 */
+export const AS_ADVISED = '按你推荐的做', DONE = '我弄好了';
 /** 它写明了回哪几个字就行：「同意就回「按推荐」」「要试，回一个「试」」「回「加」或者「不加」」。说的是以后、是别人该回的，举例怎么写的，不算 */
 const REPLY = /(?:^|[，,。；;：:、（(！!？?\n]|\d[.)）]|(?<![让叫])[你您]|就|请|可以|直接|只用|只要|只需|清楚|想好|同意|还是)(?:的话[，,])?\s*(?:回复?|回我)(?:我|[一两]?[句声个字])*\s*[：:]?\s*[「“"]([^」”"\n]{1,16})[」”"]((?:\s?(?:或者?|还是|、|\/)?\s?[「“"][^」”"\n]{1,16}[」”"]){0,3})(?!这样|这种|之类|那样|的|时)/g;
 const MANY = '(?<!第 ?)(?:[二两三四五六七八九十]|(?<![\\d.])[2-9]|(?<!\\d)[1-9]\\d+) ?(?:件|条|项|处|张|份|样|题|问|个|句|步)';
@@ -99,6 +104,21 @@ const MANY = '(?<!第 ?)(?:[二两三四五六七八九十]|(?<![\\d.])[2-9]|(?<
 const SEVERAL = new RegExp(`${HIM}[^。；;\\n]{0,8}(?:定|点头|拍板|选|回|批|确认|办|做)[^。；;：:，,\\n]{0,6}?${MANY}|${MANY}(?:事情?|问题)?[^。；;，,\\n]{0,6}${HIM}|(?:等|待|要|请|需要)${HIM}[^。；;，,\\n]{0,6}${MANY}`);
 /** 它自己给了建议。只提一句「建议不变」「照上面的建议」的不算：建议写在别处，这里看不到。「建议：回一句谁保管」「建议你去点一下」也不算：要他写字、要他自己动手，一句照办答不上 */
 const ADVISED = /(?:^|[\s，,。；;：:！!？?（(、]|我(?:们)?的?|更|还是|先|所以)(?:建议|推荐|倾向)(?!不变|同上|都|收到|里|中|[：:，,\s]*(?:(?:先|直接|就)?(?:回[我一个复]|告诉|说一声|填|给我|发我|发来|提供)|(?:由|请|让)?(?:你|您|属主)(?!选|挑|同意|批|要|点头)))/;
+/** 只有他本人动手才办得成的：到哪台、哪个屏幕、哪个窗口上点什么，登录、扫码、插拔、重启。回一句「按你推荐的做」没人替他办，他却当成办了。
+ *  要写明是叫他去的：「我去点一下」「让运维上去重启」「点一下就能答」都不算 */
+const TOLD_HIM = `(?:^[-*#>\\d.、)）\\s]*|[，,：:（(]\\s*|建议|推荐|请|麻烦|(?:要|得|等|由)(?=[你您]))(?:[你您](?:本人|亲手|亲自)?)?${WHEN}`;
+const BY_HAND = new RegExp(`(?:建议|推荐|倾向)[：:，,\\s]*(?:还是|先)?${PRESS}|${TOLD_HIM}(?:(?:到|去)[^。；;]{0,50}?(?:${SIT}|${POWER})|在[^。；;]{0,50}?(?:${SIT}))|(?:(?:请|麻烦|要|得|等|由)[你您]|[你您](?=本人|亲手|亲自))(?:本人|亲手|亲自)?[^。；;，,：:]{0,16}?(?:${SIT}|(?<!次)(?:${POWER}))`);
+/** 写明只能他本人去的：「得你本人去办」「要你本人来」「要你本人在那一页点删」「请你转给财务」「联系现场归你」。「列出要你本人点的那几步」说的是以后，不算 */
+const IN_PERSON = new RegExp(`(?:只能[你您](?:本人|亲自|亲手)?|(?:得|要|须|需|由)[你您](?:本人|亲自|亲手))(?:在[^。；;，,]{0,60}?|[^。；;，,]{0,6}?)(?:办(?!法)|做(?!决定|主)|点(?!头)|删|签|登录|联系|转|扫|来(?=[，,。；;：:！!]|$))(?![^。；;，,：:]{0,12}的[那这几一])`
+  + '|(?:请|要|得|麻烦|建议|由)[你您](?:本人|亲自|亲手|今天|先)*(?:去)?(?:转|发|交)给(?!我)|(?<!不)归[你您](?:本人)?来?[办做]?(?=[，,。；;！!）)]|$)');
+/** 写在「要你做的：」后面、下面的，一开头就是动手：「先点掉屏幕上的框」；写在「两件要你本人来：」下面的，哪件都是。问行不行的（「重启网关行不行？」）不算 */
+const TO_DO = new RegExp(`${HIM}(?:本人|亲手|亲自)?(?:做|办|动手|操作)`), ACTS = new RegExp(`^(?:\\d{1,2}[.、)）]\\s*)?[你您]?${WHEN}(?:(?:到|去|在)[^。；;，,]{0,50}?)?(?:${SIT}|${POWER})`);
+/** 这一件要不要他动手。said：问的那几句；near：它旁边的几行，提到登录、重启的只看写着建议的那句；own：说的就是这一件的几行，写明归他本人的在哪一行都算；head：它上面的题头 */
+function byHand(said: readonly string[], near: readonly string[], own: readonly string[], head = ''): boolean {
+  const clean = (text: string) => bare(text).replace(NONE, ''), all = said.map(clean), [first = ''] = all, [, over = '', after = ''] = /^([^：:。]{0,20})[：:](.+)$/.exec(first) ?? [];
+  return all.some((s) => BY_HAND.test(s)) || own.some((line) => IN_PERSON.test(clean(line))) || [[head, first], [over, after]].some(([title, s]) => (IN_PERSON.test(title) || (TO_DO.test(title) && ACTS.test(s))) && !/[？?]/.test(s))
+    || near.some((line) => sentences(clean(line)).some((s) => /建议|推荐|倾向/.test(s) && BY_HAND.test(s)));
+}
 /** 问的是哪一个、怎么办：不是一句同意就能答的，建议要紧挨着写才答得上 */
 const WHICH = /哪|什么|怎么|谁|多少|几[个件条点天种]|为何|如何/;
 /** 明明白白在问他的：问句，「要你定：」「请你确认」。顺口带一句「你点头我再动」的，不当成另一件 */
@@ -122,19 +142,29 @@ const thinly = (ask: string): boolean => { const n = ask.search(REPLY); return n
 /** 只问选哪个、行不行，没说是哪一件的：「选哪种？」「你定哪一个？」「这样可以吗？」 */
 const VAGUE = /^(?:[你您我请那这就要想先都也看选挑定用走按做办改来行好不吗呢吧么了的，,、：:。.？?！!\s]|帮|觉得|决定|确认|拍板|同意|可以|怎么|还是|一下|哪|[一二两三几]|[种个家样边款份条件])*$/;
 const mute = (ask: string): boolean => thinly(ask) || VAGUE.test(bare(ask));
-/** 题头：只说有几件等他，问的是什么写在下面。写着两件以上的，下面一条就是一件 */
-const HEADS = /[：:]$|^[^。！!？?；;，,]+$/, COUNTED = /[二两三四五六七八九十\d] ?[件条项处张份样题问个句]/;
-const heading = (line: string): boolean => HEADS.test(line) && (titled(line) || LIST.test(bare(line)));
+/** 题头：只说有几件等他，问的是什么写在下面，括号里补的话不算。写着两件以上的，下面一条就是一件 */
+const ASIDES = /（[^（）]*）|\([^()]*\)/g, ITS_OWN = new RegExp(`${HIM}[^：:]*[：:]\\s*\\S`), isHead = (line: string): boolean => /[：:]$|^[^。！!？?；;，,]+$/.test(line.replace(ASIDES, '').trim()), COUNTED = /[二两三四五六七八九十\d] ?[件条项处张份样题问个句]/;
+type Rows = ReturnType<typeof rowsOf>;
+/** 前后还写着别的话的题头：「都过了一遍，还有三件要你定，都附了建议：」「有两件请你办：」「那几件还在等你，最要紧的两件：」。
+ *  写着几件、下面就跟着一串的才算：没写几件的，多半说的是别处在等。「要你知道的两件」「等你的三处，都改了」不是在等 */
+const FEW = '(?<![哪第每任某同])(?:[一二两三四五六七八九十]|\\d+) ?[件条项处张]', CALL = `(?:(?:等|待)${HIM}(?=的|了|[，,：:]|$)|(?:等|待|需要|需|要|请|得)${HIM}(?:各|分别)?${SOFT}(?:${DO}|来|去|办|点|动手|说一?句))`;
+const CALLS = new RegExp(`(?:${FEW}[^。！!？?；;：:]{0,24}?${CALL}|${CALL}[^。！!？?；;：:]{0,24}?${FEW})[^。！!？?；;：:]*[：:]$`);
+function calls({ lines, under }: Rows, at: number): string {
+  if (under[at + 1] !== at && ![1, 2].some((k) => /^1[.、)）]/.test(lines[at + k] ?? ''))) return '';
+  const said = bare(sentences(lines[at]).pop() ?? '').replace(NONE, '').trim(), [found = ''] = CALLS.exec(said) ?? [];
+  return LATER.test(said.replace(/有(?= ?[一二两三四五六七八九十\d])/g, '')) || SETTLED.test(found) ? '' : found;
+}
+/** 这一行是题头的，它说等他的那半句；不是的是空的 */
+const heading = (rows: Rows, at: number): string => { const line = rows.lines[at] ?? ''; return isHead(line) && (titled(line) || LIST.test(bare(line))) ? bare(line) : calls(rows, at); };
 /** 几种里选一种：下面几条是几个回法，不是几件事 */
 const CHOICE = /[二三四]选一|选(?:其中)?(?:一|哪)[个种样条项]?|[哪一]种/;
-type Rows = ReturnType<typeof rowsOf>;
 /** 这一行列在一句问话下面，自己没另问别的：它说的就是上面那一句。从问的那句起；「还在等你定的一件」自成一行的，问的是它下面那行。没有的是空的。thin：它自己没说是哪一件 */
-function headOver({ lines, under }: Rows, at: number, said = lines[at], thin = false): string {
-  const head = under[at], line = lines[head], over = lines[head - 1] ?? '';
+function headOver(rows: Rows, at: number, said = rows.lines[at], thin = false): string {
+  const { lines, under } = rows, head = under[at], line = lines[head], over = lines[head - 1] ?? '';
   if (head === at || sentences(said).some(firm)) return '';
   if (CHOICE.test(bare(line)) && asks(bare(line))) return line;
   // 下面的几条各是一件；只有一件的，几条说的都是它，说的是什么写在第一条
-  if (heading(line)) return thin && at > head + 1 && !COUNTED.test(bare(line)) ? joined(line, lines[head + 1]) : '';
+  if (heading(rows, head)) return thin && at > head + 1 && !COUNTED.test(bare(line)) ? joined(line, lines[head + 1]) : '';
   const all = sentences(line), n = all.findIndex(firm);
   return n >= 0 ? all.slice(n).join('').trim() : titled(over) ? joined(over, line) : '';
 }
@@ -158,23 +188,70 @@ function toldIn(rows: Rows): (Reply & { at: number; n: number })[] {
   });
   return spots.flatMap(({ at, n, texts, or }, i) => texts.map((text) => ({ at, n, text, says: says[i], ...(or || says.some((x, k) => k !== i && x === says[i]) ? { or: true as const } : {}) })));
 }
-/** 能直接点的几个回答：它写明了回哪几个字的，照它写的；没写、可是旁边就写着它的建议的，给一句「按你推荐的做」。
+/** 题头写着几件 */
+const countsIn = (head: string): number[] => [...head.matchAll(new RegExp(FEW, 'g'))].map(([some]) => { const n = '一二三四五六七八九十'.indexOf(some[0].replace('两', '二')); return n < 0 ? parseInt(some, 10) : n + 1; });
+/** 接着上面那一件说的几行：「建议：」「理由：」「你点头后：」 */
+const MORE = /^(?:我的?)?(?:建议|推荐|倾向|理由|原因|依据|最晚|[你您]?(?:点头|同意)(?:以|之)?后)/;
+/** 等他的几件列在题头下面，编着号，或者带着横杠：题头在第几行，每件是哪几行。编着号的，下面带横杠的几条归它。
+ *  号里又套着号的、和题头写的件数对不上的说不准，标成 mixed。题头写着只有一件的、冒号后面自己就写着那件事的（「要你定：旧锁要不要换」），列着的是它的几步、几种办法，不是几件 */
+function listsIn(rows: Rows): { head: number; items: number[][]; mixed: boolean }[] {
+  const { lines, under } = rows, no = (at: number) => Number(/^(\d{1,2})[.、)）]/.exec(lines[at])?.[1] ?? 0);
+  const asList = (head: number, items: number[][], mixed: boolean) => {
+    const said = heading(rows, head).replace(ASIDES, ''), counts = countsIn(said), one = counts.length ? counts.every((n) => n === 1) : ITS_OWN.test(said);
+    if ((items.length < 2 && !mixed) || one || CHOICE.test(said) || WHICH.test(said)) return [];
+    return [{ head, items, mixed: mixed || (counts.length > 0 && !counts.includes(items.length)) }];
+  };
+  return lines.flatMap((_, first) => {
+    const items = [[first]]; let loose: number[] = [], mixed = false;
+    if (under[first] === first - 1 && !no(first - 1) && heading(rows, first - 1)) {
+      for (let at = first + 1; under[at] === first - 1; at++) if (MORE.test(lines[at])) items[items.length - 1].push(at); else items.push([at]);
+      return asList(first - 1, items, false);
+    }
+    const head = no(first) === 1 ? [first - 1, first - 2].find((at) => at >= 0 && !no(at) && heading(rows, at)) : undefined;
+    if (head === undefined) return [];
+    for (let at = first + 1; at < lines.length; at++) {
+      const last = items[items.length - 1];
+      if (no(at) === items.length + 1) { last.push(...loose); loose = []; items.push([at]); }
+      else if (no(at)) { mixed = !loose.length; break; }
+      else if (!loose.length && (last.includes(under[at]) || MORE.test(lines[at]))) last.push(at);
+      else loose.push(at);
+    }
+    return asList(head, items, mixed);
+  });
+}
+/** 几件各有各的回答：写明了回哪几个字的照它写的，要他动手的是「我弄好了」，写着建议的是「按你推荐的做」。有一件说不清怎么回的，一个都不给 */
+function eachOf(rows: Rows, { head, items, mixed }: ReturnType<typeof listsIn>[number], told: ReturnType<typeof toldIn>, open: readonly { at: number }[]): Reply[] {
+  const { lines } = rows, within = (at: number) => at === head || items.some((some) => some.includes(at));
+  if (mixed || items.length > 6 || !open.every(({ at }) => within(at)) || !told.every(({ at, says }) => within(at) || ALL.test(says!))) return [];
+  const all = items.map((some): Reply[] => {
+    const [at] = some, line = lines[at], near = some.map((row) => lines[row]), mine = told.filter((t) => some.includes(t.at)), says = line.length > 121 ? `${line.slice(0, 120)}…` : line;
+    if (mine.length) return mine.map(({ at: _, n, ...one }) => one);
+    if (open.some((o) => o.at !== at && some.includes(o.at))) return [];
+    return byHand(sentences(line).filter((s, n) => !n || firm(s)), near, near, heading(rows, head)) ? [{ text: DONE, says }] : near.some((row) => ADVISED.test(row)) ? [{ text: AS_ADVISED, says }] : [];
+  });
+  return all.every((one) => one.length) ? all.flat() : [];
+}
+/** 能直接点的几个回答：它写明了回哪几个字的，照它写的；没写、可是旁边就写着它的建议的，给一句「按你推荐的做」，要他动手的给「我弄好了」。
  *  同一段里还问着别的、没写怎么回的，一个都不给：点了这一句，它就算有人回过了，另一件不会再提。own：问的那句在第几行，连着的小标题、下面一行也算 */
 function repliesIn(rows: Rows, own: readonly number[], ask: string, him: (line: string) => boolean): Reply[] {
   const { lines, under } = rows;
-  const told = toldIn(rows), several = lines.some((line) => SEVERAL.test(bare(line).replace(/（[^（）]*）|\([^()]*\)/g, '')));
+  const told = toldIn(rows), several = lines.some((line) => SEVERAL.test(bare(line).replace(ASIDES, '')));
   const open = lines.flatMap((line, at) => (him(line) ? sentences(line).flatMap((s, n) => (firm(s) ? [{ at, n }] : [])) : []));
   if (told.length) {
     /** 一个回答管它同一行前面问的；自己那行没在问的，管上一行，写在问句下面那几条里的管那一句。「等你定：」这样的题头，问的就是下面那行：那行没写怎么回、后面一条才写的，答的是另一件；只有一件的，几条说的都是它。「以上都…」管前面所有的 */
-    const only = (at: number) => (heading(lines[at]) ? joined(lines[at], lines[at + 1] ?? '') : joined(lines[under[at]], lines[at])).slice(0, 120);
-    const met = ({ at, n }: { at: number; n: number }) => told.some((t) => (t.at === at ? t.n >= n : t.at > at && (ALL.test(t.says!) || t.says!.startsWith(only(at)))) || (t.at > at && (t.at === at + 1 || (under[t.at] === at && !heading(lines[at]))) && !open.some((o) => o.at === t.at) && !(ITEM.test(lines[at]) && ITEM.test(lines[t.at]))))
+    const only = (at: number) => (heading(rows, at) ? joined(lines[at], lines[at + 1] ?? '') : joined(lines[under[at]], lines[at])).slice(0, 120);
+    const met = ({ at, n }: { at: number; n: number }) => told.some((t) => (t.at === at ? t.n >= n : t.at > at && (ALL.test(t.says!) || t.says!.startsWith(only(at)))) || (t.at > at && (t.at === at + 1 || (under[t.at] === at && !heading(rows, at))) && !open.some((o) => o.at === t.at) && !(ITEM.test(lines[at]) && ITEM.test(lines[t.at]))))
       || (/[：:]$/.test(lines[at]) && [...told, ...open].some((x) => x.at === at + 1));
     // 两处写着回同样的字，说不清答的是哪一处；好几件只有一个回答的，不让他一下答了全部；一句管着前面几件、前面又各有各的回答的，两样只能选一样，也不给
     const clear = new Set(told.map((t) => t.text)).size === told.length && told.length <= 4 && (told.length > 1 || !(several || ALL.test(told[0].says!))) && !(mattersIn(told).length > 1 && told.some((t, i) => ALL.test(t.says!) && (i > 0 || told.some((x) => SOME_OF.test(x.says!)))));
-    return clear && open.every(met) ? told.map(({ at, n, ...one }) => one) : [];
+    if (clear && open.every(met)) return told.map(({ at, n, ...one }) => one);
   }
+  const list = listsIn(rows).find(({ head, items }) => own.some((at) => at === head || items.some((some) => some.includes(at))));
+  if (list) return eachOf(rows, list, told, open);
+  if (told.length) return [];
   const [from = 0] = own, near = lines.slice(WHICH.test(bare(ask)) ? from : Math.max(0, from - 8), from + 4);
-  return !several && near.some((line) => ADVISED.test(line)) && open.every(({ at }) => own.includes(at)) ? [{ text: AS_ADVISED }] : [];
+  if (several || !open.every(({ at }) => own.includes(at))) return [];
+  return byHand(sentences(ask).filter((s, n) => !n || firm(s)), near, lines.slice(from, from + 4)) ? [{ text: DONE }] : near.some((line) => ADVISED.test(line)) ? [{ text: AS_ADVISED }] : [];
 }
 
 /** 它自己记着等他定的一件，整段就是在问这一件：能直接点的几个回答 */
@@ -212,7 +289,10 @@ export function askIn(text: string, byAgent = false): Ask | undefined {
     if (found.kind !== 'aside') return found;
     if (!aside || THEN.test(bare(aside.ask))) aside = found;
   }
-  for (let n = lines.length - 1; n >= 0; n--) if (titled(lines[n]) && him(lines[n]) && from(n, lines[n])) return { ask: from(n, lines[n]), ...ready(n, from(n, lines[n]), lines[n]), ...(LIST.test(bare(lines[n])) ? { kind: 'list' } : {}) };
+  for (let n = lines.length - 1; n >= 0; n--) {
+    const said = titled(lines[n]) ? lines[n] : calls(rows, n) && sentences(lines[n]).pop()!.trim(), ask = said && him(lines[n]) ? from(n, said) : '';
+    if (ask) return { ask, ...ready(n, ask, said), ...(LIST.test(bare(said)) ? { kind: 'list' } : {}) };
+  }
   return aside;
 }
 export const askOf = (text: string, byAgent = false): string | undefined => askIn(text, byAgent)?.ask;
