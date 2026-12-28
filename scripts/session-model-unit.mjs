@@ -191,11 +191,13 @@ await test('窗口关了：正在问的停下，不再叫它来拿目录；别�
 
 console.log('三、开通：要他点哪几样，点到哪了');
 const DAY = 86_400_000, at = (days) => new Date(NOON + days * DAY).toISOString();
-await test('要他点哪几样：换模型那份、看文件那份，没有才要；早就有的那份快到期了、没记几时到期的，一起续上；没告诉他的不要', () => {
-  const row = (more) => toOpen({ id: 'peer_a', address: '', url: '', paired: true, ...more }, NOON);
+await test('要他点哪几样：他来开的那一样最前；换模型那份、看文件那份，没有才跟着要；早就有的那份快到期了、没记几时到期的，一起续上；没告诉他的不要', () => {
+  const row = (more, first = 'hands') => toOpen({ id: 'peer_a', address: '', url: '', paired: true, ...more }, first, NOON);
   assert.deepEqual(row({ hands: false, files: false, until: null }), ['hands', 'files', 'sessions']);
-  assert.deepEqual([row({ hands: true, files: false, until: at(300) }), row({ hands: false, files: true, until: at(300) }), row({ hands: true, files: true, until: at(300) }), row({})], [['files'], ['hands'], [], []]);
-  assert.deepEqual([row({ until: at(59) }), row({ until: at(61) }), row({ until: at(-1) })], [['sessions'], [], ['sessions']]);
+  assert.deepEqual(row({ hands: false, files: false, until: null }, 'files'), ['files', 'hands', 'sessions']);
+  assert.deepEqual([row({ hands: true, files: false, until: at(300) }, 'files'), row({ hands: false, files: true, until: at(300) }), row({ hands: true, files: true, until: at(300) }), row({})], [['files'], ['hands'], ['hands'], ['hands']], '收回了、市场还不知道的，照样要他来开的那一样');
+  assert.deepEqual([row({ until: at(59) }), row({ until: at(61) }), row({ until: at(-1) })], [['hands', 'sessions'], ['hands'], ['hands', 'sessions']]);
+  assert.deepEqual([row({ hands: true, files: false, until: at(300) }, 'handed'), row({ hands: false, files: true, until: null }, 'handed')], [['handed'], ['handed', 'hands', 'sessions']], '连亲手交的一起看的那份，比只看文件夹的大，两份不一起要');
 });
 /** 市场那一头：要一样给一个号；点没点由 answer 定 */
 let n = 0, answer = {};

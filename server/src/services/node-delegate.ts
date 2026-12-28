@@ -60,9 +60,8 @@ export const PAGE_TIMEOUT_MS = 12_000;
 /** 说话要等得久一点：闲着的会话已经从内存里收起来了，节点先把它叫醒再送话，最长要半分钟 */
 export const PROMPT_TIMEOUT_MS = 45_000;
 
-// Bound the node response before giving it to sdk/user's JSON reader.
-const boundedFetch = (timeoutMs: number): typeof fetch => async (input, init) => {
-  const reply = await fetch(input, { ...init, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
+// Bound the node response before giving it to a JSON reader.
+export async function bounded(reply: Response): Promise<Response> {
   const reader = reply.body?.getReader();
   if (!reader) return reply;
   const parts: Uint8Array[] = [];
@@ -75,7 +74,8 @@ const boundedFetch = (timeoutMs: number): typeof fetch => async (input, init) =>
     parts.push(value);
   }
   return new Response(Buffer.concat(parts), { status: reply.status, headers: reply.headers });
-};
+}
+const boundedFetch = (timeoutMs: number): typeof fetch => async (input, init) => bounded(await fetch(input, { ...init, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) }));
 
 /**
  * 读会话时请节点一件事一条地给（format=events，A2A-NET 0.8.28 起；said：只要两边说的话）。更早的不认，照旧只给说的话，请它留着换行（lines=keep）。
@@ -94,8 +94,11 @@ const asEvents = (send: typeof fetch, said: boolean, places: { after?: number; s
 const NOT_WOKEN = ['memory', 'excluded', 'loading', 'reset', 'failed'];
 /** 话没打进别的电脑上开着的窗口（0.8.32 起），那台说的是为什么。页面照着写成人话（web/src/node-session.ts 的 NOT_TYPED） */
 const NOT_TYPED = ['off', 'window', 'exited', 'dialog', 'draft', 'view', 'closed', 'access', 'unsent'];
-const REASONS = new Map<string, readonly string[]>([['not-live', NOT_WOKEN], ['window', NOT_TYPED]]);
-type Refusal = UserFailure & { why?: unknown; confirm?: unknown };
+/** 文件读不出来（0.8.40 起）：那台电脑的屏幕上正问让不让读这个文件夹 */
+const REASONS = new Map<string, readonly string[]>([['not-live', NOT_WOKEN], ['window', NOT_TYPED], ['unreadable', ['asks']]]);
+/** 文件在会话的文件夹外面，要他再点一样才给看（0.8.39 起） */
+export const HANDED = 'session.handed';
+type Refusal = UserFailure & { why?: unknown; confirm?: unknown; needs?: unknown; bytes?: unknown; most?: unknown };
 
 export function nodeFailure(result: Refusal, token?: string): UserFailure {
   const validStatus = Number.isInteger(result.status) && result.status >= 400 && result.status < 600;
@@ -103,8 +106,17 @@ export function nodeFailure(result: Refusal, token?: string): UserFailure {
   const why = REASONS.get(result.code)?.find((x) => x === result.why);
   // 那台的屏幕上正问着让不让这个浏览器说话：框里写着这四个字，页面上也写，他对得上才点「允许」
   const confirm = result.code === 'browser-asks' && typeof result.confirm === 'string' && /^[A-Z0-9]{4}$/.test(result.confirm) ? { confirm: result.confirm } : {};
-  return { ...fail(validStatus ? result.status : 502, sanitize(result.code), sanitize(result.error)), ...(why ? { why } : {}), ...confirm };
+  const size = (n: unknown) => (Number.isSafeInteger(n) ? n : undefined);
+  const file = result.code === 'outside' && result.needs === HANDED ? { needs: HANDED } : result.code === 'too-large' ? { bytes: size(result.bytes), most: size(result.most) } : {};
+  return { ...fail(validStatus ? result.status : 502, sanitize(result.code), sanitize(result.error)), ...(why ? { why } : {}), ...confirm, ...file };
 }
+/** 节点直接答的没接：代号和说法照它的，没写的补上 */
+export const refusal = (status: number, fields: unknown, secret: string): UserFailure => {
+  const { code, error, ...more } = object(fields) ? fields : {};
+  return nodeFailure({ ...more, ...fail(status, typeof code === 'string' ? code : 'node-refused', typeof error === 'string' ? error : '节点没有接这个请求') }, secret);
+};
+/** 没收到答复的 */
+export const silent = (): UserFailure => fail(502, 'node-unavailable', '没收到节点的答复');
 
 export abstract class NodeDelegateService extends Service {
   private readonly pairings = new Map<string, Pairing>();
@@ -166,15 +178,13 @@ export abstract class NodeDelegateService extends Service {
 
   /** 对节点上的会话办一件 SDK 还没有的事：写法照它，同样的头、不跟着跳转、答复有上限；没收到答复、节点不接，也回同样的失败。不带 body 是读 */
   protected async ask(node: PinnedPeer, secret: string, path: string, body?: JsonObject, timeoutMs = READ_TIMEOUT_MS): Promise<UserResult<JsonObject>> {
-    const refused = (status: number, { code, error, why, confirm }: JsonObject) => nodeFailure(
-      { ...fail(status, typeof code === 'string' ? code : 'node-refused', typeof error === 'string' ? error : '节点没有接这个请求'), why, confirm }, secret);
     try {
       const reply = await boundedFetch(timeoutMs)(node.root_url + '/__dsh_a2a/user/session/' + path, {
         cache: 'no-store', ...(body ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-owner-delegate': secret }, body: JSON.stringify(body) } : { headers: { 'x-dsh-owner-delegate': secret } }),
       });
       const fields: unknown = await reply.json().catch(() => null);
-      return reply.ok && object(fields) && fields.ok === true ? { ...fields, ok: true } : refused(reply.status, object(fields) ? fields : {});
-    } catch { return refused(502, { code: 'node-unavailable', error: '没收到节点的答复' }); }
+      return reply.ok && object(fields) && fields.ok === true ? { ...fields, ok: true } : refusal(reply.status, fields, secret);
+    } catch { return silent(); }
   }
 
   /** 节点客户端。代办人只用于节点留痕，不参与授权。SDK 回失败时只留代号和说法，没叫醒的原因（why）从节点的答复里另外取 */
@@ -285,6 +295,10 @@ export abstract class OwnDelegateService extends NodeDelegateService {
 
   /** 不是市场属主的，回这句 */
   protected abstract notOwner(): UserFailure;
+  /** 他后来点过的、里面也有这一样的那一份：有它就用它 */
+  protected get wider(): OwnDelegateService | undefined { return undefined; }
+  /** 那台这样回，是不是不认这份委托了。只是不让这一个浏览器来的不算 */
+  protected lost({ status, code }: UserFailure): boolean { return (status === 401 || status === 403) && code !== 'browser-refused'; }
   protected isOwner(principal: string): boolean { return (this.ctx.get('grants') as GrantService).isOwner(principal); }
   protected override credentialFields(by: string): Record<string, string> { return { ...super.credentialFields(by), by }; }
 
@@ -298,26 +312,29 @@ export abstract class OwnDelegateService extends NodeDelegateService {
     return result;
   }
 
-  /** 这个人在这个节点上有没有这份委托，不取出来 */
+  /** 这个人在这个节点上有没有这份委托（或者更大的那一份），不取出来 */
   async holds(node: PinnedPeer, principal: string): Promise<boolean> {
-    return this.isOwner(principal) && !this.refused.has(this.credentialTitle(node)) && await this.lasts(node, principal) !== undefined;
+    return this.isOwner(principal) && (await this.wider?.holds(node, principal) || (!this.refused.has(this.credentialTitle(node)) && await this.lasts(node, principal) !== undefined));
   }
 
-  /** 能用他本人这份委托办事的口子；没有这份、不是他配的给不出。同一件事可能发几次，每次都按现状再核一遍人和节点。lost：那台不认这份委托时怎么说，code：回哪个代号 */
-  async hand(node: PinnedPeer, who: Person, lost: string, code = this.spec.code + '_refused'): Promise<Hand | UserFailure> {
-    if (!this.isOwner(who.principal)) return this.notOwner();
-    const title = this.credentialTitle(node), gone = () => fail(409, code, lost);
-    const secret = this.refused.has(title) ? null : await this.storedSecret(node, who.principal);
-    if (!secret) return gone();
+  /** 他本人这份委托的令牌；那台不认了就 refuse：记下来，之后当没配过。没有这份、不是他配的给不出。gone：给不出、不认了怎么说，code：回哪个代号 */
+  protected async own(node: PinnedPeer, principal: string, gone: string, code: string): Promise<{ secret: string; refuse: () => UserFailure } | UserFailure> {
+    if (!this.isOwner(principal)) return this.notOwner();
+    if (await this.wider?.holds(node, principal)) return this.wider!.own(node, principal, gone, code);
+    const title = this.credentialTitle(node), secret = this.refused.has(title) ? null : await this.storedSecret(node, principal);
+    return secret ? { secret, refuse: () => { this.refused.add(title); return fail(409, code, gone); } } : fail(409, code, gone);
+  }
+
+  /** 能用他本人这份委托办事的口子。同一件事可能发几次，每次都按现状再核一遍人和节点 */
+  async hand(node: PinnedPeer, who: Person, gone: string): Promise<Hand | UserFailure> {
+    const mine = await this.own(node, who.principal, gone, this.spec.code + '_refused');
+    if ('ok' in mine) return mine;
     const speaker = { kind: 'owner', ...nameTag(who) };
     return async (path, body, timeoutMs) => {
       if (!this.isOwner(who.principal)) return this.notOwner();
       if (!this.current(node)) return this.nodeChanged();
-      const done = await this.ask(node, secret, path, body && { ...body, speaker }, timeoutMs);
-      // 那台不让这一个浏览器来，不是不认这份委托
-      if (done.ok || done.code === 'browser-refused' || (done.status !== 401 && done.status !== 403)) return done;
-      this.refused.add(title);
-      return gone();
+      const done = await this.ask(node, mine.secret, path, body && { ...body, speaker }, timeoutMs);
+      return done.ok || !this.lost(done) ? done : mine.refuse();
     };
   }
 }

@@ -703,6 +703,11 @@ def walk(p):
         def native_posts(): return [r for r in ctl()['got'] if r['body'].get('id') == native_id]
         row(pg, name).click()
         send_box.wait_for()
+        peer = pg.get_by_test_id('session-as-peer')
+        if harness == 'claude-code':
+            line, edge = peer.bounding_box(), pg.locator('[data-composer-card]').bounding_box()
+            check('走会话之间那条管道的 Claude Code：输入框边上写明它当成别的会话说的；看得清', peer.inner_text() == '它会当成别的会话说的，要拍板的话请到窗口里说。' and abs(line['y'] - edge['y'] - edge['height']) < 40 and pale_in_both(pg, '[data-testid=session-as-peer]') == [], [line, edge])
+        else: check(harness + ' 算本人说的，不写那一句', peer.count() == 0)
         msg = name + '，请再核对一遍。'
         count = len(native_posts())
         send_box.fill(msg)
@@ -727,6 +732,8 @@ def walk(p):
         check(harness + ' 收到回复并且只显示一次本人的原话',
               until(pg, lambda: reply in said(pg).last.inner_text() and sum(msg in t for t in said(pg).all_inner_texts()) == 1))
         ctl(live=[native_id, None])
+    ctl(row=['甲', native_id, {'delivery': None}]); pg.clock.fast_forward(31_000)
+    check('那台改成替他在窗口里打字以后，那一句自己收起，照样能说', until(pg, lambda: peer.count() == 0) and send_box.count() == 1)
     check('三种来源发送时没有页面错误', not pg.errors, pg.errors)
     pg.context.close()
     ctl(chats=False, onlyChats=False, allow=None)
@@ -1266,7 +1273,8 @@ def walk(p):
     # 别的电脑上开着的窗口，它自己记着等他定的一件：头一次要去那台点「允许」；那台要等它自己收起来，回过了先不再提
     clock_of, noted_at = lambda: pg.evaluate('Date.now()'), ms(-300); far_row = lambda **k: ctl(ahead=clock_of() - time.time() * 1000, heard=True, away={'can': ['read', 'say'], 'waiting': [{'what': NOTED, 'since': noted_at}], **k}); reread = lambda: (pg.clock.fast_forward(31_000), pg.wait_for_timeout(500))
     far_row(); ctl(say=['claude-code:c4', 'they', '先按总图改。', 'user'])   # 它在记录里问过的一句，他早回过了
-    far_row(said={'text': '两家都报了。\n\n还等你一句：选哪家？', 'at': ms(-200)}); reread(); there = until(pg, lambda: offers(FAR_ONE) == ['按你推荐的做', '去回话']); n = heard(); reply_to(FAR_ONE, '按你推荐的做'); pg.clock.fast_forward(5_100)
+    far_row(delivery='native', said={'text': '两家都报了。\n\n还等你一句：选哪家？', 'at': ms(-200)}); reread(); there = until(pg, lambda: offers(FAR_ONE) == ['按你推荐的做', '去回话'])
+    says = in_todo(FAR_ONE).locator('.wm-decision-actions .wm-ss-quiet').all_inner_texts(); check('走会话之间那条管道的窗口：点之前写明那边会当成别的会话说的', says == ['它会当成别的会话说的，要拍板的话请到窗口里说。'], says); n = heard(); reply_to(FAR_ONE, '按你推荐的做'); pg.clock.fast_forward(5_100)
     held_back = until(pg, lambda: in_todo(FAR_ONE).count() == 1 and pg.locator('.ant-message-warning').count() == 1); why = toasts(); ctl(allow=True); n = heard(); pg.wait_for_timeout(700); reply_to(FAR_ONE, '按你推荐的做'); pg.clock.fast_forward(5_100); through = until(pg, lambda: f'已经发给「{FAR_ONE}」' in toasts()) and since(n) == [[f'「{NOTED}」：按你推荐的做', 1, ':c4']]
     check('别的电脑上开着的窗口也答得了：没送过去的回到单子上，写明去那台点「允许」、短码是什么；点过再答就打进去了', there and held_back and '第一次从这个浏览器对它说话，这句没有送过去' in why and '短码 HKMQ' in why and through, [there, held_back, why, since(n), offers(FAR_ONE)])
     reread(); quiet_now, told_marks = in_todo(FAR_ONE).count(), pg.evaluate("() => Object.keys(JSON.parse(localStorage.getItem('wm.sessions')).seen).filter((k) => k.includes(' told ')).length"); ctl(live=['claude-code:c4', None]); far_row(said={'text': '近的那家下周才有货，先记下。', 'at': clock_of() + 1_000}); pg.clock.fast_forward(2_000); reread()

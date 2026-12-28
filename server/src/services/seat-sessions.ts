@@ -27,8 +27,8 @@ const TRIGGER_FALLBACK = new Set(['busy', 'no-idle-signal', 'mode', 'request-id-
  */
 export const ASK_FIRST_LINE = '【工作台市场·本人对自己的助理】你是我的助理。要动手改任何东西（写数据、改文件、发消息、提交、派单）之前，先在这里说清要做什么、会改哪些，等我回「同意」再做；只是查看或回答的，不用问。';
 
-/** said：只要两边说的话，中间做了什么不要；steps：每句后面又做了几步也写上，只给属主 */
-export type SessionOperation = { kind: 'read'; page: PageAsked; said?: boolean; steps?: boolean }
+/** said：只要两边说的话，中间做了什么不要；steps：每句后面又做了几步也写上，files：它交出来的文件也给，都只给属主 */
+export type SessionOperation = { kind: 'read'; page: PageAsked; said?: boolean; steps?: boolean; files?: boolean }
   /** own：属主本人在页面上亲手发的（owner-voice.ts）；没有就是代办 */
   | { kind: 'steer' | 'queue'; text: string; requestId: string; own?: OwnWords }
   | { kind: 'stop'; requestId: string };

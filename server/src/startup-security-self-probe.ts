@@ -222,6 +222,7 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
       // 自称「属主亲手发的」一句：远程匿名来的先撞写请求总门（登录门开着时登录门先拦），到不了节点
       { id: 'market.node-sessions.owner-voice-anonymous', target: m, surface: 'market', method: 'POST', path: '/api/node-sessions/messages', body: '{"node":"peer_0","session":"selfprobe:1","action":"queue","text":"selfprobe","request_id":"selfprobe","own":true}', origin: true, headers: REMOTE_ANON, status: loginGate === 'enforce' ? 401 : 403 },
       { id: 'market.node-sessions.drafts-anonymous', target: m, surface: 'market', method: 'GET', path: '/api/node-sessions/drafts', headers: REMOTE_ANON, status: 401 },
+      { id: 'market.node-sessions.files-anonymous', target: m, surface: 'market', method: 'GET', path: '/api/node-sessions/file?node=peer_0&session=selfprobe:1&path=a', headers: REMOTE_ANON, status: 401 },
       { id: 'market.node-sessions.says-anonymous', target: m, surface: 'market', method: 'GET', path: '/api/node-sessions/says', headers: REMOTE_ANON, status: 401 },
       // 开会话、批它要做的一步：开出来的会话能在别的电脑上改文件、跑命令，远程匿名来的到不了节点
       { id: 'market.node-sessions.open-anonymous', target: m, surface: 'market', method: 'POST', path: '/api/node-sessions/open', body: '{"node":"peer_0","harness":"dsh","workspace":"selfprobe","request_id":"selfprobe","own":true}', origin: true, headers: REMOTE_ANON, status: loginGate === 'enforce' ? 401 : 403 },

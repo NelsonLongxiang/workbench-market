@@ -49,16 +49,12 @@ export class OwnerVoiceService extends OwnDelegateService {
   }
 
   protected notOwner(): UserFailure { return fail(403, 'owner_voice_required', '只有市场属主本人能这样说话'); }
-  /** 他后来点过的那一份，说话也在里面 */
-  private get hands(): OwnerHandsService { return this.ctx.get('ownerHands') as OwnerHandsService; }
+  /** 亲手办的几样里也有说话 */
+  protected override get wider(): OwnerHandsService { return this.ctx.get('ownerHands') as OwnerHandsService; }
 
   /** 这个人从市场对这个节点说的话，算不算他本人说的；不是市场属主的不答 */
   async heard(node: PinnedPeer, principal: string): Promise<boolean | undefined> {
-    return this.isOwner(principal) ? await this.hands.holds(node, principal) || await this.holds(node, principal) : undefined;
-  }
-
-  override async hand(node: PinnedPeer, who: Person, lost: string): Promise<Hand | UserFailure> {
-    return await this.hands.holds(node, who.principal) ? this.hands.hand(node, who, lost, 'owner_voice_refused') : super.hand(node, who, lost);
+    return this.isOwner(principal) ? this.holds(node, principal) : undefined;
   }
 
   /** 标着亲手发的，换成用他本人名义说的口子；没标的原样还回去。没有这份委托就不发 */

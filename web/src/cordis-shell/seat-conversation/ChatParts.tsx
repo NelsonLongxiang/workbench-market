@@ -2,10 +2,11 @@
  * 官方消息列表（DSH 的 ui-chat）里由市场自己画的几小块：这句是谁说的、长的先收起来、它写的正文、输入框上面那一行。
  * 画在上游自己的 React 根里，拿不到 antd 的主题，只用站里的样式（web/src/index.css 的 .wm-chat-*）。
  */
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
+import { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
 import { MarkdownDelegateProvider, MarkdownText, UserTextRun, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives';
 import { taskIn } from '../../../../server/src/task-lines.ts';
 import { safeLink } from '../../bench-blocks/blocks-view.ts';
+import { fileIn, fullerIn } from '../../file-words.ts';
 import { AS_PROXY } from '../../seat-session.ts';
 import { longText, plain } from '../../sessions-view.ts';
 import { answerText } from './answer-text.ts';
@@ -30,12 +31,19 @@ export function LongText({ node, interactive }: { node: { readonly data: { reado
   </>;
 }
 
+/** 点了写着的一个文件：路径照它写的原样，从第几行看起。said：写在它说的话里；它想的、工具查回来的不算，那台只认它说过的 */
+export interface FileWritten { readonly path: string; readonly line?: number; readonly said?: boolean }
+/** 这个会话的文件能从这里看，点了怎么打开；from 是写着它的那一段。不能看的不给，点了链接只把路径放进剪贴板 */
+export const FileOpenContext = createContext<((file: FileWritten, from: Element | null) => void) | undefined>(undefined);
+
 /** 文件在它那台机器上，从这里打不开、取不到：点了就把路径放进剪贴板。回写在路径前面的那几个字 */
 export const copyPath = async (path: string) => `文件在它那台机器上${await writeClipboard(path) ? '，路径已复制' : ''}：`;
 
-/** 它写的正文：还是官方的 MarkdownText 画，写法先经 answer-text.ts 改过。点一下文件链接，就在这条下面写出路径，也放进剪贴板，好贴给它或者到那台机器上找 */
-export const AnswerText = memo(function AnswerText({ text, ...rest }: ComponentProps<typeof MarkdownText>) {
-  const drawn = useMemo(() => answerText(text), [text]);
+/** 它写的正文：还是官方的 MarkdownText 画，写法先经 answer-text.ts 改过。写着的文件（链接、反引号里、正文里的都算）点一下就在旁边打开；
+ *  这台的文件不能从这里看的，只有链接能点，点了在下面写出路径并放进剪贴板。quoted：不是它说的，是工具查回来的 */
+export const AnswerText = memo(function AnswerText({ text, quoted, ...rest }: ComponentProps<typeof MarkdownText> & { quoted?: boolean }) {
+  const onFile = useContext(FileOpenContext), files = !!onFile, said = !quoted && rest.variant !== 'compact';
+  const drawn = useMemo(() => answerText(text, { files }), [text, files]);
   // 它说的话里可能夹着别处来的字。画好了、浏览器还没去取的这一刻，把不该有的摘掉，写法再怎么绕都一样：
   // 图一律不取（一取，就把谁在看、图址里带的东西送出去了）；链接照站里的规矩只认完整的网址，别的（会叫起这台电脑上的程序的、夹着账号密码的）只留字
   const box = useRef<HTMLDivElement>(null);
@@ -44,15 +52,24 @@ export const AnswerText = memo(function AnswerText({ text, ...rest }: ComponentP
     for (const a of box.current!.querySelectorAll('a')) if (!safeLink(a.getAttribute('href'))) a.removeAttribute('href');
   });
   const [file, setFile] = useState({ path: '', words: '' });
-  const openFile = useCallback(async (name: string, at?: { line?: number }) => {
-    const path = at?.line ? `${name}:${at.line}` : name;
+  const openFile = useCallback(async (name: string, { line }: { line?: number } = {}) => {
+    if (onFile) return onFile({ path: fullerIn(text, name), line, said }, box.current);
+    const path = line ? `${name}:${line}` : name;
     setFile({ path, words: await copyPath(path) });
-  }, []);
+  }, [onFile, text, said]);
+  const { fileMentions: ofTurn } = rest;
+  const inCode = useMemo(() => (files ? { resolve(words: string) {
+    // 只写了名字的：它这一轮写过、交出来的里面叫这个的只有一个，官方认得是哪一条路径。写了整条路径的走自己的，那台要看是哪一条里说的
+    const exact = ofTurn?.resolve(words), spot = fileIn(words);
+    return spot && (!exact || exact.title === words) ? { open: () => { void openFile(spot.path, spot); }, label: `打开 ${spot.path}`, title: spot.path } : exact;
+  } } : undefined), [files, openFile, ofTurn]);
   return <MarkdownDelegateProvider openFile={openFile}>
-    <div ref={box} className="wm-chat-answer"><MarkdownText {...rest} text={drawn} pathImages={undefined} fileMentions={undefined} /></div>
-    {file.path && <p role="status" className="wm-chat-file" data-testid="seat-conversation-file">{file.words}<span>{file.path}</span></p>}
+    <div ref={box} className="wm-chat-answer"><MarkdownText {...rest} text={drawn} pathImages={undefined} fileMentions={inCode} /></div>
+    {file.path && !files && <p role="status" className="wm-chat-file" data-testid="seat-conversation-file">{file.words}<span>{file.path}</span></p>}
   </MarkdownDelegateProvider>;
 });
+/** 工具查回来的东西里的正文 */
+export const FoundText = (props: ComponentProps<typeof MarkdownText>) => <AnswerText {...props} quoted />;
 
 /** 「会话」页的正文：它写在里面的「当前任务」，最新那份摆在窗口最上面（components/TaskLines.tsx），这里收成一行，点开是当时写的。它想的（compact）不收 */
 export const TaskAnswer = memo(function TaskAnswer({ text, ...rest }: ComponentProps<typeof MarkdownText>) {

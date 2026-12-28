@@ -241,6 +241,8 @@
       "POST /api/node-sessions/permits  -> node-session.permit  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/model  -> node-session.model-look  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/model  -> node-session.model  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "GET /api/node-sessions/files  -> node-session.file-list  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "GET /api/node-sessions/file  -> node-session.file-read  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/pair  -> node-session.pair  admin  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/skills/:slug/install  -> skill.install  admin",
       "GET /api/skills/:slug/verify  -> skill.verify  read",
@@ -918,6 +920,20 @@
           "owner"
         ],
         "why": "换模型只有属主本人能做：换了从下一次请求起就用新的，也成了那台给新会话用的默认"
+      },
+      {
+        "action": "node-session.file-list",
+        "only": [
+          "owner"
+        ],
+        "why": "会话那台电脑上的文件只给属主本人看：是各处的业务材料，管理层、系统管理员也看不到；管理口令、本机命令行都不是属主本人"
+      },
+      {
+        "action": "node-session.file-read",
+        "only": [
+          "owner"
+        ],
+        "why": "一个文件的内容只给属主本人看，理由同上"
       },
       {
         "action": "node-session.pair",

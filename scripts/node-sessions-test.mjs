@@ -3,25 +3,17 @@
 // 对抗组：没登录、只有管理口令、本机命令行、普通人、系统管理员、跨站、伪造的节点和会话编号、没配对的节点、
 // 等节点期间收回属主或停用节点、对外断开——一律拿不到内容，也不往节点发请求（节点那边一条都没收到）。
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { DatabaseSync } from 'node:sqlite';
-import { spawn } from './owned-script-fixture.mjs';
 import { SESSIONS } from './identity-fake-provider.mjs';
 import { fakeDshNode } from './lib/fake-dsh-node.mjs';
-import { freePort } from './lib/free-port.mjs';
-import { instanceStartError, startWithEnvironmentRetry } from './lib/self-probe-env.mjs';
+import { ADMIN, LOCAL, nodeMarket, VAULT } from './lib/node-market.mjs';
+import { startWithEnvironmentRetry } from './lib/self-probe-env.mjs';
 import { openVault } from '../server/src/vault/store.ts';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const scratch = join(root, 'tmp', 'node-sessions-test');
-mkdirSync(scratch, { recursive: true });
-const work = mkdtempSync(join(scratch, 'run-'));
-const ADMIN = 'fixture-market-admin-only', VAULT = 'IsolatedVault!Node-Sessions-2026';
 const OWNER = SESSIONS.admin; // 假来源的 root-admin，带属主授予
 const scope = ['session.list', 'session.read', 'session.prompt', 'session.stop'], VOICE = ['session.owner-voice'], HANDS = [...VOICE, 'session.model', 'session.reset'], FILES = ['session.files'];
 /** 属主本人的两份委托：只有本人的话的，和他亲手办的几样都在里面的 */
@@ -184,42 +176,8 @@ async function check(name, test) {
   count++;
   console.log('  ✓ ' + name);
 }
-const running = [];
-
-async function start(name, outbound, more = {}) {
-  const dir = join(work, name), port = await freePort(), base = 'http://127.0.0.1:' + port;
-  for (const d of ['data', 'home', 'ext']) mkdirSync(join(dir, d), { recursive: true });
-  const env = {};
-  for (const k of ['PATH', 'SystemRoot', 'WINDIR', 'PATHEXT']) if (process.env[k]) env[k] = process.env[k];
-  Object.assign(env, { HOME: join(dir, 'home'), TMPDIR: dir, TEMP: dir, TMP: dir, PORT: String(port), WM_CONTROL_PORT: '0', DATA_DIR: join(dir, 'data'), NODE_ENV: 'test', ADMIN_TOKEN: ADMIN,
-    REDIS_URL: '', WM_OUTBOUND: outbound, WM_EXTENSIONS_DIR: join(dir, 'ext'), IDENTITY_SEAM_ROOT: root, DSH_VAULT_PASSWORD: VAULT, ...more });
-  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', pathToFileURL(join(root, 'scripts/identity-fake-preload.mjs')).href, 'src/index.ts'], { cwd: join(root, 'server'), env, stdio: ['ignore', 'pipe', 'pipe'] });
-  const srv = { log: '', child, data: join(dir, 'data') };
-  running.push(srv);
-  for (const s of [child.stdout, child.stderr]) s.on('data', (c) => { srv.log += String(c); });
-  /** viewer：从浏览器来的登录的人；不给就是没带任何凭据的远程请求 */
-  srv.call = async (method, path, { viewer, body, headers = {} } = {}) => {
-    const h = { 'x-forwarded-for': '192.0.2.83', origin: base, 'sec-fetch-site': 'same-origin', ...(viewer ? { cookie: 'session_id=' + viewer } : {}), ...(body ? { 'content-type': 'application/json' } : {}), ...headers };
-    for (const k of Object.keys(h)) if (h[k] === null) delete h[k];
-    const r = await fetch(base + path, { method, headers: h, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(60_000), redirect: 'manual' });
-    const text = await r.text();
-    return { status: r.status, text, json: JSON.parse(text), cache: r.headers.get('cache-control'), cookies: r.headers.getSetCookie() };
-  };
-  let ready = false;
-  for (const end = Date.now() + 35_000; !ready && Date.now() < end && child.exitCode === null;) {
-    try { ready = (await fetch(base + '/api/health')).status === 200; } catch { await sleep(100); }
-  }
-  if (!ready) throw instanceStartError('隔离实例没起来', srv.log);
-  srv.db = new DatabaseSync(join(srv.data, 'workbench-market.db'), { timeout: 5_000 });
-  const now = new Date().toISOString();
-  const add = srv.db.prepare("INSERT INTO a2a_peers (id, root_url, zone, name, status, key_fingerprint, public_key, registered_by, registered_at, updated_at) VALUES (?, ?, 'fixture', '各节点名片上的名字都一样', ?, ?, ?, 'cli', ?, ?)");
-  add.run('peer_01', 'http://127.0.0.1:' + one.server.address().port, 'active', one.fp, one.publicKey, now, now);
-  add.run('peer_02', 'http://127.0.0.1:' + two.server.address().port, 'active', two.fp, two.publicKey, now, now);
-  add.run('peer_03', DEAD, 'active', one.fp, one.publicKey, now, now);
-  add.run('peer_04', 'http://127.0.0.1:10', 'disabled', one.fp, one.publicKey, now, now);
-  for (const v of [OWNER, SESSIONS.alpha, SESSIONS.beta]) await srv.call('GET', '/api/auth/viewer', { viewer: v });
-  return srv;
-}
+const local = (n) => 'http://127.0.0.1:' + n.server.address().port;
+const { start, close } = nodeMarket('node-sessions-test', () => [['peer_01', local(one), 'active', one], ['peer_02', local(two), 'active', two], ['peer_03', DEAD, 'active', one], ['peer_04', 'http://127.0.0.1:10', 'disabled', one]]);
 
 const LIST = '/api/node-sessions', MSG = '/api/node-sessions/messages';
 const at = (node, id = session, extra = '') => `${MSG}?node=${node}&session=${encodeURIComponent(id)}${extra}`;
@@ -233,7 +191,7 @@ try {
   for (const n of [one, two]) { n.server.listen(0, '127.0.0.1'); await once(n.server, 'listening'); }
   const srv = await startWithEnvironmentRetry((i) => start('on-' + i, 'on', { WM_SESSION_MODEL_PROVIDERS: 'yard, field' }));
   const owner = { viewer: OWNER };
-  const cli = (method, path, body) => srv.call(method, path, { body, headers: { 'x-forwarded-for': null, origin: null, 'sec-fetch-site': null } });
+  const { cli } = srv;
 
   await check('没登录、只有管理口令、本机命令行：401，节点一条请求都没收到', async () => {
     const before = heard();
@@ -341,6 +299,25 @@ try {
     assert.deepEqual(sent.query, { id: session, before: '8000000000000', limit: '30', chars: '500', format: 'events', lines: 'keep' });
     assert.equal(JSON.parse(sent.headers['x-dsh-on-behalf-of']).id, 'user:root-admin');
   });
+  await check('它用「交付」交出来的文件：属主的会话页拿得到路径和那句说明，路径照它写的原样；写得不成样子的去掉，一个不剩的就没有这一件，那一页照给；只要两边说的话的不给', async () => {
+    const gives = (seq, files, more) => ({ type: 'deliverables/presented', seq, time: 1_790_000_002_000, data: { files, note: '不认识的字段' }, ...more }), [ask, answer, , result] = PAGE.events;
+    const read = async (extra = '') => (await srv.call('GET', at('peer_01', session, extra), owner)).json, wide = (n) => '/合成/' + '长'.repeat(n - 4);
+    one.page = { events: [ask, answer,
+      gives(1600, [{ path: '/合成/巡检/报告.md', description: ' 合成的一份报告 ', bytes: 7 }, { path: 'D:\\合成\\巡检\\图 (1).png' }, { path: ' ~/说明.txt', description: 7 }, { path: wide(4096), description: '　' }]),
+      gives(1700, [{ path: ' ' }, { path: 7 }, { path: '/合成/\n.md' }, { path: '/合成/\u0000.md' }, { path: wide(4097) }, null, '报告.md', { description: '没写路径' }, { path: '/合成/最后.md' }]),
+      ...[[], [{ path: '' }], '报告.md', { path: '报告.md' }, undefined].map((files, i) => gives(1800 + i, files)), { type: 'deliverables/presented', seq: 1810 }, { type: 'deliverables/presented', seq: 1811, data: '报告.md' },
+      gives(1900, Array.from({ length: 130 }, (_, i) => ({ path: `/合成/${i}.md`, description: '长'.repeat(900) })), { time: 'x' }), result] };
+    const got = await read(), handed = got.events.filter((e) => e.type === 'deliverables/presented');
+    assert.deepEqual(got.events.map((e) => e.seq), [700, 1500, 1600, 1700, 1900, 4_000_000_000]);
+    assert.deepEqual(handed.slice(0, 2), [
+      { type: 'deliverables/presented', seq: 1600, time: 1_790_000_002_000, content: [], files: [{ path: '/合成/巡检/报告.md', description: '合成的一份报告' }, { path: 'D:\\合成\\巡检\\图 (1).png' }, { path: ' ~/说明.txt' }, { path: wide(4096) }] },
+      { type: 'deliverables/presented', seq: 1700, time: 1_790_000_002_000, content: [], files: [{ path: '/合成/最后.md' }] }]);
+    assert.deepEqual([handed[2].files.length, handed[2].files[99], 'time' in handed[2]], [100, { path: '/合成/99.md', description: '长'.repeat(500) }, false]);
+    assert.deepEqual((await read('&steps=none')).events.map((e) => e.type), ['user/message', 'assistant/message']);
+    one.page = { events: [answer, gives(1500, [{ path: '/合成/报告.md' }])] };
+    assert.equal((await read()).code, 'seat_session_node_response', '位置不往后走的，和别的一样整页不要');
+    one.page = PAGE;
+  });
   await check('要多少字就最多给多少字；只要两边说的话：steps=none 原样转给节点，节点多给了也不交出去', async () => {
     const lengths = (got) => got.json.events.flatMap((e) => e.content.map((b) => [(b.text ?? b.arguments)?.length, b.cut]));
     assert.deepEqual(lengths(await srv.call('GET', at('peer_01', session, '&chars=10'), owner)), [[10, true], [undefined, undefined], [4, undefined], [10, true], [10, true], [10, true]]);
@@ -392,6 +369,14 @@ try {
       }
       assert.equal(heard(), before, '写请求不应到达节点');
     }
+  });
+  await check('能看它写的文件：哪一家的都照那一行写着的放行；没写的、没写 can 的旧节点都不算能；两台电脑报了同一个编号的不放', async () => {
+    const far = (harness, can, more) => ({ id: harness + ':019b67d2-1071-70a6-b254-0123456789ab', name: '合成会话', harness, state: 'idle', machine: { id: 'm-1', name: '合成机器', seenAt: 1_790_000_000_000 }, can, ...more });
+    const { sessions } = await list({ list: [row(1, { can: ['files', 'read', 'say'] }), row(2), row(3, { can: undefined }), row(4, { can: 'files' }),
+      ...['claude-code', 'antigravity', 'codex', 'pi-web', 'not-seen-before'].map((harness) => far(harness, ['read', 'files'])),
+      far('claude-code', undefined, { id: 'claude-code:1' }), far('claude-code', ['read', 'files'], { id: 'claude-code:2', ambiguous: true })] });
+    const all = ['read', 'say', 'stop'];
+    assert.deepEqual(sessions.map((s) => s.can), [['read', 'say', 'files'], ['read', 'say'], all, all, ...Array(5).fill(['read', 'files']), [], []]);
   });
   await check('一个节点收到同号外部会话，保留各自摘要，无法指定机器时不取正文', async () => {
     const chat = (machine) => ({ id: 'codex:same', name: machine, can: ['read', 'say'], machine: { id: machine, seenAt: 1e99 },
@@ -508,12 +493,7 @@ try {
     return started.json;
   };
   /** 甲临时当属主，回的是撤掉它的办法（授予只能往前走，撤了不能放回去） */
-  const makeOwner = async () => {
-    const id = (await cli('POST', '/api/grants', { principal: 'user:alpha', role: 'owner', scope: '*', reason: '合成：临时属主' })).json.grant.id;
-    await cli('POST', `/api/grants/${id}/submit`);
-    assert.equal((await cli('POST', `/api/grants/${id}/approve`)).status, 200);
-    return async () => assert.equal((await cli('POST', `/api/grants/${id}/revoke`, { reason: '合成：撤' })).status, 200);
-  };
+  const makeOwner = () => srv.makeOwner('user:alpha');
   const alpha = { viewer: SESSIONS.alpha };
   await check('没配「本人的话」的节点：读的时候就说明；标着亲手发的一句不送，也不悄悄改成代办，没标的照旧', async () => {
     assert.deepEqual([await voiceOn(), await voiceOn('peer_02')], [false, false]);
@@ -524,14 +504,14 @@ try {
     assert.deepEqual(heardSince(before), [[0, 'trigger', null, null, ME]]);
   });
   await check('「亲手发的」只收市场页面上来的、写成 true 的；没登录、管理口令、命令行、智能体的令牌、别的登录人、别的网站带着它照样进不来', async () => {
-    const minted = await srv.call('POST', '/api/mcp/sessions', { body: { name: 'synthetic-agent', responsibility: 'system' }, headers: { 'x-forwarded-for': null, origin: null, 'sec-fetch-site': null, 'x-admin-token': ADMIN } });
+    const minted = await srv.call('POST', '/api/mcp/sessions', { body: { name: 'synthetic-agent', responsibility: 'system' }, headers: { ...LOCAL, 'x-admin-token': ADMIN } });
     assert(minted.json.token, minted.text);
     const before = heard();
     for (const own of [false, 'true', 1, null, {}]) assert.deepEqual(await post(mine({ own })), [400, 'own_invalid'], String(own));
     for (const time_zone of ['', 8, 'Asia/Shang hai', 'Asia/上海', 'A'.repeat(65)]) assert.deepEqual(await post(mine({ time_zone })), [400, 'time_zone_invalid'], String(time_zone));
     assert.deepEqual(await post(mine(), { ...owner, headers: { origin: null, 'sec-fetch-site': null } }), [403, 'owner_voice_page_required'], '拿着登录凭据、不是从页面来的');
     const agent = { authorization: 'Bearer ' + minted.json.token };
-    for (const [opts, status] of [[{}, 403], [{ headers: { 'x-admin-token': ADMIN } }, 401], [{ headers: agent }, 403], [{ headers: { ...agent, 'x-forwarded-for': null, origin: null, 'sec-fetch-site': null } }, 401],
+    for (const [opts, status] of [[{}, 403], [{ headers: { 'x-admin-token': ADMIN } }, 401], [{ headers: agent }, 403], [{ headers: { ...agent, ...LOCAL } }, 401],
       [alpha, 403], [{ viewer: SESSIONS.beta }, 403], [{ ...owner, headers: { origin: 'https://cross-site.invalid', 'sec-fetch-site': 'cross-site' } }, 403]]) {
       assert.equal((await post(mine({ principal: ME, speaker: { kind: 'owner', id: ME, name: '自称的' } }), opts))[0], status, JSON.stringify(opts));
     }
@@ -682,10 +662,11 @@ try {
     for (const harness of ['codex', 'pi-web']) {
       const id = harness + ':019b67d2-1071-70a6-b254-0123456789ab';
       const chat = { id, harness, name: '合成会话', machine: { id: 'm1', seenAt: Date.now() }, state: 'idle', can: ['read', 'say'] };
-      const more = ['files', 'image', 'stop', 'steer', 'queue', 'rename', 'goal', 'not-seen-before'];
-      for (const row of [chat, { ...chat, delivery: 'native' }, { ...chat, can: ['read', 'say', 'files'] }, { ...chat, can: [...more, 'say', 'read'] }]) {
+      const more = ['image', 'stop', 'steer', 'queue', 'rename', 'goal', 'not-seen-before'];
+      for (const row of [chat, { ...chat, delivery: 'native' }, { ...chat, can: [...more, 'say', 'read'] }]) {
         assert.deepEqual((await list({ list: [row] })).sessions[0].can, ['read', 'say'], '多写着的，说话照样能，那些词不交给页面');
       }
+      assert.deepEqual((await list({ list: [{ ...chat, can: ['files', ...more, 'say', 'read'] }] })).sessions[0].can, ['read', 'say', 'files'], '看文件的那一个交');
       assert.deepEqual((await list({ list: [{ ...chat, can: ['read', ...more] }] })).sessions[0].can, ['read'], '没写 say 的，写了再多也说不了话');
       const message = into({ session: id, request_id: 'fixture-native-' + harness });
       try {
@@ -710,7 +691,7 @@ try {
         one.list = [null, {}];
         assert.equal((await send(message)).status, 403);
         one.truncated = true;
-        assert.deepEqual((await list({ list: [chat] })).sessions[0].can, ['read']);
+        assert.deepEqual((await list({ list: [{ ...chat, can: ['read', 'say', 'files'] }] })).sessions[0].can, ['read'], '清单没列全，说不准有没有重号的');
         one.list = [chat];
         assert.equal((await send(message)).status, 403);
         assert.equal(typedSince(before).length, 0);
@@ -721,6 +702,12 @@ try {
     const far = (n, more) => ({ id: 'claude-code:' + n, name: '合成窗口' + n, harness: 'claude-code', state: 'idle', machine: { id: 'm-1', name: '合成机器', seenAt: 1_790_000_000_000 }, can: ['read'], ...more });
     const { sessions } = await list({ list: [far(1, { can: ['read', 'say'] }), ...['off', 'window', 'exited', 'access', 'else', 7, null].map((mute, i) => far(2 + i, { mute })), far(9), row(1, { mute: 'off' })] });
     assert.deepEqual(sessions.map((s) => [s.can.includes('say'), s.mute]), [[true, undefined], [false, 'off'], [false, 'window'], [false, 'exited'], [false, 'access'], ...Array(4).fill([false, undefined]), [true, undefined]]);
+  });
+  await check('话从会话之间的管道送进去的 Claude Code 窗口，清单写明它会当成别的会话说的；能替他打字的窗口、说不了话的、重号的、Codex 和 Pi Web、那台自己的会话都不写', async () => {
+    const uuid = (n) => `019b67d2-1071-70a6-b254-${String(n).padStart(12, '0')}`, far = (n, more, harness = 'claude-code') => ({ id: `${harness}:${uuid(n)}`, name: '合成窗口' + n, harness, state: 'idle', machine: { id: 'm-1', name: '合成机器', seenAt: 1_790_000_000_000 }, can: ['read', 'say'], delivery: 'native', ...more });
+    const { sessions } = await list({ list: [far(1), far(2, { delivery: undefined }), far(3, { delivery: 'shell' }), far(4, { delivery: ['native'] }), far(5, { can: ['read'] }), far(6, { can: ['read'], mute: 'window' }), far(7, { ambiguous: true }), far(8, {}, 'codex'), far(9, {}, 'pi-web'), far(10, {}, 'antigravity'), row(1, { delivery: 'native' })] });
+    assert.deepEqual(sessions.map((s) => s.as_peer), [true, ...Array(10).fill(undefined)]);
+    assert.deepEqual([sessions[0].can, 'delivery' in sessions[0], sessions[7].can, sessions[8].can], [['read', 'say'], false, ['read', 'say'], ['read', 'say']]);
   });
   await check('清单写明停下的目标那台会不会自己接、还在转的歇到几时：接过几次、最近和下一次几时、还接不接、为什么停、为什么歇；写得不成样子的不要，目标照给', async () => {
     const full = { times: 2, at: 1_790_000_000_000, next: 1_790_000_600_000, why: 'restart' };
@@ -756,7 +743,7 @@ try {
     assert.deepEqual([mineTo[0], hers[0]], [ME, 'user:alpha']); assert.notEqual(mineTo[1], hers[1]);
   });
   await check('不是他亲手点的，一句都不进窗口，也拿不到浏览器编号：代办的、没登录、管理口令、命令行、智能体的令牌、普通人、系统管理员、别的网站', async () => {
-    const before = heard(), agentToken = (await srv.call('POST', '/api/mcp/sessions', { body: { name: 'synthetic-window', responsibility: 'system' }, headers: { 'x-forwarded-for': null, origin: null, 'sec-fetch-site': null, 'x-admin-token': ADMIN } })).json.token;
+    const before = heard(), agentToken = (await srv.call('POST', '/api/mcp/sessions', { body: { name: 'synthetic-window', responsibility: 'system' }, headers: { ...LOCAL, 'x-admin-token': ADMIN } })).json.token;
     const by = await send(say('queue', { session: other }));
     assert.deepEqual([by.status, by.json.code, keyOf(by)], [403, 'owner_voice_by_hand', undefined]);
     for (const [opts, status] of [[{}, 403], [{ headers: { 'x-admin-token': ADMIN } }, 401], [{ headers: { authorization: 'Bearer ' + agentToken } }, 403], [alpha, 403], [{ viewer: SESSIONS.beta }, 403],
@@ -873,7 +860,7 @@ try {
     assert.equal((await open(desk({ folder: spaced, request_id: 'fixture-spaced' }))).status, 200);
   });
   await check('不是他亲手点的开不了、批不了、答不了，也问不到能开在哪，浏览器编号也不给：没标着亲手的、没登录、管理口令、命令行、智能体的令牌、普通人、系统管理员、别的网站、不是从页面来的', async () => {
-    const before = heard(), agentToken = (await srv.call('POST', '/api/mcp/sessions', { body: { name: 'synthetic-opener', responsibility: 'system' }, headers: { 'x-forwarded-for': null, origin: null, 'sec-fetch-site': null, 'x-admin-token': ADMIN } })).json.token;
+    const before = heard(), agentToken = (await srv.call('POST', '/api/mcp/sessions', { body: { name: 'synthetic-opener', responsibility: 'system' }, headers: { ...LOCAL, 'x-admin-token': ADMIN } })).json.token;
     const cross = { ...owner, headers: { origin: 'https://cross-site.invalid', 'sec-fetch-site': 'cross-site' } }, token = { headers: { authorization: 'Bearer ' + agentToken } }, admin = { headers: { 'x-admin-token': ADMIN } };
     for (const [path, send_, body] of [[OPEN, open, desk()], [OPEN, open, inHost()], [OPEN, open, resume()], [PERMITS, permit, step()], [PERMITS, permit, reply()], [PERMITS, permit, reply({ session })]]) {
       const { own: _own, ...bare } = body, no = await send_(bare);
@@ -997,7 +984,7 @@ try {
   const DRAFTS = '/api/node-sessions/drafts', TOOLS = ['session_draft_put', 'session_draft_list', 'session_draft_withdraw'];
   /** 登记一个智能体，另外给它这几样工具（放东西请属主点的那三样谁都有）；回的是拿它的令牌调工具。shown：给人看的名字 */
   const agent = async (name, tools = [], shown = undefined, at = srv) => {
-    const local = { 'x-forwarded-for': null, origin: null, 'sec-fetch-site': null, 'x-admin-token': ADMIN };
+    const local = { ...LOCAL, 'x-admin-token': ADMIN };
     const made = await at.call('POST', '/api/mcp/sessions', { body: { name, responsibility: 'system', ...(shown ? { display_name: shown } : {}) }, headers: local });
     assert(made.json.token, made.text);
     if (tools.length) assert.equal((await at.call('PUT', `/api/mcp/sessions/${made.json.id}/grants`, { body: { grants: tools }, headers: local })).status, 200);
@@ -1014,7 +1001,7 @@ try {
   const states = async (by = lina) => (await by('session_draft_list')).json.drafts.map((d) => [d.id, d.state, d.changed, d.own]);
 
   await check('登记过的智能体，三样不用申请，工具表里就有；没登记过的令牌、登记撤了的、不带令牌：放不了，也看不到', async () => {
-    const before = heard(), gone = await agent('synthetic-gone'), cli_ = { 'x-forwarded-for': null, origin: null, 'sec-fetch-site': null };
+    const before = heard(), gone = await agent('synthetic-gone'), cli_ = LOCAL;
     const names = async (by) => (await srv.call('POST', '/mcp', { body: { jsonrpc: '2.0', id: 1, method: 'tools/list' }, headers: { ...cli_, authorization: 'Bearer ' + by.token } })).json.result?.tools.map((t) => t.name) ?? [];
     assert.deepEqual([(await names(plain)).filter((n) => n.startsWith('session_')).sort(), grantsOf(plain.id)], [[...TOOLS].sort(), []], '授予一样都没有');
     assert.deepEqual((await plain('session_draft_list')).json, { drafts: [] });
@@ -1341,7 +1328,7 @@ try {
   });
 
   await check('进会话的三个工具，只有登录着的属主给得出去：管理口令、本机命令行、系统管理员、普通人、没登录的都不行，批它的申请、在「关注」里点批准也不行；收回谁都照旧能收', async () => {
-    const use = await agent('synthetic-nora'), others = { 管理口令: PASSWORD, 本机命令行: { headers: { 'x-forwarded-for': null, origin: null, 'sec-fetch-site': null, 'x-admin-token': ADMIN } }, 系统管理员: { viewer: SESSIONS.beta }, 普通人: alpha, 没登录: {} };
+    const use = await agent('synthetic-nora'), others = { 管理口令: PASSWORD, 本机命令行: { headers: { ...LOCAL, 'x-admin-token': ADMIN } }, 系统管理员: { viewer: SESSIONS.beta }, 普通人: alpha, 没登录: {} };
     for (const [who, opts] of Object.entries(others)) for (const tool of ENTER) {
       const got = await give(use.id, [...TOOLS, tool], opts);
       assert.equal(got.status, 403, who);
@@ -1410,13 +1397,13 @@ try {
     const prior = one.list, harnesses = ['claude-code', 'antigravity', 'codex', 'pi-web'];
     one.list = harnesses.map((harness) => ({
       id: harness + ':same', harness, name: harness, state: 'idle', mtimeMs: ago(2), machine: { id: 'mac', name: '合成工作站' },
-      can: ['read', 'say', 'stop'], said: { text: '收到 ' + harness, at: ago(3) },
+      can: ['read', 'say', 'stop', 'files'], said: { text: '收到 ' + harness, at: ago(3) },
     }));
     try {
       const [node] = nodesOf(await nora('session_list', { node: 'peer_01' }));
       assert.deepEqual(node.sessions.map((r) => r.harness).sort(), [...harnesses].sort());
       for (const r of node.sessions) {
-        assert.deepEqual([r.id, r.say, r.said], [r.harness + ':same', false, '收到 ' + r.harness]);
+        assert.deepEqual([r.id, r.say, r.said, r.can, r.files], [r.harness + ':same', false, '收到 ' + r.harness, undefined, undefined], '看文件是属主本人的，智能体的清单上不提');
         const page = await nora('session_read', { node: 'peer_01', session: r.id, limit: 2 });
         assert.deepEqual([page.status, page.json.messages.map((m) => m.text), one.requests.at(-1).query.id], [200, [twoLines(asked), said], r.id]);
         const before = one.requests.length;
@@ -1438,6 +1425,17 @@ try {
     assert.deepEqual(nodesOf(got)[0].sessions[0].waiting, ['旧货架怎么办？']);
     for (const hidden of ['pick/1', 'questions', '拆掉', '合成说明', '周一']) assert(!got.text.includes(hidden), hidden);
     one.list = undefined;
+  });
+  await check('会话交出来的文件、别的窗口把话当成谁说的，只给属主的页面：智能体读得到那一页，看不到文件的路径和说明；清单上也没有这一项', async () => {
+    one.page = { events: [PAGE.events[0], { type: 'deliverables/presented', seq: 1000, time: 1_790_000_000_500, data: { files: [{ path: '/合成/巡检/报告.md', description: '合成的一份报告' }] } }, PAGE.events[1]] };
+    one.list = [{ id: 'claude-code:019b67d2-1071-70a6-b254-0123456789ab', name: '合成窗口', harness: 'claude-code', state: 'idle', machine: { id: 'm-1', name: '合成机器', seenAt: 1_790_000_000_000 }, can: ['read', 'say'], delivery: 'native', mtimeMs: ago(1) }];
+    for (const steps of [false, true]) {
+      const got = await nora('session_read', { node: 'peer_01', session, steps });
+      assert.deepEqual([got.status, got.json.messages.map((m) => m.seq), got.text.includes('报告'), got.text.includes('deliverables')], [200, [700, 1500], false, false], String(steps));
+    }
+    const listed = await nora('session_list', { node: 'peer_01' });
+    assert.deepEqual([nodesOf(listed)[0].sessions.map((s) => [s.name, s.say]), listed.text.includes('as_peer'), listed.text.includes('native')], [[['合成窗口', false]], false, false]);
+    one.page = PAGE; one.list = undefined;
   });
   await check('读一个会话：说的话一条一条，它想的不给；要过程的才有调了什么、回了什么；照应答里的位置往前翻；像令牌、私钥、密码的遮住，别的一个字不改', async () => {
     const read = (args = {}, by = nora) => by('session_read', { node: 'peer_01', session, ...args }), time = '2026-09-21T14:13:20.000Z';
@@ -1709,7 +1707,7 @@ try {
   /** 带着管理口令的普通人：写请求总门放他过去，挡他的是服务里那一道 */
   const lent = { ...alpha, headers: { 'x-admin-token': ADMIN } };
   await check('看模型、换模型：没登录、管理口令、命令行、智能体、普通人、带着管理口令的普通人、系统管理员、别的网站都不行；没标成他亲手点的、写法不对的、别家的会话，都不往节点发', async () => {
-    const before = heard(), token = (await srv.call('POST', '/api/mcp/sessions', { body: { name: 'synthetic-chooser', responsibility: 'system' }, headers: { 'x-forwarded-for': null, origin: null, 'sec-fetch-site': null, 'x-admin-token': ADMIN } })).json.token;
+    const before = heard(), token = (await srv.call('POST', '/api/mcp/sessions', { body: { name: 'synthetic-chooser', responsibility: 'system' }, headers: { ...LOCAL, 'x-admin-token': ADMIN } })).json.token;
     for (const [opts, seen, made] of [[{}, 401, 403], [{ headers: { 'x-admin-token': ADMIN } }, 401, 401], [alpha, 403, 403], [lent, 403, 403], [{ viewer: SESSIONS.beta }, 403, 403], [{ headers: { authorization: 'Bearer ' + token } }, 401, 403], [{ ...owner, headers: { origin: 'https://cross-site.invalid', 'sec-fetch-site': 'cross-site' } }, 403, 403]]) {
       assert.deepEqual([(await lookAt(NEAR, opts)).status, (await swap({}, opts)).status], [seen, made], JSON.stringify(opts).slice(0, 80));
     }
@@ -1848,7 +1846,7 @@ try {
   await check('网关关着、谁都不用带令牌的开发实例：草稿照样放不了，因为写不出是谁拟的', async () => {
     const before = heard();
     for (const tool of TOOLS) {
-      const got = await loose.call('POST', '/api/mcp-rest/tools/' + tool, { body: drafted({ id: 'draft_1' }), headers: { 'x-forwarded-for': null, origin: null, 'sec-fetch-site': null } });
+      const got = await loose.call('POST', '/api/mcp-rest/tools/' + tool, { body: drafted({ id: 'draft_1' }), headers: LOCAL });
       assert.deepEqual(why(got), [403, 'session_draft_unregistered'], tool);
     }
     assert.deepEqual([loose.db.prepare('SELECT COUNT(*) AS n FROM session_drafts').get().n, heard()], [0, before]);
@@ -1856,7 +1854,7 @@ try {
   await check('同一个开发实例：进会话的三个工具也不行，因为说不出是谁', async () => {
     const before = heard();
     for (const tool of ENTER) {
-      const got = await loose.call('POST', '/api/mcp-rest/tools/' + tool, { body: { node: 'peer_01', session, text: asked }, headers: { 'x-forwarded-for': null, origin: null, 'sec-fetch-site': null } });
+      const got = await loose.call('POST', '/api/mcp-rest/tools/' + tool, { body: { node: 'peer_01', session, text: asked }, headers: LOCAL });
       assert.deepEqual(why(got), [403, 'session_agent_unregistered'], tool);
     }
     assert.deepEqual([loose.db.prepare('SELECT COUNT(*) AS n FROM session_says').get().n, heard()], [0, before]);
@@ -1878,10 +1876,6 @@ try {
   });
   console.log(`node-sessions-test: ${count} passed / 0 failed`);
 } finally {
-  for (const s of running) {
-    s.db?.close();
-    if (s.child.exitCode === null && s.child.signalCode === null) { s.child.kill('SIGTERM'); await once(s.child, 'exit'); }
-  }
+  await close();
   for (const n of [one, two]) await new Promise((r) => n.server.close(r));
-  rmSync(work, { recursive: true, maxRetries: 5, retryDelay: 100 });
 }

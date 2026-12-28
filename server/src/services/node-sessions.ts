@@ -107,6 +107,8 @@ const questionsOf = (v: unknown): JsonObject[] | undefined => {
 
 /** 页面上能对一个会话办的几样：翻看、说一句、停下这一轮 */
 const ABILITIES = ['read', 'say', 'stop'];
+/** 那一行亲口写着才有的：看它写的文件。没写 can 的旧节点不算 */
+const TOLD = ['files'];
 /** 别的电脑上的窗口，为什么不能代他打字：那台没开、不在能代打的窗口里、会话已经结束、那台 Mac 的「终端」这会儿不收字（0.8.37 起） */
 const MUTE = ['off', 'window', 'exited', 'access'];
 
@@ -124,7 +126,10 @@ function rowOf(raw: unknown, tells = false): JsonObject | null {
   }) : [];
   const chat = indexedReport(raw.id);
   const allowed = chat ? (acceptsIndexedText(raw, raw.id, machine) ? ['read', 'say'] : ['read']) : ABILITIES;
-  const can = allowed.filter((what) => (Array.isArray(raw.can) ? raw.can.includes(what) : own));
+  const says = Array.isArray(raw.can) ? raw.can : undefined;
+  const can = [...allowed.filter((what) => says?.includes(what) ?? own), ...TOLD.filter((what) => says?.includes(what))];
+  // Windows 上开着的 Claude Code 窗口，话是从会话之间的管道送进去的，它当成别的会话说的。Codex、Pi Web 也写 native，那两家算他本人说的
+  const asPeer = raw.delivery === 'native' && raw.id.startsWith('claude-code:') && can.includes('say');
   // 打得开的，清单上只要最后一句的开头，它写在最前面的「当前任务」四行不算；打不开的，页面上就靠这一句。
   // 别的机器报上来的（写着几时报过）也整段给：内容要从那台现取，线路可能很慢，页面照这一句看它是不是在等人
   const last = object(raw.said) ? raw.said.text : undefined, opens = can.includes('read');
@@ -139,7 +144,7 @@ function rowOf(raw: unknown, tells = false): JsonObject | null {
     can, here: own, why: clip(raw.why, 40), machine, ...(waiting.length ? { waiting } : {}),
     // 上一轮是怎么断的，只给代号；宿主的原话节点也不给
     ...(own ? { failed: object(raw.failed) ? clip(raw.failed.code, 64) : undefined, goal: goalOf(raw.goal) ?? (tells ? null : undefined) } : { mute: chat ? undefined : MUTE.find((x) => x === raw.mute) }),
-    ...(!own && typeof raw.asksFirst === 'boolean' ? { asks_first: raw.asksFirst, folder: clip(raw.folder, 1024) } : {}), ...(permits.length ? { permits } : {}),
+    ...(asPeer ? { as_peer: true } : {}), ...(!own && typeof raw.asksFirst === 'boolean' ? { asks_first: raw.asksFirst, folder: clip(raw.folder, 1024) } : {}), ...(permits.length ? { permits } : {}),
     ...(said ? { said: { text: said, at: instant((raw.said as JsonObject).at) } } : {}),
     queued: Number.isSafeInteger(raw.queued) && (raw.queued as number) > 0 ? raw.queued : undefined,
     at: instant(raw.mtimeMs), url: webLink(raw.url),
@@ -281,7 +286,7 @@ export class NodeSessionService extends NodeDelegateService {
         const row = rowOf(raw, tells);
         if (!row) return [];
         const ambiguous = repeated.has(String(row.id)) || (object(raw) && raw.ambiguous === true);
-        if (ambiguous) return [{ ...row, can: [], ambiguous: true }];
+        if (ambiguous) return [{ ...row, can: [], as_peer: undefined, ambiguous: true }];
         if (listed.truncated === true && indexedReport(String(row.id))) {
           return [{ ...row, can: (row.can as string[]).filter((what) => what === 'read') }];
         }

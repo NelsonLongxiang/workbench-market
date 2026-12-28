@@ -1,5 +1,5 @@
 /**
- * 「开通换模型」的判断和读写：这一台要他点哪几样、向那台要、一直问到他点了没有。页面只管画（components/OpenHands.tsx）。
+ * 「开通换模型」「开通看文件」的判断和读写：这一台要他点哪几样、向那台要、一直问到他点了没有。页面只管画（components/OpenHands.tsx）。
  * 一样一份委托，各管各的，能分开收回。「允许」只在那台自己的页面上点，市场替不了他；能要的只有这几样，范围和天数在服务端定死（server/src/services/node-delegate.ts）。
  * 要到哪了只记在内存里，不跟着小窗走：他去别的标签页点的时候这一页在后台，关了小窗、换到市场的别的页，也照样问。委托是来领的时候才发的，没人问，那一下就白点了。
  */
@@ -9,24 +9,25 @@ import type { NodeRow } from './sessions-view.ts';
 
 const PAIR = '/api/node-sessions/pair';
 
-/** hands：说的话算他本人的、换模型、重置会话；files：看会话文件夹里的文件；sessions：看会话、替人发话，早就有的那一份 */
-export type Use = 'hands' | 'files' | 'sessions';
+/** hands：说的话算他本人的、换模型、重置会话；files：看会话文件夹里的文件；handed：连它在回话里亲手交给他的那个也看，放在哪儿都行；sessions：看会话、替人发话，早就有的那一份 */
+export type Use = 'hands' | 'files' | 'handed' | 'sessions';
 /** 向那台要的一样。asking：正在要；waiting：等他到那台的页面上点，对着短码；approved：开通了；denied：他在那边点了「拒绝」；gone：过了时间没点；failed：没要成，text 写着为什么 */
 export interface Wanted { use: Use; state: 'asking' | 'waiting' | 'approved' | 'denied' | 'gone' | 'failed'; handle?: string; code?: string; url?: string; till?: number; text?: string }
 
 /** 早就有的那一份，不到两个月就到期的，这次一起续上，免得过一阵又要他点一回。没记几时到期的，是按三十天要的老的 */
 const SOON = 60 * 86_400_000;
-/** 这一台要他点哪几样，最要紧的在前 */
-export const toOpen = ({ hands, files, until }: NodeRow, now: number): Use[] => {
-  const uses: Use[] = [];
+/** 这一台要他点哪几样：他来开的那一样（first）最前，还没开的别的几样跟着，免得他改天再去点一趟。
+ *  handed 比 files 大，两样只要一样；他头一次点到文件夹外面的才要 */
+export const toOpen = ({ hands, files, until }: NodeRow, first: Use, now: number): Use[] => {
+  const uses: Use[] = [first];
   if (hands === false) uses.push('hands');
-  if (files === false) uses.push('files');
+  if (files === false && first !== 'handed') uses.push('files');
   if (until !== undefined && (until === null || Date.parse(until) - now < SOON)) uses.push('sessions');
-  return uses;
+  return [...new Set(uses)];
 };
 
 /** 那台的页面照先后摆，小窗里也照这个 */
-const ORDER: readonly Use[] = ['hands', 'files', 'sessions'];
+const ORDER: readonly Use[] = ['hands', 'files', 'handed', 'sessions'];
 
 const NONE: readonly Wanted[] = [];
 const rows = new Map<string, readonly Wanted[]>(), listening = new Set<() => void>();

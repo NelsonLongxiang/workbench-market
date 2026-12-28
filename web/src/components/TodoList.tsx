@@ -10,7 +10,7 @@ import { nameOf, type Option } from '../choice-view';
 import { findNav } from '../nav';
 import { pageLink } from '../page-paths';
 import { safeLink } from '../bench-blocks/blocks-view';
-import { AS_PROXY_SHORT } from '../seat-session';
+import { AS_PEER, AS_PROXY_SHORT } from '../seat-session';
 import { matterOf, mattersIn, type Reply as Answer } from '../closing-view';
 import { answer, letAskGo, letDrop, letOlderGo, reply } from '../todo-send';
 import { clickLines, clickTitle, dueText, olderCount, replyText, titleOf, type Todo } from '../todo-view';
@@ -74,7 +74,7 @@ function Reply({ todo, lead = false, older = false, onReplied, change }: { todo:
           : replies.map((r, i) => <Button key={r.text} type={i ? 'default' : first} {...sends([r])}>{r.text}</Button>)}
       <Button type={open && !replies.length ? first : 'default'} href={placeOf(row)} onClick={(e) => { e.preventDefault(); navigate(placeOf(row)); }} data-testid="todo-talk">{goOf(row, need)}</Button>
       {(older || need.kind === 'asks') && <Button type="text" onClick={() => letAskGo(row, need, change, message)} data-testid="todo-let-go">不用管了</Button>}
-      {open && replies.length > 0 && voice === false && <span className="wm-ss-quiet">{AS_PROXY_SHORT}</span>}
+      {open && replies.length > 0 && (voice === false || row.as_peer) && <span className="wm-ss-quiet">{row.as_peer ? AS_PEER : AS_PROXY_SHORT}</span>}
     </>}>
     {open && whole ? <div className="wm-told" data-testid="todo-whole"><Told text={whole} /></div> : !several && about && <div className="wm-decision-lines"><span>{about}</span></div>}
     {several && <Matters replies={replies} act={open ? (r) => { const on = picked.includes(idOf(r)); return <button key={r.text} type="button" className="wm-pick" aria-pressed={on} onClick={() => pick(r)} data-testid="todo-say">{on && <CheckOutlined />}{r.text}</button>; } : undefined} />}
@@ -95,7 +95,7 @@ export function Entry({ todo, lead = false, inside = false, again }: { todo: Ext
       {answers?.map((a, n) => <Button key={n} type={first(!go && n === 0)} title={`会发：${a.text}`} onClick={() => answer(todo, n, message, again)} data-testid="todo-answer">{a.label}</Button>)}
       {entry.text && !inside && <Button type={first(!go)} href={there} onClick={(e) => { e.preventDefault(); navigate(there); }} data-testid="todo-draft">去看那句话</Button>}
       {!(entry.text && inside) && <Button type="text" onClick={() => { void letDrop(todo, message, again); }} data-testid="todo-drop">不用</Button>}
-      {answers && voice === false && <span className="wm-ss-quiet">{AS_PROXY_SHORT}</span>}
+      {answers && (voice === false || row?.as_peer) && <span className="wm-ss-quiet">{row?.as_peer ? AS_PEER : AS_PROXY_SHORT}</span>}
     </>}>
     {(ask.advice || ask.why) && <div className="wm-decision-lines">{ask.advice && <span>建议：{ask.advice}</span>}{ask.why && <span>为什么：{ask.why}</span>}</div>}
     {ask.steps && <ol className="wm-todo-options" data-testid="todo-steps">{ask.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>}

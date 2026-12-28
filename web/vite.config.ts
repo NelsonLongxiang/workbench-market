@@ -8,10 +8,10 @@ import { VENDOR_SURFACE, wmVendorSurface } from './vite-vendor-surface.mjs';
 const SERVER = process.env.WM_DEV_SERVER || 'http://127.0.0.1:9800';
 
 /**
- * 席位会话的 DSH 对话界面只在打开它时加载。一个依赖如果只有经过它的宿主文件才用得到，就不进首屏的 vendor 块：
- * 上游几个产物一执行就要调 window.__ModuleLoader__.load，进了首屏整页白屏；它们带的高亮、公式库也不该拖慢首屏。
+ * 席位会话的 DSH 对话界面与文件预览只在打开它们时加载。一个依赖如果只有经过它们的宿主文件才用得到，就不进首屏的 vendor 块：
+ * 上游几个产物一执行就要调 window.__ModuleLoader__.load，进了首屏整页白屏；它们带的高亮、公式、表格与 PDF 库也不该拖慢首屏。
  */
-const SEAT_CONVERSATION_HOST = /\/src\/cordis-shell\/conversation-host\.ts$/;
+const SEAT_CONVERSATION_HOST = /\/src\/cordis-shell\/(conversation|file)-host\.ts$/;
 /** 图表库（echarts 和它的画布库 zrender）不进 vendor：只有带图表的块用到，按需加载成单独的块 */
 const CHARTS = /^(echarts|zrender)(\/|$)/;
 type ModuleInfoOf = (id: string) => { isEntry: boolean; importers: readonly string[]; dynamicImporters: readonly string[] } | null;

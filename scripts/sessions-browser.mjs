@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { join, resolve } from 'node:path';
+import { join, posix, resolve, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { openVault } from '../server/src/vault/store.ts';
 import { SESSIONS } from './identity-fake-provider.mjs';
@@ -21,7 +21,7 @@ import { pythonBin } from './python-bin.mjs';
 
 if (!existsSync('web/dist/index.html')) { console.error('缺 web/dist：先跑 pnpm --filter web build'); process.exit(2); }
 const ROOT = resolve('.'), WORK = resolve(`tmp/sessions-browser-${Date.now().toString(36)}-${process.pid}`), ADMIN_TOKEN = 'synthetic-sessions-admin', VAULT = 'IsolatedVault!Sessions-Browser-2026';
-const SCOPE = ['session.list', 'session.read', 'session.prompt', 'session.stop'], VOICE = ['session.owner-voice'], HANDS = ['session.owner-voice', 'session.model', 'session.reset'], FILES = ['session.files'];
+const SCOPE = ['session.list', 'session.read', 'session.prompt', 'session.stop'], VOICE = ['session.owner-voice'], HANDS = ['session.owner-voice', 'session.model', 'session.reset'], FILES = ['session.files'], HANDED = [...FILES, 'session.handed'];
 const MIN = 60_000, HOUR = 60 * MIN, ago = (ms) => Date.now() - ms;
 const dsh = (n) => `session-00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const mark = (name, who, how) => `[来源：属主授权的运维 CLI · ${name} · ${who ? who + ' · ' : ''}${how}]\n`;
@@ -45,6 +45,8 @@ const it = (text, time, { think, calls = [] } = {}) => ({ type: 'assistant/messa
   ...(think ? [{ type: 'reasoning', text: think }] : []), ...(text ? [{ type: 'text', text }] : []),
   ...calls.map(([id, name, args]) => ({ type: 'tool-call', id, name, arguments: JSON.stringify(args) }))] } } });
 const back = (id, text, time, isError = false) => ({ type: 'tool/result', time, data: { message: { toolCallId: id, isError, content: [{ type: 'text', text }] } } });
+/** 它用交付工具交出来的文件：夹在那次调用和结果中间，单独一件 */
+const gave = (files, time) => ({ type: 'deliverables/presented', time, data: { files } });
 /** 位置往后越来越大、不连着，和真的记录一样 */
 const log = (rows) => rows.flat(2).map((e, i) => ({ ...e, seq: 100 + i * 7 }));
 const add = (all, e) => all.push({ ...e, seq: (all.at(-1)?.seq ?? 93) + 7 });
@@ -97,7 +99,7 @@ const TALKS = {
 };
 /** 没单独写的会话：最后一句是记录变动的那一刻说的 */
 const short = (id) => TALKS[id] ??= ((at) => log([they('上次的事做完了吗？', at - MIN), it('做完了，结果在台上。', at)]))(Object.values(LISTS).flat().find((s) => s.id === id).mtimeMs);
-const words = (e) => (e.data.message ?? e.data).content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
+const words = (e) => ((e.data.message ?? e.data).content ?? []).flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
 
 // —— 清单 ——
 const office = { id: 'm-office', name: '合成办公室电脑', seenAt: new Date(ago(30_000)).toISOString() };
@@ -139,7 +141,7 @@ const rowsOf = (name) => (name === '乙' ? LISTS.乙 : [...LISTS[name], ...(mac 
   // 从网页上开的，排着几句写在行上
   if (!s.id.startsWith('session-')) return s.asksFirst === undefined ? s : { ...s, queued: held.get(s.id)?.length || undefined };
   const { status, ...row } = s, last = short(s.id).findLast((e) => e.type === 'assistant/message' && words(e));
-  return { ...row, harness: 'dsh', machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(status === 'running' ? { state: 'working' } : row.waiting?.length ? { state: 'stopped', why: 'dialog' } : { state: 'idle' }), can: row.can ?? ['read', 'say', ...(s.live ? ['stop'] : [])], ...(last ? { said: { text: words(last), at: last.time } } : {}), ...tells.get(s.id) };
+  return { ...row, harness: 'dsh', machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(status === 'running' ? { state: 'working' } : row.waiting?.length ? { state: 'stopped', why: 'dialog' } : { state: 'idle' }), can: row.can ?? ['read', 'say', ...(s.live ? ['stop'] : []), ...(disk.size && name === '甲' ? ['files'] : [])], ...(last ? { said: { text: words(last), at: last.time } } : {}), ...tells.get(s.id) };
 }));
 /** 算有人在说话的来历；别的是宿主自己塞的提示 */
 const SPEAKS = new Set(['user', 'user-question-reply', 'a2a-owner-proxy', 'a2a-relay', 'peer', 'schedule']);
@@ -151,6 +153,7 @@ function eventsPage(all, { limit, chars, before = Infinity, after, steps }) {
   const upTo = all.filter((e) => e.seq < before && (steps !== 'none' || spoke(e))), page = upTo.slice(-limit);
   const did = (e) => all.filter((x) => x.seq >= e.seq && x.seq < (upTo[upTo.indexOf(e) + 1]?.seq ?? before)).flatMap((x) => x.data.message?.content ?? []).filter((b) => b.type === 'tool-call').length;
   const next = page.length < upTo.length ? page[0].seq : undefined, events = page.map((e) => {
+    if (e.data.files) return e;
     const from = e.data.message ?? e.data, content = from.content.filter((b) => steps !== 'none' || b.type === 'text').map(cut);
     return { ...e, ...(steps === 'none' && did(e) ? { steps: did(e) } : {}), data: e.data.message ? { message: { ...from, content } } : { ...from, content } };
   });
@@ -186,7 +189,7 @@ const MODELS = [
 const uses = new Map(), chosen = new Map();
 let refusals = [], unlisted;
 /** 甲节点给委托：起实例的时候一要就给；浏览器脚本接手以后（ctl 的 asks），要的一行一行摆在那台自己的页面上，他点了「允许」「拒绝」才有答复 */
-const wants = new Map(), CODES = ['7KQM-2HXA', 'VT4N-9CRE', 'P3WD-6JYB', 'H8LF-5ZSU'];
+const wants = new Map(), CODES = ['7KQM-2HXA', 'VT4N-9CRE', 'P3WD-6JYB', 'H8LF-5ZSU', 'M2QX-6TRE'];
 let asksHim = false;
 const onAsk = (answer) => {
   const n = OFFERS.findIndex((s) => s.join() === answer.scope.join()), want = wants.get(n);
@@ -255,6 +258,31 @@ function openOne({ harness, workspace, machine, home, folder, session, asks_firs
   if (shut) there.closed = there.closed.filter((s) => s !== shut);
   return how === 'lost' ? (res) => res.destroy() : [200, told];
 }
+/** 会话的文件（0.8.40），在哪、怎么给由浏览器脚本放（ctl 的 files）：{ 全路径: { text 或 data（base64）, at 几时改的, sealed, no: [状态码, 代号, 另带的] 不给, pace: [一次几个字节, 隔几毫秒], cut: 给到第几个字节断开 } }。
+ *  规矩照真的节点：第四、第五份委托才许看；文件夹外面的只认第五份，还要那一条里真写着、真交出了这个路径。节点自己的会话在 /合成/巡检 干活，别的电脑上的在 D:\合成\巡检 */
+const disk = new Map();
+function placeOf({ id, path, at }, by) {
+  const near = id.startsWith('session-'), way = near ? posix : win32, folder = near ? '/合成/巡检' : 'D:\\合成\\巡检', full = way.resolve(folder, path), file = disk.get(full);
+  const no = (status, code, more) => ({ no: [status, { ok: false, code, error: 'synthetic refusal', ...more }] });
+  if (by < 3) return no(403, 'owner-delegate-scope');
+  if (full !== folder && !full.startsWith(folder + way.sep)) {
+    if (by !== 4) return no(403, 'outside', { needs: 'session.handed' });
+    if (!short(id).some((e) => String(e.seq) === at && (e.data.files?.some((f) => f.path === path) || (e.type === 'assistant/message' && words(e).includes(path))))) return no(403, 'outside');
+  }
+  if (file?.no) return no(...file.no);
+  if (!file) return [...disk.keys()].some((k) => k.startsWith(full + way.sep)) ? { folder, full, entries: [] } : no(404, 'not-found');
+  return { ...file, folder, full, bytes: Buffer.from(file.data ?? file.text ?? '', file.data ? 'base64' : 'utf8'), mtimeMs: file.at ?? ago(MIN) };
+}
+/** 一段一段地给，给到一半断开 */
+const pour = ({ full, bytes, pace: [most, wait] = [bytes.length || 1, 0], cut }) => async (res) => {
+  res.writeHead(200, { 'content-type': /\.png$/i.test(full) ? 'image/png' : /\.svg$/i.test(full) ? 'image/svg+xml' : /\.html?$/i.test(full) ? 'text/html; charset=utf-8' : 'application/octet-stream', 'content-length': String(bytes.length) });
+  for (let at = 0; at < bytes.length && !res.destroyed; at += most) {
+    if (cut !== undefined && at >= cut) return res.destroy();
+    res.write(bytes.subarray(at, at + most));
+    if (wait) await new Promise((x) => setTimeout(x, wait));
+  }
+  res.end();
+};
 /** 算他本人的两份委托：只管说话的，和他亲手办的几样 */
 const his = (by) => by === 1 || by === 2;
 const answers = (name) => ({
@@ -270,6 +298,14 @@ const answers = (name) => ({
     const current = { provider: body.provider, model: body.model, ...(body.effort ? { effort: body.effort } : {}) }, told = { ok: true, id, ...(was ? { was } : {}), current };
     uses.set(id, current); chosen.set(body.request_id, told);
     return how === 'lost' ? (res) => res.destroy() : [200, told];
+  },
+  '/__dsh_a2a/user/session/files': ({ query, by }) => {
+    const { no, folder, full, bytes, mtimeMs, sealed, entries } = placeOf(query, by), at = { ok: true, id: query.id, folder, path: query.path };
+    return no ?? [200, entries ? { ...at, kind: 'folder', entries } : { ...at, kind: 'file', bytes: bytes.length, mtimeMs, absolutePath: full, version: `${mtimeMs}-${bytes.length}`, ...(sealed ? { sealed } : {}) }];
+  },
+  '/__dsh_a2a/user/session/file': ({ query, by }) => {
+    const file = placeOf(query, by);
+    return file.no ?? (file.sealed ? [403, { ok: false, code: 'sealed', error: 'synthetic refusal' }] : file.entries ? [409, { ok: false, code: 'not-a-file', error: 'synthetic refusal' }] : pour(file));
   },
   '/__dsh_a2a/user/session/open': ({ body, by }) => {
     if (name !== '甲' || !opening) return (res) => { res.writeHead(404); res.end(); };
@@ -327,16 +363,17 @@ const answers = (name) => ({
     return [200, { stopped: was }];
   },
 });
-const OFFERS = [SCOPE, VOICE, HANDS, FILES];
+const OFFERS = [SCOPE, VOICE, HANDS, FILES, HANDED];
 const nodes = { 甲: fakeDshNode('jia', OFFERS, answers('甲')), 乙: fakeDshNode('yi', [SCOPE], answers('乙')), 丙: fakeDshNode('bing', SCOPE, {}) };
 Object.assign(nodes.甲, { version: '0.8.30', pairs: onAsk, front: itsPage }); nodes.乙.version = '0.8.27';
 
-/** 浏览器脚本用的口子：{ down, up, mute: 会话号, unmute: 会话号, say: [会话号, 谁（it、they、back）, 话或者哪次调用, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
+/** 浏览器脚本用的口子：{ down, up, mute: 会话号, unmute: 会话号, say: [会话号, 谁（it、they、back、gave）, 话、哪次调用或者交出来的文件, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
  *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）, outside: [[会话号, 名字, 目标], …] 它没入网的, clicks: 甲节点上等他点「允许」的几条（null 是那台还说不出来）, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）, away: 列不列别的机器报上来、内容要现取的那个（写成几样的，照着改它那一行）,
  *  live: [会话号, 这会儿在做什么] 比清单新的（空的照清单）, heard: 办公室那台刚报过, allow: 那台弹出的框，他点了允许没有, windows: [接下来几句往窗口里打，那台怎么答] 不能打的原因、silent 没应答、lost 打进去了答复没回来、gone 排着的后来没了,
  *  opening: 甲节点上能从网页开在哪（照 GET …/user/session/open 的写法，null 是那台还是旧版）, misses: 接下来几次开会话、批一步怎么不成, lag: 开好了过几毫秒清单才报出来,
+ *  files: { 全路径: 怎么给 } 会话的文件，写成 null 的拿走；给过一次，甲节点自己的会话就都写着能看文件,
  *  asks: 甲节点给委托，是等他在那台自己的页面上点（true），还是一要就给, uses: [会话号, 用着哪个] 在它自己那边换过（空的是没选过）, refusals: 接下来几次换模型那台怎么不成, unlisted: [哪几家没应答] 能换的一个都列不出来（null 是都好）,
- *  agent: [第几个智能体, 工具, 参数] }，会话号写整个的也行；回向甲节点要过的委托（wanted）、节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪；跟着它往后看问没问过他的那几次，一次要一百件，不算）、智能体那一下的结果、收到过的开会话、批一步和换模型（made） */
+ *  agent: [第几个智能体, 工具, 参数] }，会话号写整个的也行；回向甲节点要过的委托（wanted）、节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪；跟着它往后看问没问过他的那几次，一次要一百件，不算）、智能体那一下的结果、收到过的开会话、批一步和换模型（made）、甲节点被要过的文件（looked：是什么还是内容、路径、写在哪一条、用第几份委托） */
 let agents = [];
 const numbered = (n) => (typeof n === 'number' ? dsh(n) : n);
 const ctl = createServer(async (req, res) => {
@@ -358,11 +395,12 @@ const ctl = createServer(async (req, res) => {
   asksHim = ask.asks ?? asksHim;
   if (ask.uses) { if (ask.uses[1]) uses.set(numbered(ask.uses[0]), ask.uses[1]); else uses.delete(numbered(ask.uses[0])); }
   if (ask.refusals) refusals = ask.refusals;
+  for (const [path, file] of Object.entries(ask.files ?? {})) if (file) disk.set(path, file); else disk.delete(path);
   if (ask.unlisted !== undefined) unlisted = ask.unlisted ?? undefined;
   if (ask.say) {
     const [n, who, text, more, failed] = ask.say, id = numbered(n), time = Date.now() + ahead;
     if (!id.startsWith('session-')) { for (const e of held.get(id) ?? []) add(short(id), { ...e, time }); held.delete(id); }
-    add(short(id), who === 'back' ? back(text, more, time, failed) : who === 'it' ? it(text, time, more) : they(text, time, more));
+    add(short(id), who === 'back' ? back(text, more, time, failed) : who === 'gave' ? gave(text, time) : who === 'it' ? it(text, time, more) : they(text, time, more));
     if (who === 'back') { for (const e of held.get(id) ?? []) add(short(id), { ...e, time }); held.delete(id); }
     // 别的电脑报来的，清单上的要等它下一次报
     if (id.startsWith('session-')) Object.values(LISTS).flat().find((s) => s.id === id).mtimeMs = time;
@@ -386,7 +424,7 @@ const ctl = createServer(async (req, res) => {
       const id = harness + ':' + chatId, at = ago(MIN);
       TALKS[id] = log([they(question, at - MIN, 'user'), it(answer, at)]);
       LISTS.甲.push({ id, name, harness, machine: { ...office, seenAt: new Date().toISOString() }, mtimeMs: at, can: ['read'], said: { text: answer, at },
-        ...(ask.native ? { state: harness === 'codex' ? 'working' : 'idle', can: ['read', 'say'], ...(harness === 'pi-web' ? { delivery: 'native' } : {}) }
+        ...(ask.native ? { state: harness === 'codex' ? 'working' : 'idle', can: ['read', 'say'], ...(harness === 'codex' ? {} : { delivery: 'native' }) }
           : onlyChats ? (harness === 'codex' ? { state: 'idle' } : { state: 'stopped', why: 'dialog' })
           : harness === 'codex' ? { state: 'working' } : { state: 'stopped', why: 'interrupted' }) });
       if (ask.duplicate && harness === 'codex') LISTS.甲.push({ ...LISTS.甲.at(-1), name: '分厂巡检', machine: { id: 'branch', name: '分厂' }, said: { text: '另一台的进展', at } });
@@ -409,7 +447,8 @@ const ctl = createServer(async (req, res) => {
   res.setHeader('content-type', 'application/json');
   const reads = nodes.乙.requests.filter((r) => r.path.endsWith('/user/session')).map((r) => [Number(r.query.id.slice(-12)), r.query.steps === 'none' && r.query.limit !== '100']);
   const wanted = nodes.甲.requests.filter((r) => r.path.endsWith('/pair') && r.body.action === 'start').map(({ body: { name, scope, days } }) => ({ name, scope, days }));
-  res.end(JSON.stringify({ got, reads, made, wanted, did: ask.agent && await agents[ask.agent[0]](...ask.agent.slice(1)) }));
+  const looked = nodes.甲.requests.filter((r) => /\/session\/files?$/.test(r.path)).map((r) => [r.path.split('/').at(-1), r.query.path, r.query.at, r.by]);
+  res.end(JSON.stringify({ got, reads, made, wanted, looked, did: ask.agent && await agents[ask.agent[0]](...ask.agent.slice(1)) }));
 });
 
 let code = 1, server, serverErr = '', data;
