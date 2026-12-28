@@ -113,7 +113,7 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
 
   app.get('/api/node-sessions/drafts', { action: 'node-session.draft-list', kind: 'read', statusNotVerdict: JUDGED_HERE }, route(async (_req, person) => {
     const no = sessions().permit(person);
-    return 'ok' in no ? no : drafts().waiting() as { ok: boolean };
+    return 'ok' in no ? no : await drafts().waiting(person) as { ok: boolean };
   }));
   app.post('/api/node-sessions/drafts', { action: 'node-session.draft-decide', kind: 'write', statusNotVerdict: JUDGED_HERE }, route(async (req, person) => {
     const body = bodyOf(req), id = draftOf(body.id, 'id'), no = sessions().permit(person);

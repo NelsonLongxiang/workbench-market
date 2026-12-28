@@ -16,12 +16,14 @@ import type { SessionEvent } from './seat-session.ts';
 export interface Goal { state: string; why?: string; rounds: number; maxRounds: number; pickup?: { times: number; at?: number; next?: number; over?: boolean; why?: string } }
 export interface SessionRow {
   id: string; name: string; harness: string; state: string;
-  /** 在这里能对它办的：翻看（read）、说一句（say）、停下这一轮（stop） */
+  /** 在这里能对它办的：翻看（read）、说一句（say）、停下这一轮（stop）、看它写的文件（files）。别的电脑上的还写着，说的话能插进手上这一轮（steer）、能排到这一轮完（queue） */
   can: readonly string[];
+  /** 别的电脑上的，插不了话（steer）、停不下来（stop）的，为什么：那台给的代号 */
+  cannot?: { steer?: string; stop?: string };
   /** 节点只按编号取正文，跨机器重号时只能展示摘要。 */
   ambiguous?: boolean;
   why?: string;
-  /** 别的电脑上开着的窗口，为什么不能从这里对它说：那台没开（off）、不在能代打的窗口里（window）、已经结束（exited） */
+  /** 别的电脑上开着的窗口，为什么不能从这里对它说：那台没开（off）、不在能代打的窗口里（window）、已经结束（exited）、那台 Mac 的「终端」不收字（access）、窗口里弹着一道题或者一个框（dialog） */
   mute?: string;
   /** 从这里说的话，它当成是别的会话说的（AS_PEER） */
   as_peer?: true;
@@ -244,15 +246,29 @@ export interface Live { key: string; state: string; why?: string; heard: number;
 /** 别的电脑一分钟才往上报一次：窗口读到的比清单新，先照窗口的，等它再报上来。不停在弹窗上了，原来等他点的那一题也就过去了；它记着等他定的几件还在等 */
 export const withLive = (r: Row, live?: Live): Row => (!r.machine || live?.key !== r.key || live.heard <= (r.machine.seen_at ?? Infinity) ? r
   : { ...r, state: live.state, why: live.why, at: Math.max(r.at ?? 0, live.at ?? 0) || undefined, machine: { ...r.machine, seen_at: live.heard }, ...(live.why === 'dialog' ? {} : { waiting: r.waiting?.filter((w) => (w.questions ? !blocks(r, w) : !offeredIn(w.what))), permits: undefined }) });
-const MUTE: Record<string, string> = { off: '那台电脑上还没打开「替你打字」，', window: '它不在能代打的窗口里（只认 Mac 的「终端」和 tmux），', exited: '它已经结束了，', access: '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，' };
+const MUTE: Record<string, string> = { off: '那台电脑上还没打开「替你打字」，', window: '它不在能代打的窗口里（Mac 上只认「终端」和 tmux），', exited: '它已经结束了，', access: '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，', dialog: '它的窗口里弹着一道题，或者一个要你点的框，' };
 /** 开在自己的窗口里的几家；别的（Codex、Pi Web）是一个程序管着好些会话，写去哪台的哪一个里说 */
 const WINDOWED = new Set(['dsh', 'claude-code', 'antigravity']);
 /** 只能看的，写明为什么、去哪说。heard：那台认不认他从这里说的话 */
 export function muteText(r: Row, heard: boolean): string {
+  // 弹着的那道题、要他批的那一件，上面就能答
+  if (r.mute === 'dialog' && needsOf(r).some((need) => need.stops && (need.choose || need.kind === 'permit'))) return '先答上面那一件。答了以后一两分钟，这里就又能说了。';
   if (reportedChat(r) && r.can.includes('say') && !heard) return '这个节点尚未授权市场以你的身份发送消息。';
   const name = harnessText(r.harness), own = WINDOWED.has(r.harness), why = MUTE[r.mute ?? ''] ?? (heard ? own ? '这个会话' : `${name} 的会话` : '那台现在不认你从这里说的话，');
-  return `${why}在这里只能看。${r.mute === 'exited' ? '' : `${r.mute === 'access' ? '点过以后一两分钟，这里就又能说了。' : ''}要说话，去${own ? '它自己的窗口' : ` ${r.where} 的 ${name} `}里说。`}`;
+  return `${why}在这里只能看。${r.mute === 'exited' ? '' : `${r.mute === 'access' || r.mute === 'dialog' ? `${r.mute === 'access' ? '点过' : '答了'}以后一两分钟，这里就又能说了。` : ''}要说话，去${own ? '它自己的窗口' : ` ${r.where} 的 ${name} `}里说。`}`;
 }
+/** 它在忙的时候对它说一句，几时读得到：由他挑（both），手上这一步做完（step），这一轮做完（turn）。0.8.41 以前的节点没写别的电脑上的是哪一种，不说 */
+export function readsWhen(r: Row): 'both' | 'step' | 'turn' | undefined {
+  const steer = !far(r) || r.can.includes('steer'), queue = !far(r) || r.can.includes('queue');
+  return steer && queue ? 'both' : steer ? 'step' : queue ? 'turn' : undefined;
+}
+const NO_STOP = new Map([
+  ['no-entry', '要停下它，去它的窗口里按 Esc：这个程序没留从外面停的入口。'],
+  ['no-server', '要停下它，去它自己的窗口里停：这个 Codex 没开共用服务，从外面停不了，也插不了话。'],
+  ['older', '要停下它，去它自己的窗口里停：那台电脑上的程序还是旧的，换成新的才能从这里停、插话。'],
+]);
+/** 停不了的，去哪停、为什么。它忙着闲着都摆在那里，所以写成什么时候看都对的一句；别的原因，说不了话那一行已经写着 */
+export const noStopText = (why: string | undefined): string | undefined => NO_STOP.get(why ?? '');
 /** 单子上的一件认哪个名字：点了回答先收走、没发成再放回来，都照它（todo-send.ts） */
 export const talkKey = (r: Pick<Row, 'key'>, need: string): string => `talk ${r.key} ${need}`;
 /** 在这里答了的几题先收走：几秒内还能撤回，没答成会放回来。它停在那里等的都答了，就算接着往下做了；清单再读到它，照清单写。out：单子上先不摆的几件 */

@@ -9,6 +9,7 @@
  * - 会话写命令行里看到的编号就行；在哪台市场自己找，每台问一遍有没有它。
  * - 看、发、点只有登录着的市场属主能做（routes/node-sessions.ts），和看会话、说话是同一道判断。
  * - 他看到的就是发出去的：点了发哪句，只认存着的这一份，不收页面传来的；看不见的字符（零宽、换方向、标签字符）一律不收，连着的空行并成一行。
+ * - 点了发出去的那一句，末尾另起一行写着这张卡是谁放的：收话的会话看得出话是谁拟的。市场认得出的只有登记名，放的人是不是那个会话自己说不准，所以都写。算他本人说的才写「本人点的」：脚本点的、那台不认他本人的话的，不写。
  * - 三天没人理的过期，写了几点前的到点过期。结了、过期了再过三天，正文清掉；谁放的、几时放的、他发没发、点了哪个一直留着。
  */
 import { randomBytes } from 'node:crypto';
@@ -47,6 +48,13 @@ export function wordsFrom(v: unknown, name: string, max: number, code: string): 
   return text;
 }
 const draftText = (v: unknown, name = 'text', max = TEXT_MAX): string => wordsFrom(v, name, max, 'session_draft_text');
+/** 点了一个回答，发进会话的整句。单子上写着会发什么、真的发什么，都用这一处 */
+const answered = (text: string, { author }: Pick<DraftRow, 'author'>, own: boolean): string => `${text}\n（首页卡片，${author.replace(/\s+/g, ' ').trim().replace(/\w$/, '$& ')}放的${own ? '，本人点的' : ''}）`;
+/** 给他看的那一份：几个回答写的都是他点了会发出去的整句。own：那台认不认他本人的话 */
+const shown = (r: Pick<DraftRow, 'author' | 'todo'>, own: boolean): TodoAsk => {
+  const todo = JSON.parse(r.todo!) as TodoAsk;
+  return todo.answers ? { ...todo, answers: todo.answers.map((a) => ({ ...a, text: answered(a.text, r, own) })) } : todo;
+};
 /** 智能体写的是哪个节点：会话页地址里 node= 后面的编号，或者它的主机:端口。停用了的不算 */
 export function nodeAt(peers: A2aPeerService, v: unknown): PeerRow | undefined {
   const at = String(v ?? ''), node = peers.byId(at) ?? peers.byRoot(/^https?:/.test(at) ? at : `http://${at}`);
@@ -201,9 +209,11 @@ export class SessionDraftService extends Service {
   // —— 属主这边：是不是属主由路由先问过 nodeSessions ——
 
   /** 在等他点的，先放的在前。todo：请他办的一件事；text 空着就是没附草稿 */
-  waiting(): JsonObject {
+  async waiting(principal: string): Promise<JsonObject> {
     const rows = db.prepare(`SELECT id, node, session, author, text, todo, created_at FROM session_drafts WHERE state = 'waiting' AND expires_at > ? ORDER BY created_at, id`).all(Date.now()) as unknown as DraftRow[];
-    return { ok: true, drafts: rows.map((r) => ({ id: r.id, node: r.node, session: r.session, by: r.author, text: r.text, at: r.created_at, ...(r.todo ? { todo: JSON.parse(r.todo) as TodoAsk } : {}) })) };
+    const at = rows.some((r) => r.todo) ? await (this.ctx.get('nodeSessions') as NodeSessionService).nodes(principal) : undefined;
+    const his = new Set(at?.ok ? (at.nodes as { id: string; voice?: boolean }[]).filter((n) => n.voice).map((n) => n.id) : []);
+    return { ok: true, drafts: rows.map((r) => ({ id: r.id, node: r.node, session: r.session, by: r.author, text: r.text, at: r.created_at, ...(r.todo ? { todo: shown(r, his.has(r.node)) } : {}) })) };
   }
 
   /** 不用了；back 是点错了要回来 */
@@ -249,7 +259,7 @@ export class SessionDraftService extends Service {
     const sessions = this.ctx.get('nodeSessions') as NodeSessionService, { node, session } = row;
     return this.settle(row, principal, async () => {
       const found = await sessions.says(() => sessions.permit(principal), node, session);
-      if (found !== 'mute' && found !== 'none') return say({ node, session, text: chosen.text });
+      if (found !== 'mute' && found !== 'none') return say({ node, session, text: answered(chosen.text, row, ask.own) });
       const no = sessions.permit(principal);
       if ('ok' in no) return no;
       db.prepare('UPDATE session_drafts SET delivered = 0 WHERE id = ?').run(row.id);

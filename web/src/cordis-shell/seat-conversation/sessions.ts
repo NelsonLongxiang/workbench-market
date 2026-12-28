@@ -268,7 +268,8 @@ export function createSeatSessions<Scope>(options: {
   const settle = (events: readonly SessionEvent[] = held) => {
     const before = waiting.size;
     if (!before) return;
-    const said = events.filter((e) => e.type === 'user/message');
+    // 宿主替目标补的几行不算：里面写着「停下」「先别做了」这些字，他排着的那一句会被当成到了
+    const said = events.filter((e) => e.type === 'user/message' && !e.from?.startsWith('goal'));
     const claim = (is: (words: string, text: string) => boolean) => {
       for (const [id, { after, text }] of waiting) {
         const mine = flat(text), hit = said.find((e) => e.seq > after && is(unclaimed.get(e.seq) ?? flat(saidIn(e)?.text ?? wordsIn(e)), mine));
@@ -424,14 +425,14 @@ export function createSeatSessions<Scope>(options: {
   }
 
   /** `text` 是接口给的结果原话（发给了当前轮、排上了队、停了、本来就没在跑） */
-  async function act(run: () => Promise<SessionResult<string>>): Promise<SeatResult<{ accepted: true; text: string; decision?: boolean; queued?: boolean }>> {
+  async function act(run: () => Promise<SessionResult<string>>): Promise<SeatResult<{ accepted: true; text: string; decision?: boolean; queued?: boolean; resumed?: boolean }>> {
     if (disposed) return { ok: false, error: { code: 'seat/closed', message: '会话已关闭' } };
     const result = await run();
     if (!result.ok) {
       if (result.unavailable && !disposed) withdraw();
       return { ok: false, error: { code: result.answered ? REFUSED : 'seat/action-failed', message: result.text } };
     }
-    return { ok: true, value: { accepted: true, text: result.data, ...(result.decision ? { decision: true } : {}), ...(result.queued ? { queued: true } : {}) } };
+    return { ok: true, value: { accepted: true, text: result.data, ...(result.decision ? { decision: true } : {}), ...(result.queued ? { queued: true } : {}), ...(result.resumed ? { resumed: true } : {}) } };
   }
 
   /** 重新打开以后还认得上次那几句：编号不能重 */
@@ -504,7 +505,7 @@ export function createSeatSessions<Scope>(options: {
       patch({
         ...(waits ? { pendingSubmissions: [...snapshot.getSnapshot().pendingSubmissions, asSent(mine)] } : {}), missed: null, empty: false, parked: 0,
         // 目标怎么样了先写。排在那台队里的那一条自己写着「已加入队列」；打进窗口的，几时看得到只有那台说得清，照写
-        receipt: told ?? (decided || (waits && placement !== 'queued') ? result.value.text : null),
+        receipt: told ?? (decided || (waits && (placement !== 'queued' || result.value.queued)) ? result.value.text : null),
       });
       await refresh();
       return result;
@@ -512,7 +513,8 @@ export function createSeatSessions<Scope>(options: {
     async cancel(): Promise<SeatResult<{ accepted: true; text: string }>> {
       if (options.confirmStop && !await options.confirmStop()) return { ok: true, value: { accepted: true, text: '没有停。' } };
       const result = await act(() => datasource.stop(abort.signal));
-      if (result.ok) { halted = Date.now(); draw(); await refresh(); }
+      // 停了又马上接着看排着的话，就不写「排着的它还没看」
+      if (result.ok) { if (!result.value.resumed) halted = Date.now(); draw(); await refresh(); }
       return result;
     },
     loadOlder: (how?: { readonly deferConsumption?: boolean }) => loadOlder(how?.deferConsumption),

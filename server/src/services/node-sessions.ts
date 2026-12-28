@@ -10,11 +10,12 @@
  * 0.8.32 起清单外面还有 clicks：这台上要属主本人点「允许」的配对。没有这一项是那台还说不出，不是没有。
  * 还没报 harness、state、can 的节点，按它现有的 live、status 推；没见过的 harness、state、why 原样交出去。
  * 别的电脑上开着的窗口（也是 0.8.32 起），那台肯代他打字的，can 里有 say；不肯的写着为什么（mute）。那里只认他本人亲手发的话。
+ * 0.8.41 起，能插进手上这一轮的写着 steer，能排到这一轮完的写着 queue，能停下的写着 stop；插不了、停不了的写着为什么（cannot）。
  * 从网页上开的会话（0.8.34 起，session-open.ts）不在窗口里：行上写着文件夹、动手前问不问（asks_first），正问着的几步在 permits 里，别处没有地方答。
  * 停下来让他选的（DSH 0.8.31 起，Claude Code 的窗口 0.8.38 起），waiting 的那一条带着编号和几题（key、questions），也在页面上答（session-open.ts）；没有这两样的，只能到它自己那里答。
  */
 import type { UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
-import { fail, NodeDelegateService, nodeFailure, object, type JsonObject } from './node-delegate.ts';
+import { CANNOT, fail, NodeDelegateService, nodeFailure, object, type JsonObject } from './node-delegate.ts';
 import { actOnSession, clientOptions, SEAT_SESSION_DELEGATE, SESSION_ID, sessionClient, type SessionClient, type SessionOperation } from './seat-sessions.ts';
 import type { OwnerHandsService } from './owner-hands.ts';
 import type { SessionFilesService } from './session-files.ts';
@@ -109,8 +110,15 @@ const questionsOf = (v: unknown): JsonObject[] | undefined => {
 const ABILITIES = ['read', 'say', 'stop'];
 /** 那一行亲口写着才有的：看它写的文件。没写 can 的旧节点不算 */
 const TOLD = ['files'];
-/** 别的电脑上的窗口，为什么不能代他打字：那台没开、不在能代打的窗口里、会话已经结束、那台 Mac 的「终端」这会儿不收字（0.8.37 起） */
-const MUTE = ['off', 'window', 'exited', 'access'];
+/** 说得了话的才有意义：能插进手上这一轮，能排到这一轮完了再读 */
+const WAYS = ['steer', 'queue'];
+/** 插不了话、停不下来的，各写着为什么。没见过的代号不给，页面就不写 */
+const cannotOf = (v: unknown, can: readonly string[]): JsonObject | undefined => {
+  const told = object(v) ? ['steer', 'stop'].flatMap((what) => (CANNOT.includes(v[what] as string) && !can.includes(what) ? [[what, v[what]]] : [])) : [];
+  return told.length ? Object.fromEntries(told) : undefined;
+};
+/** 别的电脑上的窗口，为什么不能代他打字：那台没开、不在能代打的窗口里、会话已经结束、那台 Mac 的「终端」这会儿不收字（0.8.37 起）、窗口里弹着一道题或者一个框（0.8.41 起） */
+const MUTE = ['off', 'window', 'exited', 'access', 'dialog'];
 
 /** 节点给的一行收成页面要的样子。认不出编号的、归档了的不要。tells：那台说得出目标走到哪，没写就是没有目标（null） */
 function rowOf(raw: unknown, tells = false): JsonObject | null {
@@ -125,9 +133,9 @@ function rowOf(raw: unknown, tells = false): JsonObject | null {
     return [{ what, by: clip(by, 40), since: instant(since), ...(asked ? { key, questions: asked, until: instant(until) } : {}) }];
   }) : [];
   const chat = indexedReport(raw.id);
-  const allowed = chat ? (acceptsIndexedText(raw, raw.id, machine) ? ['read', 'say'] : ['read']) : ABILITIES;
+  const allowed = chat && !acceptsIndexedText(raw, raw.id, machine) ? ['read'] : ABILITIES;
   const says = Array.isArray(raw.can) ? raw.can : undefined;
-  const can = [...allowed.filter((what) => says?.includes(what) ?? own), ...TOLD.filter((what) => says?.includes(what))];
+  const does = allowed.filter((what) => says?.includes(what) ?? own), can = [...does, ...[...TOLD, ...(does.includes('say') ? WAYS : [])].filter((what) => says?.includes(what))];
   // Windows 上开着的 Claude Code 窗口，话是从会话之间的管道送进去的，它当成别的会话说的。Codex、Pi Web 也写 native，那两家算他本人说的
   const asPeer = raw.delivery === 'native' && raw.id.startsWith('claude-code:') && can.includes('say');
   // 打得开的，清单上只要最后一句的开头，它写在最前面的「当前任务」四行不算；打不开的，页面上就靠这一句。
@@ -143,7 +151,7 @@ function rowOf(raw: unknown, tells = false): JsonObject | null {
     // here 只给第 76 批上线前就开着、一直没刷新的页面看：没有它，那种页面会说哪个都打不开。2026-12-29 起去掉
     can, here: own, why: clip(raw.why, 40), machine, ...(waiting.length ? { waiting } : {}),
     // 上一轮是怎么断的，只给代号；宿主的原话节点也不给
-    ...(own ? { failed: object(raw.failed) ? clip(raw.failed.code, 64) : undefined, goal: goalOf(raw.goal) ?? (tells ? null : undefined) } : { mute: chat ? undefined : MUTE.find((x) => x === raw.mute) }),
+    ...(own ? { failed: object(raw.failed) ? clip(raw.failed.code, 64) : undefined, goal: goalOf(raw.goal) ?? (tells ? null : undefined) } : { mute: chat ? undefined : MUTE.find((x) => x === raw.mute), cannot: cannotOf(raw.cannot, can) }),
     ...(asPeer ? { as_peer: true } : {}), ...(!own && typeof raw.asksFirst === 'boolean' ? { asks_first: raw.asksFirst, folder: clip(raw.folder, 1024) } : {}), ...(permits.length ? { permits } : {}),
     ...(said ? { said: { text: said, at: instant((raw.said as JsonObject).at) } } : {}),
     queued: Number.isSafeInteger(raw.queued) && (raw.queued as number) > 0 ? raw.queued : undefined,
@@ -286,9 +294,9 @@ export class NodeSessionService extends NodeDelegateService {
         const row = rowOf(raw, tells);
         if (!row) return [];
         const ambiguous = repeated.has(String(row.id)) || (object(raw) && raw.ambiguous === true);
-        if (ambiguous) return [{ ...row, can: [], as_peer: undefined, ambiguous: true }];
+        if (ambiguous) return [{ ...row, can: [], as_peer: undefined, cannot: undefined, ambiguous: true }];
         if (listed.truncated === true && indexedReport(String(row.id))) {
-          return [{ ...row, can: (row.can as string[]).filter((what) => what === 'read') }];
+          return [{ ...row, can: (row.can as string[]).filter((what) => what === 'read'), cannot: undefined }];
         }
         return [row];
       });
@@ -300,13 +308,13 @@ export class NodeSessionService extends NodeDelegateService {
     return this.audit(principal, peerId, 'list', null, await list());
   }
 
-  /** 打进别的电脑上开着的窗口：没有「先叫醒」「排队」之分。steered 是它开始做了，queued 是它在忙，话排在它自己那里；
-   *  until 是几时看得到：step 手上这一步做完，turn 这一轮做完。没说的（旧版程序，或者只排进了它的队）不带 */
-  private async typeInto(client: Pick<SessionClient, 'prompt'>, session: string, text: string, requestId: string, secret: string): Promise<UserResult<JsonObject>> {
-    const said = await client.prompt(session, { mode: 'steer', text, requestId });
+  /** 送进别的电脑上的会话：没有「先叫醒」。mode 是他选的插话还是排着；那台做不到的那种照做得到的送（0.8.41 起），再早的只有一种送法，不看它。回执说的是真发生的：steered 是它读到了，queued 是它在忙；
+   *  until 是几时看得到：step 手上这一步做完，turn 这一轮做完，click 等人在那个窗口里点收。没说的（旧版程序，或者只排进了它的队）不带 */
+  private async typeInto(client: Pick<SessionClient, 'prompt'>, session: string, mode: 'steer' | 'queue', text: string, requestId: string, secret: string): Promise<UserResult<JsonObject>> {
+    const said = await client.prompt(session, { mode, text, requestId });
     if (!said.ok) return nodeFailure(said, secret);
     if (said.delivered !== 'steered' && said.delivered !== 'queued') return fail(502, 'node_session_node_response', '节点返回了无效操作结果');
-    const until = said.delivered === 'queued' && ['step', 'turn'].includes(said.until as string) ? { until: said.until } : {};
+    const until = said.delivered === 'queued' && ['step', 'turn', 'click'].includes(said.until as string) ? { until: said.until } : {};
     return { ok: true, delivered: said.delivered, ...until, window: true, replayed: said.replayed === true };
   }
 
@@ -315,7 +323,7 @@ export class NodeSessionService extends NodeDelegateService {
     const own = op.kind === 'steer' || op.kind === 'queue' ? op.own : undefined;
     const run = async (): Promise<UserResult<JsonObject>> => {
       const indexed = indexedReport(session);
-      if (indexed && op.kind !== 'read' && (op.kind === 'stop' || !own?.browser)) {
+      if (indexed && (op.kind === 'steer' || op.kind === 'queue') && !own?.browser) {
         const may = who();
         return 'ok' in may ? may : fail(403, 'node_session_read_only', '这个会话只接受属主本人从浏览器发来的文字');
       }
@@ -340,7 +348,7 @@ export class NodeSessionService extends NodeDelegateService {
       if ('ok' in client) return client;
       const heard = op.kind === 'read' ? await voice.heard(node.peer, principal) : undefined, gone = node.still();
       if (gone) return gone;
-      const result = await (typed ? this.typeInto(client, session, typed.text, typed.requestId, node.secret) : actOnSession(client, session, op, node.secret, node.still));
+      const result = await (typed ? this.typeInto(client, session, typed.kind, typed.text, typed.requestId, node.secret) : actOnSession(client, session, op, node.secret, node.still));
       return result.ok && heard !== undefined ? { ...result, voice: heard } : result;
     };
     return this.audit(principal, peerId, op.kind, session, await run(), !!own);

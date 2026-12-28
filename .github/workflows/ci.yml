@@ -263,6 +263,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/sessions-browser.mjs scripts/session-file-browser.py
+      - name: 会话页插话、停下浏览器回归（别的电脑上的也能·几时读得到写明白·真停了才说停了·停不了的写去哪停·首页卡片末尾写谁放的）
+        env:
+          PYTHON: python
+        run: node scripts/sessions-browser.mjs scripts/session-steer-browser.py
       - name: 失败归因
         if: failure()
         run: |

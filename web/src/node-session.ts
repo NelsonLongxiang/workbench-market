@@ -4,7 +4,7 @@ import type { Choice } from './choice-view.ts';
 import { settles } from './owner-asks.ts';
 import { actionResult, call, notWoken, ownProblem, pageOf, pageQuery, requestId, type PageAsk, type SessionEvent, type SessionPage, type SessionProblem, type SessionResult } from './seat-session.ts';
 import type { SessionChannel, Waits } from './cordis-shell/conversation-datasource.ts';
-import { tailOf, wordsIn, type NodeList, type NodeRow, type SessionRow, type Tail } from './sessions-view.ts';
+import { noStopText, tailOf, wordsIn, type NodeList, type NodeRow, type SessionRow, type Tail } from './sessions-view.ts';
 import type { Placed } from './todo-view.ts';
 import { indexedReport } from '../../server/src/session-sources.ts';
 
@@ -16,26 +16,36 @@ const REFUSED: Record<string, string> = {
   'not-readable': '这个会话的记录在这里读不出来。',
   'too-large': '这一段太大，节点没有给。',
   'machine-silent': '那台机器没应答，稍后会再试。',
-  'ambiguous-session': '多台电脑报告了同一个会话，暂时无法发送。',
+  'ambiguous-session': '有两台电脑都报了这个会话，分不清是哪一个，暂时办不了。',
   node_session_read_only: '这个会话目前无法接收消息。请刷新清单，或回到原客户端继续。',
   archived: '这个会话归档了，不再接话。',
   'not-joined': '这个会话没有接入组网，不能从这里说话。',
   'browser-refused': '这个浏览器在那台电脑上被点了「不允许」，这句没有送过去。十分钟后可以再试一次。',
   command: '「/」「!」开头的是命令，要去它自己的窗口里打，这句没有送过去。',
 };
-/** 没打进别的电脑上的窗口，那台说的是为什么。除了最后一样，一个字都没打 */
-const NOT_TYPED: Record<string, string> = {
-  off: '那台电脑上没开「替你打字」，这句没有送过去。',
-  window: '它不在能代打的窗口里，这句没有送过去。要说话，去它自己的窗口里说。',
-  exited: '它已经结束了，这句没有送过去。',
-  dialog: '那个窗口弹着一道题，要先答它。这句没有送过去。',
-  draft: '那个窗口里有你打了一半没发的字，先去发掉或删掉。这句没有送过去。',
-  view: '那个窗口停在别的画面，看不到输入框。这句没有送过去。',
-  closed: '那个会话已经不在它的窗口里了，这句没有送过去。',
-  access: '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，这句没有送过去。',
-  unsent: '看不出它收下了：可能还停在它的输入框里，也可能没打进去。去那个窗口看一眼。',
+/** 没动到别的电脑上的窗口，那台说的是为什么。除了最后一样，一个键都没按。stop：要办的是停下这一轮，不是说一句 */
+const untouched = (why: unknown, stop = false): string | undefined => {
+  const no = stop ? '没有停它。' : '这句没有送过去。';
+  return new Map([
+    ['off', `那台电脑上没开「替你打字」，${no}`],
+    ['window', `它不在能代打的窗口里，${no}${stop ? '要停，去它自己的窗口里停。' : '要说话，去它自己的窗口里说。'}`],
+    ['exited', `它已经结束了，${no}`],
+    ['dialog', `那个窗口弹着一道题，要先答它。${no}`],
+    ['draft', `那个窗口里有你打了一半没发的字，先去发掉或删掉。${no}`],
+    ['view', `那个窗口停在别的画面，看不到输入框。${no}`],
+    ['closed', `那个会话已经不在它的窗口里了，${no}`],
+    ['access', `那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，${no}`],
+    ['unsent', '看不出它收下了：可能还停在它的输入框里，也可能没打进去。去那个窗口看一眼。'],
+  ]).get(String(why));
 };
-const UNSURE = '没收到结果，不知道送到没有。先看看会话里有没有这句话；没有就再点一次，同一句不会送两遍。';
+/** 那台说从这里停不了的（A2A-NET 0.8.41 起的 no-stop）：去哪停、为什么 */
+const unstoppable = (why: unknown): string => noStopText(String(why)) ?? untouched(why, true)
+  ?? (why === 'ambiguous' ? REFUSED['ambiguous-session'] : why === 'lost' ? '那台电脑没有消息了，没有停它。' : '从这里停不了它。要停，去它自己的窗口里停。');
+/** 停别的电脑上的一轮（也是 0.8.41 起），那边看到它停了才算停：命令跟没跟着停，排着的话它是不是马上接着看，照它说的写 */
+const halted = ({ stopped, why, command, resumed }: Record<string, unknown>): SessionResult<string> => (stopped === true
+  ? { ok: true, data: `停下了。${command === 'ended' ? '正在跑的命令也停了。' : command === 'goes-on' ? '正在跑的那条命令没停，还在后台跑着。' : ''}${resumed ? '前面排着的话，它马上接着看了。' : ''}`, ...(resumed ? { resumed: true } : {}) }
+  : { ok: true, data: why === 'helpers' ? '它手上没有一轮可停，在等后台的帮手做完。' : '它没在干活，没有要停的。' });
+const UNSURE = '没收到结果，不知道送到没有。先看看会话里有没有这句话；没有就再点一次，同一句不会送两遍。', AGAIN = '看一眼它的状态，还在干活就再点一次。';
 const codeOf = (body: Record<string, unknown> | null): string => String(body?.code ?? body?.error ?? '');
 const said = (text: string, unavailable = false): SessionProblem => ({ ok: false, text, unavailable });
 /** 服务端给人看的那一句；只有代号的没有 */
@@ -52,19 +62,21 @@ export function denied(body: Record<string, unknown> | null): SessionProblem | n
   if (/^owner-delegate/.test(code)) return said('市场在这个节点上的委托失效了，要管理员重新配对。', true);
   return null;
 }
-/** unavailable：不许看了、会话没了，已经显示的也要清掉 */
-function problem(status: number, body: Record<string, unknown> | null, writing = false): SessionProblem {
-  const code = codeOf(body), no = denied(body);
+/** unavailable：不许看了、会话没了，已经显示的也要清掉。doing：办的是哪一样，说一句，还是停下这一轮；不写就是在看 */
+function problem(status: number, body: Record<string, unknown> | null, doing?: 'say' | 'stop'): SessionProblem {
+  const code = codeOf(body), no = denied(body), stop = doing === 'stop', unsure = stop ? `没收到那台的答复，不知道停了没有。${AGAIN}` : UNSURE;
   if (no) return no;
   if (code === 'session_draft_gone') return { ...said(String(body?.error)), gone: true };
-  if (status === 0) return said(writing ? UNSURE : '连不上市场，稍后会再试。');
+  if (status === 0) return said(doing ? unsure : '连不上市场，稍后会再试。');
   // 首页上点的没有地方等：写明去点哪个框，点完再来
-  if (code === 'browser-asks') return said(`第一次从这个浏览器对它说话，这句没有送过去。去那台电脑上点「允许」（短码 ${String(body?.confirm ?? '看那边的框')}），再点一次。`);
-  if (code === 'window') return said(NOT_TYPED[String(body?.why)] ?? '没有打进它的窗口，去那边看一眼。');
-  if (writing && (code === 'machine-silent' || code === 'node-unavailable')) return said(UNSURE);
+  if (code === 'browser-asks') return said(`第一次从这个浏览器对它说话，这句没有送过去。去那台电脑的屏幕上点「允许」（短码 ${String(body?.confirm ?? '看那边的框')}），再点一次。`);
+  if (code === 'window') return said(untouched(body?.why, stop) ?? (stop ? '没有停它，去那边看一眼。' : '没有打进它的窗口，去那边看一眼。'));
+  if (code === 'no-stop') return said(unstoppable(body?.why));
+  if (code === 'stop-unconfirmed') return said(`按了停，还没看到它停下来。${AGAIN}`);
+  if (doing && (code === 'machine-silent' || code === 'node-unavailable')) return said(unsure);
   if (REFUSED[code]) return said(REFUSED[code]);
   if (status === 404) return said('节点上找不到这个会话了。', true);
-  return said(inChinese(body) ?? (writing ? '节点没有接这句话，稍后再试。' : '这个节点没应答，稍后会再试。'));
+  return said(inChinese(body) ?? (stop ? '没有停成，稍后再试。' : doing ? '节点没有接这句话，稍后再试。' : '这个节点没应答，稍后会再试。'));
 }
 
 export async function getNodes(signal: AbortSignal): Promise<SessionResult<NodeRow[]>> {
@@ -167,10 +179,10 @@ export async function insist(send: () => Promise<Sent>, signal: AbortSignal, wai
 export const unasked = (waits: Waits): string => (waits.stop.aborted ? '没有再等，' : '五分钟没有等到你在那台电脑上点「允许」，');
 /** 没收到答复：可能送到了，也可能没有。别的答复都是明说的 */
 const lostIn = ({ status }: { status: number }): boolean => status === 0 || status === 502 || status === 504;
-/** 排着的那句几时看得到：那台说了（until）就照它说的，手上这一步完了的 actionResult 已经写好。没说的是旧版程序，照是哪一家写：
- *  从网页上开的、Antigravity 要等这一轮做完；开在窗口里的 Claude Code 是手上这一步。Codex、Pi Web 的写在下面，不走这里 */
-const TURN = '送到了。它在忙，手上这一轮完了就看到。';
-const whenSeen = (until: unknown, harness: string, web: boolean): string | undefined => (until === 'turn' || (until !== 'step' && (web || harness !== 'claude-code')) ? TURN : undefined);
+const WHEN = new Map([['step', '送到了。它在忙，手上这一步完了就看到。'], ['turn', '送到了。它在忙，手上这一轮完了就看到。'], ['click', '送到那个窗口了，它先扣着：要你在那边点一下，它才收。']]);
+/** 排着的那句几时看得到：那台说了（until）就照它说的。没说的是旧版程序，照是哪一家写：从网页上开的、Antigravity 要等这一轮做完，开在窗口里的 Claude Code 是手上这一步 */
+const whenSeen = (until: unknown, harness: string, web: boolean): string => WHEN.get(String(until))
+  ?? (harness === 'codex' ? '已进入 Codex 队列。如果会话已关闭，下次打开时处理。' : harness === 'pi-web' ? '已排队，当前一轮结束后处理。' : WHEN.get(web || harness !== 'claude-code' ? 'turn' : 'step')!);
 /** 不知道送到没有的那一句，一个会话记最近一句。他再发同一句还用这个编号、照头一次的送法（它这会儿闲了、忙了都不换），那台认得出是同一句，不会送两遍；
  *  在会话里见到它了就不用记了。换个会话再回来也认得 */
 const doubts = new Map<string, { key: string; how: 'steer' | 'queue'; id: string; text: string; at: number; after: number }>();
@@ -198,16 +210,11 @@ export function sessionChannel(node: string, session: string, web = false): Sess
       else if (last?.id === id) doubts.delete(place);
       if (asked && r.body?.code === 'browser-asks') return said(`${unasked(waits!)}这句没有送过去，字还在。`);
       if (taken) return { ok: false, text: UNSURE, unavailable: false, gone: true };
-      if (indexedReport(session)) {
-        if (r.body?.code === 'window' && r.body.why === 'unsent') return { ok: false, text: '没有收到客户端确认。请先去原会话核对，避免重复发送。', unavailable: false };
-        if (r.status === 200 && r.body?.ok === true && r.body.window === true) {
-          if (r.body.delivered === 'steered') return { ok: true, data: '原会话已接收消息。' };
-          if (r.body.delivered === 'queued') return { ok: true, data: session.startsWith('codex:') ? '已进入 Codex 队列。如果会话已关闭，下次打开时处理。' : '已排队，当前一轮结束后处理。' };
-        }
-      }
-      if (r.status !== 200 || r.body?.ok !== true) return notWoken(action, r.body) ?? problem(r.status, r.body, true);
+      if (indexedReport(session) && r.body?.code === 'window' && r.body.why === 'unsent') return said('没有收到客户端确认。请先去原会话核对，避免重复发送。');
+      if (r.status !== 200 || r.body?.ok !== true) return notWoken(action, r.body) ?? problem(r.status, r.body, action.action === 'stop' ? 'stop' : 'say');
+      if (action.action === 'stop' && inWindow) return halted(r.body);
       const sent = actionResult(action, r.body, '已叫醒它，正在处理这句话。') ?? { ok: false, text: '节点没说清结果。先看看会话里有没有这句话。', unavailable: false };
-      return sent.ok && sent.queued ? { ...sent, data: whenSeen(r.body.until, session.split(':')[0], web) ?? sent.data } : sent;
+      return sent.ok && sent.queued ? { ...sent, data: whenSeen(r.body.until, session.split(':')[0], web) } : sent;
     },
   };
 }
@@ -222,11 +229,11 @@ export async function getDrafts(signal: AbortSignal): Promise<SessionResult<Plac
 export async function decideDraft(id: string, action: 'drop' | 'back'): Promise<SessionResult<null>> {
   const r = await call(DRAFTS, new AbortController().signal, { id, action });
   if (r.status === 200 && r.body?.ok === true) return { ok: true, data: null };
-  return r.status === 0 ? { ok: false, text: '连不上市场，这一下没办成，再点一次。', unavailable: false } : problem(r.status, r.body, true);
+  return r.status === 0 ? { ok: false, text: '连不上市场，这一下没办成，再点一次。', unavailable: false } : problem(r.status, r.body, 'say');
 }
 /** 点了第几个回答。发的是服务端存着的那一句；hand：是他亲手点的，last：这一页要关了。
  *  sent：送到那个会话了；kept：它在市场里说不了话，记下来等放的智能体来读 */
 export async function pickAnswer(id: string, answer: number, hand: object, last = false): Promise<SessionResult<'sent' | 'kept'>> {
   const r = await call(DRAFTS, new AbortController().signal, { id, action: 'pick', answer, request_id: requestId(), ...hand }, last);
-  return r.status === 200 && r.body?.ok === true ? { ok: true, data: r.body.delivered === 'kept' ? 'kept' : 'sent' } : notWoken({ action: 'steer' }, r.body, true) ?? problem(r.status, r.body, true);
+  return r.status === 200 && r.body?.ok === true ? { ok: true, data: r.body.delivered === 'kept' ? 'kept' : 'sent' } : notWoken({ action: 'steer' }, r.body, true) ?? problem(r.status, r.body, 'say');
 }

@@ -37,7 +37,7 @@ export type SessionClient = Pick<SdkClient, 'read' | 'stop'> & { prompt: Prompt 
 /** SDK 的类型只写了 steer / queue；trigger 走同一条路由、同一个 session.prompt 权限，节点按 mode 分 */
 export const sessionClient = ({ read, stop, prompt }: SdkClient): SessionClient => ({ read, stop, prompt: prompt as unknown as Prompt });
 /** 这件事该用什么样的客户端：各等多久、读的时候要不要过程 */
-export const clientOptions = (op: SessionOperation) => (op.kind === 'read' ? { timeoutMs: PAGE_TIMEOUT_MS, said: op.said, after: op.page.after, skip: op.page.skip } : op.kind === 'stop' ? {} : { timeoutMs: PROMPT_TIMEOUT_MS });
+export const clientOptions = (op: SessionOperation) => (op.kind === 'read' ? { timeoutMs: PAGE_TIMEOUT_MS, said: op.said, after: op.page.after, skip: op.page.skip } : { timeoutMs: PROMPT_TIMEOUT_MS });
 
 /**
  * 对一个已经认准的会话做一件事：读一页、说一句、停当前轮。席位会话（本人、负责人）和属主的会话页（node-sessions.ts）共用这一处。
@@ -52,8 +52,11 @@ export async function actOnSession(client: SessionClient, id: string, op: Sessio
   if (op.kind === 'stop') {
     const result = await client.stop(id, { requestId: op.requestId });
     if (!result.ok) return nodeFailure(result, secret);
-    if (typeof result.stopped !== 'boolean') return fail(502, 'seat_session_node_response', '节点返回了无效停止结果');
-    return { ok: true, stopped: result.stopped, replayed: result.replayed === true };
+    const { stopped, replayed, why, command, resumed } = result as unknown as JsonObject;
+    if (typeof stopped !== 'boolean') return fail(502, 'seat_session_node_response', '节点返回了无效停止结果');
+    // 别的电脑上的（0.8.41 起）说得更细：没停是因为它自己停着、在等后台的帮手；停了的，正在跑的命令一起停了还是留着跑，是不是马上接着做前面排着的
+    return { ok: true, stopped, replayed: replayed === true, ...(!stopped && why === 'helpers' ? { why } : {}),
+      ...(stopped && (command === 'ended' || command === 'goes-on') ? { command } : {}), ...(stopped && resumed === true ? { resumed } : {}) };
   }
   const delivered = op.kind === 'steer' ? 'steered' : 'queued';
   const woke = await client.prompt(id, { mode: 'trigger', text: op.text, requestId: op.requestId });

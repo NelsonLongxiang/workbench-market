@@ -204,15 +204,16 @@ const itsPage = ({ path, query }) => (res) => {
   res.end(`<!doctype html><title>合成车间甲</title><h1>等你点的</h1>${[...wants].filter(([, w]) => w.state === 'waiting').map(([n, w]) => `<section data-n="${n}"><h2>终端配对请求：${w.name}</h2><p>短码 <b>${CODES[n]}</b>，有效 ${w.days ?? 30} 天</p><a href="./decide?n=${n}&to=approved">允许</a> <a href="./decide?n=${n}&to=denied">拒绝</a></section>`).join('')}`);
 };
 /** 别的电脑上开着的窗口：那台的程序替他打进去。没见过的浏览器先弹个框问他（allow：他点了允许、不允许，没点是 null）；
- *  windows：接下来几句那台怎么答，没有就是打进去了；gone 是打进去了，后来那个窗口把排着的扔了。打进去过的编号记着，同一句再送来不再打 */
+ *  windows：接下来几句那台怎么答，没有就是打进去了；gone 是打进去了，后来那个窗口把排着的扔了；click 是那个窗口先扣着，等人在那里点收。打进去过的编号记着，同一句再送来不再打。
+ *  halts：接下来几次停它，那台怎么答：[状态码, 答复, 过几毫秒才答]，没有就是停下了 */
 const browsers = new Map(), typed = new Map();
-let allow = null, windows = [];
+let allow = null, windows = [], halts = [];
 /** 没见过的浏览器，那台先弹个框问他；点过允许的回 null */
 const barred = ({ id }) => {
   if (!browsers.has(id) && allow !== null) { browsers.set(id, allow); allow = null; }
   return !browsers.has(id) ? [409, 'browser-asks', { confirm: 'HKMQ' }] : browsers.get(id) ? null : [403, 'browser-refused'];
 };
-function typeInto(row, { id, text, speaker, browser, request_id: ask }, now) {
+function typeInto(row, { id, text, mode, speaker, browser, request_id: ask }, now) {
   const no = (status, code, more) => [status, { ok: false, code, error: 'nothing was typed', ...more }];
   if (!speaker) return no(403, 'owner-voice-required');
   if (/^[/!]/.test(text)) return no(422, 'command');
@@ -222,9 +223,12 @@ function typeInto(row, { id, text, speaker, browser, request_id: ask }, now) {
   const why = barred(browser), how = why ? undefined : windows.shift();
   if (why) return no(...why);
   if (how === 'silent') return no(504, 'machine-silent');
-  if (how && how !== 'lost' && how !== 'gone') return no(409, 'window', { why: how });
+  if (how && !['lost', 'gone', 'click'].includes(how)) return no(409, 'window', { why: how });
   // 打进窗口的，在它的记录里就是人说的一句。从网页上开的没有窗口：记录里写明是他本人，每次一变那台马上就报，清单上写的和窗口读到的是一样的
-  const web = row.asksFirst !== undefined, line = they(text, now, web ? { kind: 'user', speaker } : 'user'), works = doing(id).state === 'working' || !!row.asks?.length, line_up = (web && held.get(id)) || [], busy = works || line_up.length > 0, told = { ok: true, id, delivered: busy ? 'queued' : 'steered', ...(busy && web ? { until: 'turn' } : {}), request_id: ask };
+  const web = row.asksFirst !== undefined, line = they(text, now, web ? { kind: 'user', speaker } : 'user'), works = doing(id).state === 'working' || !!row.asks?.length, line_up = (web && held.get(id)) || [], busy = works || line_up.length > 0 || how === 'click';
+  // 那一行写着能插（steer）、能排（queue）的，照他选的送；选的做不到，就照做得到的。没写的是 0.8.41 以前：不管选哪样都一样送，从网页上开的才说得出几时读
+  const can = (w) => row.can.includes(w), until = how === 'click' ? 'click' : can('steer') && (mode === 'steer' || !can('queue')) ? 'step' : can('queue') || web ? 'turn' : undefined;
+  const told = { ok: true, id, delivered: busy ? 'queued' : 'steered', ...(busy && until ? { until } : {}), request_id: ask };
   // 它在忙的，这句先停在那个窗口里，手上这一步完了才进记录
   if (how === 'gone') { /* 不会进记录 */ } else if (busy) held.set(id, [...held.get(id) ?? [], line]); else add(short(id), line);
   // 停下以后排着的，有人再说一句才接着看：先看排在最前的那句，刚说的排在后面
@@ -357,10 +361,16 @@ const answers = (name) => ({
     else { add(all, said); row.mtimeMs = now; }
     return [200, { ok: true, ...(own ? { speaker: body.speaker } : {}), ...(body.mode === 'trigger' ? { delivered: 'steered', woken: true } : { delivered: body.mode === 'steer' ? 'steered' : 'queued' }) }];
   },
-  '/__dsh_a2a/user/session/stop': ({ body }) => {
-    const row = LISTS[name].find((s) => s.id === body.id), web = row.asksFirst !== undefined, was = row.status === 'running' || row.state === 'working';
-    Object.assign(row, web ? { state: 'idle', why: undefined, asks: undefined } : { status: 'idle' }, { mtimeMs: Date.now() + ahead });
-    return [200, { stopped: was }];
+  '/__dsh_a2a/user/session/stop': async ({ body }) => {
+    const row = LISTS[name].find((s) => s.id === body.id), own = body.id.startsWith('session-'), was = row.status === 'running' || row.state === 'working';
+    const [status, more = {}, wait = 0] = (own ? undefined : halts.shift()) ?? [200];
+    await new Promise((r) => setTimeout(r, wait));
+    if (status !== 200) return [status, { ok: false, error: 'nothing was pressed', ...more }];
+    const time = Date.now() + ahead, told = own ? { stopped: was } : { ok: true, id: body.id, stopped: was, request_id: body.request_id, ...more };
+    // 停下后马上拿起排着的（resumed）：排在最前的那句进了记录，又在干活
+    if (more.resumed) { add(short(body.id), { ...held.get(body.id)[0], time }); held.set(body.id, held.get(body.id).slice(1)); row.mtimeMs = time; return [200, told]; }
+    if (told.stopped || own) { Object.assign(row, own ? { status: 'idle' } : { state: 'idle', why: undefined, asks: undefined }, { mtimeMs: time }); if (!own && lives.has(body.id)) lives.set(body.id, { state: 'idle' }); }
+    return [200, told];
   },
 });
 const OFFERS = [SCOPE, VOICE, HANDS, FILES, HANDED];
@@ -369,7 +379,8 @@ Object.assign(nodes.甲, { version: '0.8.30', pairs: onAsk, front: itsPage }); n
 
 /** 浏览器脚本用的口子：{ down, up, mute: 会话号, unmute: 会话号, say: [会话号, 谁（it、they、back、gave）, 话、哪次调用或者交出来的文件, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
  *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）, outside: [[会话号, 名字, 目标], …] 它没入网的, clicks: 甲节点上等他点「允许」的几条（null 是那台还说不出来）, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）, away: 列不列别的机器报上来、内容要现取的那个（写成几样的，照着改它那一行）,
- *  live: [会话号, 这会儿在做什么] 比清单新的（空的照清单）, heard: 办公室那台刚报过, allow: 那台弹出的框，他点了允许没有, windows: [接下来几句往窗口里打，那台怎么答] 不能打的原因、silent 没应答、lost 打进去了答复没回来、gone 排着的后来没了,
+ *  live: [会话号, 这会儿在做什么] 比清单新的（空的照清单）, heard: 办公室那台刚报过, allow: 那台弹出的框，他点了允许没有, windows: [接下来几句往窗口里打，那台怎么答] 不能打的原因、silent 没应答、lost 打进去了答复没回来、gone 排着的后来没了、click 那个窗口先扣着等人点收,
+ *  halts: [[状态码, 答复, 过几毫秒才答], …] 接下来几次停别的电脑上的一轮，那台怎么答,
  *  opening: 甲节点上能从网页开在哪（照 GET …/user/session/open 的写法，null 是那台还是旧版）, misses: 接下来几次开会话、批一步怎么不成, lag: 开好了过几毫秒清单才报出来,
  *  files: { 全路径: 怎么给 } 会话的文件，写成 null 的拿走；给过一次，甲节点自己的会话就都写着能看文件,
  *  asks: 甲节点给委托，是等他在那台自己的页面上点（true），还是一要就给, uses: [会话号, 用着哪个] 在它自己那边换过（空的是没选过）, refusals: 接下来几次换模型那台怎么不成, unlisted: [哪几家没应答] 能换的一个都列不出来（null 是都好）,
@@ -389,6 +400,7 @@ const ctl = createServer(async (req, res) => {
   if (ask.heard) office.seenAt = new Date(Date.now() + ahead).toISOString();
   if (ask.allow !== undefined) allow = ask.allow;
   if (ask.windows) windows = ask.windows;
+  if (ask.halts) halts = ask.halts;
   if (ask.opening !== undefined) opening = ask.opening;
   if (ask.misses) misses = ask.misses;
   lag = ask.lag ?? lag;

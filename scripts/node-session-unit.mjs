@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { decideDraft, getChoice, getSaid, getTail, getThose, pickAnswer, sessionChannel } from '../web/src/node-session.ts';
+import { noStopText } from '../web/src/sessions-view.ts';
 
 let passed = 0, failed = 0;
 async function test(name, fn) {
@@ -119,28 +120,50 @@ await test('停这一轮不记：没收到答复也不当成一句话', async ()
 });
 
 console.log('二、别的电脑上开着的窗口');
-await test('打进去了：开始做了、它在忙排着，两种话分开写；不管他选的是哪一种送法', async () => {
-  for (const [answer, words, more] of [[STEERED, '送到了，它开始做了。'], [QUEUED, '送到了。它在忙，手上这一步完了就看到。', { queued: true }]]) for (const how of ['steer', 'queue']) {
+await test('打进去了：读到了、它在忙排着，两种话分开写；不管他选的是哪一种送法', async () => {
+  for (const [answer, words, more] of [[STEERED, '送到了，它已经读到。'], [QUEUED, '送到了。它在忙，手上这一步完了就看到。', { queued: true }]]) for (const how of ['steer', 'queue']) {
     start(answer);
     assert.deepEqual(await done(sessionChannel('peer_a', fresh(WINDOW)).act(say('接着做', how), live())), { ok: true, data: words, ...more });
   }
 });
 await test('排着的那句几时看得到：那台说了就照它说的；没说的，照是哪一家、是不是从网页上开的写', async () => {
-  const STEP = '送到了。它在忙，手上这一步完了就看到。', TURN = '送到了。它在忙，手上这一轮完了就看到。';
+  const STEP = '送到了。它在忙，手上这一步完了就看到。', TURN = '送到了。它在忙，手上这一轮完了就看到。', CLICK = '送到那个窗口了，它先扣着：要你在那边点一下，它才收。';
   for (const [harness, until, web, words] of [
+    ['claude-code', 'click', false, CLICK], ['codex', 'step', false, STEP], ['codex', 'turn', false, TURN], ['pi-web', 'step', false, STEP], ['pi-web', 'turn', false, TURN], ['claude-code', 'constructor', false, STEP],
     ['claude-code', undefined, false, STEP], ['claude-code', undefined, true, TURN], ['antigravity', undefined, false, TURN], ['antigravity', undefined, true, TURN],
     ['claude-code', 'turn', false, TURN], ['claude-code', 'step', true, STEP], ['antigravity', 'step', false, STEP], ['claude-code', 'soon', false, STEP], ['antigravity', 'soon', false, TURN],
   ]) {
     start([200, { ...QUEUED[1], ...(until ? { until } : {}) }]);
     assert.deepEqual(await done(sessionChannel('peer_a', fresh(`${harness}:synthetic-1`), web).act(say('接着做', 'steer'), live())), { ok: true, data: words, queued: true }, `${harness} ${until} ${web}`);
   }
-  start(STEERED); assert.equal((await done(sessionChannel('peer_a', fresh('antigravity:synthetic-1')).act(say('接着做', 'steer'), live()))).data, '送到了，它开始做了。');
+  start(STEERED); assert.equal((await done(sessionChannel('peer_a', fresh('antigravity:synthetic-1')).act(say('接着做', 'steer'), live()))).data, '送到了，它已经读到。');
 });
-await test('Codex、Pi Web 的收条写它们自己的话：进了哪个队、几时处理，不说成窗口收下了', async () => {
-  for (const [harness, answer, words] of [['codex', QUEUED, '已进入 Codex 队列。如果会话已关闭，下次打开时处理。'], ['pi-web', QUEUED, '已排队，当前一轮结束后处理。'], ['pi-web', [200, { ...QUEUED[1], until: 'turn' }], '已排队，当前一轮结束后处理。'], ['pi-web', STEERED, '原会话已接收消息。']]) {
+await test('旧版没说几时看得到的 Codex、Pi Web，写它们自己的话：进了哪个队、几时处理', async () => {
+  for (const [harness, answer, words, more] of [['codex', QUEUED, '已进入 Codex 队列。如果会话已关闭，下次打开时处理。', { queued: true }], ['pi-web', QUEUED, '已排队，当前一轮结束后处理。', { queued: true }], ['pi-web', STEERED, '送到了，它已经读到。'], ['codex', STEERED, '送到了，它已经读到。']]) {
     start(answer);
-    assert.deepEqual(await done(sessionChannel('peer_a', fresh(`${harness}:synthetic-1`)).act(say('接着做', 'steer'), live())), { ok: true, data: words }, harness);
+    assert.deepEqual(await done(sessionChannel('peer_a', fresh(`${harness}:synthetic-1`)).act(say('接着做', 'steer'), live())), { ok: true, data: words, ...more }, harness);
   }
+});
+await test('停下别的电脑上的一轮：真停了才说停了；跟着停的、还在后台跑的命令，马上接着看的话，照那台说的写', async () => {
+  const at = (more) => [200, { ok: true, id: 'x', stopped: true, replayed: false, ...more }], stop = (id = fresh(WINDOW)) => done(sessionChannel('peer_a', id).act({ action: 'stop' }, live()), 9);
+  for (const [more, want] of [
+    [{}, { ok: true, data: '停下了。' }], [{ command: 'ended' }, { ok: true, data: '停下了。正在跑的命令也停了。' }], [{ command: 'goes-on' }, { ok: true, data: '停下了。正在跑的那条命令没停，还在后台跑着。' }],
+    [{ command: 'goes-on', resumed: true }, { ok: true, data: '停下了。正在跑的那条命令没停，还在后台跑着。前面排着的话，它马上接着看了。', resumed: true }],
+    [{ stopped: false }, { ok: true, data: '它没在干活，没有要停的。' }], [{ stopped: false, why: 'helpers' }, { ok: true, data: '它手上没有一轮可停，在等后台的帮手做完。' }],
+  ]) for (const id of [fresh(WINDOW), fresh('codex:synthetic-1'), fresh('antigravity:synthetic-1')]) { start(at(more)); assert.deepEqual(await stop(id), want, JSON.stringify(more)); }
+  start([200, { ok: true, stopped: true }]); assert.deepEqual(await stop(fresh(DSH)), { ok: true, data: '已停止当前轮，队列保留。' }, 'DSH 自己的会话照旧说');
+});
+await test('没停成的写明为什么、去哪停，不说成一句话没送过去；停不了的那几种，和窗口里一直摆着的是同一句', async () => {
+  const stop = (id = fresh(WINDOW)) => done(sessionChannel('peer_a', id).act({ action: 'stop' }, live()), 9), there = (why) => noStopText(why);
+  const window = { off: /没开「替你打字」，没有停它。$/, window: /，没有停它。要停，去它自己的窗口里停。$/, exited: /已经结束了，没有停它。$/, dialog: /弹着一道题，要先答它。没有停它。$/, draft: /打了一半没发的字，先去发掉或删掉。没有停它。$/, view: /看不到输入框。没有停它。$/, closed: /已经不在它的窗口里了，没有停它。$/, access: /「终端」现在不收字.*，没有停它。$/, 'new-one': /^没有停它，去那边看一眼。$/, constructor: /^没有停它，去那边看一眼。$/ };
+  for (const [why, words] of Object.entries(window)) { start(no(409, 'window', { why })); const got = await stop(); assert.deepEqual([got.ok, sent.length], [false, 1], why); assert.match(got.text, words); }
+  for (const why of ['no-entry', 'no-server', 'older']) { start(no(409, 'no-stop', { why })); assert.deepEqual([(await stop()).text, there(why).startsWith('要停下它，去它')], [there(why), true]); }
+  for (const [why, words] of [['off', window.off], ['window', window.window], ['access', window.access], ['exited', window.exited], ['dialog', window.dialog], ['ambiguous', /^有两台电脑都报了这个会话/], ['lost', /^那台电脑没有消息了，没有停它。$/], ['new-one', /^从这里停不了它。要停，去它自己的窗口里停。$/], [undefined, /^从这里停不了它。/]]) { start(no(409, 'no-stop', why ? { why } : {})); assert.match((await stop()).text, words); }
+  start(no(503, 'stop-unconfirmed')); assert.equal((await stop()).text, '按了停，还没看到它停下来。看一眼它的状态，还在干活就再点一次。'); assert.equal(sent.length, 1, '已经按过了，不自己再按');
+  start(no(409, 'ambiguous-session')); assert.match((await stop()).text, /^有两台电脑都报了这个会话/);
+  start(no(503, 'audit')); assert.equal((await stop()).text, '没有停成，稍后再试。');
+  // 没应答的，拿同一个编号再问两次：那台记着，不会按第二下
+  for (const lost of ['断', SILENT]) { start(lost); assert.equal((await stop()).text, '没收到那台的答复，不知道停了没有。看一眼它的状态，还在干活就再点一次。'); assert.equal(sent.length, 3); assert(same(ids())); }
 });
 await test('没应答自己再送，每次隔三秒，还是同一个编号；三次都没有，写明不知道送到没有', async () => {
   for (const lost of ['断', SILENT, no(502, 'node-unavailable')]) {
@@ -180,7 +203,7 @@ await test('「不等了」：不再问；正在路上的那一次等它的答�
   start(ASKS); const w = waits(), going = sessionChannel('peer_a', fresh(WINDOW)).act(say('接着做', 'steer'), live(), w);
   await later(3_000); assert.equal(sent.length, 2); w.quit();
   assert.deepEqual([(await done(going)).text, sent.length, w.codes.at(-1)], ['没有再等，这句没有送过去，字还在。', 2, null]);
-  for (const [status, body, ok, words] of [[...STEERED, true, /开始做了/], [...ASKS, false, /^没有再等，这句没有送过去/], [...SILENT, false, UNSURE]]) {
+  for (const [status, body, ok, words] of [[...STEERED, true, /已经读到/], [...ASKS, false, /^没有再等，这句没有送过去/], [...SILENT, false, UNSURE]]) {
     start(ASKS, '等'); const x = waits(), on = sessionChannel('peer_a', fresh(WINDOW)).act(say('接着做', 'steer'), live(), x);
     await later(3_000); x.quit(); await settle(); held[0](status, body);
     const got = await done(on); assert.deepEqual([got.ok, sent.length], [ok, 2], String(words)); assert.match(got.ok ? got.data : got.text, words);
@@ -266,7 +289,7 @@ await test('后台一次不占满：补看以前说过什么的最不急，已�
 });
 await test('首页上点一个回答，那台要他点「允许」：写明去哪点、短码是什么，点完再点一次', async () => {
   start(ASKS);
-  assert.equal((await done(pickAnswer('d1', 0, OWN))).text, '第一次从这个浏览器对它说话，这句没有送过去。去那台电脑上点「允许」（短码 KQXD），再点一次。');
+  assert.equal((await done(pickAnswer('d1', 0, OWN))).text, '第一次从这个浏览器对它说话，这句没有送过去。去那台电脑的屏幕上点「允许」（短码 KQXD），再点一次。');
   start(SILENT); assert.match((await done(pickAnswer('d1', 0, OWN))).text, UNSURE);
   start([200, { ok: true }]); assert.equal((await done(decideDraft('d1', 'drop'))).ok, true);
 });
