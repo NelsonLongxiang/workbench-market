@@ -247,6 +247,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/core-tasks-browser.mjs
+      - name: 会话问过他、他还没答的几件（真服务端、假节点、合成数据、两档屏幕·后来又办了别的还在，答一件留一件·别的会话替他答了的另列、看过才退·刷新、换会话都对得上·别的电脑上的一次只看一个）
+        env:
+          PYTHON: python
+        run: node scripts/sessions-browser.mjs scripts/session-asks-browser.py
       - name: 失败归因
         if: failure()
         run: |
@@ -655,6 +659,8 @@ jobs:
         run: node scripts/session-open-unit.mjs
       - name: 会话收尾那几句是哪一种的单测（纯函数，在等人回话和问的是哪一句·定时的例行回报、没有变化；单列一步）
         run: node scripts/closing-view-unit.mjs
+      - name: 会话问过他、他还没答的几件的单测（纯函数，问了就在、答了才撤·别的会话替他答了的写明是谁、怎么答的·记编号和时刻，刷新以后照着读回来；单列一步）
+        run: node scripts/owner-asks-unit.mjs
       - name: 会话停下来让人选什么的单测（纯函数，从那次调用的参数里认题目、选项、等到几时·一个词一个词地读，不执行·有人选了、没人答、回过了怎么分；单列一步）
         run: node scripts/asked-view-unit.mjs
       - name: 首页「要你动手」那张单子的单测（纯函数，哪些上单子·有期限的在前、其余新挂的在前·总结句和件数·等他点「允许」的写清什么；单列一步）

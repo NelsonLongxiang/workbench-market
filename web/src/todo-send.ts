@@ -7,7 +7,7 @@ import type { MessageInstance } from 'antd/es/message/interface';
 import type { Reply } from './closing-view';
 import { decideDraft, pickAnswer, sessionChannel } from './node-session';
 import { byHand } from './seat-session';
-import { fromWeb } from './sessions-view';
+import { forget, fromWeb, letAsk, quoteOf, withSeen, type Marks, type Need, type Row } from './sessions-view';
 import { replyText, type Todo } from './todo-view';
 import { doneWithUndo, UNDO_KEY } from './undo-message';
 
@@ -64,6 +64,14 @@ export function reply({ key, row, need, voice }: Talk, picked: readonly Reply[],
     if (r.ok) { void message.success(`已经发给「${row.name}」。`); done(); } else void message.warning(r.text, 8);
     return r.ok;
   });
+}
+
+/** 会话问过他的一件，不用管了、别人替他答的看过了：只在他自己的浏览器里收起来，还能要回来 */
+export function letAskGo(row: Row, { ask, at }: Pick<Need, 'ask' | 'at'>, change: (to: (m: Marks) => Marks) => void, message: MessageInstance, say = `「${quoteOf(ask)}」不用管了`): void {
+  if (twice()) return;
+  const mark = letAsk(row.key, at);
+  change((m) => withSeen(m, mark));
+  doneWithUndo(message, say, () => change((m) => forget(m, mark)));
 }
 
 /** 这件事不用办了：马上收起来，还能要回来 */

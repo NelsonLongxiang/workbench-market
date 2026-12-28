@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { offeredIn } from '../web/src/choice-view.ts';
 import { allRows, askedIn, movedAt, needsOf, newMarks, partOf, parts, signOf, withDrafts, withTail } from '../web/src/sessions-view.ts';
-import { clickLines, clickTitle, decideTodos, dueText, inOrder, replyText, sideTodos, todoLine } from '../web/src/todo-view.ts';
+import { clickLines, clickTitle, decideTodos, dueText, handledOf, inOrder, replyText, sideTodos, titleOf, todoLine } from '../web/src/todo-view.ts';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -63,6 +63,12 @@ test('写明了怎么回、旁边就有它的建议的，单子上当场就能�
   const near = (voice) => { const lists = on([session('s1', asks())], { node: node('peer_a', { voice }) }); return sideTodos(lists, allRows(lists), [], marks, NOW)[0]; };
   assert.deepEqual([near(false), near(true)].map((t) => [t.need.replies?.length, t.voice]), [[1, false], [1, true]], '节点自己的会话，不认他本人的那台照样说得了，写明当代办');
 });
+test('会话以前问过、他还没答的几件：一件一条，各有各的键；说不了话的那台，整段照样给他看，不给现成的回答', () => {
+  const owed = [{ ask: '三号泵停不停？', at: ago(3), seq: 6, whole: '三号泵停不停？', replies: [{ text: '停', says: '三号泵停不停？' }] }, { ask: '备件订哪一家？', at: ago(5), seq: 4 }], one = (more) => on([session('s1', { said: { text: '好了。', at: ago(1) }, at: ago(1), ...more })]);
+  const at = (more) => sideTodos(one(more), allRows(one(more)).map((r) => ({ ...r, owed })), [], marks, NOW);
+  assert.deepEqual(at().map((t) => [t.key, t.at, t.need.past, t.need.replies?.length]), [[`talk peer_a s1 asks ${ago(3)}`, ago(3), true, 1], [`talk peer_a s1 asks ${ago(5)}`, ago(5), true, undefined]]);
+  assert.deepEqual(at({ can: ['read'] }).map((t) => [t.need.whole, t.need.replies]), [['三号泵停不停？', undefined], [undefined, undefined]]);
+});
 test('钉在「会话」页最上面的，在等他就照样上单子', () => {
   const lists = on([session('s1', waits('选哪家？', 3))]), pinned = { ...marks, pins: [allRows(lists)[0].key] };
   assert.deepEqual(parts(allRows(lists), { marks: pinned, now: NOW }).map((g) => g.part), ['pinned']);
@@ -117,6 +123,12 @@ test('那一句：几件要他动手，别的另说；都没有才说「没有�
   assert.deepEqual([todoLine(3, {}), todoLine(0, {}), todoLine(2, { news: 4 }, { proxy: 1, others: 5, stuck: 2, stale: 7 }), todoLine(0, { news: 4 })], [
     '有 3 件要你动手。', '眼下没有要你动手的。', '有 2 件要你动手。另有 4 个会话说完了你还没看，1 件别人的事你可以代办，5 件别人的事要到别处处理，2 件停太久，7 件陈旧 SOP 运行（已折叠）。', '眼下没有要你动手的，另有 4 个会话说完了你还没看。']);
 });
+test('别的会话替他答了、他还没看过的几件：不上单子，另列着，新的在前，一件一条；那一句里也说有几件', () => {
+  const told = (hours, ask) => ({ seq: 9, at: ago(hours), who: '甲', text: '先停。', ask, asked: 6, askedAt: ago(hours + 1) }), done = [[told(5, '停不停？'), told(1, '换不换？')], [told(3, '发不发？')], undefined];
+  const lists = on([session('s1'), session('s2'), session('s3')]), rows = allRows(lists).map((r, n) => ({ ...r, handled: done[n] })), all = handledOf(rows);
+  assert.deepEqual([all.map((x) => [x.row.id, x.done.ask]), new Set(all.map((x) => x.key)).size, sideTodos(lists, rows, [], marks, NOW)], [[['s1', '换不换？'], ['s2', '发不发？'], ['s1', '停不停？']], 3, []]);
+  assert.deepEqual([todoLine(2, { done: 1, news: 4 }), todoLine(0, { done: 2 })], ['有 2 件要你动手。另有 1 件别的会话替你答了，4 个会话说完了你还没看。', '眼下没有要你动手的，另有 2 件别的会话替你答了。']);
+});
 test('有机器没读到、会话读不成、还在读：不说「没有」，写明缺哪一块', () => {
   assert.deepEqual([todoLine(0, { missed: 1 }), todoLine(0, { missed: 2, news: 1 }), todoLine(1, { missed: 1 }), todoLine(0, { down: true }), todoLine(2, { busy: true })], [
     '眼下没看到要你动手的。1 台机器的会话没读到。', '眼下没看到要你动手的，另有 1 个会话说完了你还没看。2 台机器的会话没读到。', '有 1 件要你动手。1 台机器的会话没读到。', '眼下没看到要你动手的。会话这会儿读不到。', '有 2 件要你动手。会话还在读。']);
@@ -133,6 +145,10 @@ test('等他点「允许」的：名字当普通文字，短码摆在旁边；�
   assert.deepEqual([clickTitle({ kind: 'later' }), clickLines({ kind: 'later' })], ['「有一个程序」在等你点「允许」', []]);
 });
 
+test('一段里写着好几件的，题目说有几件；一件有几样回法的，写的还是那一件；题目上不带期限', () => {
+  const [stop, wait, move] = [{ text: '停', says: '1. 三号泵今晚停。', or: true }, { text: '先不停', says: '1. 三号泵今晚停。', or: true }, { text: '周五做', says: '2. 四号泵往后挪。' }];
+  assert.deepEqual([titleOf({ ask: '两件要你定：1. 三号泵今晚停。', replies: [stop, wait, move] }), titleOf({ ask: '三号泵停不停？', replies: [stop, wait] }), titleOf({ ask: '12月25日前 · 停不停？', alone: '停不停？' }), titleOf({ ask: '停不停？' })], ['有 2 件等你答', '三号泵停不停？', '停不停？', '停不停？']);
+});
 test('点了现成的回答，发出去的写明答的是哪一件：它写着回哪几个字的，引那一句；照它建议办的，引它问的；几件一起答的一行一件', () => {
   const need = { ask: '12月25日前 · 三号泵停不停？', alone: '三号泵停不停？' }, stop = { text: '今晚停', says: '1. 三号泵今晚停两小时。同意就回「今晚停」' }, later = { text: '周五做', says: '2. 四号泵的保养往后挪到周五，班组和备件都排好了，不影响夜班，也不影响白班。同意就回「周五做」' };
   assert.equal(replyText(need, [{ text: '按你推荐的做' }]), '「三号泵停不停？」：按你推荐的做', '写在那一条上的期限不算它问的话');

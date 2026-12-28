@@ -1,6 +1,7 @@
 /** 「会话」页读写各节点会话的接口（server/src/routes/node-sessions.ts），和智能体替他拟好的草稿、请他办的事。是不是属主、能不能读能不能说，每次都由服务端判 */
 import { choiceIn } from './asked-view.ts';
 import type { Choice } from './choice-view.ts';
+import { settles } from './owner-asks.ts';
 import { actionResult, call, notWoken, ownProblem, pageOf, pageQuery, requestId, type PageAsk, type SessionEvent, type SessionPage, type SessionProblem, type SessionResult } from './seat-session.ts';
 import type { SessionChannel, Waits } from './cordis-shell/conversation-datasource.ts';
 import { tailOf, wordsIn, type NodeList, type NodeRow, type SessionRow, type Tail } from './sessions-view.ts';
@@ -82,8 +83,8 @@ async function read(node: string, session: string, ask: PageAsk, signal: AbortSi
   return r.status !== 200 || r.body?.ok !== true ? problem(r.status, r.body) : pageOf(r.body);
 }
 /** 在后台看别的会话，一次最多四条在路上，多的排着。浏览器对同一个 http 地址最多同时六条，哪台机器慢的时候都占满了，他点开的会话、市场的别的页全得跟着等。
- *  看停在哪的只占三条：哪台慢，也挡不住去看「是不是在等他选」，那个有的只剩几分钟 */
-const BEHIND = { tail: 3, choice: 4 };
+ *  看停在哪的只占三条：哪台慢，也挡不住去看「是不是在等他选」，那个有的只剩几分钟。补看以前说过什么的（back）最不急，别的都不多了才轮到 */
+const BEHIND = { back: 2, tail: 3, choice: 4 };
 let going = 0;
 const queue: { most: number; start: () => void }[] = [];
 const pump = () => { for (let i = 0; (i = queue.findIndex((q) => going < q.most)) >= 0;) { going++; queue.splice(i, 1)[0].start(); } };
@@ -118,6 +119,26 @@ export async function getChoice(node: string, session: string, signal: AbortSign
     if (choice !== undefined || before === undefined || (events[0]?.time ?? 0) <= back!) return { ok: true, data: choice };
   }
   return { ok: true, data: undefined };
+}
+
+/** 上次看到的那一件（after）以后，两边都说了什么。头一次看的没有 after，那边的记录换过的也不作数（anew；旧版的不会说，最新的编号倒比上次的小），都往前翻到 since 为止；翻到他本人说话的地方就够了，那以前问的都算答过。
+ *  整页都是它做的步骤、一句话也没有的，接着翻。whole：一句没漏；翻了 most 页还没接上的，中间漏了一段 */
+export async function getSaid(node: string, session: string, signal: AbortSignal, { after, since, most }: { after?: number; since: number; most: number }): Promise<SessionResult<{ events: SessionEvent[]; whole: boolean; anew?: true }>> {
+  let events: SessionEvent[] = [], before: number | undefined, from = after, whole = false;
+  for (let left = most; left && !whole; left--) {
+    const page = await readBehind('back', node, session, { limit: 100, chars: 4000, said: true, ...(before === undefined ? { after } : { before }) }, signal);
+    if (!page.ok) return page;
+    const { data } = page;
+    if (data.anew || (before === undefined && (data.events.at(-1)?.seq ?? Infinity) < (from ?? 0))) from = undefined;
+    events = [...data.events, ...events]; before = data.next;
+    whole = before === undefined || data.events.some(settles) || (from === undefined ? (data.events[0]?.time ?? Infinity) <= since : before <= from + 1);
+  }
+  return { ok: true, data: { events, whole, ...(from === after ? {} : { anew: true }) } };
+}
+/** 照编号把几句原话读回来。那边没有这一件了的，记着问过，不再问 */
+export async function getThose(node: string, session: string, signal: AbortSignal, seqs: readonly number[]): Promise<SessionResult<Map<number, SessionEvent | undefined>>> {
+  const all = await Promise.all(seqs.map((seq) => readBehind('tail', node, session, { before: seq + 1, limit: 1 }, signal))), failed = all.find((r) => !r.ok);
+  return failed && !failed.ok ? failed : { ok: true, data: new Map(seqs.map((seq, i) => { const r = all[i]; return [seq, r.ok ? r.data.events.find((e) => e.seq === seq) : undefined]; })) };
 }
 
 /** 几毫秒再问一次他在那台电脑上点「允许」没有、最多等多久（那边的框五分钟没人点就收起来了）；没应答的送几次；一个编号那台记多久 */

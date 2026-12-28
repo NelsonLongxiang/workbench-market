@@ -1,5 +1,5 @@
 /** 全景（首页）：打开就是手上的事（属主 2026-12-24 的 OA 产品设计规范，docs/04 的 4.6）。
- *  市场属主接通了节点的：一句总结 → 一张单子「要你动手」，凡是等他本人的都在上面（components/TodoList.tsx）→ 他可以代办的、停太久的 → 说完了他还没看的会话 → 接着用的台。
+ *  市场属主接通了节点的：一句总结 → 一张单子「要你动手」，凡是等他本人的都在上面（components/TodoList.tsx）→ 他可以代办的、停太久的 → 别的会话替他答了的 → 说完了他还没看的会话 → 接着用的台。
  *  别的人：一句总结 → 等他拍板的，最急的几张卡，当场办 → 接着用的台。都没有：最近用的那个台放大，点一下回到原处。
  *  数据：市场自己的「关注」；会话只有市场属主有，和「会话」页读的是同一份（web/src/use-sessions.ts），别的人一条请求都不发。
  *  原来总结句下面的「在走的线」表（对象 × 阶段，数据来自生命周期只读接口）随生命周期全景一起清退（属主 2026-12-21：
@@ -11,7 +11,7 @@ import { DisconnectOutlined, ExclamationCircleOutlined, UserSwitchOutlined, Fiel
 import FilterTiles, { type Tile } from '../components/FilterTiles';
 import WmPage from '../components/WmPage';
 import DecisionCard from '../components/DecisionCard';
-import HomeTalks from '../components/HomeTalks';
+import HomeTalks, { HomeAnswered } from '../components/HomeTalks';
 import TodoList from '../components/TodoList';
 import ContinueWith, { useRecent } from '../components/Recent';
 import { adminActive, subscribeAdminToken } from '../admin-token';
@@ -19,7 +19,7 @@ import { ATTENTION_CHANGED, attentionChanged, getAttention, getAuthMe, lastAtten
 import { PARTIAL_ATTENTION_EMPTY, SEAT_ASKS_MORE, STALE_UNASSIGNED_SOP_DAYS, answerChoices, attentionReadState, groupCards, isMine, splitElsewhereStale, stuckTotal, type AttentionItem } from '../attention-view';
 import { greeting, decideLine, decideFailed, DECIDE_DOWN, DECIDE_DOWN_SHORT, DECIDE_SIGNED_OUT, type Talks } from '../home-view';
 import { noteReplied, parts, placesOf, stillAsked, withSeen } from '../sessions-view';
-import { decideTodos, inOrder, todoLine } from '../todo-view';
+import { decideTodos, handledOf, inOrder, todoLine } from '../todo-view';
 import { useSessions } from '../use-sessions';
 
 /** 全景每一类只列最急的几条，其余到「等你拍板」看全部；说完了他还没看的会话最多几行 */
@@ -76,13 +76,15 @@ export default function Home() {
 
   // 会话：钉住的在这里不另算一类，照样按在等他、说完了没看过分
   const { lists, problem, rows, todos, marks, change, clear, again, draftsAgain } = useSessions(owner === true);
-  const look = { marks: { ...marks, pins: [] } }, news = parts(rows.map((r) => stillAsked(r, look)), look).find((g) => g.part === 'unread')?.rows ?? [];
+  const look = { marks: { ...marks, pins: [] } }, mine = rows.map((r) => stillAsked(r, look)), done = handledOf(mine);
+  /** 别的会话替他答了的，自成一段：同一个会话不在「说完了你还没看」里再摆一遍 */
+  const news = parts(mine, look).find((g) => g.part === 'unread')?.rows.filter((r) => !r.handled) ?? [];
   /** 接通了、这会儿没读到的机器；上次读到过的，上面摆的是那时候的 */
   const missed = (lists ?? []).filter((l) => l.node.paired && (l.problem || l.sessions === null));
   /** 读到了，可那台还说不出有没有配对在等他点的：不当成没有 */
   const mute = (lists ?? []).filter((l) => l.node.paired && l.sessions && !l.problem && !l.clicks);
   /** 一台都没登记、一台都没接通，或者轮不到他看的：没有「要你动手」这张单子，还是「等你拍板」。连有几台都还没问到的，照实说还在读 */
-  const talks: Talks | undefined = todos ? { news: news.length, missed: missed.length } : owner && !lists && !problem?.unavailable ? { news: 0, missed: 0, ...(problem ? { down: true } : { busy: true }) } : undefined;
+  const talks: Talks | undefined = todos ? { news: news.length, done: done.length, missed: missed.length } : owner && !lists && !problem?.unavailable ? { news: 0, missed: 0, ...(problem ? { down: true } : { busy: true }) } : undefined;
 
   // 总结句、汇总格和卡片用同一份分组：能当场办的才算「等你拍板」
   const choices = (x: AttentionItem) => answerChoices(admin, x), { now, proxy, stuck, elsewhere } = groupCards(attention, choices);
@@ -111,7 +113,7 @@ export default function Home() {
   /** 该读的都读到了 */
   const ready = attLoaded && (owner === false || (owner === true && clear));
   /** 等你拍板的一件也没有，这一块就不摆；会话也没有，首屏给「接着用」 */
-  const decides = attDown || attFailed || signedOut || attention.length > 0, idle = !decides && !hands?.length && !news.length;
+  const decides = attDown || attFailed || signedOut || attention.length > 0, idle = !decides && !hands?.length && !news.length && !done.length;
   /** 「关注」读不到、只读到一部分时，单子上还有的照说有几件 */
   const known = hands?.length ? todoLine(hands.length, talks!) : '';
   const summary = !ready ? null : signedOut ? DECIDE_SIGNED_OUT : attDown ? known + DECIDE_DOWN_SHORT : attFailed ? known + decideFailed(lastAttentionOkAt())
@@ -136,7 +138,7 @@ export default function Home() {
         ? <div className="wm-home-box" data-testid="home-decide-loading"><Skeleton active paragraph={{ rows: 3 }} /></div>
         : idle ? <ContinueWith items={recent} />
         : <>
-          {hands && <><TodoList items={hands} admin={admin} again={draftsAgain} onReplied={({ row, need }) => { change((m) => withSeen(m, noteReplied(row, need))); again(row.node); }} />{trouble && <div className="wm-todo-trouble">{trouble}</div>}</>}
+          {hands && <><TodoList items={hands} admin={admin} again={draftsAgain} change={change} onReplied={({ row, need }, picked) => { change((m) => withSeen(m, noteReplied(row, need, picked))); again(row.node); }} />{trouble && <div className="wm-todo-trouble">{trouble}</div>}</>}
           {decides && <>{!hands && <><div className="wm-sec-h">
             <h3>等你拍板</h3><span className="wm-sec-n" data-testid="home-decide-n">{attDown || attFailed ? '暂时取不到' : signedOut ? '—' : now.length}</span>
             <Link to="/attention" className="wm-sec-more">全部 →</Link>
@@ -165,8 +167,9 @@ export default function Home() {
             <summary>陈旧（未指派 SOP 运行，超过 {STALE_UNASSIGNED_SOP_DAYS} 天） {staleElsewhere.length} 件</summary>
             <div className="wm-decisions">{staleElsewhere.map(card)}</div>
           </details>}</>}
+          <HomeAnswered items={done} change={change} />
           <HomeTalks rows={news} max={NEWS} />
-          <ContinueWith items={recent} beside={attention.length > 0 || signedOut || !!hands?.length || news.length > 0} />
+          <ContinueWith items={recent} beside={attention.length > 0 || signedOut || !!hands?.length || news.length > 0 || done.length > 0} />
         </>}
       {ready && recent !== null && missed.length > 0 && <Typography.Paragraph type="secondary" className="wm-caption wm-talks-missed" data-testid="home-talks-missed">
         {missed.map((l) => placesOf(lists!).get(l.node.id)!.where).join('、')} 的会话这会儿没读到{missed.some((l) => l.sessions) ? '，上面列的是上次读到的' : ''}。</Typography.Paragraph>}
