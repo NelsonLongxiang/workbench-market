@@ -302,6 +302,8 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
         const id = harness + ':019b67d2-1071-70a6-b254-0123456789ab';
         const chat = { harness, state: 'idle', can: ['read', 'say'] }, machine = { id: 'probe', seen_at: 1 };
         return indexedReport(id) && acceptsIndexedText(chat, id, machine) && !acceptsIndexedText(chat, id) &&
+          acceptsIndexedText({ ...chat, can: ['read', 'files', 'say'] }, id, machine) &&
+          !acceptsIndexedText({ ...chat, can: ['read', 'files'] }, id, machine) &&
           !acceptsIndexedText({ ...chat, can: ['read'] }, id, machine) &&
           !acceptsIndexedText({ ...chat, ambiguous: true }, id, machine) &&
           !acceptsIndexedText({ ...chat, why: 'dialog' }, id, machine);

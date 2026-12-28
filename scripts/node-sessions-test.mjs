@@ -682,19 +682,25 @@ try {
     for (const harness of ['codex', 'pi-web']) {
       const id = harness + ':019b67d2-1071-70a6-b254-0123456789ab';
       const chat = { id, harness, name: '合成会话', machine: { id: 'm1', seenAt: Date.now() }, state: 'idle', can: ['read', 'say'] };
-      for (const row of [chat, { ...chat, delivery: 'native' }]) {
-        assert.deepEqual((await list({ list: [row] })).sessions[0].can, ['read', 'say']);
+      const more = ['files', 'image', 'stop', 'steer', 'queue', 'rename', 'goal', 'not-seen-before'];
+      for (const row of [chat, { ...chat, delivery: 'native' }, { ...chat, can: ['read', 'say', 'files'] }, { ...chat, can: [...more, 'say', 'read'] }]) {
+        assert.deepEqual((await list({ list: [row] })).sessions[0].can, ['read', 'say'], '多写着的，说话照样能，那些词不交给页面');
       }
+      assert.deepEqual((await list({ list: [{ ...chat, can: ['read', ...more] }] })).sessions[0].can, ['read'], '没写 say 的，写了再多也说不了话');
       const message = into({ session: id, request_id: 'fixture-native-' + harness });
       try {
-        one.list = [chat];
-        const start = one.requests.length, got = await send(message);
-        assert.equal(got.status, 200, got.text);
-        const [sent, ...others] = typedSince(start);
-        assert.deepEqual([got.json.window, sent.by, sent.body.speaker.kind, sent.body.id, sent.body.request_id, others.length],
-          [true, 1, 'owner', id, message.request_id, 0]);
+        for (const can of [chat.can, ['read', 'say', 'files']]) {
+          one.list = [{ ...chat, can }];
+          const start = one.requests.length, got = await send(message);
+          assert.equal(got.status, 200, got.text);
+          const [sent, ...others] = typedSince(start);
+          assert.deepEqual([got.json.window, sent.by, sent.body.speaker.kind, sent.body.id, sent.body.request_id, others.length],
+            [true, 1, 'owner', id, message.request_id, 0]);
+        }
         const before = one.requests.length;
-        for (const change of [{ can: ['read'] }, { can: ['read', 'say', 'stop'] }, { ambiguous: true }, { archived: true },
+        one.list = [{ ...chat, can: ['read', 'say', 'stop'] }];
+        assert.equal((await srv.call('POST', MSG, { ...owner, body: say('stop', { session: id }) })).json.code, 'node_session_read_only', '写着能停的，在这里也还停不了');
+        for (const change of [{ can: ['read'] }, { can: ['say'] }, { can: ['read', 'files', 'stop'] }, { ambiguous: true }, { archived: true },
           { why: 'dialog' }, { state: 'lost' }, { harness: 'dsh' }, { machine: undefined }, { delivery: 'shell' }]) {
           one.list = [{ ...chat, ...change }];
           assert.equal((await send(message)).status, 403);
