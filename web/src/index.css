@@ -1040,11 +1040,25 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-older-line .ant-btn { height: 32px; padding-inline: var(--wm-space-4); color: var(--wm-color-text-secondary); }
 .wm-older-line .ant-btn:hover { color: var(--wm-color-text); }
 .wm-older-line + .wm-todos { margin-top: var(--wm-space-1); }
+/* 停下来让他选的几题：题目一行，几样选项各占一格，说明写全了再点；放得下就两格一排 */
+.wm-choose, .wm-choose-one { display: grid; gap: var(--wm-space-2); min-width: 0; }
+.wm-choose-one + .wm-choose-one { margin-top: var(--wm-space-2); }
+.wm-choose-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--wm-space-2); overflow-wrap: anywhere; }
+.wm-choose-title > b { font-weight: var(--wm-font-weight-body-strong); }
+.wm-choose-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(300px, 50% - var(--wm-space-2))), 1fr)); gap: var(--wm-space-2); }
+.wm-choose-options:empty { display: none; }
+.wm-choose .wm-pick i { margin-left: var(--wm-space-2); color: var(--wm-color-primary); font-size: var(--wm-font-size-caption); font-style: normal; font-weight: var(--wm-font-weight-body); }
+.wm-choose .wm-told { margin: 0 !important; }
+.wm-choose-said > summary { width: fit-content; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+:is(.wm-todos, .wm-ss-todo) .wm-choose + .wm-decision-actions { grid-column: 1 / -1; grid-row: auto; justify-self: start; justify-content: flex-start; margin-top: var(--wm-space-2); }
 /* 会话窗口最上面，等他的几件，一件一张。窗口里不够放时它也自己缩、自己滚，至少露着一件 */
 .wm-ss-todo { flex: 0 9 auto; min-height: 56px; max-height: 40vh; overflow: auto; border-bottom: 1px solid var(--wm-state); background: var(--wm-state-bg); }
 /* 等他定的在上面，别的会话替他答了的在它下面，矮一些：对话还要看得见。屏幕矮的，两样都再让一点 */
 .wm-ss-todo + .wm-ss-todo { max-height: 18vh; }
 @media (max-height: 700px) { .wm-ss-todo { max-height: 30vh; } }
+/* 它停在几道题上：先答题，对话让出地方；题多的在里面滚，按钮一直贴在下沿 */
+.wm-ss-todo:has(.wm-choose) { max-height: 60vh; }
+.wm-ss-todo .wm-choose + .wm-decision-actions { position: sticky; bottom: 0; z-index: 1; justify-self: stretch; margin-top: 0; padding-block: var(--wm-space-2); background: var(--wm-state-bg); }
 .wm-ss-todo > .wm-decision + .wm-decision { border-top: 1px solid var(--wm-color-border); }
 .wm-ss-todo .wm-decision-title .ant-typography { margin-left: var(--wm-space-1); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-body); }
 .wm-home-sum { margin: var(--wm-space-1) 0 var(--wm-space-6) !important; }

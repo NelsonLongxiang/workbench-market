@@ -5,7 +5,7 @@
  */
 import { taskIn } from '../../server/src/task-lines.ts';
 import { askIn, forHim, isAbout, matterOf, same, sameAsk, takesBack } from './closing-view.ts';
-import { answerable, answered, covered, drafted, far, noteReplied, partLeft, PHRASES, quoteOf, reportedChat, resting, saidIn, stillAsks, wordsIn, type Asked, type Asks, type By, type Handled, type Marks, type Row } from './sessions-view.ts';
+import { answerable, answered, covered, drafted, far, goesOn, noteReplied, partLeft, PHRASES, quoteOf, reportedChat, resting, saidIn, stillAsks, wordsIn, type Asked, type Asks, type By, type Handled, type Marks, type Row } from './sessions-view.ts';
 import type { SessionEvent } from './seat-session.ts';
 
 /** 跟到哪了。seq、time：最后看过的一件；by：这一轮是谁叫它做的；closed：这一轮收过尾了；open：还没答的，先问的在前；handled：替他答了的 */
@@ -193,7 +193,7 @@ export function withAsks(row: Row, w: Watched | undefined, m: Marks, now = Date.
   if (!w || row.mute === 'exited') return row;
   const r = settled(row, w) ? { ...row, asks: undefined } : row;
   const dropped = m.seen[`${r.key} left`] ?? 0;
-  const open = w.open.filter((a) => a.at > dropped && now - a.at < (a.kind === 'aside' ? ASIDE : PLAIN) && !covered(a, r) && !drafted(a, r)).flatMap((a) => stillAsks(a, r.key, m) ?? []).reverse();
+  const open = w.open.filter((a) => a.at > dropped && now - a.at < (a.kind === 'aside' ? ASIDE : PLAIN) && !covered(a, r) && !drafted(a, r) && !goesOn(r, a)).flatMap((a) => stillAsks(a, r.key, m) ?? []).reverse();
   const most = SHOWN - (r.asks && !open.some((a) => a.at === r.asks!.at) ? 1 : 0), owed = open.slice(0, most), older = open.slice(most);
   const handled = w.handled.filter((h) => stillAsks({ at: h.askedAt, ask: h.ask }, r.key, m));
   return { ...r, ...(owed.length ? { owed } : {}), ...(older.length ? { older } : {}), ...(handled.length ? { handled } : {}) };

@@ -8,7 +8,7 @@ import { leftText } from './choice-view.ts';
 import { mattersIn, type Reply } from './closing-view.ts';
 import type { Draft } from './cordis-shell/seat-conversation/drafts.ts';
 import type { Talks } from './home-view.ts';
-import { canReply, clockOf, letAsk, letNeed, needsOf, parts, placesOf, quoteOf, stillAsked, type Click, type Handled, type Marks, type Need, type NodeList, type Row } from './sessions-view.ts';
+import { canReply, clockOf, letAsk, letNeed, needsOf, parts, placesOf, quoteOf, stillAsked, talkKey, type Click, type Handled, type Marks, type Need, type NodeList, type Row } from './sessions-view.ts';
 
 /** 智能体请他办的一件事（server/src/services/session-drafts.ts 核过长短、看不见的字、去处）。by：几点前；answers：能点的回答，按钮写 label，点了发 text */
 export interface TodoAsk { title: string; advice?: string; why?: string; by?: number; link?: string; steps?: string[]; answers?: { label: string; text: string }[] }
@@ -17,7 +17,7 @@ export interface Placed extends Draft { readonly node: string; readonly todo?: T
 
 /** at：从几时等起；until：到几时为止；from：排先后照哪一刻，没有就照 at */
 export type Todo = { key: string; at: number; until?: number; from?: number } & (
-  /** 一个会话等着他的一件；一个会话有几件，就是几条。voice：那台认不认是他本人说的。need 里的 replies 是当场就能点的，点不了的已经去掉；整段照样留着给他看 */
+  /** 一个会话等着他的一件；一个会话有几件，就是几条。voice：那台认不认是他本人说的。need 里的 replies、choose 是当场就能点的，点不了的已经去掉；整段、几样选项照样留着给他看 */
   | { kind: 'talk'; row: Row; need: Need; voice?: boolean }
   /** name、where：说给哪个会话听、在哪台机器，row：清单上的那一行；voice：那台认不认是他本人说的 */
   | { kind: 'entry'; entry: Placed; row?: Row; name: string; where: string; voice?: boolean }
@@ -44,7 +44,8 @@ export function sideTodos(lists: readonly NodeList[], rows: readonly Row[], plac
       // 等他批的几步先问的在前，和窗口里一样；排到哪，照最后问的那一步
       const needs = needsOf(row, now).filter((need) => need.kind !== 'todo'), last = Math.max(...needs.filter((need) => need.kind === 'permit').map((need) => need.at));
       const voice = lists.find((l) => l.node.id === row.node)?.node.voice, here = canReply(row, marks, voice);
-      return needs.map((need): Todo => ({ kind: 'talk', key: `talk ${row.key} ${need.key}`, at: need.at, until: need.until, ...(need.kind === 'permit' ? { from: last } : {}), row, need: here ? need : { ...need, replies: undefined }, voice }));
+      // 它让他选的几题不用打字，窗口停在弹窗上、不收字的也答得了，只要那台认他本人
+      return needs.map((need): Todo => ({ kind: 'talk', key: talkKey(row, need.key), at: need.at, until: need.until, ...(need.kind === 'permit' ? { from: last } : {}), row, need: { ...need, ...(here ? {} : { replies: undefined }), ...(voice ? {} : { choose: undefined }) }, voice }));
     }),
     ...placed.filter((d) => d.todo).map((d) => entryOf(d, lists, rows)),
     ...lists.flatMap(({ node, clicks }) => (clicks ?? []).flatMap((click): Todo[] => {

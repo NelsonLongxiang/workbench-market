@@ -239,14 +239,16 @@ const answers = (name) => ({
     made.push(body);
     return openOne(body);
   },
-  // 动手前问的那一步：选了一个，没有别的在等了就往下做
+  // 动手前问的那一步：选了一个，没有别的在等了就往下做。停下来让他选的几题（answers）也走这里：一次交齐，答上了接着做；问了没停手的，题当场拿掉，答案排着
   '/__dsh_a2a/user/session/answer': ({ body }) => {
-    const row = LISTS[name].find((s) => s.id === body.id), step = row?.asks?.find((a) => a.key === body.key), why = barred(body.browser) ?? (!step ? [409, 'gone'] : step.options.some((o) => o.key === body.option) ? misses.shift() : [400, 'option']);
+    if (!heeds) return [403, { ok: false, code: 'owner-delegate', error: 'revoked' }];
+    const row = LISTS[name].find((s) => s.id === body.id), near = body.id.startsWith('session-'), list = body.answers ? 'waiting' : 'asks', step = row?.[list]?.find((a) => a.key === body.key);
+    const why = (near ? null : barred(body.browser)) ?? (!step ? [409, 'gone'] : body.answers || step.options.some((o) => o.key === body.option) ? misses.shift() : [400, 'option']), on = !!body.answers && !near && row.state === 'working';
     made.push(body);
     if (why) return [why[0], { ok: false, code: why[1], error: 'nothing was answered', ...why[2] }];
-    row.asks = row.asks.filter((a) => a !== step);
-    Object.assign(row, { mtimeMs: Date.now() + ahead, ...(row.asks.length ? {} : { state: 'working', why: undefined, waiting: [] }) });
-    return [200, { ok: true, id: body.id, key: body.key, option: body.option, taken: true, speaker: body.speaker, request_id: body.request_id }];
+    row[list] = row[list].filter((a) => a !== step);
+    Object.assign(row, { mtimeMs: Date.now() + ahead, ...(row[list].length || on ? {} : near ? { status: 'running' } : { state: 'working', why: undefined, waiting: [] }) });
+    return [200, { ok: true, id: body.id, key: body.key, ...(body.answers ? {} : { option: body.option }), ...(on ? { taken: false, delivered: 'queued', until: 'turn' } : { taken: true }), speaker: body.speaker, request_id: body.request_id }];
   },
   '/__dsh_a2a/user/sessions': () => (hear(), down.has(name) ? [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }]
     : [200, { ok: true, count: 0, truncated: false, sessions: rowsOf(name).filter((s) => !onlyChats || s.id.endsWith(chatId)), machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(name === '甲' && tells.size ? { outside: { total: unjoined.length, goals: unjoined } } : {}), ...(name === '甲' && clicks ? { clicks } : {}) }]),

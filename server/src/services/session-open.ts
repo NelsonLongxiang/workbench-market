@@ -1,5 +1,5 @@
 /**
- * 从会话页开一个会话、把关掉的一个接着用、批它动手前问的那一步（A2A-NET 0.8.34、0.8.35 起）。
+ * 从会话页开一个会话、把关掉的一个接着用、答它停下来问的：动手前问的那一步，和让他选的几题（A2A-NET 0.8.31 到 0.8.38 陆续有的）。
  *
  * 能开在哪由节点说：它自己的 DSH 有哪几个工作区；有哪几台愿意让人从网页开的电脑（那台的上报程序带着 --open）、放行了哪几个文件夹、最近关掉了哪几个会话。
  * 开出来的会话能在那台上改文件、跑命令，所以只认市场属主本人在页面上亲手点的：走他本人那份委托（owner-voice.ts）；
@@ -7,18 +7,21 @@
  *
  * - 一个请求编号只开一个：没等到答复的，拿原号再来，答的是它开过的那一个。
  * - 文件夹、工作区照节点给的原样还回去，在不在放行的里面由那台核；这里只管写法。
- * - 关掉的会话叫什么、在哪个文件夹，可能就是他说过的头一句话：只交给他本人的页面，不入库、不进日志。
+ * - 关掉的会话叫什么、在哪个文件夹，可能就是他说过的头一句话：只交给他本人的页面，不入库、不进日志。他答了什么也一样，只留一行谁、几时、答了哪个会话。
+ * - 选得对不对（单选的只能一个、写了字就不能再选、每题都要有一份）由问的那边核；这里只管写法。
  */
 import { Service } from '@deepseek-ai/cordis';
 import type { UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { HttpError } from '../errors.ts';
 import { fail, object, PAGE_TIMEOUT_MS, PROMPT_TIMEOUT_MS, type JsonObject } from './node-delegate.ts';
-import { clip, exact, instant, isSessionId, machineOf, type NodeSessionService } from './node-sessions.ts';
+import { clip, exact, instant, isSessionId, labelled, machineOf, OPTIONS_MAX, QUESTIONS_MAX, type NodeSessionService } from './node-sessions.ts';
 import type { Browser, Hand, OwnerVoiceService } from './owner-voice.ts';
 import { SESSION_ID } from './seat-sessions.ts';
 
 /** 每样至多列这么多：节点自己给的是文件夹二十个、关掉的三十个 */
 const LISTED = 50, PATH_MAX = 1024;
+/** 选项都不合适，自己写的一句最多这么长 */
+const WORDS_MAX = 8000;
 const HARNESS = /^[a-z0-9][a-z0-9-]{0,31}$/;
 /** 别的电脑上的会话编号，前面写着是哪一家 */
 const elsewhere = (v: unknown): v is string => isSessionId(v) && !SESSION_ID.test(v);
@@ -53,6 +56,18 @@ export function openWhat(body: JsonObject): JsonObject {
   const where = { machine: need('machine'), home: need('home'), asks_first };
   if (session !== undefined) return elsewhere(session) ? { ...where, session } : no('session');
   return typeof harness === 'string' && HARNESS.test(harness) ? { ...where, harness, folder: need('folder', PATH_MAX) } : no('harness');
+}
+
+/** 他答的几题：每题选了哪几个（原文），或者自己写的一句；两样都没有是这一题跳过 */
+export function answersOf(v: unknown): JsonObject[] {
+  const no = (): never => { throw new HttpError(400, 'answers 写法不对', { code: 'answers_invalid' }); };
+  if (!Array.isArray(v) || !v.length || v.length > QUESTIONS_MAX) return no();
+  return v.map((a) => {
+    if (!object(a) || !exact(a.id) || !Array.isArray(a.selected) || a.selected.length > OPTIONS_MAX || !a.selected.every(labelled)) return no();
+    const { id, selected, custom } = a;
+    if (custom === undefined) return { id, selected };
+    return typeof custom === 'string' && custom.trim() && [...custom.trim()].length <= WORDS_MAX ? { id, selected, custom: custom.trim() } : no();
+  });
 }
 
 export class SessionOpenService extends Service {
@@ -94,13 +109,16 @@ export class SessionOpenService extends Service {
     return this.sessions.audit(person, node, 'open', made.ok ? String(made.id) : typeof what.session === 'string' ? what.session : null, made, true);
   }
 
-  /** 答它动手前问的那一步：选它给的一个回答 */
-  async answer(person: string, node: string, session: string, { key, option }: { key: string; option: string }, requestId: string, browser?: Browser): Promise<UserResult<JsonObject>> {
+  /** 答它停下来问的，key 是哪一次：动手前问的那一步选它给的一个回答（option），让他选的几题一题一份（answers）。别的电脑上的报上是哪个浏览器 */
+  async answer(person: string, node: string, session: string, what: { key: string } & ({ option: string } | { answers: JsonObject[] }), requestId: string, browser?: Browser): Promise<UserResult<JsonObject>> {
     const taken = await this.byHand(person, node, '这台现在不认你本人的授权，没有答。', async (hand) => {
-      const got = await hand('answer', { id: session, key, option, request_id: requestId, ...(browser ? { browser } : {}) }, PROMPT_TIMEOUT_MS);
-      return !got.ok ? got : got.taken === true ? { ok: true, taken: true } : fail(502, 'node_session_node_response', '节点没说清收没收下。看看它往下做了没有');
+      const got = await hand('answer', { id: session, ...what, request_id: requestId, ...(browser ? { browser } : {}) }, PROMPT_TIMEOUT_MS);
+      if (!got.ok || got.taken === true) return got.ok ? { ok: true, taken: true } : got;
+      // 问了不停下来等人的（Codex），正忙的时候答案先排着
+      if ('answers' in what && got.taken === false && got.delivered === 'queued') return { ok: true, taken: false, delivered: 'queued', ...(got.until === 'turn' ? { until: 'turn' } : {}) };
+      return fail(502, 'node_session_node_response', '节点没说清收没收下。看看它往下做了没有');
     });
-    return this.sessions.audit(person, node, 'permit', session, taken, true);
+    return this.sessions.audit(person, node, 'answers' in what ? 'answer' : 'permit', session, taken, true);
   }
 }
 

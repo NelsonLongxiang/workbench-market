@@ -1005,6 +1005,46 @@
           }
         },
         {
+          "id": "answer-bad",
+          "route": "POST /api/node-sessions/permits",
+          "class": "invalid",
+          "what": "答案不成样子：400，什么都不交",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/permits",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "key": "choice-synthetic", "answers": [{ "id": "when", "selected": "今晚" }], "request_id": "replay-answer", "own": true }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "57", "etag": "W/\"39-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "answers 写法不对", "code": "answers_invalid" }
+          }
+        },
+        {
+          "id": "answer",
+          "route": "POST /api/node-sessions/permits",
+          "class": "normal",
+          "what": "答它停下来问的几题",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/permits",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": {
+              "node": "peer_f6d0",
+              "session": "session-11223344-0000-0000-0000-aabbccddeeff",
+              "key": "choice-synthetic",
+              "answers": [{ "id": "when", "selected": ["今晚"] }, { "id": "who", "selected": [], "custom": "合成的一句" }],
+              "request_id": "replay-answer",
+              "own": true
+            }
+          },
+          "response": { "status": 200, "type": "application/json; charset=utf-8", "headers": { "cache-control": "private, no-store", "content-length": "24", "etag": "W/\"18-<指纹>\"", "x-powered-by": "Express" }, "body": { "ok": true, "taken": true } }
+        },
+        {
           "id": "agent",
           "what": "登记一个智能体",
           "compare": "status",

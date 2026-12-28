@@ -12,6 +12,7 @@ import FilterTiles, { type Tile } from '../components/FilterTiles';
 import WmPage from '../components/WmPage';
 import DecisionCard from '../components/DecisionCard';
 import HomeTalks, { HomeAnswered } from '../components/HomeTalks';
+import { LostPicks } from '../components/QuestionCard';
 import TodoList from '../components/TodoList';
 import ContinueWith, { useRecent } from '../components/Recent';
 import { adminActive, subscribeAdminToken } from '../admin-token';
@@ -130,6 +131,7 @@ export default function Home() {
 
   // 页头一句话：问候，加上现在有几件要他动手、几件等着拍板。只在这里说一遍
   return <WmPage subTitle={<><span data-testid="home-greeting">{greeting(new Date().getHours(), name)}</span><span data-testid="home-summary" aria-busy={!ready}>{summary}</span></>}>
+    <LostPicks rows={rows} />
     <div className="wm-home">
       {sourceWarnings.length > 0 && <Typography.Paragraph role="status" type="warning" data-testid="home-attention-degraded">{sourceWarnings.join('，')}。</Typography.Paragraph>}
       {attLoaded && !attDown && more && <Typography.Paragraph type="secondary" className="wm-caption" data-testid="home-more">{SEAT_ASKS_MORE}</Typography.Paragraph>}
@@ -138,7 +140,7 @@ export default function Home() {
         ? <div className="wm-home-box" data-testid="home-decide-loading"><Skeleton active paragraph={{ rows: 3 }} /></div>
         : idle ? <ContinueWith items={recent} />
         : <>
-          {hands && <><TodoList items={hands} older={older} admin={admin} again={draftsAgain} change={change} onReplied={({ row, need }, picked) => { change((m) => withSeen(m, noteReplied(row, need, picked))); again(row.node); }} />{trouble && <div className="wm-todo-trouble">{trouble}</div>}</>}
+          {hands && <><TodoList items={hands} older={older} admin={admin} again={draftsAgain} onTaken={again} change={change} onReplied={({ row, need }, picked) => { change((m) => withSeen(m, noteReplied(row, need, picked))); again(row.node); }} />{trouble && <div className="wm-todo-trouble">{trouble}</div>}</>}
           {decides && <>{!hands && <><div className="wm-sec-h">
             <h3>等你拍板</h3><span className="wm-sec-n" data-testid="home-decide-n">{attDown || attFailed ? '暂时取不到' : signedOut ? '—' : now.length}</span>
             <Link to="/attention" className="wm-sec-more">全部 →</Link>
