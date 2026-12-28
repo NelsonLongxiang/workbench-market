@@ -154,26 +154,26 @@
           "id": "domain-restore-unauth",
           "route": "POST /api/knowledge-tree/domains/:id/restore",
           "class": "unauthorized",
-          "what": "普通成员恢复领域：403",
-          "request": { "method": "POST", "path": "/api/knowledge-tree/domains/1/restore", "headers": { "x-forwarded-for": "192.0.2.64", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "what": "匿名恢复领域：401",
+          "request": { "method": "POST", "path": "/api/knowledge-tree/domains/1/restore", "headers": { "x-forwarded-for": "192.0.2.64" }, "json": {} },
           "response": {
-            "status": 403,
+            "status": 401,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+            "headers": { "cache-control": "private, no-store", "content-length": "72", "etag": "W/\"48-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required", "message": "请先登录后再访问知识树" }
           }
         },
         {
           "id": "knowledge-restore-unauth",
           "route": "POST /api/knowledge-tree/knowledge/:id/restore",
           "class": "unauthorized",
-          "what": "普通成员恢复词条：403",
-          "request": { "method": "POST", "path": "/api/knowledge-tree/knowledge/1/restore", "headers": { "x-forwarded-for": "192.0.2.64", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "what": "匿名恢复词条：401",
+          "request": { "method": "POST", "path": "/api/knowledge-tree/knowledge/1/restore", "headers": { "x-forwarded-for": "192.0.2.64" }, "json": {} },
           "response": {
-            "status": 403,
+            "status": 401,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+            "headers": { "cache-control": "private, no-store", "content-length": "72", "etag": "W/\"48-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required", "message": "请先登录后再访问知识树" }
           }
         },
         {

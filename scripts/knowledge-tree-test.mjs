@@ -28,7 +28,7 @@ const { depthFormula, milestoneOf, isPrimeBig, EXACT_DEPTH_TABLE } = await impor
 const { svc } = await import('../server/src/context.ts');
 const { getBench } = await import('../server/src/services/bench-registry.ts');
 const { benchStore, closeBenchStores } = await import('../server/src/services/bench-store.ts');
-const { KNOWLEDGE_TREE_BENCH } = await import('../server/src/services/knowledge-tree.ts');
+const { KNOWLEDGE_TREE_BENCH, SELF_RESTORE_WINDOW_MS } = await import('../server/src/services/knowledge-tree.ts');
 
 async function reqJson(base, path, { method = 'GET', headers = {}, body } = {}) {
   const res = await fetch(`${base}${path}`, {
@@ -97,7 +97,8 @@ async function runHttpAuthSuite() {
       ['POST', '/api/knowledge-tree/domains/1/withdraw', {}, 401],
       ['POST', '/api/knowledge-tree/knowledge/1/withdraw', {}, 401],
       ['PUT', '/api/knowledge-tree/meta', { id: 'meta-x', name: 'x', category: 'c', meta_term: 't', meta_def: 'd', status: 'active' }, 403],
-      ['POST', '/api/knowledge-tree/domains/1/restore', {}, 403],
+      ['POST', '/api/knowledge-tree/domains/1/restore', {}, 401],
+      ['POST', '/api/knowledge-tree/knowledge/1/restore', {}, 401],
     ]) {
       const r = await reqJson(base, p, { method: m, headers: REMOTE, body: b });
       assert.equal(r.status, expectStatus, `匿名 ${m} ${p} 应回 ${expectStatus}，实际 ${r.status}`);
@@ -148,9 +149,26 @@ async function runHttpAuthSuite() {
     assert.equal(alphaWithdraw.json.state.max_depth, 0);
     assert.equal(alphaWithdraw.json.rollback_event?.event_type, 'withdraw');
 
-    const memberRestore = await reqJson(base, `/api/knowledge-tree/domains/${domainId}/restore`, { method: 'POST', headers: alphaCookie, body: {} });
-    assert.equal(memberRestore.status, 403);
+    // 其他普通成员 beta 不能恢复 alpha 撤回的领域（403）
+    const betaRestore = await reqJson(base, `/api/knowledge-tree/domains/${domainId}/restore`, { method: 'POST', headers: betaCookie, body: {} });
+    assert.equal(betaRestore.status, 403);
 
+    // 本人 alpha 5 分钟内可以自助撤销恢复自己的领域（200）
+    const selfRestore = await reqJson(base, `/api/knowledge-tree/domains/${domainId}/restore`, { method: 'POST', headers: alphaCookie, body: {} });
+    assert.equal(selfRestore.status, 200);
+    assert.equal(selfRestore.json.state.max_depth, 1);
+
+    // 词条撤回后：beta 不能恢复，alpha 5 分钟内可自助撤销恢复
+    const entryId = kn1.json.entry.id;
+    const alphaWithdrawEntry = await reqJson(base, `/api/knowledge-tree/knowledge/${entryId}/withdraw`, { method: 'POST', headers: alphaCookie, body: {} });
+    assert.equal(alphaWithdrawEntry.status, 200);
+    const betaRestoreEntry = await reqJson(base, `/api/knowledge-tree/knowledge/${entryId}/restore`, { method: 'POST', headers: betaCookie, body: {} });
+    assert.equal(betaRestoreEntry.status, 403);
+    const selfRestoreEntry = await reqJson(base, `/api/knowledge-tree/knowledge/${entryId}/restore`, { method: 'POST', headers: alphaCookie, body: {} });
+    assert.equal(selfRestoreEntry.status, 200);
+
+    // 再次撤回领域由管理员恢复（验证管理员路径仍正常）
+    assert.equal((await reqJson(base, `/api/knowledge-tree/domains/${domainId}/withdraw`, { method: 'POST', headers: alphaCookie, body: {} })).status, 200);
     const adminRestore = await reqJson(base, `/api/knowledge-tree/domains/${domainId}/restore`, { method: 'POST', headers: adminHdr, body: {} });
     assert.equal(adminRestore.status, 200);
     assert.equal(adminRestore.json.state.max_depth, 1);
@@ -309,7 +327,8 @@ try {
   assert.equal(wPromote.state.max_depth, 3);
 
   // 现在撤回仅剩的第 3 层节点 -> 深度退回 2，年轮退回 d=2（68 圈），流水留一行「撤回」
-  const wRollback = await service.withdrawDomain(d3Sibling.domain.id, { by: 'user:bob', name: 'Bob' }, false);
+  const withdrawTs = Date.now();
+  const wRollback = await service.withdrawDomain(d3Sibling.domain.id, { by: 'user:bob', name: 'Bob' }, false, withdrawTs);
   assert.equal(wRollback.ok, true);
   assert.equal(wRollback.state.max_depth, 2);
   assert.equal(wRollback.state.formula.rings_total, '68');
@@ -318,23 +337,50 @@ try {
   assert.ok(ringsAfter.events.some((e) => e.event_type === 'withdraw'), '年轮流水必须保留撤回记录');
   assert.equal(ringsAfter.active_bands.length, 3, '当前生效年代带应退回 d=0,1,2 三层');
 
-  // 管理员恢复第 3 层节点 -> 树重回第 3 层（137 圈）
-  const restored = await service.restoreDomain(d3Sibling.domain.id, { by: 'user:admin', name: '管理员' });
+  // 非本人普通成员 alice 不能恢复 bob 撤回的领域；bob 超过 5 分钟窗口也不能自助恢复；bob 在 5 分钟内可自助恢复
+  const otherRestoreDom = await service.restoreDomain(d3Sibling.domain.id, { by: 'user:alice', name: 'Alice' }, false, withdrawTs + 10_000);
+  assert.equal(otherRestoreDom.ok, false);
+  assert.equal(otherRestoreDom.http, 403);
+  assert.equal(otherRestoreDom.code, 'restore_forbidden');
+
+  const expiredRestoreDom = await service.restoreDomain(d3Sibling.domain.id, { by: 'user:bob', name: 'Bob' }, false, withdrawTs + SELF_RESTORE_WINDOW_MS + 1);
+  assert.equal(expiredRestoreDom.ok, false);
+  assert.equal(expiredRestoreDom.http, 403);
+  assert.equal(expiredRestoreDom.code, 'restore_window_expired');
+
+  const selfRestoreDom = await service.restoreDomain(d3Sibling.domain.id, { by: 'user:bob', name: 'Bob' }, false, withdrawTs + SELF_RESTORE_WINDOW_MS);
+  assert.equal(selfRestoreDom.ok, true);
+  assert.equal(selfRestoreDom.state.max_depth, 3);
+  assert.equal(selfRestoreDom.state.formula.rings_total, '137');
+
+  // 再撤回一次并在超期后由管理员恢复 -> 管理员不限时可恢复
+  assert.equal((await service.withdrawDomain(d3Sibling.domain.id, { by: 'user:bob', name: 'Bob' }, false, withdrawTs + 1000)).ok, true);
+  const restored = await service.restoreDomain(d3Sibling.domain.id, { by: 'user:admin', name: '管理员' }, true, withdrawTs + SELF_RESTORE_WINDOW_MS + 60_000);
   assert.equal(restored.ok, true);
   assert.equal(restored.state.max_depth, 3);
   assert.equal(restored.state.formula.rings_total, '137');
 
-  // 词条撤回与管理员恢复
+  // 词条撤回、5 分钟内本人恢复、超期拒恢复、管理员超期恢复
   const addedEntry = await service.addKnowledge({ domain_id: depth2Node.id, term: '可撤词条', definition: '测试软删与恢复' }, { by: 'user:bob', name: 'Bob' });
   assert.equal(addedEntry.ok, true);
   const wOther = await service.withdrawKnowledge(addedEntry.entry.id, { by: 'user:alice', name: 'Alice' }, false);
   assert.equal(wOther.ok, false);
   assert.equal(wOther.http, 403);
-  const wSelf = await service.withdrawKnowledge(addedEntry.entry.id, { by: 'user:bob', name: 'Bob' }, false);
+  const wEntryTs = Date.now();
+  const wSelf = await service.withdrawKnowledge(addedEntry.entry.id, { by: 'user:bob', name: 'Bob' }, false, wEntryTs);
   assert.equal(wSelf.ok, true);
-  const rEntry = await service.restoreKnowledge(addedEntry.entry.id, { by: 'user:admin', name: '管理员' });
+  const rOtherEntry = await service.restoreKnowledge(addedEntry.entry.id, { by: 'user:alice', name: 'Alice' }, false, wEntryTs + 1000);
+  assert.equal(rOtherEntry.ok, false);
+  assert.equal(rOtherEntry.code, 'restore_forbidden');
+  const rExpiredEntry = await service.restoreKnowledge(addedEntry.entry.id, { by: 'user:bob', name: 'Bob' }, false, wEntryTs + SELF_RESTORE_WINDOW_MS + 1);
+  assert.equal(rExpiredEntry.ok, false);
+  assert.equal(rExpiredEntry.code, 'restore_window_expired');
+  const rSelfEntry = await service.restoreKnowledge(addedEntry.entry.id, { by: 'user:bob', name: 'Bob' }, false, wEntryTs + 60_000);
+  assert.equal(rSelfEntry.ok, true);
+  assert.equal((await service.withdrawKnowledge(addedEntry.entry.id, { by: 'user:bob', name: 'Bob' }, false, wEntryTs + 70_000)).ok, true);
+  const rEntry = await service.restoreKnowledge(addedEntry.entry.id, { by: 'user:admin', name: '管理员' }, true, wEntryTs + SELF_RESTORE_WINDOW_MS + 120_000);
   assert.equal(rEntry.ok, true);
-  console.log('✓ 撤回与管理员恢复校验通过（有子拒撤、同层顶替、退层退年轮并留撤回流水、恢复回升）');
+  console.log('✓ 撤回与 5 分钟自助撤销/管理员恢复校验通过（有子拒撤、同层顶替、退层退年轮、本人 5 分钟内恢复、超期拒恢复、管理员不限时恢复）');
 
   // 5. 超过 5,000 行分页测试：灌满至 5,001 个生效领域
   const rawStore = await benchStore(KNOWLEDGE_TREE_BENCH);

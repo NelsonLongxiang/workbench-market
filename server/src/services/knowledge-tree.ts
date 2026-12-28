@@ -19,6 +19,8 @@ import { createBench, getBench } from './bench-registry.ts';
 import { depthFormula, milestoneOf, type DepthFormula, type MilestoneProgress } from '../knowledge-tree-math.ts';
 
 export const KNOWLEDGE_TREE_BENCH = 'knowledge-tree';
+/** 非管理员本人撤回后的自助撤销窗口：5 分钟 */
+export const SELF_RESTORE_WINDOW_MS = 5 * 60 * 1000;
 const META_ID_RE = /^[a-z][a-z0-9-]{0,47}$/;
 const PAGE_SIZE = 5000;
 
@@ -1270,10 +1272,11 @@ export class KnowledgeTreeService extends Service {
     });
   }
 
-  /** 管理员恢复已撤回的领域（若恢复后突破当前最大深度，自动补记年轮） */
+  /** 恢复已撤回的领域（管理员随时可恢复；普通成员仅可在撤回后 5 分钟内恢复本人撤回的领域） */
   async restoreDomain(
     domainId: number,
     actor: KnowledgeTreeActor,
+    isAdmin = true,
     now = Date.now(),
   ): Promise<{ ok: true; domain: DomainNode; growth_event: GrowthEvent | null; state: KnowledgeTreeState } | KnowledgeTreeRefusal> {
     if (!Number.isInteger(domainId) || domainId <= 0) return refuse(400, 'domain_id_invalid', '领域编号须为正整数');
@@ -1284,6 +1287,14 @@ export class KnowledgeTreeService extends Service {
       const target = domains.find((d) => d.id === domainId);
       if (!target) return refuse(404, 'domain_not_found', `领域 #${domainId} 不存在`);
       if (target.status !== 'withdrawn') return refuse(409, 'domain_not_withdrawn', `领域「${target.name}」当前未撤回`);
+      if (!isAdmin) {
+        if (target.withdrawn_by !== actor.by || target.created_by !== actor.by) {
+          return refuse(403, 'restore_forbidden', '只能恢复本人撤回的领域（他人记录请联系管理员恢复）');
+        }
+        if (target.withdrawn_at <= 0 || now < target.withdrawn_at || (now - target.withdrawn_at) > SELF_RESTORE_WINDOW_MS) {
+          return refuse(403, 'restore_window_expired', '已超过 5 分钟撤销时限，请联系管理员恢复');
+        }
+      }
       if (target.parent_id > 0 && !activeDomains.some((d) => d.id === target.parent_id)) {
         return refuse(409, 'parent_withdrawn', `父领域 #${target.parent_id} 仍处于撤回状态，请先恢复父领域`);
       }
@@ -1363,10 +1374,11 @@ export class KnowledgeTreeService extends Service {
     });
   }
 
-  /** 管理员恢复已撤回的知识词条 */
+  /** 恢复已撤回的知识词条（管理员随时可恢复；普通成员仅可在撤回后 5 分钟内恢复本人撤回的词条） */
   async restoreKnowledge(
     entryId: number,
     actor: KnowledgeTreeActor,
+    isAdmin = true,
     now = Date.now(),
   ): Promise<{ ok: true; entry: KnowledgeEntry } | KnowledgeTreeRefusal> {
     if (!Number.isInteger(entryId) || entryId <= 0) return refuse(400, 'entry_id_invalid', '词条编号须为正整数');
@@ -1377,6 +1389,14 @@ export class KnowledgeTreeService extends Service {
       const target = knowledge.find((k) => k.id === entryId);
       if (!target) return refuse(404, 'entry_not_found', `知识词条 #${entryId} 不存在`);
       if (target.status !== 'withdrawn') return refuse(409, 'entry_not_withdrawn', `知识词条「${target.term}」当前未撤回`);
+      if (!isAdmin) {
+        if (target.withdrawn_by !== actor.by || target.created_by !== actor.by) {
+          return refuse(403, 'restore_forbidden', '只能恢复本人撤回的词条（他人记录请联系管理员恢复）');
+        }
+        if (target.withdrawn_at <= 0 || now < target.withdrawn_at || (now - target.withdrawn_at) > SELF_RESTORE_WINDOW_MS) {
+          return refuse(403, 'restore_window_expired', '已超过 5 分钟撤销时限，请联系管理员恢复');
+        }
+      }
       if (!activeDomains.some((d) => d.id === target.domain_id)) {
         return refuse(409, 'domain_withdrawn', `所属领域 #${target.domain_id} 已撤回，请先恢复该领域`);
       }

@@ -5,7 +5,7 @@
  */
 import { useMemo, useRef, useState } from 'react';
 import { Button, Empty, Space, Table, Tag, Tooltip, Typography } from 'antd';
-import { AimOutlined, BranchesOutlined, ExpandOutlined, LockOutlined, PlusOutlined, ShrinkOutlined, StarFilled, ZoomInOutlined, ZoomOutOutlined } from '@ant-design/icons';
+import { AimOutlined, BranchesOutlined, ExpandOutlined, PlusOutlined, ShrinkOutlined, StarFilled, ZoomInOutlined, ZoomOutOutlined } from '@ant-design/icons';
 import type { DomainTreeNode, MetaDomain } from '../../knowledge-tree-api';
 
 export type TreeLayoutMode = 'orthogonal' | 'radial' | 'outline';
@@ -215,14 +215,15 @@ export default function TreeCanvas({
       <div className="wm-kt-outline-wrap">
         <Space className="wm-kt-space-between wm-mb-3">
           <Typography.Text type="secondary">大纲词典视图：按层级浏览全部共养领域与名词解释（共 {shown.length} 个分叉领域）</Typography.Text>
-          {canContribute && (
-            <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => onBranchFrom(0)}>
-              从元领域根新建分叉
-            </Button>
-          )}
         </Space>
         {shown.length === 0 ? (
-          <Empty description="暂无匹配的分叉领域，点击上方按钮开启第一条知识分支" />
+          <Empty description={domains.length === 0 ? '这棵树还是空的，点下面种下第一个领域' : '没有匹配的领域'}>
+            {domains.length === 0 && canContribute && (
+              <Button type="primary" icon={<PlusOutlined />} onClick={() => onBranchFrom(0)}>
+                种下第一个领域
+              </Button>
+            )}
+          </Empty>
         ) : (
           <Table<DomainTreeNode>
             rowKey="id"
@@ -329,15 +330,6 @@ export default function TreeCanvas({
           {hiddenTotal > 0 ? ` · 已收起 ${hiddenTotal} 个深层节点（可切「大纲」翻全量）` : ''}
         </Typography.Text>
       </div>
-
-      {/* 右上快捷建枝 */}
-      {canContribute && (
-        <div className="wm-kt-canvas-action">
-          <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => onBranchFrom(selectedId ?? 0)}>
-            {selectedId && selectedId > 0 ? '在选中节点下分叉' : '从元领域根分叉'}
-          </Button>
-        </div>
-      )}
 
       {/* 左下图例 */}
       <div className="wm-kt-legend">
@@ -474,13 +466,18 @@ export default function TreeCanvas({
         </g>
       </svg>
 
-      {domains.length === 0 && (
-        <div className="wm-kt-empty-hint">
-          <Space direction="vertical" size={4}>
-            <Typography.Text strong><LockOutlined /> 系统元领域已就绪</Typography.Text>
+      {domains.length === 0 && !matchedIds && (
+        <div className="wm-kt-empty-cta">
+          <Space direction="vertical" size={8} align="center">
+            <Typography.Text strong className="wm-kt-empty-title">点这里种下第一个领域</Typography.Text>
             <Typography.Text type="secondary" className="wm-caption">
-              点击「从元领域根分叉」建立第 1 层领域节点，即可触发全树首次破层（合值 163，新增 15 圈年轮）。
+              现在树上还没有分叉领域；种下第一个领域后，树长到第 1 层，立刻多 15 圈年轮。
             </Typography.Text>
+            {canContribute && (
+              <Button type="primary" icon={<PlusOutlined />} onClick={() => onBranchFrom(0)}>
+                种下第一个领域
+              </Button>
+            )}
           </Space>
         </div>
       )}
