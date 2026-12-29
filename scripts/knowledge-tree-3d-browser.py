@@ -55,6 +55,7 @@ def canvas_has_variance(page) -> bool:
 
 
 def measure_fps(page, tier: str, ms: int = 1800) -> float:
+    page.add_init_script("window.__WM_KT_KEEP_TIER__ = true;")
     page.evaluate(f"() => localStorage.setItem('wm.ktree.3d.quality', '{tier}')")
     page.reload(wait_until="networkidle")
     wait_3d_ready(page)
@@ -74,6 +75,19 @@ def measure_fps(page, tier: str, ms: int = 1800) -> float:
         }})"""
     )
     return float(fps)
+
+
+def close_drawer(page):
+    page.wait_for_function(
+        "() => { const el = document.querySelector('.ant-drawer-open .ant-drawer-close'); if (!el) return false; const r = el.getBoundingClientRect(); return r.right <= window.innerWidth && r.left >= 0 && r.width > 0; }",
+        timeout=8000,
+    )
+    page.locator(".ant-drawer-open .ant-drawer-close").first.click()
+    page.wait_for_function(
+        "() => !document.querySelector('.ant-drawer-open') && [...document.querySelectorAll('.ant-drawer-mask')].every(m => { const cs = getComputedStyle(m); return m.offsetParent === null || cs.display === 'none' || cs.visibility === 'hidden' || cs.pointerEvents === 'none'; })",
+        timeout=12000,
+    )
+    page.wait_for_timeout(120)
 
 
 def main():
@@ -119,9 +133,7 @@ def main():
         page.wait_for_selector(".ant-drawer-open", timeout=8000)
         drawer_txt = page.locator(".ant-drawer-open").inner_text()
         assert target["name"] in drawer_txt, f"点击名字应打开「{target['name']}」抽屉，实得：{drawer_txt[:120]}"
-        page.locator(".ant-drawer-close").click()
-        page.wait_for_selector(".ant-drawer-mask", state="hidden", timeout=5000)
-        page.wait_for_timeout(150)
+        close_drawer(page)
         print(f"  ✓ 点名字「{target['name']}」打开对应抽屉")
 
         # 1b) 点枝叶（通过射线拾取点击真实领域枝干中段坐标，且确认落点在 canvas 本身）开对抽屉
@@ -142,9 +154,7 @@ def main():
                 picked_txt = page.locator(".ant-drawer-open").inner_text()
                 if pick_target["name"] in picked_txt or any(s["name"] in picked_txt for s in SEEDED):
                     picked_ok = True
-                    page.locator(".ant-drawer-close").click()
-                    page.wait_for_selector(".ant-drawer-mask", state="hidden", timeout=5000)
-                    page.wait_for_timeout(150)
+                    close_drawer(page)
                     break
         assert picked_ok, f"射线拾取点击树枝（{mid_pt}）应打开对应领域抽屉 probe={probe_log}"
         print("  ✓ 射线拾取点击立体树枝叶打开对应领域抽屉")
@@ -359,7 +369,7 @@ def main():
             sw_ctx.add_cookies([{"name": "session_id", "value": COOKIE, "url": BASE}])
             sw_page = sw_ctx.new_page()
             # 1) 真实软件渲染首屏出画时间与低档帧率（自动检测 SwiftShader 后直入 low 档，避免 high 档卡死）
-            sw_page.add_init_script("window.__WM_KT_DISABLE_AUTO_DEGRADE__ = true;")
+            sw_page.add_init_script("window.__WM_KT_DISABLE_AUTO_DEGRADE__ = true; window.__WM_KT_KEEP_TIER__ = true;")
             t_nav = sw_page.evaluate("() => performance.now()")
             sw_page.goto(f"{BASE}/knowledge-tree", wait_until="networkidle")
             wait_3d_ready(sw_page, timeout=30000)

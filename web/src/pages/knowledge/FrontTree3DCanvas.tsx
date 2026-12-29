@@ -700,7 +700,7 @@ export default function FrontTree3DCanvas(props: FrontTree3DCanvasProps) {
     const isSoftwareGl = isSoftwareWebGLRenderer(glRendererName);
     stageEl.dataset.tree3dRenderer = glRendererName;
     stageEl.dataset.tree3dSoftware = isSoftwareGl ? '1' : '0';
-    if (isSoftwareGl && quality !== 'low' && !manualQualityRef.current && !wGlobal.__WM_KT_DISABLE_AUTO_DEGRADE__) {
+    if (isSoftwareGl && quality !== 'low' && !manualQualityRef.current && !wGlobal.__WM_KT_KEEP_TIER__) {
       const loseExt = renderer.getContext()?.getExtension('WEBGL_lose_context');
       renderer.dispose();
       loseExt?.loseContext();
