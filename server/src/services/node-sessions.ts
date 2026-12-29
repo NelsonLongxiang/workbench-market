@@ -441,8 +441,9 @@ export class NodeSessionService extends NodeDelegateService {
       const trackOwn = isHuman && (op.kind === 'steer' || op.kind === 'queue') && !!own;
       if (trackOwn) {
         const known = this.knownRecall.get(`${peerId}\0${session}`);
-        const noRecall = known === false || versionBefore(node.card.version, RECALL);
-        const recallable = !noRecall && (known === true || versionAtLeast(node.card.version, RECALL));
+        // 能不能撤先看会话行的 can.recall，手里没见过行时再看宿主版本
+        const noRecall = known === false || (known === undefined && versionBefore(node.card.version, RECALL));
+        const recallable = known === true || (known === undefined && versionAtLeast(node.card.version, RECALL));
         // 手上已经知道那一行没有 recall 的，干脆不存原话，只记编号和本人
         this.recordOwnerSay(op.requestId, principal, peerId, session, noRecall ? '' : op.text, recallable);
       }
@@ -454,11 +455,12 @@ export class NodeSessionService extends NodeDelegateService {
         this.clearOwnerSayText(op.requestId, principal);
       }
       if (result.ok && op.kind === 'read' && isHuman) {
-        const newestPage = op.page?.before === undefined;
+        const known = this.knownRecall.get(`${peerId}\0${session}`);
+        // 能不能撤只认会话行的 can.recall 与宿主版本，某一页没有 queued 不改这个判断
+        const isRecallable = known === true || (known !== false && versionAtLeast(node.card.version, RECALL));
         if (Array.isArray(result.queued)) {
-          this.rememberRecall(peerId, session, true);
           const queuedIds = (result.queued as JsonObject[]).map((item) => String(item.said ?? '')).filter(Boolean);
-          this.markQueuedRecallable(principal, peerId, session, queuedIds);
+          if (isRecallable) this.markQueuedRecallable(principal, peerId, session, queuedIds);
           this.pruneNonQueuedOwnerSayTexts(principal, peerId, session, queuedIds);
           result.queued = (result.queued as JsonObject[]).map((item) => {
             const mine = this.findOwnerSay(String(item.said), principal, peerId, session);
@@ -466,8 +468,7 @@ export class NodeSessionService extends NodeDelegateService {
               ? { ...item, ...(item.at === undefined ? { at: mine.created_at } : {}), ...(mine.text ? { text: mine.text } : {}), mine: true }
               : item;
           });
-        } else if (newestPage) {
-          this.rememberRecall(peerId, session, false);
+        } else if (!isRecallable && op.page?.before === undefined) {
           this.pruneNonQueuedOwnerSayTexts(principal, peerId, session, []);
         }
       }

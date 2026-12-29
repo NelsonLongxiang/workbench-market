@@ -332,9 +332,9 @@ export function createSeatSessions<Scope>(options: {
       const seen = new Set<string>();
       for (const q of serverQueued) {
         const local = waiting.get(q.said);
-        const text = typeof q.text === 'string' ? q.text : local?.text;
+        const text = typeof q.text === 'string' && q.text !== '' ? q.text : (local?.text ?? '');
         const mine = q.mine === true || !!local;
-        if (!mine || typeof text !== 'string') continue;
+        if (!mine) continue;
         seen.add(q.said);
         items.push({ requestId: q.said, text, time: q.at ?? local?.time ?? Date.now(), mine: true, serverBacked: true, ...(q.lost ? { lost: q.lost } : {}) });
       }
@@ -678,6 +678,8 @@ export function createSeatSessions<Scope>(options: {
         removeLocal();
         if (isLost) {
           patch({ recallNotice: { text: '已收起。', tone: 'ok' } });
+        } else if (!item.text) {
+          patch({ recallNotice: { text: '撤回了。', tone: 'ok' } });
         } else if (!readDraft().trim()) {
           writeDraft(item.text);
           patch({ recallNotice: { text: '撤回了，原文已放回输入框。', tone: 'ok' } });

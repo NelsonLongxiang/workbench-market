@@ -241,4 +241,45 @@ await test('FIRST-179：以前说过一模一样的「继续」时，unsure 绝�
   svc2b.dispose();
 });
 
+await test('FIRST-182：本人排着但原话缺失时不丢项，照样可撤回，撤回后无原文则不给「放回输入框」', async () => {
+  const recalled = [];
+  let stillQueued = true;
+  const svc = createSeatSessions({
+    sessionId: 'seat-182-notext',
+    scope: {},
+    canRecall: true,
+    datasource: {
+      readPage: async () => ({
+        events: [{ type: 'user/message', seq: 1, content: [{ type: 'text', text: '开头' }] }],
+        queued: stillQueued ? [{ said: 'q-missing-text-1', at: 1_790_000_000_000, mine: true }] : [],
+      }),
+      send: async () => ({ ok: true, data: 'ok' }),
+      stop: async () => ({ ok: true, data: 'ok' }),
+      recall: async (said) => {
+        recalled.push(said);
+        stillQueued = false;
+        return { ok: true, recalled: true };
+      },
+    },
+  });
+  await svc.refresh(true);
+  await new Promise((r) => setTimeout(r, 25));
+  const snapBefore = svc.binding.session.getSnapshot();
+  assert.equal(snapBefore.queuedItems.length, 1, '本人排着但无原话的条目绝不能被整句丢掉');
+  assert.equal(snapBefore.queuedItems[0].requestId, 'q-missing-text-1');
+  assert.equal(snapBefore.queuedItems[0].mine, true);
+  assert.equal(snapBefore.queuedItems[0].text, '');
+
+  let draft = '';
+  let wroteDraft = false;
+  await svc.recall('q-missing-text-1', () => draft, (t) => { wroteDraft = true; draft = t; });
+  assert.deepEqual(recalled, ['q-missing-text-1']);
+  const snapAfter = svc.binding.session.getSnapshot();
+  assert.equal(snapAfter.queuedItems.length, 0);
+  assert.equal(wroteDraft, false, '没有原话时不得把空串写进输入框');
+  assert.equal(snapAfter.recallNotice?.text, '撤回了。');
+  assert.equal(snapAfter.recallNotice?.restoreText, undefined, '没有原话时撤回后不给「放回输入框」');
+  svc.dispose();
+});
+
 console.log(`session-recall-unit: ${passed} passed / 0 failed`);

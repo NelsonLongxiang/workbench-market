@@ -48,6 +48,10 @@ function makeNode(name, old = false) {
     '/__dsh_a2a/user/session': async ({ query }) => {
       await state.during?.();
       if (old) return [200, { total: 0, from: 0, to: 0, stale: false, entries: [] }];
+      if (state.omitQueuedOnce) {
+        state.omitQueuedOnce = false;
+        return [200, { ok: true, id: query.id, format: 'events', events: [], now: { state: 'working' } }];
+      }
       const queued = (state.queue.get(query.id) ?? []).map(({ said, at, lost }) => ({ said, at, ...(lost ? { lost } : {}) }));
       return [200, { ok: true, id: query.id, format: 'events', events: [], now: { state: 'working' }, queued }];
     },
@@ -423,6 +427,35 @@ try {
     assert.equal(oldRow.text, '', '老宿主从不读页，1 小时后清扫原话必须为空');
     const newRow = srv.db.prepare('SELECT text FROM session_owner_says WHERE request_id = ?').get('say-new-never-read-1h');
     assert.equal(newRow.text, '能撤宿主1小时仍保留', '能撤宿主 1 小时后照旧保留原话（最长 7 天）');
+  });
+
+  await check('FIRST-182：能撤宿主先回一页不带 queued，再排一句，换个浏览器打开仍看得到原话且撤得掉', async () => {
+    // 1. 能撤宿主（peer_01 / dshSession，清单里 can.recall=true）先回一页不含 queued
+    one.state.omitQueuedOnce = true;
+    const preRead = await srv.call('GET', `/api/node-sessions/messages?node=peer_01&session=${encodeURIComponent(dshSession)}`, owner);
+    assert.equal(preRead.status, 200);
+    assert.equal(preRead.json.queued, undefined);
+
+    // 2. 随后排一句：不应被上一页误降成老宿主而丢掉原话
+    const msgId = 'say-182-after-no-queued';
+    const qRes = await srv.call('POST', '/api/node-sessions/messages', {
+      ...owner,
+      body: { node: 'peer_01', session: dshSession, action: 'queue', text: '换电脑仍要看到这句', request_id: msgId, own: true },
+    });
+    assert.equal(qRes.status, 200);
+
+    // 3. 换浏览器读页：能看到原话且 mine: true，并且撤回成功
+    const otherPcRead = await srv.call('GET', `/api/node-sessions/messages?node=peer_01&session=${encodeURIComponent(dshSession)}`, owner);
+    assert.equal(otherPcRead.status, 200);
+    const hit = (otherPcRead.json.queued ?? []).find((x) => x.said === msgId);
+    assert.ok(hit && hit.mine === true, '换电脑打开必须看得到该条排队记录');
+    assert.equal(hit.text, '换电脑仍要看到这句', '不能因为此前有一页无 queued 就把能撤宿主的原话存空');
+    const rc = await srv.call('POST', '/api/node-sessions/messages', {
+      ...owner,
+      body: { node: 'peer_01', session: dshSession, action: 'recall', said: msgId, request_id: 'rc-182-other-pc', own: true },
+    });
+    assert.equal(rc.status, 200);
+    assert.equal(rc.json.recalled, true);
   });
 
   console.log(`\nsession-recall-test: ${count} passed / 0 failed`);
