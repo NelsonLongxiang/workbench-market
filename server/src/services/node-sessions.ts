@@ -108,8 +108,8 @@ const questionsOf = (v: unknown): JsonObject[] | undefined => {
 
 /** 页面上能对一个会话办的几样：翻看、说一句、停下这一轮 */
 const ABILITIES = ['read', 'say', 'stop'];
-/** 那一行亲口写着才有的：看它写的文件。没写 can 的旧节点不算 */
-const TOLD = ['files'];
+/** 那一行亲口写着才有的：看它写的文件、给会话改名。没写 can 的旧节点不算 */
+const TOLD = ['files', 'rename'];
 /** 说得了话的才有意义：能插进手上这一轮，能排到这一轮完了再读 */
 const WAYS = ['steer', 'queue'];
 /** 插不了话、停不下来的，各写着为什么。没见过的代号不给，页面就不写 */

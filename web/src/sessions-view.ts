@@ -16,7 +16,7 @@ import type { SessionEvent } from './seat-session.ts';
 export interface Goal { state: string; why?: string; rounds: number; maxRounds: number; pickup?: { times: number; at?: number; next?: number; over?: boolean; why?: string } }
 export interface SessionRow {
   id: string; name: string; harness: string; state: string;
-  /** 在这里能对它办的：翻看（read）、说一句（say）、停下这一轮（stop）、看它写的文件（files）。别的电脑上的还写着，说的话能插进手上这一轮（steer）、能排到这一轮完（queue） */
+  /** 在这里能对它办的：翻看（read）、说一句（say）、停下这一轮（stop）、看它写的文件（files）、改名（rename）。别的电脑上的还写着，说的话能插进手上这一轮（steer）、能排到这一轮完（queue） */
   can: readonly string[];
   /** 别的电脑上的，插不了话（steer）、停不下来（stop）的，为什么：那台给的代号 */
   cannot?: { steer?: string; stop?: string };

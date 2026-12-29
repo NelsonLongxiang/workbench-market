@@ -13,6 +13,7 @@
     "POST /api/node-sessions/permits",
     "GET /api/node-sessions/model",
     "POST /api/node-sessions/model",
+    "POST /api/node-sessions/rename",
     "GET /api/node-sessions/files",
     "GET /api/node-sessions/file",
     "POST /api/node-sessions/pair"
@@ -1277,6 +1278,141 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "140", "etag": "W/\"8c-<指纹>\"", "x-powered-by": "Express" },
             "body": { "ok": true, "current": { "provider": "workshop", "model": "pump-3", "effort": "high" }, "was": { "provider": "workshop", "model": "pump-3", "effort": "low" } }
+          }
+        },
+        {
+          "id": "rename-anonymous",
+          "route": "POST /api/node-sessions/rename",
+          "class": "unauthorized",
+          "what": "没登录改不了名：401",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/rename",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "name": "新名称", "request_id": "replay-rename-anon", "own": true }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "rename-staff",
+          "route": "POST /api/node-sessions/rename",
+          "class": "unauthorized",
+          "what": "普通员工改不了名：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/rename",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "name": "新名称", "request_id": "replay-rename-staff", "own": true }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "rename-cross-origin",
+          "route": "POST /api/node-sessions/rename",
+          "class": "unauthorized",
+          "what": "跨站 Origin 改不了名：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/rename",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://evil.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "name": "新名称", "request_id": "replay-rename-evil", "own": true }
+          },
+          "response": { "status": 403, "type": "application/json; charset=utf-8", "headers": { "content-length": "36", "etag": "W/\"24-<指纹>\"", "x-powered-by": "Express" }, "body": { "error": "跨源写操作被拒绝" } }
+        },
+        {
+          "id": "rename-empty",
+          "route": "POST /api/node-sessions/rename",
+          "class": "invalid",
+          "what": "空名字：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/rename",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "name": "   ", "request_id": "replay-rename-empty", "own": true }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "66", "etag": "W/\"42-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "会话名字须为 1 到 100 字", "code": "name_invalid" }
+          }
+        },
+        {
+          "id": "rename-dsh",
+          "route": "POST /api/node-sessions/rename",
+          "class": "normal",
+          "what": "给 DSH 会话改名：200，返回节点实存名与 shows: now",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/rename",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "name": "  排班总核对  ", "request_id": "replay-rename-dsh", "own": true }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "102", "etag": "W/\"66-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "ok": true, "id": "session-11223344-0000-0000-0000-aabbccddeeff", "name": "排班总核对", "shows": "now" }
+          }
+        },
+        {
+          "id": "rename-dsh-replay",
+          "route": "POST /api/node-sessions/rename",
+          "class": "normal",
+          "what": "同一 request_id 重放只改一次：200 带 replayed: true",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/rename",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "name": "排班总核对", "request_id": "replay-rename-dsh", "own": true }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "118", "etag": "W/\"76-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "ok": true, "id": "session-11223344-0000-0000-0000-aabbccddeeff", "name": "排班总核对", "shows": "now", "replayed": true }
+          }
+        },
+        {
+          "id": "rename-reopen",
+          "route": "POST /api/node-sessions/rename",
+          "class": "normal",
+          "what": "别家会话（Codex）改名：200 带 shows: reopen",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] } },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/rename",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "codex:synthetic-1", "name": "接口清单核对", "request_id": "replay-rename-codex", "own": true }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "81",
+              "etag": "W/\"51-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": { "ok": true, "id": "codex:synthetic-1", "name": "接口清单核对", "shows": "reopen" }
           }
         },
         {

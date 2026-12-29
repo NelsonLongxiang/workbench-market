@@ -253,6 +253,7 @@
       "POST /api/node-sessions/permits  -> node-session.permit  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/model  -> node-session.model-look  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/model  -> node-session.model  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "POST /api/node-sessions/rename  -> node-session.rename  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/files  -> node-session.file-list  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/file  -> node-session.file-read  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/pair  -> node-session.pair  admin  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
@@ -938,6 +939,13 @@
           "owner"
         ],
         "why": "换模型只有属主本人能做：换了从下一次请求起就用新的，也成了那台给新会话用的默认"
+      },
+      {
+        "action": "node-session.rename",
+        "only": [
+          "owner"
+        ],
+        "why": "改会话名字只有属主本人能做：改了同步到那台电脑上的对应程序，节点上写的是他本人改的"
       },
       {
         "action": "node-session.file-list",

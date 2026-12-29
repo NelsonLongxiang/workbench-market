@@ -267,6 +267,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/sessions-browser.mjs scripts/session-steer-browser.py
+      - name: 会话页改名浏览器回归（按 can.rename 显隐·就地编辑·标题/列表/首页卡同步·reopen 提示·失败保旧名·两档桌面深浅）
+        env:
+          PYTHON: python
+        run: node scripts/sessions-browser.mjs scripts/session-rename-browser.py
       - name: 失败归因
         if: failure()
         run: |
@@ -675,6 +679,8 @@ jobs:
         run: node scripts/session-open-unit.mjs
       - name: 会话页里换模型的单测（有哪些能换、没换成怎么说·交给官方组件的目录和「现在用的」怎么跟上·要他点哪几样、要到哪了；单列一步）
         run: node scripts/session-model-unit.mjs
+      - name: 会话页改名的单测（名称清理与 100 字上限·同请求号重试·reopen 与失败原因映射；单列一步）
+        run: node scripts/session-rename-unit.mjs
       - name: 看会话写着的文件的单测（哪些字写的是文件、路径怎么接·编码、分页、网页关在框里·取一半断了、没给怎么说；单列一步）
         run: node scripts/file-view-unit.mjs
       - name: 会话收尾那几句是哪一种的单测（纯函数，在等人回话和问的是哪一句·定时的例行回报、没有变化；单列一步）

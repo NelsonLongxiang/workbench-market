@@ -8,6 +8,7 @@ const origin = 'https://seat-session.synthetic.invalid';
 const key = createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.alloc(32, 47)]), format: 'der', type: 'pkcs8' });
 const delegate = 'dshod_synthetic-replay-delegate', voice = 'dshod_synthetic-replay-owner-voice', hands = 'dshod_synthetic-replay-owner-hands', files = 'dshod_synthetic-replay-files';
 let scope;
+const renamedIds = new Map();
 const session = 'session-11223344-0000-0000-0000-aabbccddeeff', typed = 'claude-code:synthetic-1';
 /** 从网页上开会话（0.8.34、0.8.35）：能开在哪；停下来等属主批的一步 */
 const desk = { id: 'm-synthetic', name: '合成电脑' }, closed = { id: 'claude-code:synthetic-closed', name: '合成旧会话', folder: '/synthetic/project', at: 1_789_990_000_000 };
@@ -68,6 +69,18 @@ globalThis.fetch = async (input, init) => {
       return body.asks_first === false ? json({ ok: false, code: 'browser-asks', confirm: 'HKMQ', error: 'waiting for the owner' }, 409)
         : json({ ok: true, id: body.session ?? 'claude-code:synthetic-new', harness: 'claude-code', machine: desk, folder: '/synthetic/project', asksFirst: true, speaker: body.speaker, request_id: body.request_id });
     }
+  }
+  // 改名：只认属主本人委托（voice 或 hands）；别的电脑上的会话带 browser，同 request_id 幂等重放
+  if (url.pathname === '/__dsh_a2a/user/session/rename' && method === 'POST' && byHim) {
+    const isDsh = body.id === session;
+    if (!isDsh && !browser) return json({ ok: false, code: 'browser', error: 'missing browser' }, 400);
+    const key = JSON.stringify([body.id, body.name]);
+    const prev = renamedIds.get(body.request_id);
+    if (prev) return prev.key === key ? json({ ...prev.told, replayed: true }) : json({ ok: false, code: 'request-id-conflict', error: 'different rename for same request_id' }, 409);
+    const shows = body.id === 'codex:synthetic-1' ? 'reopen' : 'now';
+    const told = { ok: true, id: body.id, name: body.name, shows, request_id: body.request_id };
+    renamedIds.set(body.request_id, { key, told });
+    return json(told);
   }
   // 停下来让他选的几题：那台自己的会话，不用写浏览器
   if (url.pathname === '/__dsh_a2a/user/session/answer' && byHim && body.id === session && Array.isArray(body.answers)) return json({ ok: true, id: session, key: body.key, taken: true, speaker: body.speaker, request_id: body.request_id });
