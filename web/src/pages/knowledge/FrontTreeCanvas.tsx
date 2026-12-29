@@ -15,8 +15,8 @@ import { fmtBig, type DepthFormula, type DomainTreeNode, type GrowthEvent, type 
 import { useTokens } from '../../theme';
 import {
   LEAF_COUNTS, LEAF_SIZES, TIME_SPEEDS, VISUAL_MAX_DEPTH, WEATHER_LABELS, WEATHER_PRESETS,
-  ancestorPathOf, beijingHourNow, buildFrontTreeModel, clamp, computeScenePalette, formatClockLabel,
-  hitTestFrontBranch, initialLodFor, mix, projectFrontTree, trunkGirthFor,
+  ancestorPathOf, beijingHourNow, buildFrontTreeModel, clamp, computeDawnDuskGlow, computeNightness, computeScenePalette, formatClockLabel,
+  hitTestFrontBranch, initialLodFor, mix, mixHex, projectFrontTree, trunkGirthFor,
   type DynamicScenePalette, type ProjectedBranch, type ProjectedFrontTree, type TimeSpeed, type WeatherKind, type WeatherParams, type WeatherSelection,
 } from './front-tree-layout';
 
@@ -73,13 +73,14 @@ function readStoredSpeed(): TimeSpeed {
   return 1;
 }
 
-function createLeafSprites(leafColors: readonly string[]): HTMLCanvasElement[] {
+function refreshLeafSprites(leafColors: readonly string[], existing: HTMLCanvasElement[]): HTMLCanvasElement[] {
   return leafColors.map((c, i) => {
-    const o = document.createElement('canvas');
-    o.width = 48;
-    o.height = 30;
+    const o = existing[i] ?? document.createElement('canvas');
+    if (o.width !== 48) o.width = 48;
+    if (o.height !== 30) o.height = 30;
     const x = o.getContext('2d');
     if (!x) return o;
+    x.clearRect(0, 0, 48, 30);
     x.fillStyle = c;
     x.beginPath();
     x.moveTo(1, 15);
@@ -232,7 +233,8 @@ export default function FrontTreeCanvas({
       held: 0,
       wCur: { ...initPreset } as WeatherParams,
       cover: initKind === 'snow' && initReduced ? 1 : 0,
-      cloudX: 0,
+      cloudX: 260,
+      frameSeq: 0,
       // 重放态（由倍速控制快慢）
       replayMode: 'idle' as 'idle' | 'playing' | 'paused',
       replayShown: 0,
@@ -430,9 +432,10 @@ export default function FrontTreeCanvas({
       setClockText(nextClock);
     }
 
-    // 重建昼夜 + 云量 + 积雪动态配色与叶片精灵（按量化键缓存，避免每帧重建 canvas）
+    // 重建昼夜 + 云量 + 积雪动态配色与叶片精灵（按实际夜色/霞光/云量/积雪量化键缓存，高倍速白昼/深夜零重建且复用离屏画布）
     const pKey = [
-      Math.round(a.hour * 12),
+      Math.round(computeNightness(a.hour) * 24),
+      Math.round(computeDawnDuskGlow(a.hour) * 12),
       Math.round(a.wCur.cloud * 10),
       Math.round(a.cover * 12),
     ].join('|');
@@ -440,7 +443,7 @@ export default function FrontTreeCanvas({
       paletteKeyRef.current = pKey;
       const nextPal = computeScenePalette(a.hour, a.wCur.cloud, a.cover, '#007466', '#4FC3B0', tokens.colors.warning);
       paletteRef.current = nextPal;
-      spritesRef.current = createLeafSprites(nextPal.leaf);
+      spritesRef.current = refreshLeafSprites(nextPal.leaf, spritesRef.current);
     }
     const P = paletteRef.current;
 
@@ -455,7 +458,7 @@ export default function FrontTreeCanvas({
         if (a.replaySeedProgress >= 1) {
           a.replayMode = 'idle';
           setReplayState('idle');
-          setStatusNote('当前 0 个领域：12 根光枝等待种下第一个领域');
+          setStatusNote('根已经扎好了，种下第一个领域就会长出叶子');
         }
       } else {
         a.replayElapsed += rdt;
@@ -559,14 +562,26 @@ export default function FrontTreeCanvas({
     const DP = a.dpr;
     const { cx, gy, scale: S, baseHeight: base, trunkHalfWidth: tw, crownRadius: rad } = proj;
 
-    // 写入只读度量供自动化截图与回归测试核验
-    cv.dataset.gyRatio = (gy / Math.max(1, H)).toFixed(4);
-    cv.dataset.crownTopRatio = (proj.crownTopY / Math.max(1, H)).toFixed(4);
-    cv.dataset.canopyWidthRatio = (proj.canopyWidth / Math.max(1, W)).toFixed(4);
-    cv.dataset.weather = activeWeather;
-    cv.dataset.hour = a.hour.toFixed(2);
-    cv.dataset.nightness = P.nightness.toFixed(2);
-    cv.dataset.skyTop = P.sky[0];
+    // 写入只读度量供自动化截图与回归测试核验（高帧率下按需节流，避免每帧写 DOM 属性）
+    a.frameSeq += 1;
+    const treeH = Math.max(40, gy - proj.crownTopY);
+    const seedlingMix = clamp(1 - a.dv / 1.4);
+    const matureHalf = tw * S;
+    const saplingHalf = Math.min(matureHalf, treeH * 0.017);
+    const trunkBaseHalf = mix(matureHalf, saplingHalf, seedlingMix);
+    const trunkFlare = mix(1.5, 0.25, seedlingMix);
+    const trunkBaseWidthPx = trunkBaseHalf * (1 + trunkFlare) * 2;
+    if (reduced || a.frameSeq === 1 || a.frameSeq % 15 === 0) {
+      cv.dataset.gyRatio = (gy / Math.max(1, H)).toFixed(4);
+      cv.dataset.crownTopRatio = (proj.crownTopY / Math.max(1, H)).toFixed(4);
+      cv.dataset.treeAboveGroundRatio = (treeH / Math.max(1, gy)).toFixed(4);
+      cv.dataset.trunkWidthRatio = (trunkBaseWidthPx / Math.max(1, treeH)).toFixed(4);
+      cv.dataset.canopyWidthRatio = (proj.canopyWidth / Math.max(1, W)).toFixed(4);
+      cv.dataset.weather = activeWeather;
+      cv.dataset.hour = a.hour.toFixed(2);
+      cv.dataset.nightness = P.nightness.toFixed(2);
+      cv.dataset.skyTop = P.sky[0];
+    }
 
     g.setTransform(DP, 0, 0, DP, 0, 0);
     g.lineCap = 'round';
@@ -700,15 +715,19 @@ export default function FrontTreeCanvas({
     g.fillStyle = P.grass;
     g.fillRect(0, gy - 3, W, 8);
 
-    // ── 树枝绘制 ──
+    // ── 树枝绘制：未写的第 1 层主枝画成带弧度的嫩枝 + 浅绿芽点（芽不算叶），更深层光枝画浅色细枝；已写枝画立体树皮 ──
     const girthRatio = clamp(trunkGirthFor(a.ringsCur) / (2.1 * Math.sqrt(Math.max(23, formulaRingsNum)) + 3), 0.34, 1.15);
     const branchWidth = (k: number) => 0.86 * Math.sqrt(3 ** Math.max(0, a.dv - k)) * mix(1.9, 1, clamp(a.dv / 4)) * girthRatio;
+    const shootColor = mixHex(P.bark[1], P.leaf[1], 0.32);
+    const budFill = mixHex(P.leaf[4], '#DFF5B0', 0.36);
+    const budStroke = P.leaf[2];
     const drawBranchStrokes = (front: boolean) => {
+      // 未写的更深层光枝（k >= 1）：浅色细枝
       g.strokeStyle = P.bare;
       g.lineWidth = Math.max(0.75, 0.85 * Math.min(1.2, S));
       g.globalAlpha = 0.62;
       g.beginPath();
-      for (let k = proj.branches.length - 1; k >= 0; k--) {
+      for (let k = proj.branches.length - 1; k >= 1; k--) {
         for (const n of proj.branches[k]) {
           if (n.occupied || (n.z >= 0) !== front) continue;
           g.moveTo(n.x0, n.y0);
@@ -718,6 +737,39 @@ export default function FrontTreeCanvas({
       g.stroke();
       g.globalAlpha = 1;
 
+      // 未写的第 0 层主枝：带弧度的嫩枝 + 枝梢浅绿芽点（芽不算叶、不算写了的）
+      const l0 = proj.branches[0] ?? [];
+      const shootW = Math.max(1.3, 1.85 * Math.min(1.15, S));
+      g.strokeStyle = shootColor;
+      g.lineWidth = shootW;
+      g.globalAlpha = 0.88;
+      g.beginPath();
+      for (const n of l0) {
+        if (n.occupied || (n.z >= 0) !== front) continue;
+        g.moveTo(n.x0, n.y0);
+        g.quadraticCurveTo(n.xm, n.ym, n.x, n.y);
+      }
+      g.stroke();
+      g.globalAlpha = 1;
+
+      // 嫩枝梢头的浅绿芽点
+      const budRx = Math.max(2.6, Math.min(4.2, 2.3 * S));
+      const budRy = budRx * 0.56;
+      g.fillStyle = budFill;
+      g.strokeStyle = budStroke;
+      g.lineWidth = 0.9;
+      for (const n of l0) {
+        if (n.occupied || (n.z >= 0) !== front) continue;
+        const tipAng = Math.atan2(n.y - n.ym, n.x - n.xm);
+        const bx = n.x + Math.cos(tipAng) * budRx * 0.55;
+        const by = n.y + Math.sin(tipAng) * budRx * 0.55;
+        g.beginPath();
+        g.ellipse(bx, by, budRx, budRy, tipAng, 0, Math.PI * 2);
+        g.fill();
+        g.stroke();
+      }
+
+      // 已写领域占住的枝：立体树皮
       for (let k = proj.branches.length - 1; k >= 0; k--) {
         const layer = proj.branches[k];
         if (layer.length === 0) continue;
@@ -743,7 +795,7 @@ export default function FrontTreeCanvas({
     const drawLeaves = (front: boolean) => {
       const sprites = spritesRef.current;
       if (sprites.length === 0) return;
-      const leafCap = a.lod === 2 ? 3 : a.lod === 1 ? 7 : 18;
+      const leafCap = a.lod === 2 ? 2 : a.lod === 1 ? 6 : 18;
       const windSwayFreq = 1.6 + a.wCur.wind * 2;
       const windSwayAmp = 0.1 + a.wCur.wind * 0.13;
       for (let k = proj.branches.length - 1; k >= 0; k--) {
@@ -784,10 +836,11 @@ export default function FrontTreeCanvas({
     drawBranchStrokes(false);
     drawLeaves(false);
 
-    // ── 树干 ──
+    // ── 树干：第 0 层小苗细干收尖（底宽 ≤ 树高 5%），长大后平滑过渡为厚重年轮树干 ──
+    const trunkTopTaper = mix(0.42, 0.86, seedlingMix);
     const trunkX = (y: number, sideSign: number) => {
       const t = y / Math.max(1, base);
-      return cx + sideSign * S * (tw * (1 - 0.42 * t) + tw * 1.5 * Math.max(0, 1 - t * 6) ** 2);
+      return cx + sideSign * (trunkBaseHalf * (1 - trunkTopTaper * t) + trunkBaseHalf * trunkFlare * Math.max(0, 1 - t * 6) ** 2);
     };
     const trunkSide = (frac: number): [number, number][] => {
       const pts: [number, number][] = [];
@@ -807,16 +860,17 @@ export default function FrontTreeCanvas({
     };
     const leftEdge = trunkSide(0);
     const rightEdge = trunkSide(1);
-    fillBand(leftEdge, rightEdge, P.bark[1]);
-    fillBand(leftEdge, trunkSide(0.2), P.bark[2]);
+    const trunkMidColor = seedlingMix > 0 ? mixHex(P.bark[1], shootColor, seedlingMix * 0.45) : P.bark[1];
+    fillBand(leftEdge, rightEdge, trunkMidColor);
+    fillBand(leftEdge, trunkSide(0.22), P.bark[2]);
     fillBand(trunkSide(0.76), rightEdge, P.bark[0]);
 
-    const grainCount = Math.min(24, 4 + Math.round(Math.sqrt(a.ringsCur) / 1.6));
+    const grainCount = seedlingMix > 0.7 ? 3 : Math.min(24, 4 + Math.round(Math.sqrt(a.ringsCur) / 1.6));
     for (let i = 0; i < grainCount; i++) {
       const u = (i + 0.5) / grainCount;
       const startFrac = ((i * 41) % 17) / 17 * 0.5;
       g.strokeStyle = i % 3 ? P.bark[0] : P.bark[2];
-      g.lineWidth = Math.max(0.7, tw * 2 * S * 0.012);
+      g.lineWidth = Math.max(0.6, trunkBaseHalf * 2 * 0.012);
       g.beginPath();
       for (let j = 0; j <= 7; j++) {
         const y = base * (startFrac + j * 0.06);
@@ -927,7 +981,8 @@ export default function FrontTreeCanvas({
 
       const blown = blownRef.current;
       const sprites = spritesRef.current;
-      if (a.wCur.wind > 1 && model.writtenCount > 0 && blown.length < 26 && Math.random() < dt * 12) {
+      const maxBlown = a.lod === 2 ? 12 : 16;
+      if (a.wCur.wind > 1 && model.writtenCount > 0 && blown.length < maxBlown && Math.random() < dt * 10) {
         blown.push({
           x: cx + (Math.random() - 0.5) * 0.4 * W,
           y: gy * (0.2 + Math.random() * 0.4),
@@ -945,13 +1000,12 @@ export default function FrontTreeCanvas({
             blown.splice(i, 1);
             continue;
           }
-          g.save();
-          g.translate(d.x, d.y);
-          g.rotate(d.r);
-          g.scale(0.3, 0.3);
+          const c = Math.cos(d.r) * 0.3;
+          const s = Math.sin(d.r) * 0.3;
+          g.setTransform(DP * c, DP * s, -DP * s, DP * c, DP * d.x, DP * d.y);
           g.drawImage(sprites[d.s % sprites.length], -24, -15);
-          g.restore();
         }
+        g.setTransform(DP, 0, 0, DP, 0, 0);
       }
     }
 
@@ -1354,12 +1408,12 @@ export default function FrontTreeCanvas({
         </div>
       )}
 
-      {/* 0 个领域时保留「种下第一个领域」入口 */}
+      {/* 0 个领域时保留「种下第一个领域」入口，贴在左上数字卡下方不遮树与云 */}
       {model.writtenCount === 0 && (
-        <div className="wm-kt-front-empty">
-          <Typography.Text strong className="wm-kt-empty-title">12 根光枝已扎下 55 条根</Typography.Text>
+        <div className="wm-kt-front-empty" data-testid="kt-front-empty">
+          <Typography.Text strong className="wm-kt-empty-title">根已经扎好了，等第一根枝</Typography.Text>
           <Typography.Paragraph type="secondary" className="wm-kt-front-empty-desc">
-            还没有写进来的领域，种下第一个领域就会抽出枝叶。
+            种下第一个领域，它就会长出叶子。
           </Typography.Paragraph>
           {canContribute && (
             <Button type="primary" size="small" icon={<PlusOutlined />} onClick={() => onBranchFrom(0)}>

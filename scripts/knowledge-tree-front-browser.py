@@ -143,6 +143,8 @@ with sync_playwright() as p:
 
     hud = pg.locator('[data-testid="kt-front-hud"]').inner_text()
     assert "枝位 12，写了 0" in hud and "10:" in hud, f"0 领域 HUD 与北京时间起点不符：{hud}"
+    empty_card = pg.locator('[data-testid="kt-front-empty"]').inner_text()
+    assert "根已经扎好了，等第一根枝" in empty_card and "种下第一个领域，它就会长出叶子。" in empty_card, f"空树卡片文案不符：{empty_card}"
     assert pg.get_by_role("button", name="种下第一个领域").is_visible(), "0 领域应显示「种下第一个领域」"
 
     # 2. 天气与倍速下拉持久化（刷新后仍记住，且不改写领域/词条/年轮数）
@@ -427,23 +429,28 @@ with sync_playwright() as p:
                 route.continue_()
 
         pg_d.route("**/api/knowledge-tree/*", handle_depth)
-        for sc_key in ["d0", "d1-full", "d6-full"]:
+        for sc_key in ["d0", "d1-one", "d1-quarter", "d1-full", "d6-full"]:
             cur_sc["key"] = sc_key
             pg_d.goto(f"{BASE}/knowledge-tree", wait_until="networkidle")
             wait_canvas_painted(pg_d)
             cv_el = pg_d.locator('[data-testid="kt-front-stage"] canvas')
             gy_r = float(cv_el.get_attribute("data-gy-ratio"))
             top_r = float(cv_el.get_attribute("data-crown-top-ratio"))
+            above_r = float(cv_el.get_attribute("data-tree-above-ground-ratio"))
+            trunk_r = float(cv_el.get_attribute("data-trunk-width-ratio"))
             cw_r = float(cv_el.get_attribute("data-canopy-width-ratio"))
             tree_h = gy_r - top_r
-            if sc_key in ("d0", "d1-full"):
+            if sc_key == "d0":
+                assert 0.55 <= above_r <= 0.65, f"{vp_tag} d0 小苗高度应占地面以上 55%～65%，实际 {above_r:.3f}"
+                assert trunk_r <= 0.05, f"{vp_tag} d0 树干底宽应不超过树高 5%，实际 {trunk_r:.4f}"
+            elif sc_key == "d1-full":
                 assert tree_h >= 0.50, f"{vp_tag} {sc_key} 小树高度不足半画布：{tree_h:.3f}"
-            else:
+            elif sc_key == "d6-full":
                 assert top_r <= 0.06, f"{vp_tag} {sc_key} 树顶超 6%：{top_r:.3f}"
             out_file = os.path.join(SHOTS, f"framing-{sc_key}_{vp_tag}.png")
             pg_d.screenshot(path=out_file, full_page=False)
             shot_count += 1
-            print(f"  ✓ {os.path.basename(out_file)} (地面={gy_r*100:.1f}%, 树顶={top_r*100:.1f}%, 树高={tree_h*100:.1f}%, 冠宽={cw_r*100:.1f}%)")
+            print(f"  ✓ {os.path.basename(out_file)} (地面={gy_r*100:.1f}%, 树顶={top_r*100:.1f}%, 占地上={above_r*100:.1f}%, 干宽/树高={trunk_r*100:.2f}%, 冠宽={cw_r*100:.1f}%)")
         ctx_d.close()
 
     browser.close()

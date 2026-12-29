@@ -677,7 +677,7 @@ export function projectFrontTree(model: FrontTreeModel, input: ProjectInput): Pr
     bLen.push(ll); bActive.push(la); bSprout.push(ls);
   }
 
-  // 照样稿取景：树顶留 2.4%（顶叶离上沿 ≤ 6%），第 0、1 层拉近使小树也稳占画布一半高以上
+  // 照样稿取景：树顶留 2.4%（顶叶离上沿 ≤ 6%）；第 0 层小苗占地面以上 55%～65%，第 1 层稳占半画布以上
   const top = (maxY || baseHeight + ext) + 12;
   const radX = Math.sqrt(maxR2) + 14;
   const topPad = height * (width < 640 ? 0.04 : 0.024);
@@ -688,8 +688,8 @@ export function projectFrontTree(model: FrontTreeModel, input: ProjectInput): Pr
     5.2,
   );
   const zoom = Dv <= 1
-    ? mix(0.84, 0.94, clamp(Dv))
-    : mix(0.94, 1.0, clamp((Dv - 1) / 2));
+    ? mix(0.66, 0.90, clamp(Dv))
+    : mix(0.90, 1.0, clamp((Dv - 1) / 2));
   const targetScale = fitScale * zoom;
   const S = input.prevScale && input.prevScale > 0 && !reducedMotion
     ? input.prevScale + (targetScale - input.prevScale) * Math.min(1, (input.dt ?? 0.016) * 3.4)
@@ -713,8 +713,10 @@ export function projectFrontTree(model: FrontTreeModel, input: ProjectInput): Pr
       if (!la[i]) continue;
       const slot = layer[i];
       const hasDomain = slot.domainId !== null && (input.visibleChronoCount === undefined || slot.chronoOrder < input.visibleChronoCount);
-      const pv: Vec3 = k > 0 ? model.branches[k - 1][slot.parentIndex].v : [0, 1, 0];
-      const m = k > 0 ? 0.4 : 0.45;
+      const pv: Vec3 = k > 0
+        ? model.branches[k - 1][slot.parentIndex].v
+        : norm([slot.v[0] * 0.16, 0.97, slot.v[2] * 0.16]);
+      const m = k > 0 ? 0.4 : 0.54;
       const ml = ll[i] * m;
       const sx = cx + (lx[i] * cosA + lz[i] * sinA) * S;
       const sy = gy - ly[i] * S;

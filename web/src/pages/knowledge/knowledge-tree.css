@@ -651,15 +651,15 @@
 .wm-kt-front-empty {
   position: absolute;
   left: var(--wm-space-2);
-  top: 108px;
+  top: 94px;
   z-index: 5;
   background: var(--wm-color-surface);
   border: 1px solid var(--wm-color-border-strong);
   border-radius: var(--wm-radius-md);
-  box-shadow: var(--wm-shadow-2);
-  padding: var(--wm-space-3) var(--wm-space-4);
+  box-shadow: var(--wm-shadow-1);
+  padding: var(--wm-space-2) var(--wm-space-3);
   text-align: left;
-  max-width: 260px;
+  max-width: 224px;
 }
 
 .wm-kt-front-empty-desc {

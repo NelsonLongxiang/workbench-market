@@ -202,8 +202,9 @@ console.log('六、取景比例（地面 ≥ 72%、d0/d1 占半高以上、d3/d6
   const m3 = buildFrontTreeModel(makeFull(3), META6, 3);
   const p3 = projectFrontTree(m3, { width: 1140, height: 610, depthVal: 3, ringsValue: 110, angle: 0, time: 0, reducedMotion: true, lod: 0 });
 
-  ok(`地面以上 ≥ 72%（实测 ${(p3.gy / p3.height * 100).toFixed(1)}%），d0/d1 小树占半高以上（d0=${((p0.gy - p0.crownTopY) / p0.height * 100).toFixed(1)}%, d1=${((p1.gy - p1.crownTopY) / p1.height * 100).toFixed(1)}%）`,
-    p3.gy / p3.height >= 0.72 && (p0.gy - p0.crownTopY) / p0.height >= 0.5 && (p1.gy - p1.crownTopY) / p1.height >= 0.5);
+  const d0AboveGround = (p0.gy - p0.crownTopY) / p0.gy;
+  ok(`地面以上 ≥ 72%（实测 ${(p3.gy / p3.height * 100).toFixed(1)}%），第 0 层小苗占地面以上 55%～65%（实测 ${(d0AboveGround * 100).toFixed(1)}%），d1 占半画布以上（${((p1.gy - p1.crownTopY) / p1.height * 100).toFixed(1)}%）`,
+    p3.gy / p3.height >= 0.72 && d0AboveGround >= 0.55 && d0AboveGround <= 0.65 && (p1.gy - p1.crownTopY) / p1.height >= 0.5);
   ok(`d3 树顶离上沿 ≤ 6%（实测 ${(p3.crownTopY / p3.height * 100).toFixed(2)}%），树冠宽 ${(p3.canopyWidth / p3.width * 100).toFixed(1)}%`,
     p3.crownTopY / p3.height <= 0.06);
 
