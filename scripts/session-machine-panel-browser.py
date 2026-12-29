@@ -119,22 +119,49 @@ def walk(p):
     # 先推送较早采样并让浏览器打开一次以写入历史库，再推送当前采样
     ctl(machineStats=['甲', earlier_stats])
     pg = mk_page(cfg['owner'], 1366, 768)
+    machines_reqs = []
+    pg.on('request', lambda r: machines_reqs.append(r.url) if '/api/node-sessions/machines' in r.url else None)
     pg.goto(M + '/sessions')
     pg.get_by_test_id('sessions-machines-toggle').wait_for(timeout=10_000)
     pg.wait_for_timeout(400)
 
     ctl(machineStats=['甲', current_stats])
+    machines_reqs.clear()
     pg.reload()
     toggle = pg.get_by_test_id('sessions-machines-toggle')
     toggle.wait_for(timeout=10_000)
     pg.get_by_test_id('sessions-many').wait_for(timeout=10_000)
+    pg.wait_for_timeout(400)
 
-    # 2) 顶栏红/橙数字检查 + 真实开启 #1803 「帮我盯」，验证 1366 宽五种状态 + 「1 个在帮你盯」 + 「机器」严格保持一排
+    # 2) 顶栏红/橙数字检查 + 面板未打开时不请求 /machines + 真实开启 #1803 「帮我盯」
+    check('面板未打开时不请求 /api/node-sessions/machines（角标直接用清单自带数）',
+          len(machines_reqs) == 0, machines_reqs)
     check('1366 顶栏机器按钮显示红 1 橙 1',
           pg.get_by_test_id('machines-badge-red').inner_text().strip() == '1'
           and pg.get_by_test_id('machines-badge-orange').inner_text().strip() == '1')
     pg.get_by_test_id('session-watch').click()
     pg.locator('.wm-ss-watch-chip').wait_for(timeout=10_000)
+    pg.locator('[data-testid="session-row-watch"]').first.wait_for(timeout=10_000)
+
+    def measure_name_widths(page, selector='[data-testid="session-row"] .wm-ss-name > b'):
+        return page.evaluate("""(sel) => {
+          const rows = [...document.querySelectorAll(sel)].filter(el => el.offsetParent !== null);
+          return rows.map(el => {
+            const rect = el.getBoundingClientRect();
+            const fs = parseFloat(getComputedStyle(el).fontSize) || 14;
+            const host = el.closest('[data-testid="session-row"]');
+            const hasWatch = !!host?.querySelector('[data-testid="session-row-watch"]');
+            const sign = host?.querySelector('.wm-ss-sign')?.textContent?.trim() ?? '';
+            return { name: el.textContent?.trim() ?? '', width: Math.round(rect.width * 10) / 10, min6: Math.round(fs * 6 * 10) / 10, hasWatch, sign };
+          });
+        }""", selector)
+
+    names_1366_closed = measure_name_widths(pg)
+    bad_1366_closed = [x for x in names_1366_closed if x['width'] < x['min6']]
+    check('1366×768 关面板：清单每行名字宽度 >= 6 个汉字（含「盯着」+「停着等你」）',
+          len(names_1366_closed) >= 4 and any(x['hasWatch'] for x in names_1366_closed) and not bad_1366_closed,
+          {'bad': bad_1366_closed, 'sample': names_1366_closed[:6]})
+
     topbar_with_watch = pg.evaluate("""() => {
       const many = document.querySelector('.wm-ss-many');
       const top = document.querySelector('.wm-ss > .wm-top');
@@ -151,7 +178,15 @@ def walk(p):
     toggle.click()
     panel = pg.get_by_test_id('machine-panel')
     panel.wait_for()
-    pg.wait_for_timeout(300)
+    pg.wait_for_timeout(400)
+    check('打开机器面板后按需请求 /api/node-sessions/machines 恰好 1 次',
+          len(machines_reqs) == 1, machines_reqs)
+
+    names_1366_open = measure_name_widths(pg)
+    bad_1366_open = [x for x in names_1366_open if x['width'] < x['min6']]
+    check('1366×768 开面板：清单每行名字宽度 >= 6 个汉字（含「盯着」+「停着等你」）',
+          len(names_1366_open) >= 4 and any(x['hasWatch'] for x in names_1366_open) and not bad_1366_open,
+          {'bad': bad_1366_open, 'sample': names_1366_open[:6]})
 
     # 验证排序（红 -> 橙 -> 失联）
     ov_rows = pg.get_by_test_id('machine-overview-row')
@@ -245,17 +280,36 @@ def walk(p):
     check('浅色与深色模式机器面板无发淡文字', not pale_light and not pale_dark, {'light': pale_light[:5], 'dark': pale_dark[:5]})
     pg_dark.context.close()
 
-    # 4) 1093×614 窄屏行为（FIRST-203 #4）：打开时隐藏左清单，关闭后恢复
+    # 4) 1093×614 窄屏行为与名字宽度断言：打开时隐藏左清单，关闭后恢复
     pg_narrow = mk_page(cfg['owner'], 1093, 614)
     pg_narrow.goto(M + '/sessions')
     pg_narrow.get_by_test_id('sessions-machines-toggle').wait_for(timeout=10_000)
+    pg_narrow.locator('[data-testid="session-row-watch"]').first.wait_for(timeout=10_000)
     left_list = pg_narrow.locator('section[aria-label="会话清单"]')
     check('1093×614 打开前左侧会话清单可见', left_list.is_visible())
+    names_1093_closed = measure_name_widths(pg_narrow)
+    bad_1093_closed = [x for x in names_1093_closed if x['width'] < x['min6']]
+    check('1093×614 关面板：清单每行名字宽度 >= 6 个汉字（含「盯着」+「停着等你」）',
+          len(names_1093_closed) >= 4 and any(x['hasWatch'] for x in names_1093_closed) and not bad_1093_closed,
+          {'bad': bad_1093_closed, 'sample': names_1093_closed[:6]})
     pg_narrow.get_by_test_id('sessions-machines-toggle').click()
     pg_narrow.get_by_test_id('machine-panel').wait_for()
     pg_narrow.wait_for_timeout(200)
     check('FIRST-203 #4：1093×614 打开机器面板时隐藏左侧会话清单', not left_list.is_visible())
     check('1093×614 打开机器面板无水平溢出', not pg_narrow.evaluate('document.documentElement.scrollWidth > window.innerWidth'))
+    panel_names_1093_open = pg_narrow.evaluate("""() => {
+      return [...document.querySelectorAll('[data-testid="machine-sessions"] .wm-mp-s-name')].filter(el => el.offsetParent !== null).map(el => {
+        const rect = el.getBoundingClientRect();
+        const fs = parseFloat(getComputedStyle(el).fontSize) || 14;
+        const min6 = Math.round(fs * 6 * 10) / 10;
+        const ok = rect.width >= min6 || el.scrollWidth <= rect.width + 1;
+        return { name: el.textContent?.trim() ?? '', width: Math.round(rect.width * 10) / 10, scrollWidth: el.scrollWidth, min6, ok };
+      });
+    }""")
+    bad_panel_1093_open = [x for x in panel_names_1093_open if not x['ok']]
+    check('1093×614 开面板：机器面板内会话名完整可见或宽度 >= 6 个汉字',
+          len(panel_names_1093_open) >= 3 and not bad_panel_1093_open,
+          {'bad': bad_panel_1093_open, 'sample': panel_names_1093_open[:5]})
     shot(pg_narrow, 'machine-panel-1093-light.png')
     pg_narrow.get_by_role('button', name='深色').click()
     pg_narrow.wait_for_timeout(150)
@@ -265,6 +319,11 @@ def walk(p):
     pg_narrow.get_by_test_id('machine-panel-close').click()
     pg_narrow.wait_for_timeout(200)
     check('FIRST-203 #4：1093×614 关闭机器面板后恢复左侧会话清单', left_list.is_visible())
+    names_1093_after = measure_name_widths(pg_narrow)
+    bad_1093_after = [x for x in names_1093_after if x['width'] < x['min6']]
+    check('1093×614 关面板恢复后：清单每行名字宽度 >= 6 个汉字',
+          len(names_1093_after) >= 4 and not bad_1093_after,
+          {'bad': bad_1093_after, 'sample': names_1093_after[:6]})
     pg_narrow.context.close()
 
     # 5) 全健康机器时，按钮不显示 0 角标

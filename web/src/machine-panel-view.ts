@@ -10,6 +10,37 @@
 import { deskPlace, placesOf, type NodeList, type Row } from './sessions-view.ts';
 
 export const MACHINE_STALE_MS = 40 * 60_000;
+/** 机器历史最多每分钟自动读一次；只在面板打开且页面可见时触发。 */
+export const MACHINE_HISTORY_MIN_INTERVAL_MS = 60_000;
+
+export interface MachineHistoryGate {
+  /** 尝试触发一次历史读取；仅在面板打开、页面在前台、节点可用、未在途且满间隔（或手动强制刷新）时执行。 */
+  request(opts: { open: boolean; hidden: boolean; unavailable?: boolean; force?: boolean; now?: number }): boolean;
+  /** 实际发起的请求次数。 */
+  readonly calls: number;
+}
+
+/** 机器历史读取节流闸门：角标改用清单自带数，历史只在面板打开时按需读，最多 1 分钟 1 次，后台不读。 */
+export function createMachineHistoryGate(
+  load: () => Promise<void> | void,
+  minIntervalMs = MACHINE_HISTORY_MIN_INTERVAL_MS,
+): MachineHistoryGate {
+  let lastAt = -Infinity;
+  let inFlight = false;
+  let calls = 0;
+  return {
+    get calls() { return calls; },
+    request({ open, hidden, unavailable = false, force = false, now = Date.now() }) {
+      if (!open || hidden || unavailable || inFlight) return false;
+      if (!force && now - lastAt < minIntervalMs) return false;
+      lastAt = now;
+      calls += 1;
+      inFlight = true;
+      void Promise.resolve(load()).finally(() => { inFlight = false; });
+      return true;
+    },
+  };
+}
 
 export type MachineSystem = 'windows' | 'mac' | 'linux' | 'wsl';
 export type SessionMemoryHow = 'measured' | 'shared' | 'estimate';

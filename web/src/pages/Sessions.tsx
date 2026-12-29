@@ -41,7 +41,7 @@ import type { FileAsked } from '../cordis-shell/conversation-host';
 import { createDesk, keptIn } from '../cordis-shell/seat-conversation/drafts';
 import { nameOf, type Choice } from '../choice-view';
 import { DONE } from '../closing-view';
-import { buildMachineCards, type MachineHistoryPoint, type MachineStat } from '../machine-panel-view';
+import { buildMachineCards, createMachineHistoryGate, MACHINE_HISTORY_MIN_INTERVAL_MS, type MachineHistoryPoint, type MachineStat } from '../machine-panel-view';
 import { decideDraft, getMachinesHistory, sessionChannel, setSessionWatch } from '../node-session';
 import { askFor, opening as handsAsked, toOpen, type Use } from '../open-hands';
 import { noteSaid } from '../owner-asks';
@@ -101,7 +101,7 @@ export default function Sessions() {
   const [machinesOpen, setMachinesOpen] = useState(false);
   const [machineHistory, setMachineHistory] = useState<{ machines: MachineStat[]; history: Record<string, MachineHistoryPoint[]> }>({ machines: [], history: {} });
   const [machinesLoading, setMachinesLoading] = useState(false);
-  const refreshMachines = useCallback(async () => {
+  const loadMachinesHistory = useCallback(async () => {
     setMachinesLoading(true);
     try {
       const data = await getMachinesHistory();
@@ -112,7 +112,22 @@ export default function Sessions() {
       setMachinesLoading(false);
     }
   }, []);
-  useEffect(() => { if (lists && !problem?.unavailable) void refreshMachines(); }, [lists, problem?.unavailable, refreshMachines]);
+  const machineHistoryGate = useMemo(() => createMachineHistoryGate(loadMachinesHistory), [loadMachinesHistory]);
+  const requestMachinesHistory = useCallback((force = false) => {
+    const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    machineHistoryGate.request({ open: machinesOpen, hidden, unavailable: !!problem?.unavailable, force });
+  }, [machineHistoryGate, machinesOpen, problem?.unavailable]);
+  useEffect(() => {
+    if (!machinesOpen || problem?.unavailable) return;
+    requestMachinesHistory(false);
+    const timer = window.setInterval(() => requestMachinesHistory(false), MACHINE_HISTORY_MIN_INTERVAL_MS);
+    const onVisible = () => requestMachinesHistory(false);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [machinesOpen, problem?.unavailable, requestMachinesHistory]);
   const machineCards = useMemo(
     () => buildMachineCards(lists ?? [], rows, machineHistory.machines, machineHistory.history),
     [lists, rows, machineHistory],
@@ -218,7 +233,7 @@ export default function Sessions() {
                 : '没有会话在等你，说完的你也都看过了。点左边一个，看它最近做了什么。'}</p>}
       </section>
       {!opening && row && file?.row === row.key && <FilePane node={row.node} session={row.id} folder={row.folder} file={file} onOpen={openHands} hold={() => hold.current()} onClose={() => { hold.current(); setFile(null); }} />}
-      {machinesOpen && <MachinePanel cards={machineCards} pickedSessionKey={row?.key} loading={machinesLoading} onPickSession={(r) => pick(r)} onRefresh={() => { nodesAgain(); void refreshMachines(); }} onClose={() => { hold.current(); setMachinesOpen(false); }} />}
+      {machinesOpen && <MachinePanel cards={machineCards} pickedSessionKey={row?.key} loading={machinesLoading} onPickSession={(r) => pick(r)} onRefresh={() => { nodesAgain(); requestMachinesHistory(true); }} onClose={() => { hold.current(); setMachinesOpen(false); }} />}
     </div>}
     {handsOf && <OpenHands {...handsOf} onClose={() => setHandsOf(null)} />}
   </WmPage>;

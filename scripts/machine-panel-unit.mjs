@@ -9,9 +9,11 @@
  */
 import assert from 'node:assert/strict';
 import {
+  MACHINE_HISTORY_MIN_INTERVAL_MS,
   MACHINE_STALE_MS,
   buildMachineCards,
   buildMachineSessions,
+  createMachineHistoryGate,
   formatClock,
   machineBadgeCounts,
   mergeStats,
@@ -137,6 +139,53 @@ const mkRow = (overrides) => ({
     ['asleep', '睡着的 DSH', '睡着，不占'],
   ]);
   assert.equal(items[1].groupRows?.length, 2);
+}
+
+// 4. 机器历史读取节流：面板关闭时不读（角标用清单自带数）；打开后最多 1 分钟 1 次；页面在后台时不读
+{
+  let requested = 0;
+  let resolveInFlight;
+  const gate = createMachineHistoryGate(() => {
+    requested += 1;
+    return new Promise((resolve) => { resolveInFlight = resolve; });
+  }, MACHINE_HISTORY_MIN_INTERVAL_MS);
+
+  // 面板关闭时清单连回 5 次也不发历史请求
+  for (let i = 0; i < 5; i += 1) {
+    assert.equal(gate.request({ open: false, hidden: false, now: NOW + i * 1_000 }), false);
+  }
+  assert.equal(requested, 0);
+  assert.equal(gate.calls, 0);
+
+  // 打开面板触发首次读取；在途期间重复触发不并发
+  assert.equal(gate.request({ open: true, hidden: false, now: NOW + 10_000 }), true);
+  assert.equal(gate.request({ open: true, hidden: false, now: NOW + 10_500 }), false);
+  assert.equal(requested, 1);
+  resolveInFlight();
+  await Promise.resolve();
+
+  // 1 分钟内无论清单变动或开关面板都不再读
+  assert.equal(gate.request({ open: true, hidden: false, now: NOW + 30_000 }), false);
+  assert.equal(gate.request({ open: true, hidden: false, now: NOW + 69_999 }), false);
+  assert.equal(requested, 1);
+
+  // 页面在后台时即使超过 1 分钟也不读
+  assert.equal(gate.request({ open: true, hidden: true, now: NOW + 120_000 }), false);
+  assert.equal(requested, 1);
+
+  // 切回前台且满 1 分钟才再读一次
+  assert.equal(gate.request({ open: true, hidden: false, now: NOW + 120_000 }), true);
+  assert.equal(requested, 2);
+  resolveInFlight();
+  await Promise.resolve();
+
+  // 手动点刷新可立即强制读一次（前台且开着面板），但不可用或后台仍拒绝
+  assert.equal(gate.request({ open: true, hidden: true, force: true, now: NOW + 121_000 }), false);
+  assert.equal(gate.request({ open: true, hidden: false, unavailable: true, force: true, now: NOW + 121_000 }), false);
+  assert.equal(gate.request({ open: true, hidden: false, force: true, now: NOW + 121_000 }), true);
+  assert.equal(requested, 3);
+  resolveInFlight();
+  await Promise.resolve();
 }
 
 console.log('machine-panel-unit: PASS');

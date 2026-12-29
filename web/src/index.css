@@ -1693,10 +1693,12 @@ button.wm-ss-row { cursor: pointer; }
 .wm-ss-do { display: flex; gap: var(--wm-space-2); padding: 0 10px 6px; }
 .wm-ss-out { display: flex; align-items: center; padding-right: var(--wm-space-3); }
 .wm-ss-out > div { flex: 1; min-width: 0; }
-.wm-ss-name { display: flex; align-items: center; gap: var(--wm-space-2); }
-.wm-ss-name b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--wm-font-weight-body-strong); }
-.wm-ss-watch-tag { flex: none; display: inline-flex; align-items: center; padding: 1px 6px; border: 1px solid var(--wm-color-primary); border-radius: var(--wm-radius-sm); background: var(--wm-color-primary-subtle); color: var(--wm-color-primary); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-caption-strong); line-height: 18px; white-space: nowrap; }
-.wm-ss-name .ant-typography { flex: none; margin-left: auto; font-size: var(--wm-font-size-caption); }
+/* 名字至少留 6 个汉字宽；宽度吃紧时先让时间、再让「盯着」折到第二行，避免把名字挤没。 */
+.wm-ss-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--wm-space-1); }
+.wm-ss-name b { order: 1; flex: 1 1 6.5em; min-width: min(100%, 6.5em); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--wm-font-weight-body-strong); }
+.wm-ss-name .wm-ss-sign { order: 2; padding-inline: 6px; }
+.wm-ss-watch-tag { order: 3; flex: none; display: inline-flex; align-items: center; padding: 1px 5px; border: 1px solid var(--wm-color-primary); border-radius: var(--wm-radius-sm); background: var(--wm-color-primary-subtle); color: var(--wm-color-primary); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-caption-strong); line-height: 18px; white-space: nowrap; }
+.wm-ss-name .ant-typography { order: 4; flex: none; margin-left: auto; font-size: var(--wm-font-size-caption); white-space: nowrap; }
 [data-tone=plain] .wm-ss-name b { color: var(--wm-color-text-secondary); font-weight: var(--wm-font-weight-body); }
 .wm-ss-quiet { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); overflow-wrap: anywhere; }
 .wm-ss-quiet > b { color: var(--wm-state-ink); font-weight: var(--wm-font-weight-body-strong); }
@@ -1890,7 +1892,7 @@ button.wm-ss-row { cursor: pointer; }
 }
 
 /* ---------- 会话页「机器」停靠面板（方案 B：总览 + 详情，pages/sessions/MachinePanel.tsx） ---------- */
-.wm-ss-two:has(> .wm-mp) { grid-template-columns: 236px minmax(340px, 1fr) 444px; }
+.wm-ss-two:has(> .wm-mp) { grid-template-columns: 244px minmax(340px, 1fr) 440px; }
 @media (max-width: 1279px) {
   .wm-ss-two:has(> .wm-mp) { grid-template-columns: minmax(0, 1fr) clamp(380px, 46%, 456px); }
   .wm-ss-two:has(> .wm-mp) > :first-child { display: none; }
