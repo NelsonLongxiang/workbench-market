@@ -57,6 +57,8 @@ try {
   const business = [{ ...step, key: 'review', title: '复核', after: [] }, { ...step, key: 'accept', title: '验收', after: ['review'], pending: '待确定使用方' }];
   const work = [{ ...step, key: 'a', after: [], business: ['review'] }, { ...step, key: 'b', after: ['a'], business: ['review'] }];
   const map = { schema_version: 1, goal: '交付一份可复核的记录', business, work };
+  const section = { key: 'receive', title: '材料接收与核对', area: '物资', output: '签收单', entry: 'review' };
+  const catalog = { business: [section], work: { owner: '核对员', output: '核对记录', entry: 'b' } };
   const send = (graph) => publish({ slug: 'mapped', kind: 'sop', title: '合成核查', changelog: '核查规则', files: [
     { path: 'sop.yaml', content: yaml(2) },
     { path: 'sop-process.json', content: typeof graph === 'string' ? graph : JSON.stringify(graph) },
@@ -92,6 +94,12 @@ try {
     ['业务成环', { ...map, business: [{ ...business[0], after: ['accept'] }, business[1]] }],
     ['工作成环', { ...map, work: [{ ...work[0], after: ['b'] }, work[1]] }],
     ['混入正文', { ...map, work: [{ ...work[0], body: '多余字段' }] }],
+    ['目录重复业务标识', { ...map, catalog: { business: [section, section] } }],
+    ['目录跨版步骤', { ...map, catalog: { ...catalog, work: { entry: 'old' } } }],
+    ['目录没有业务范围', { ...map, catalog: { business: [section, { ...section, key: 'other' }] } }],
+    ['目录业务入口越界', { ...map, catalog: { business: [{ ...section, nodes: ['review'], entry: 'accept' }] } }],
+    ['目录悬空业务节点', { ...map, catalog: { business: [{ ...section, nodes: ['review', 'missing'] }] } }],
+    ['目录未声明的执行地址', { ...map, catalog: { ...catalog, work: { url: '/run' } } }],
   ]) {
     const res = await send(bad);
     ok('同步拒绝' + label, !res.ok && (await res.text()).includes('sop-process.json'), String(res.status));
@@ -129,6 +137,12 @@ try {
   const added = await readMap();
   ok('市场给已发布版本补图，无须重发或重启', (await card()).has_process_map && added.body?.process_map?.goal === supplement.goal
     && added.body?.version === 3 && added.body?.active_version === 3 && !(await call('GET', '/api/sops/mapped/definition')).body.process_map);
+  attach(3, { ...supplement, catalog });
+  const listed = (await readMap()).body?.process_map?.catalog;
+  ok('独立业务名称和工作入口按版本读取，目录信息不扩大清单和历史定义', listed?.business[0].title === section.title
+    && listed?.work.entry === 'b' && !JSON.stringify(await card()).includes(section.title) && !(await readMap('&version=1')).body?.process_map?.catalog);
+  attach(3, { ...supplement, catalog: { business: [{ ...section, nodes: ['review'] }, { ...section, key: 'check', title: '清单复核', nodes: ['review', 'accept'] }] } });
+  ok('同一工作可支撑两套业务，允许共享环节', (await readMap()).body?.process_map?.catalog?.business.length === 2);
   ok('补图前后执行记录与版本不变', before?.status === 'running' && before.sop_version === 3 && JSON.stringify(await readRun()) === JSON.stringify(before));
   rmSync(join(folder, 'v3.json'));
   ok('撤下补图后原入口自动恢复', !(await card()).has_process_map && !(await readMap()).body?.process_map);
