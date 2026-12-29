@@ -293,27 +293,27 @@ export async function getMe(): Promise<{ authenticated?: boolean; login?: string
 
 /** 工作台市场（照原型重做的 /market）：工作台、流程、技能、在办的流程四个来源各读各的，返回状态码让页面给说法；
  *  不走 apiFetch（读不到不弹管理员口令）。带上口令头：管理员用口令时和别处看到的一样。断网当状态码 0 */
-async function marketGet(url: string): Promise<{ status: number; body: unknown }> {
+async function marketGet(url: string, signal?: AbortSignal): Promise<{ status: number; body: unknown }> {
   try {
     const token = getAdminToken();
-    const r = await fetch(url, { headers: token ? { 'X-Admin-Token': token } : {} });
+    const r = await fetch(url, { headers: token ? { 'X-Admin-Token': token } : {}, signal });
     if (loginRequired(r)) { redirectToLogin(); return { status: 401, body: null }; }
     return { status: r.status, body: await r.json().catch(() => null) };
   } catch { return { status: 0, body: null }; }
 }
-export const getMarketWorkbenches = () => marketGet('/api/workbenches');
+export const getMarketWorkbenches = (signal?: AbortSignal) => marketGet('/api/workbenches', signal);
 /** 市场的公开巡检设置（不弹口令，用于判断是否关闭定期健康巡检，#1220） */
-export const getMarketSettings = () => marketGet('/api/settings');
+export const getMarketSettings = (signal?: AbortSignal) => marketGet('/api/settings', signal);
 /** 市场的连接器（MCP 上游）：只给管理员，页面只在管理员身份下才调 */
-export const getMarketConnectors = () => marketGet('/api/mcp/upstreams');
+export const getMarketConnectors = (signal?: AbortSignal) => marketGet('/api/mcp/upstreams', signal);
 /** 单个台的详情页（/market/wb/:id）：带状态码，让页面分「不在了」「没权限」「读不到」 */
 export const getMarketWorkbench = (id: number) => marketGet(`/api/workbenches/${id}`);
-export const getMarketSops = () => marketGet('/api/sops');
-export const getMarketSkills = () => marketGet('/api/skills');
+export const getMarketSops = (signal?: AbortSignal) => marketGet('/api/sops', signal);
+export const getMarketSkills = (signal?: AbortSignal) => marketGet('/api/skills', signal);
 export const getMarketSkillVersions = (slug: string) => marketGet(`/api/skills/${encodeURIComponent(slug)}/versions`);
 /** 技能当前版本里的一个文件，连同文件清单 */
 export const getMarketSkillFile = (slug: string, path: string) => marketGet(`/api/skills/${encodeURIComponent(slug)}/file?path=${encodeURIComponent(path)}`);
-export const getMarketRunningSops = () => marketGet('/api/sop/runs/active');
+export const getMarketRunningSops = (signal?: AbortSignal) => marketGet('/api/sop/runs/active', signal);
 
 /** 「谁能做什么」（照原型重做的 /access）：授予、主体、角色、角色矩阵各读各的，返回状态码让页面给说法；核准、不给（撤销待核的授予）也一样。
  *  不走 apiFetch（被拒时不弹管理员口令，页面自己说）。带上口令头：管理员用口令时能看全部。断网当状态码 0 */

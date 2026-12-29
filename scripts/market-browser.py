@@ -66,6 +66,7 @@ with sync_playwright() as p:
     tabs = [t.strip() for t in pg.locator('.wm-mkt-tab').all_inner_texts()]
     check('不是管理员：分类只有 全部 / 工作台 / 流程 / 技能，连接器不出现、也不去问', tabs == ['全部', '工作台', '流程', '技能'] and upstream_asked == [], (tabs, upstream_asked))
     pg.goto(M + '/market?k=连接器'); pg.wait_for_selector('[data-testid=mkt-card]')
+    pg.locator('.wm-mkt-loading').wait_for(state='hidden')
     check('不是管理员地址里带 ?k=连接器：落「全部」，仍不去问', pg.locator('.wm-mkt-tab.on').inner_text().strip() == '全部' and upstream_asked == [], upstream_asked)
     check('合成数据里有工作台和流程（不然后面是空过）', len(wbs) >= 2 and len(sops) >= 1 and want >= 3, (len(wbs), len(sops)))
     cards = pg.locator('[data-testid=mkt-card]')
@@ -102,6 +103,7 @@ with sync_playwright() as p:
     kinds = set(pg.evaluate("[...document.querySelectorAll('[data-testid=mkt-card]')].map(e=>e.dataset.kind)"))
     check('切到「流程」：地址带 ?k=流程，只剩流程', '?k=' in pg.url and kinds == {'流程'} and pg.locator('[data-testid=mkt-card]').count() == len(sops), (pg.url, kinds))
     pg.reload(); pg.wait_for_selector('[data-testid=mkt-card]')
+    pg.locator('.wm-mkt-loading').wait_for(state='hidden')
     check('没有业务图时直接列出工作流程，保留步骤入口且不显示执行按钮',
           pg.get_by_test_id('flow-view-work').get_attribute('aria-pressed') == 'true'
           and pg.get_by_test_id('mkt-process').count() == len(sops)
@@ -113,15 +115,82 @@ with sync_playwright() as p:
         desc = pg.locator('.ant-empty-description').all_inner_texts()
         check('「技能」空着：说为什么空、下一步，不写「暂无数据」', len(desc) == 1 and '还没有发布的技能' in desc[0] and '暂无数据' not in pg.locator('.wm-page-body').inner_text(), desc)
 
+    # 把应答留在手里再看页面，避免以机器快慢判断有没有互相等待。
+    fast = ctx.new_page(); fast.set_default_timeout(10000); slow(fast)
+    requested, held_grants, held_slow, held_settings, held_skills = [], [], [], [], []
+    fast.on('request', lambda r: requested.append(r.url[len(M):].split('?')[0]) if r.url.startswith(M + '/api/') else None)
+    fast.route('**/api/admin/whoami', lambda r: held_grants.append(r))
+    fast.route('**/api/settings', lambda r: held_settings.append(r))
+    fast.route('**/api/skills', lambda r: held_skills.append(r))
+    sample = [{'slug': slug, 'title': title, 'active_version': 1, 'status': 'published', 'has_process_map': slug == 'pack'}
+              for slug, title in [('pack', '包装交付'), ('sort', '分拣复核')]]
+    fast.route('**/api/sops', lambda r: r.fulfill(json=sample))
+    graph = {'goal': '完成交付', 'business': [{'key': 'ship', 'title': '交付', 'after': [], 'output': '签收单'}],
+             'work': [{'key': 'pack', 'title': '包装', 'after': [], 'output': '包裹', 'business': ['ship']}]}
+    fast.route('**/api/sops/pack/definition?*', lambda r: r.fulfill(json=dict(sample[0], version=1, steps=[], process_map=graph)))
+    fast.route('**/api/sops/sort/definition?*', lambda r: held_slow.append(r))
+    fast.goto(M + '/market?k=流程')
+    directory = fast.get_by_test_id('flow-directory')
+    soft(lambda: directory.get_by_test_id('flow-peer').wait_for(timeout=4000))
+    check('流程直达只读规程，慢定义不挡已有业务图，也不误报失败', directory.get_by_test_id('flow-peer').count() == 1
+          and len(held_slow) == 1 and directory.get_by_role('status').count() == 1 and not directory.locator('.ant-alert').count()
+          and not any(p in requested for p in ('/api/skills', '/api/workbenches', '/api/settings', '/api/mcp/upstreams', '/api/sop/runs/active')), requested)
+    held_grants.pop().fulfill(json={'via': 'grant', 'login': 'user:sample'})
+    fast.get_by_test_id('mkt-tab-连接器').wait_for()
+    check('授予确认不重复读清单与定义，也不提前问连接器', requested.count('/api/sops') == 1 and
+          requested.count('/api/sops/pack/definition') == 1 and '/api/mcp/upstreams' not in requested, requested)
+    fast.get_by_test_id('flow-view-work').click()
+    fast.get_by_test_id('mkt-search').fill('盘点')
+    fast.wait_for_function("() => new URLSearchParams(location.search).get('q') === '盘点' && !document.querySelector('.wm-dir-card')")
+    check('仍有定义待回时不提前报没有匹配', not directory.locator('.ant-empty, .ant-alert').count())
+    held_slow.pop().fulfill(json=dict(sample[1], version=1, steps=[{'key': 'count', 'title': '盘点'}]))
+    fast.get_by_text('匹配步骤 · 盘点').wait_for()
+    check('最后一份定义到达后按当前词和视角补齐', not directory.get_by_role('status').count()
+          and fast.get_by_test_id('flow-view-work').get_attribute('aria-pressed') == 'true')
+    fast.close()
+    fast = ctx.new_page(); fast.set_default_timeout(10000); slow(fast)
+    requested.clear(); held_settings.clear(); held_skills.clear()
+    fast.on('request', lambda r: requested.append(r.url[len(M):].split('?')[0]) if r.url.startswith(M + '/api/') else None)
+    fast.route('**/api/settings', lambda r: held_settings.append(r))
+    fast.route('**/api/skills', lambda r: held_skills.append(r))
+    fast.goto(M + '/market?k=工作台')
+    bench = fast.locator('[data-testid=mkt-card][data-kind=工作台]')
+    soft(lambda: bench.first.wait_for(timeout=4000))
+    check('工作台直达不读流程、技能，慢巡检设置不挡卡片', bench.count() > 0 and len(held_settings) == 1
+          and '/api/sops' not in requested and not held_skills, requested)
+    held_settings.pop().fulfill(json={'health_interval_seconds': 0})
+    fast.get_by_test_id('mkt-tab-全部').click()
+    soft(lambda: fast.locator('[data-testid=mkt-section][data-kind=流程]').wait_for(timeout=4000))
+    check('全部也能先看已返回的栏目，不重复读台', bench.count() > 0 and requested.count('/api/workbenches') == 1
+          and len(held_skills) == 1 and fast.locator('[data-testid=mkt-section][data-kind=流程]').count() == 1, requested)
+    fast.get_by_test_id('mkt-tab-工作台').click()
+    fast.locator('[data-testid=mkt-tab-工作台][aria-selected=true]').wait_for()
+    fast.route('**/api/skills', lambda r: r.fulfill(json=[{'slug': 'latest', 'name': '新条目', 'versions': 1}]))
+    fast.get_by_test_id('mkt-tab-技能').click()
+    fast.get_by_test_id('mkt-card').filter(has_text='新条目').wait_for()
+    held_skills.pop().fulfill(json=[{'slug': 'earlier', 'name': '过期条目', 'versions': 1}])
+    fast.get_by_test_id('mkt-tab-工作台').click()
+    bench.first.wait_for()
+    fast.get_by_test_id('mkt-tab-技能').click()
+    fast.get_by_test_id('mkt-card').first.wait_for()
+    check('较早的应答不覆盖新栏目', '新条目' in fast.get_by_test_id('mkt-card').inner_text())
+    fast.get_by_test_id('mkt-tab-工作台').click()
+    set_token(fast)
+    fast.get_by_test_id('mkt-manage').wait_for()
+    bench.first.wait_for()
+    check('离开后重读未完成的栏目，显式换口令再读清单', requested.count('/api/skills') == 2
+          and requested.count('/api/workbenches') == 2 and '/api/mcp/upstreams' not in requested, requested)
+    fast.close()
+
     # 一个来源坏了不拖垮整页
     pg2 = ctx.new_page(); pg2.set_default_timeout(10000); slow(pg2)
     pg2.route('**/api/skills', lambda r: r.fulfill(status=500, content_type='application/json', body='{"error":"boom"}'))
     pg2.route('**/api/workbenches', lambda r: r.fulfill(status=200, content_type='application/json', body='{"not":"an array"}'))
     pg2.goto(M + '/market'); pg2.wait_for_selector('[data-testid=mkt-card]')
+    pg2.locator('.wm-mkt-loading').wait_for(state='hidden')
     check('技能读不到：给「读不到技能，稍后再试」', pg2.locator('.ant-alert', has_text='读不到技能，稍后再试').count() == 1)
     check('工作台应答形状不对：按空处理，流程照常显示', pg2.locator('[data-testid=mkt-card][data-kind=流程]').count() == len(sops) and pg2.locator('[data-testid=mkt-card][data-kind=工作台]').count() == 0)
-    # 证明「没有」：几个来源是一起取（Promise.all）、全部回来后在同一次渲染里画卡片和各类提示的。
-    # 先等这一批画完：骨架屏没了，且卡片、空状态或提示出现了（回归时提示就在这一次里），再看没提技能
+    # 单独进入工作台，等本栏目结束加载，再确认没有带出技能的错误。
     pg2.goto(M + '/market?k=工作台')
     soft(lambda: pg2.wait_for_function("() => !!document.querySelector('.wm-mkt-tabs') && !document.querySelector('.ant-skeleton') && !!document.querySelector('[data-testid=mkt-card], .ant-empty, .wm-mkt-alert')", timeout=10000))
     check('只看「技能」以外的类：不提技能的问题', pg2.locator('.ant-alert', has_text='技能').count() == 0)
@@ -131,6 +200,7 @@ with sync_playwright() as p:
     pg2.route('**/api/skills', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(LOTS)))
     in_skills, go = pg2.locator('[data-testid=mkt-section][data-kind=技能] [data-testid=mkt-card]'), pg2.locator('[data-testid=mkt-more]')
     pg2.goto(M + '/market'); in_skills.first.wait_for()
+    pg2.locator('.wm-mkt-loading').wait_for(state='hidden')
     check('「全部」里技能只列一行，写着还有几个；工作台一个不少', in_skills.count() == 3 and go.all_inner_texts() == ['还有 37 个技能，看全部 →'] and pg2.locator('[data-testid=mkt-card][data-kind=工作台]').count() == len(wbs), (in_skills.count(), go.all_inner_texts()))
     pg2.locator('[data-testid=mkt-search]').fill('合成技能'); soft(lambda: pg2.wait_for_function("() => document.querySelectorAll('[data-testid=mkt-card][data-kind=技能]').length === 9"))
     pager = pg2.locator('[data-testid=mkt-pager]'); told = pager.inner_text().split('\n')[0]
