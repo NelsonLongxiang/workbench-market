@@ -5,7 +5,7 @@
  *   · 节点右侧抽屉：绑定元领域、名词解释、补充词条（带字数统计）、向下分叉、本人/管理员撤回。
  */
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Alert, App, Button, Card, Col, Divider, Drawer, Dropdown, Empty, Form, Input, List, Modal, Popconfirm, Progress, Row, Segmented, Select, Skeleton, Space, Table, Tag, Typography,
 } from 'antd';
@@ -17,6 +17,7 @@ import WmPage from '../../components/WmPage';
 import RelTime from '../../components/RelTime';
 import { attentionChanged, getMarketSkillFile } from '../../api';
 import { skillHref } from '../../market-view';
+import { activeEntry, methodHref } from '../../process-terms';
 import { buildAgentGuidePrompt, copyTextWithFallback } from './agent-guide';
 import {
   fmtBig, knowledgeTreeApi,
@@ -142,6 +143,22 @@ export default function KnowledgeTree() {
 
   // 待审分叉弹窗（支持 ?proposal=<id> 直达）
   const [searchParams, setSearchParams] = useSearchParams();
+  const entryId = searchParams.has('proposal') ? null : searchParams.get('entry');
+  const entry = useMemo(() => tree && entryId && /^[1-9]\d*$/.test(entryId) ? activeEntry(tree, Number(entryId)) : undefined,
+    [tree, entryId]);
+  const targetEntry = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!entry) return;
+    setSelectedId(entry.domain_id);
+    setDrawerOpen(true);
+    setDrawerMetaExpanded(false);
+  }, [entry?.id, entry?.domain_id]);
+  const clearEntry = () => {
+    if (entryId === null) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('entry');
+    setSearchParams(next, { replace: true });
+  };
   const [proposalModalOpen, setProposalModalOpen] = useState(false);
   const [activeProposal, setActiveProposal] = useState<EnrichedBranchProposal | null>(null);
   const [proposalBusy, setProposalBusy] = useState(false);
@@ -801,6 +818,9 @@ export default function KnowledgeTree() {
           </div>
         )}
 
+        {entryId !== null && tree && !error && !entry && <Alert type="warning" showIcon
+          message="当前找不到该有效词条，请核对词条是否已撤回或不可见。"
+          action={<Button size="small" onClick={clearEntry}>返回知识树</Button>} />}
         {error && (
           <Alert
             type="warning"
@@ -1288,7 +1308,8 @@ export default function KnowledgeTree() {
       <Drawer
         open={drawerOpen}
         width={520}
-        onClose={() => setDrawerOpen(false)}
+        afterOpenChange={open => { if (open) targetEntry.current?.scrollIntoView({ block: 'nearest' }); }}
+        onClose={() => { setDrawerOpen(false); clearEntry(); }}
         title={selectedDomain ? (
           <Space size={6} wrap>
             {selectedDomain.locked && <LockOutlined className="wm-kt-lock-icon" />}
@@ -1469,7 +1490,7 @@ export default function KnowledgeTree() {
                     );
                   }
                   return (
-                    <List.Item className="wm-kt-list-flush wm-kt-drawer-item" actions={actions}>
+                    <List.Item className={'wm-kt-list-flush wm-kt-drawer-item' + (k.id === entry?.id ? ' wm-kt-linked' : '')} actions={actions}>
                       <List.Item.Meta
                         title={(
                           <Space size={6} wrap>
@@ -1481,7 +1502,13 @@ export default function KnowledgeTree() {
                             </Typography.Text>
                           </Space>
                         )}
-                        description={k.definition}
+                        description={<div ref={k.id === entry?.id ? targetEntry : undefined}>
+                          {k.definition}
+                          {activeMetaIds.has(selectedDomain.meta_domain_id) && selectedDomain.status !== 'withdrawn' &&
+                            k.status !== 'withdrawn' && k.definition.trim() && k.domain_id === selectedDomain.id &&
+                            <div><Link className="wm-tap" to={methodHref(k.id)} data-testid={'kt-flow-' + k.id}
+                              aria-label={'查引用流程，' + k.term}>查引用流程 <RightOutlined /></Link></div>}
+                        </div>}
                       />
                     </List.Item>
                   );

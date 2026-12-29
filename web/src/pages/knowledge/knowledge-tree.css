@@ -384,6 +384,12 @@
   padding-bottom: var(--wm-space-2);
 }
 
+.wm-kt-drawer-item.wm-kt-linked {
+  background: var(--wm-color-primary-subtle);
+  box-shadow: inset 3px 0 var(--wm-color-primary);
+  padding-inline: var(--wm-space-2);
+}
+
 .wm-kt-drawer-field {
   margin-bottom: var(--wm-space-2);
 }

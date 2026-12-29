@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { startFakeGithub, ghPublish } from './github-fixture.mjs';
+import { depthFormula, milestoneOf, realRingsFormula } from '../server/src/knowledge-tree-math.ts';
 
 if (!existsSync('web/dist/index.html')) { console.error('缺 web/dist：先跑 pnpm --filter web build'); process.exit(2); }
 const TMP = resolve('tmp/sop-space-browser-' + Date.now().toString(36));
@@ -40,15 +41,18 @@ try {
       work: { owner: '安装员', output: '现场检查单', entry: 'pos' },
     },
     business: [
-      { ...item, key: 'scope', title: '明确范围', after: [] },
-      { ...item, key: 'mount', title: '检查安装', after: ['scope'] },
+      { ...item, key: 'scope', title: '明确范围', input: '使用方提交的设备清单和安装要求', owner: '设备主管', after: [] },
+      { ...item, key: 'mount', title: '检查安装', after: ['scope'], method: '分项核对' },
       { ...item, key: 'power', title: '检查供电', after: ['scope'] },
-      { ...item, key: 'accept', title: '接收确认', after: ['mount', 'power'], pending: '接收人待确认' },
+      { ...item, key: 'accept', title: '接收确认', after: ['mount', 'power'], pending: '接收人待确认',
+        rule: '使用方核对安装与供电记录后签收', output: '签收凭据', owner: '使用方' },
     ],
     work: [
-      { ...item, key: 'pos', after: [], business: ['scope', 'mount'], on_failure: '先更正机位' },
+      { ...item, key: 'pos', after: [], business: ['scope', 'mount'], on_failure: '先更正机位',
+        input: '安装班组派发的机位检查单', method: '分项核对', owner: '安装员' },
       { ...item, key: 'torque', after: ['pos'], business: ['mount'], method: '读数 <b>按原件</b>' },
-      { ...item, key: 'selftest', after: ['pos', 'torque'], business: ['power'] },
+      { ...item, key: 'selftest', after: ['pos', 'torque'], business: ['power'], owner: '检查员',
+        pending: '检查单采用哪个版本', rule: '记录通电自检结果并归档', output: '自检记录' },
     ],
   };
   const pub = await ghPublish(base, gh, { slug: 'rack-check', kind: 'sop', title: '机柜验收', description: '核对机位、扭矩与通电情况，形成现场检查单。', changelog: '首版', files: [
@@ -75,6 +79,11 @@ try {
   const team = (await api('GET', '/.well-known/agent-card.json')).sessionTeams.find((t) => t.name === 'cable-check').team;
   const sent = await api('POST', '/a2a/direct', { team, caller_session: 'dsh/0123void', task_id: 'space-task-1', context_id: 'space-ctx-1', message: JSON.stringify({ sop: { slug: 'cable-check', action: 'start' } }) });
   const cfg = join(TMP, 'browser.json');
+  const real = realRingsFormula(1, 4);
+  writeFileSync(join(TMP, 'tree-state.json'), JSON.stringify({
+    max_depth: 1, formula: depthFormula(1), real_rings: real, next_depth_preview: depthFormula(2), milestone: milestoneOf(real.rings_total),
+    totals: { meta_active: 1, domains: 1, knowledge: 4, contributors: 1, growth_events: 0 }, can: { contribute: false, manage_meta: false },
+  }));
   writeFileSync(cfg, JSON.stringify({ base, control: `http://127.0.0.1:${PORT + 1}`, token: env.ADMIN_TOKEN, slug: 'rack-check', run: run.id, cable: { slug: 'cable-check', stuck: stuck.id, taken: taken.id, sent: sent.sop.run_id }, private: ['A-12', 'SECRET-POS', 'PRIVATE-TORQUE-42', 'report-private.txt'], step_body: 'STEP-BODY-HTML', downloads: join(TMP, 'dl') }));
   const py = spawn(pythonBin(), ['scripts/sop-space-browser.py', cfg], { stdio: 'inherit' });
   code = await new Promise((x, j) => { py.on('error', j); py.on('exit', x); });

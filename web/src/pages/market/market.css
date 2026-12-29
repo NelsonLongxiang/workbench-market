@@ -12,6 +12,9 @@
 .wm-mkt-cell > .wm-mkt-card { flex: 1; min-width: 0; }
 /* 底行给右下角的「详情」让出位置：「打开 →」往左挪两个字加一格间距 */
 .wm-mkt-cell:has(.wm-mkt-detail) .wm-mkt-go { margin-right: calc(2em + var(--wm-space-3)); }
+.wm-mkt-cell.wm-mkt-paired .wm-mkt-go { margin-right: calc(5em + var(--wm-space-3)); white-space: nowrap; }
+.wm-mkt-paired .wm-mkt-foot { flex-wrap: wrap; }
+.wm-mkt-paired .wm-mkt-detail { color: var(--wm-color-primary); }
 .wm-mkt-detail {
   position: absolute; bottom: calc(var(--wm-space-3) + 1px); right: calc(var(--wm-space-4) + 1px);
   min-width: 32px; padding: calc((32px - 1lh) / 2) var(--wm-space-1); margin: calc((1lh - 32px) / 2) calc(-1 * var(--wm-space-1)); border-radius: var(--wm-radius-sm); text-align: center;
