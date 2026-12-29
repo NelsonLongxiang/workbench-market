@@ -117,6 +117,7 @@ with sync_playwright() as p:
             reduced_motion="reduce" if reduced else "no-preference",
         )
         ctx.add_cookies([{"name": "session_id", "value": COOKIE, "url": BASE}])
+        ctx.add_init_script("window.__WM_KT_FORCE_NO_WEBGL__ = true;")
         pg = ctx.new_page()
         pg.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
         pg.on("pageerror", lambda e: page_errors.append(str(e)))

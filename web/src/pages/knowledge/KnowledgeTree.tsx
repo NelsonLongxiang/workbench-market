@@ -4,7 +4,7 @@
  *   · 三主视角：「知识树视图」（横着看 / 圆着看 / 大纲）、「年轮生长视图」（首屏完整年轮 + 破层/撤回流水 + 贡献榜）、「系统元领域」（全员只读，管理员可维护与恢复已撤回记录）；
  *   · 节点右侧抽屉：绑定元领域、名词解释、补充词条（带字数统计）、向下分叉、本人/管理员撤回。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Alert, App, Button, Card, Col, Divider, Drawer, Dropdown, Empty, Form, Input, List, Modal, Popconfirm, Progress, Row, Segmented, Select, Skeleton, Space, Table, Tag, Typography,
@@ -28,6 +28,9 @@ import RingsCanvas from './RingsCanvas';
 import { getMotionState } from './motion-pref';
 import './knowledge-tree.css';
 
+// 立体树按需加载：只有打开「正面看」时才下载 three，其余页面体积不变
+const FrontTree3DCanvas = lazy(() => import('./FrontTree3DCanvas'));
+
 type MainTab = 'tree' | 'rings' | 'meta';
 type TreeViewMode = 'front' | TreeLayoutMode;
 
@@ -45,6 +48,7 @@ export default function KnowledgeTree() {
 
   const [tab, setTab] = useState<MainTab>('tree');
   const [layout, setLayout] = useState<TreeViewMode>('front');
+  const [fallback2DReason, setFallback2DReason] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [depthFilter, setDepthFilter] = useState<number | undefined>(undefined);
   const [metaFilter, setMetaFilter] = useState<string | undefined>(undefined);
@@ -913,25 +917,65 @@ export default function KnowledgeTree() {
               {/* 主内容区 */}
               {tab === 'tree' && (
                 layout === 'front' ? (
-                  <FrontTreeCanvas
-                    domains={tree.domains}
-                    metaDomains={tree.meta_domains}
-                    proposals={pendingProposals}
-                    maxDepth={state.max_depth}
-                    formula={state.formula}
-                    realRings={state.real_rings}
-                    knowledgeCount={state.totals.knowledge}
-                    milestoneName={state.milestone.current.name}
-                    activeBands={rings.active_bands ?? rings.events}
-                    matchedIds={tree.matched_ids}
-                    selectedId={selectedId}
-                    canContribute={canContribute}
-                    canDirectBranch={canDirectBranch}
-                    onSelect={openNode}
-                    onSelectProposal={(pid) => void openProposalModal(pid)}
-                    onBranchFrom={(pid) => void openBranchModal(pid)}
-                    onOpenMetaTab={() => setTab('meta')}
-                  />
+                  fallback2DReason ? (
+                    <div className="wm-kt-front-fallback-wrap">
+                      <Alert
+                        type="info"
+                        showIcon
+                        className="wm-kt-3d-fallback-banner"
+                        data-testid="kt-3d-fallback-banner"
+                        message={fallback2DReason}
+                      />
+                      <FrontTreeCanvas
+                        domains={tree.domains}
+                        metaDomains={tree.meta_domains}
+                        proposals={pendingProposals}
+                        maxDepth={state.max_depth}
+                        formula={state.formula}
+                        realRings={state.real_rings}
+                        knowledgeCount={state.totals.knowledge}
+                        milestoneName={state.milestone.current.name}
+                        activeBands={rings.active_bands ?? rings.events}
+                        matchedIds={tree.matched_ids}
+                        selectedId={selectedId}
+                        canContribute={canContribute}
+                        canDirectBranch={canDirectBranch}
+                        onSelect={openNode}
+                        onSelectProposal={(pid) => void openProposalModal(pid)}
+                        onBranchFrom={(pid) => void openBranchModal(pid)}
+                        onOpenMetaTab={() => setTab('meta')}
+                      />
+                    </div>
+                  ) : (
+                    <Suspense
+                      fallback={(
+                        <div className="wm-kt-front-stage wm-kt-3d-loading" data-testid="kt-3d-loading">
+                          立体树正在长出来…
+                        </div>
+                      )}
+                    >
+                      <FrontTree3DCanvas
+                        domains={tree.domains}
+                        metaDomains={tree.meta_domains}
+                        proposals={pendingProposals}
+                        maxDepth={state.max_depth}
+                        formula={state.formula}
+                        realRings={state.real_rings}
+                        knowledgeCount={state.totals.knowledge}
+                        milestoneName={state.milestone.current.name}
+                        activeBands={rings.active_bands ?? rings.events}
+                        matchedIds={tree.matched_ids}
+                        selectedId={selectedId}
+                        canContribute={canContribute}
+                        canDirectBranch={canDirectBranch}
+                        onSelect={openNode}
+                        onSelectProposal={(pid) => void openProposalModal(pid)}
+                        onBranchFrom={(pid) => void openBranchModal(pid)}
+                        onOpenMetaTab={() => setTab('meta')}
+                        onFallback2D={(reason) => setFallback2DReason(reason)}
+                      />
+                    </Suspense>
+                  )
                 ) : (
                   <TreeCanvas
                     mode={layout}

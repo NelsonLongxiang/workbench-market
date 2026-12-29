@@ -286,7 +286,7 @@ async function main() {
       const gRest = await c.restCall(bare.token, 'knowledge_tree_get', { domain_id: withdrawnDomainId });
       ok('已撤回领域与词条在搜索中彻底不可见，返回空列表与补录提示',
         s1.payload?.items?.length === 0 && s2.payload?.items?.length === 0 && s3.payload?.items?.length === 0
-        && s1.payload?.note === '树上还没有，可以请人到知识树页补上',
+        && s1.payload?.note === '树上还没有，可以用 knowledge_tree_write 写上；没有合适的枝就用 knowledge_tree_propose_branch 提请',
         JSON.stringify([s1.payload, s2.payload, s3.payload]));
       ok('猜中已撤回领域编号在 /mcp 和 /api/mcp-rest 均回「没有这个领域」',
         gMcp.isError && gMcp.text.includes('没有这个领域') && gRest.status === 404 && /没有这个领域/.test(gRest.raw),
