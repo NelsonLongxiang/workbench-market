@@ -1419,76 +1419,9 @@ export class KnowledgeTreeService extends Service {
 
   // ── 只读 MCP 查询（与网页共用同一台库与同一套数据，不另写取数） ──
 
-  /** 构建安全可达索引：过滤已撤回、父链含已撤回/缺失节点、或父链成环的领域，保证 O(N) 不死循环 */
+  /** 构建安全可达索引（纯迭代，零递归，支持 20,000+ 深层单链不爆栈） */
   private buildReachableIndex(meta: MetaDomain[], domains: DomainNode[], knowledge: KnowledgeEntry[]) {
-    const metaById = new Map(meta.map((m) => [m.id, m]));
-    const byId = new Map(domains.map((d) => [d.id, d]));
-    type Reachable = {
-      domain: DomainNode;
-      path: string[];
-      depth: number;
-      metaName: string;
-      category: string;
-    };
-    const resolved = new Map<number, Reachable | null>();
-    const visiting = new Set<number>();
-
-    const resolve = (id: number): Reachable | null => {
-      if (resolved.has(id)) return resolved.get(id)!;
-      if (visiting.has(id)) { resolved.set(id, null); return null; }
-      const d = byId.get(id);
-      if (!d || d.status === 'withdrawn') { resolved.set(id, null); return null; }
-      visiting.add(id);
-      let path: string[];
-      if (d.parent_id === 0) {
-        path = [d.name];
-      } else {
-        const parent = resolve(d.parent_id);
-        if (!parent) {
-          visiting.delete(id);
-          resolved.set(id, null);
-          return null;
-        }
-        path = [...parent.path, d.name];
-      }
-      visiting.delete(id);
-      const m = metaById.get(d.meta_domain_id);
-      const item: Reachable = {
-        domain: d,
-        path,
-        depth: path.length,
-        metaName: m?.name ?? d.meta_domain_id,
-        category: m?.category ?? '',
-      };
-      resolved.set(id, item);
-      return item;
-    };
-
-    const reachableDomains: Reachable[] = [];
-    const reachableById = new Map<number, Reachable>();
-    const childCount = new Map<number, number>();
-    for (const d of domains) {
-      const r = resolve(d.id);
-      if (!r) continue;
-      reachableDomains.push(r);
-      reachableById.set(d.id, r);
-      if (d.parent_id > 0) childCount.set(d.parent_id, (childCount.get(d.parent_id) ?? 0) + 1);
-    }
-    reachableDomains.sort((a, b) => a.domain.id - b.domain.id);
-
-    const reachableKnowledge: KnowledgeEntry[] = [];
-    const knowledgeByDomain = new Map<number, KnowledgeEntry[]>();
-    for (const k of knowledge) {
-      if (k.status === 'withdrawn' || !reachableById.has(k.domain_id)) continue;
-      reachableKnowledge.push(k);
-      const list = knowledgeByDomain.get(k.domain_id);
-      if (list) list.push(k); else knowledgeByDomain.set(k.domain_id, [k]);
-    }
-    reachableKnowledge.sort((a, b) => a.id - b.id);
-    for (const list of knowledgeByDomain.values()) list.sort((a, b) => a.id - b.id);
-
-    const maxDepth = reachableDomains.reduce((m, r) => Math.max(m, r.depth), 0);
-    return { reachableDomains, reachableById, childCount, reachableKnowledge, knowledgeByDomain, maxDepth };
+    return buildReachableKnowledgeTreeIndex(meta, domains, knowledge);
   }
 
   /** 只读 MCP 搜索：搜领域名、名词、解释；解释超 300 字截断并标明剩余字数；单次应答严控在 64 KB 以内 */
@@ -1543,7 +1476,7 @@ export class KnowledgeTreeService extends Service {
       this.allDomains(s),
       this.allKnowledge(s),
     ]);
-    const { reachableDomains, reachableById, reachableKnowledge, knowledgeByDomain } = this.buildReachableIndex(meta, domains, knowledge);
+    const { reachableDomains, reachableById, reachableKnowledge, knowledgeByDomain, pathOf } = this.buildReachableIndex(meta, domains, knowledge);
     const needle = query.toLowerCase();
 
     const clipDef = (def: string): { text: string; remaining: number } => {
@@ -1582,7 +1515,7 @@ export class KnowledgeTreeService extends Service {
           id: r.domain.id,
           name: r.domain.name,
           definition: '',
-          path: r.path,
+          path: pathOf(r.domain.id, 128),
           meta_domain: r.metaName,
           category: r.category,
           knowledge_count: (knowledgeByDomain.get(r.domain.id) ?? []).length,
@@ -1608,7 +1541,7 @@ export class KnowledgeTreeService extends Service {
           name: k.term,
           definition: clipped.text,
           ...(clipped.remaining > 0 ? { definition_remaining: clipped.remaining } : {}),
-          path: [...r.path, k.term],
+          path: [...pathOf(r.domain.id, 128), k.term],
           meta_domain: r.metaName,
           category: r.category,
           created_by_name: k.created_by_name,
@@ -1679,7 +1612,7 @@ export class KnowledgeTreeService extends Service {
       this.allDomains(s),
       this.allKnowledge(s),
     ]);
-    const { reachableDomains, reachableById, childCount, reachableKnowledge, knowledgeByDomain, maxDepth } = this.buildReachableIndex(meta, domains, knowledge);
+    const { reachableDomains, reachableById, childCount, reachableKnowledge, knowledgeByDomain, maxDepth, pathOf } = this.buildReachableIndex(meta, domains, knowledge);
 
     if (domainId === null) {
       let offset = 0;
@@ -1788,7 +1721,7 @@ export class KnowledgeTreeService extends Service {
       id: target.domain.id,
       name: target.domain.name,
       depth: target.depth,
-      path: target.path,
+      path: pathOf(target.domain.id, 256),
       meta_domain: target.metaName,
       category: target.category,
       created_by_name: target.domain.created_by_name,
@@ -1849,4 +1782,124 @@ export class KnowledgeTreeService extends Service {
       },
     };
   }
+}
+
+export interface ReachableKnowledgeTreeDomain {
+  domain: DomainNode;
+  depth: number;
+  metaName: string;
+  category: string;
+}
+
+/**
+ * 纯迭代构建知识树可达索引（O(N) 时间与空间，无递归调用栈）：
+ *   · 过滤已撤回、父节点缺失/已撤回、以及父链成环的领域，支持 20,000+ 层深单链不爆栈；
+ *   · pathOf(id, maxSegments) 按需迭代回溯路径，超深链中间折叠为「…（省略 N 层）」，避免单条路径撑爆内存或 64 KB 响应上限。
+ */
+export function buildReachableKnowledgeTreeIndex(
+  meta: readonly MetaDomain[],
+  domains: readonly DomainNode[],
+  knowledge: readonly KnowledgeEntry[],
+) {
+  const metaById = new Map(meta.map((m) => [m.id, m]));
+  const byId = new Map(domains.map((d) => [d.id, d]));
+  const resolved = new Map<number, ReachableKnowledgeTreeDomain | null>();
+
+  for (const start of domains) {
+    if (resolved.has(start.id)) continue;
+    const chain: DomainNode[] = [];
+    const onStack = new Set<number>();
+    let curId = start.id;
+    let baseDepth = -1; // -1 表示不可达（缺失、已撤回或成环）
+
+    while (true) {
+      if (resolved.has(curId)) {
+        const hit = resolved.get(curId);
+        baseDepth = hit ? hit.depth : -1;
+        break;
+      }
+      if (onStack.has(curId)) {
+        baseDepth = -1;
+        break;
+      }
+      const node = byId.get(curId);
+      if (!node || node.status === 'withdrawn') {
+        baseDepth = -1;
+        break;
+      }
+      onStack.add(curId);
+      chain.push(node);
+      if (node.parent_id === 0) {
+        baseDepth = 0;
+        break;
+      }
+      curId = node.parent_id;
+    }
+
+    if (baseDepth < 0) {
+      for (const n of chain) resolved.set(n.id, null);
+    } else {
+      let depth = baseDepth;
+      for (let i = chain.length - 1; i >= 0; i--) {
+        const n = chain[i];
+        depth += 1;
+        const m = metaById.get(n.meta_domain_id);
+        resolved.set(n.id, {
+          domain: n,
+          depth,
+          metaName: m?.name ?? n.meta_domain_id,
+          category: m?.category ?? '',
+        });
+      }
+    }
+  }
+
+  const reachableDomains: ReachableKnowledgeTreeDomain[] = [];
+  const reachableById = new Map<number, ReachableKnowledgeTreeDomain>();
+  const childCount = new Map<number, number>();
+  let maxDepth = 0;
+
+  for (const d of domains) {
+    const r = resolved.get(d.id);
+    if (!r) continue;
+    reachableDomains.push(r);
+    reachableById.set(d.id, r);
+    if (r.depth > maxDepth) maxDepth = r.depth;
+    if (d.parent_id > 0) childCount.set(d.parent_id, (childCount.get(d.parent_id) ?? 0) + 1);
+  }
+  reachableDomains.sort((a, b) => a.domain.id - b.domain.id);
+
+  const reachableKnowledge: KnowledgeEntry[] = [];
+  const knowledgeByDomain = new Map<number, KnowledgeEntry[]>();
+  for (const k of knowledge) {
+    if (k.status === 'withdrawn' || !reachableById.has(k.domain_id)) continue;
+    reachableKnowledge.push(k);
+    const list = knowledgeByDomain.get(k.domain_id);
+    if (list) list.push(k); else knowledgeByDomain.set(k.domain_id, [k]);
+  }
+  reachableKnowledge.sort((a, b) => a.id - b.id);
+  for (const list of knowledgeByDomain.values()) list.sort((a, b) => a.id - b.id);
+
+  const pathOf = (id: number, maxSegments = 0): string[] => {
+    const rev: string[] = [];
+    const seen = new Set<number>();
+    let curId = id;
+    while (curId > 0 && !seen.has(curId)) {
+      const r = reachableById.get(curId);
+      if (!r) break;
+      seen.add(curId);
+      rev.push(r.domain.name);
+      curId = r.domain.parent_id;
+    }
+    rev.reverse();
+    if (maxSegments > 4 && rev.length > maxSegments) {
+      const head = Math.floor((maxSegments - 1) / 2);
+      const tail = maxSegments - 1 - head;
+      const skipped = rev.length - head - tail;
+      return [...rev.slice(0, head), `…（中间省略 ${skipped} 层）`, ...rev.slice(rev.length - tail)];
+    }
+    return rev;
+  };
+
+  return { reachableDomains, reachableById, childCount, reachableKnowledge, knowledgeByDomain, maxDepth, pathOf };
 }

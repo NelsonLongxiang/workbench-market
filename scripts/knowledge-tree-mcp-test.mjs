@@ -464,6 +464,44 @@ async function main() {
     } finally {
       await srvOff.stop();
     }
+
+    console.log('六、20,000 层单链迭代建索引不爆栈且路径可控');
+    {
+      const { buildReachableKnowledgeTreeIndex } = await import('../server/src/services/knowledge-tree.ts');
+      const DEEP = 20000;
+      const meta = [{ id: 'meta-ontology', name: '概念与本体', category: '基础元领域', meta_term: '范畴', meta_def: '定义', status: 'active', updated_by: 'sys', updated_at: 1 }];
+      const deepDomains = new Array(DEEP);
+      for (let i = 1; i <= DEEP; i++) {
+        deepDomains[i - 1] = {
+          id: i,
+          parent_id: i - 1,
+          depth: i,
+          name: `链-${i}`,
+          meta_domain_id: 'meta-ontology',
+          is_depth_breaker: true,
+          created_by: 'user:deep',
+          created_by_name: '深链测试',
+          created_at: i,
+          status: 'active',
+          withdrawn_by: '',
+          withdrawn_at: 0,
+          request_id: '',
+        };
+      }
+      // 倒序输入强制触发最长遍历，验证纯迭代零递归爆栈
+      const reversed = [...deepDomains].reverse();
+      const t0 = performance.now();
+      const idx = buildReachableKnowledgeTreeIndex(meta, reversed, []);
+      const fullPath = idx.pathOf(DEEP);
+      const boundedPath = idx.pathOf(DEEP, 128);
+      const elapsed = performance.now() - t0;
+      ok(`20,000 层倒序单链迭代建索引与回溯路径零爆栈（耗时 ${elapsed.toFixed(1)}ms）`,
+        idx.maxDepth === DEEP
+        && idx.reachableDomains.length === DEEP
+        && idx.reachableById.get(DEEP)?.depth === DEEP
+        && fullPath.length === DEEP && fullPath[0] === '链-1' && fullPath[DEEP - 1] === `链-${DEEP}`
+        && boundedPath.length === 128 && boundedPath[0] === '链-1' && boundedPath[127] === `链-${DEEP}`);
+    }
   } finally {
     await srv.stop();
     rmSync(OUT, { recursive: true, force: true });
