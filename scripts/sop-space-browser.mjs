@@ -35,6 +35,10 @@ try {
   const item = { input: '安装单', rule: '核对清单', output: '检查记录' };
   const processMap = {
     schema_version: 1, goal: '确认设备可以交付', note: '按同一版清单复核',
+    catalog: {
+      business: [{ key: 'equipment', title: '设备交付与接收', area: '设备管理', output: '交付凭据', entry: 'mount' }],
+      work: { owner: '安装员', output: '现场检查单', entry: 'pos' },
+    },
     business: [
       { ...item, key: 'scope', title: '明确范围', after: [] },
       { ...item, key: 'mount', title: '检查安装', after: ['scope'] },
@@ -47,7 +51,7 @@ try {
       { ...item, key: 'selftest', after: ['pos', 'torque'], business: ['power'] },
     ],
   };
-  const pub = await ghPublish(base, gh, { slug: 'rack-check', kind: 'sop', title: '机柜验收', changelog: '首版', files: [
+  const pub = await ghPublish(base, gh, { slug: 'rack-check', kind: 'sop', title: '机柜验收', description: '核对机位、扭矩与通电情况，形成现场检查单。', changelog: '首版', files: [
     { path: 'sop.yaml', content: yaml },
   ] }, { 'x-admin-token': env.ADMIN_TOKEN });
   if (!pub.ok) throw new Error(`sync rack-check → ${pub.status} ${await pub.text()}`);
@@ -62,7 +66,7 @@ try {
   await api('POST', `/api/sop/runs/${run.id}/files`, undefined, fd);
   await api('POST', `/api/sop/runs/${run.id}/finish`, {});
   // 作废：另一个 SOP 上三条进行中的执行——人开的两条（一条当场作废，一条在弹窗开着的时候被别人完成），别处派来的一条
-  const cable = await ghPublish(base, gh, { slug: 'cable-check', kind: 'sop', title: '线缆盘点', changelog: '首版', files: [{ path: 'sop.yaml', content: 'title: 线缆盘点\nsteps:\n  - key: count\n    title: 清点\n' }] }, { 'x-admin-token': env.ADMIN_TOKEN });
+  const cable = await ghPublish(base, gh, { slug: 'cable-check', kind: 'sop', title: '线缆盘点', description: '按清单逐项核对线缆数量与位置。', changelog: '首版', files: [{ path: 'sop.yaml', content: 'title: 线缆盘点\nsteps:\n  - key: count\n    title: 清点\n' }] }, { 'x-admin-token': env.ADMIN_TOKEN });
   if (!cable.ok) throw new Error(`sync cable-check → ${cable.status} ${await cable.text()}`);
   await api('POST', '/api/sops/cable-check/publish', {});
   const [stuck, taken] = [await api('POST', '/api/sop/runs', { slug: 'cable-check', started_by: '合成·李工' }), await api('POST', '/api/sop/runs', { slug: 'cable-check', started_by: '合成·李工' })];

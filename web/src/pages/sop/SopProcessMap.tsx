@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Skeleton, Space } from 'antd';
 import { processColumns, type ProcessNode, type SopProcess } from '../../../../server/src/sop-process';
 import type { SopApp, SopDefinition } from '../../types';
@@ -36,10 +36,13 @@ function diagram(map: SopProcess) {
 
 function ProcessView({ map, steps }: { map: SopProcess; steps: SopDefinition['steps'] }) {
   const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
   const { lanes, items } = useMemo(() => diagram(map), [map]);
   const [failed, setFailed] = useState<ProcessItem>();
   const selected = items.get(params.get('node') ?? '') ?? lanes[0].columns[0][0];
   const business = selected.lane === 'business';
+  const titles = map.catalog?.business.filter(row => row.nodes.some(key =>
+    business ? key === selected.key : selected.peers.includes('business.' + key))).map(row => row.title);
   const pending = [...items.values()].filter(n => n.pending);
   const waiting = new Set<string>();
   if (failed) {
@@ -51,14 +54,14 @@ function ProcessView({ map, steps }: { map: SopProcess; steps: SopDefinition['st
   const choose = (n: ProcessItem) => {
     const next = new URLSearchParams(params);
     next.set('node', n.id);
-    setParams(next, { replace: true });
+    setParams(next, { replace: true, state });
   };
   const jump = (n: ProcessItem) => <button type="button" className="wm-proc-jump" key={n.id}
     onClick={() => choose(n)}>{n.code} {n.title}</button>;
   const original = !business && steps.find(s => s.key === selected.key);
   return <div className="wm-proc" data-testid="sop-process">
     <div className="wm-proc-summary">
-      <strong>{map.goal}</strong>
+      <strong>{titles?.length ? titles.join('、') + ' · ' : ''}{map.goal}</strong>
       <span>箭头为依赖，虚线为对应</span>
       <ProcessTerms />
     </div>
@@ -106,6 +109,7 @@ interface Props {
 
 /** 旧书签、请求出错或切版时不拼接两版，也不阻断定义和执行记录。 */
 export default function SopProcessMap({ sop, definition, error, retry }: Props) {
+  const { state } = useLocation();
   if (!definition && !error) return <Skeleton active paragraph={{ rows: 3 }} />;
   const mismatch = definition && (definition.slug !== sop.slug || definition.version !== sop.active_version
     || definition.active_version !== sop.active_version || definition.status !== sop.status);
@@ -115,5 +119,5 @@ export default function SopProcessMap({ sop, definition, error, retry }: Props) 
   const reason = error || (mismatch ? '流程版本已变化，请重新读取当前定义。' : definition?.process_map_error);
   return <Alert type={reason ? 'warning' : 'info'} showIcon message={reason || '本版仅提供步骤，未声明业务与工作的依赖关系。'}
     action={<Space wrap><Button onClick={retry}>重新读取</Button>
-      <Link className="wm-tap" to="?tab=definition" replace>查看原定义</Link></Space>} />;
+      <Link className="wm-tap" to="?tab=definition" state={state} replace>查看原定义</Link></Space>} />;
 }

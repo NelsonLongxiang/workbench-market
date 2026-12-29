@@ -108,11 +108,11 @@ export const api = {
     req<SopRun[]>(`/api/sop/runs?${new URLSearchParams(params)}`),
   getSopRun: (id: number) => req<SopRunDetail>(`/api/sop/runs/${id}`),
   voidSopRun: (id: number, reason: string) => req<{ ok: boolean }>(`/api/sop/runs/${id}/void`, { method: 'POST', body: JSON.stringify({ reason }) }),
-  getSopDefinition: (slug: string, version?: number, processMap = false) => {
+  getSopDefinition: (slug: string, version?: number, processMap = false, signal?: AbortSignal) => {
     const query = new URLSearchParams();
     if (version) query.set('version', String(version));
     if (processMap) query.set('process', '1');
-    return req<SopDefinition>(`/api/sops/${encodeURIComponent(slug)}/definition${query.size ? '?' + query : ''}`);
+    return req<SopDefinition>(`/api/sops/${encodeURIComponent(slug)}/definition${query.size ? '?' + query : ''}`, { signal });
   },
   /** 单 run 附件：服务端判读授权，未授权 403（needAdminToken 标记不代表要口令，调用方按「需读授权」处理） */
   listSopRunFiles: (id: number) => req<{ run_id: number; items: SopRunFile[]; count: number }>(`/api/sop/runs/${id}/files`),

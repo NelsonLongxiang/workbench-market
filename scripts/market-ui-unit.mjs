@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /** 工作台市场页的纯函数单测（web/src/market-view.ts）：三个来源合成卡片、分类计数、读不到和空着时怎么说。数据都是合成的。 */
 import { readFileSync } from 'node:fs'
+import { flowDirectory, findFlows, flowLink } from '../web/src/process-directory.ts';
 import { TOPICS_MAX, inTopic, topicsOf, COPY_PURPOSE_EXTRA, copyWorkbenchInitial, PURPOSE_PLACEHOLDER, PURPOSE_REQUIRED, purposeProblem, purposeRules, directoryCards, menuCockpits, isTestOrDemo, needsDescription, workbenchListParams, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillFileOf, skillHref, skillLink, skillOf, skillProblem, skillSlugs, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, PAGE_ROWS, sectionsOf, connectorCards, detailProblem, filterCards, findViews, viewIndexOf, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
 import { PAGE_SIZE, PAGING, paging } from '../web/src/paging.ts'
 
@@ -37,8 +38,52 @@ ok('流程：只列已发布的；草稿、停用的、任务中心的录入模�
 ok('流程：版本、在办数（没有在办的不写）、去处 /sops/<slug>', sops[1].caption === '第 3 版' && sops[0].usage === '在办 2 件' && sops[1].usage === '' && sops[0].href === '/sops/p-a' && sops[0].description === '说明');
 ok('流程：在办数读不到时不写，不说成 0', sopCards([sop('p-a')], null)[0].usage === '');
 ok('流程：slug 里的怪字符编码进地址', sopCards([sop('a b')], null)[0].href === '/sops/a%20b');
+ok('市场不生成流程的执行地址', sops.length > 0 && sops.every(s => !('run' in s)));
 ok('只有明确提供流程图的版本显示图入口', sopCards([sop('a', { has_process_map: true })], null)[0].processMap === true
   && !sopCards([sop('b', { has_process_map: 'true' })], null)[0].processMap && !sops[0].processMap);
+
+// 一份规程可以支撑两个业务，多份规程也可以共同交付同一个业务。
+{
+  const ship = { key: 'ship', title: '交付', nodes: ['send'], output: '签收单' };
+  const review = { key: 'review', title: '复审', nodes: ['review'] };
+  const cards = sopCards(['a', 'b', 'c', 'old', 'legacy', 'stale', 'plain'].map(slug =>
+    sop(slug, { has_process_map: slug !== 'plain', description: slug === 'b' ? '机柜扭矩复核' : '' })), null);
+  const defs = new Map(cards.map(c => {
+    const slug = c.sop.slug;
+    const work = [{ key: 'pack', title: '清点', after: [], business: ['send'] }];
+    const business = [{ key: 'send', title: '送交', after: [], output: '签收单' }];
+    const rows = [slug === 'c' ? { ...ship, output: '另一个交付物' } : ship];
+    if (slug === 'b') {
+      work.push({ key: 'torque', title: '扭矩复核', after: ['pack'], business: ['review'] });
+      business.push({ key: 'review', title: '复审确认', after: ['send'] });
+      rows.push(review);
+    }
+    const catalog = ['old', 'legacy'].includes(slug) ? undefined : { business: rows };
+    const process_map = slug === 'plain' ? undefined : { goal: '确认交付', business, work, catalog };
+    return [c.key, { slug, version: 1, active_version: slug === 'stale' ? 2 : 1, status: 'published',
+      steps: [{ key: 'count', title: '数量检查' }], process_map }];
+  }));
+  const items = flowDirectory(cards, defs);
+  const all = findFlows(items, '');
+  const shared = all.business.find(e => e.name === '交付' && e.output === '签收单');
+  ok('目录按完整业务计数，未声明标识或交付物冲突时分别保留', all.business.length === 5
+    && shared.sources.length === 2 && items.get('sop-b').related.length === 2 && all.work.length === 7);
+  ok('从工作行点共享的业务，回到该行的图', flowLink(shared, all.matches, items.get('sop-b'))
+    === '/sops/b?tab=process&node=business.send&v=1');
+  ok('已切版或无关联的工作流程不冒充业务流程', items.get('sop-stale').unavailable
+    && !items.get('sop-stale').related.length && !items.get('sop-plain').unavailable && !items.get('sop-plain').related.length);
+  const part = findFlows(items, '  扭矩复核  ');
+  ok('标题和说明也含搜索词时优先匹配步骤，跨层定位不串到其他业务',
+    flowLink(items.get('sop-b'), part.matches).endsWith('node=work.torque&v=1')
+    && flowLink(part.business.find(e => e.name === '复审'), part.matches).endsWith('node=business.review&v=1')
+    && part.business.length === 1 && part.work.length === 1);
+  const reverse = findFlows(items, '复审确认');
+  ok('按业务节点找工作步骤，沿支撑关系只走一层', reverse.work.length === 1 && reverse.business.length === 1
+    && flowLink(reverse.work[0], reverse.matches).endsWith('node=work.torque&v=1'));
+  const plain = findFlows(items, '数量检查');
+  ok('没有图的流程也能定位同版步骤', plain.business.length === 0 && plain.work.length === 1
+    && flowLink(plain.work[0], plain.matches) === '/sops/plain?tab=definition&step=count&v=1');
+}
 
 // 技能
 const sks = skillCards([skill('s-2', { name: '乙技能', layer: 2, layer_name: '开发运维', family_parent: '族一', legacy: true, versions: 3 }), skill('s-1', { name: '甲技能' }), skill('s-0', { versions: 0 })]);
