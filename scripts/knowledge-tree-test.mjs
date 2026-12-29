@@ -85,7 +85,7 @@ const dataDir = mkdtempSync(join(tmpdir(), 'wm-ktree-test-'));
 process.env.WM_DATA_DIR = dataDir;
 process.env.DATA_DIR = dataDir;
 
-const { depthFormula, milestoneOf, isPrimeBig, EXACT_DEPTH_TABLE } = await import('../server/src/knowledge-tree-math.ts');
+const { depthFormula, milestoneOf, realRingsFormula, isPrimeBig, EXACT_DEPTH_TABLE } = await import('../server/src/knowledge-tree-math.ts');
 const { svc } = await import('../server/src/context.ts');
 const { getBench } = await import('../server/src/services/bench-registry.ts');
 const { benchStore, closeBenchStores } = await import('../server/src/services/bench-store.ts');
@@ -383,6 +383,14 @@ try {
   }
   assert.equal(milestoneOf('23').current.rings, 23);
   assert.equal(milestoneOf('3565').current.rings, 2300);
+  // 实长年轮四组锚点：0 条 23 圈，100 条 42 圈，300 条 76 圈，1,000 条 180 圈
+  assert.equal(realRingsFormula(0, 0).rings_total, '23');
+  assert.equal(realRingsFormula(40, 60).rings_total, '42');
+  assert.equal(realRingsFormula(100, 200).rings_total, '76');
+  assert.equal(realRingsFormula(300, 700).rings_total, '180');
+  assert.equal(realRingsFormula(0, 0).sum_value, 84);
+  assert.equal(realRingsFormula(0, 0).next_prime, '89');
+  console.log('✓ 实长年轮 4 组基准（0→23, 100→42, 300→76, 1000→180）校验通过');
   console.log(`✓ 数学引擎 d=0..60 冷算单调校验通过（单层最慢 ${maxMs.toFixed(3)}ms < 5ms，0..24 精确，25..60 近似单调）`);
 
   // 2. 服务初始化与字数超限拒收（绝不悄悄截断）
@@ -572,6 +580,38 @@ try {
   assert.equal(bobMemberRestoreAliceEntry.code, 'restore_forbidden');
   assert.equal((await service.restoreKnowledge(aliceEntry.entry.id, { by: 'user:admin', name: '管理员' }, true, bobAdminWithdrawAliceEntryTs + 2000)).ok, true);
   console.log('✓ 撤回与 5 分钟自助撤销/管理员恢复校验通过（含管理员撤下本人记录、管理员身份代撤他人后以普通人恢复两组防线）');
+
+  // 实长年轮撤回即减、恢复即加：先加词条跨过质数（89），再撤回确认实长年轮回落，恢复确认回升
+  const stateBeforeReal = await service.getState();
+  const baseWritten = stateBeforeReal.real_rings.written_total;
+  const needToNextPrime = Number(stateBeforeReal.real_rings.next_prime) - stateBeforeReal.real_rings.sum_value;
+  let lastAddedEntryId = 0;
+  let prevRealStr = stateBeforeReal.real_rings.rings_total;
+  for (let i = 0; i < needToNextPrime; i++) {
+    const rAdd = await service.addKnowledge(
+      { domain_id: depth2Node.id, term: `实长质数词-${i}`, definition: '验证实长年轮跨质数加圈、撤回减圈、恢复加圈' },
+      { by: 'user:bob', name: 'Bob' },
+    );
+    assert.equal(rAdd.ok, true);
+    lastAddedEntryId = rAdd.entry.id;
+    if (i < needToNextPrime - 1) {
+      assert.equal(rAdd.real_rings_added, 0, '未跨质数时 real_rings_added 应为 0');
+    } else {
+      assert.equal(rAdd.real_rings_added, 1, '跨过质数时 real_rings_added 应为 1');
+      assert.equal(Number(rAdd.real_rings.rings_total), Number(prevRealStr) + 1);
+    }
+  }
+  const afterCross = await service.getState();
+  assert.equal(afterCross.real_rings.written_total, baseWritten + needToNextPrime);
+  assert.equal(Number(afterCross.real_rings.rings_total), Number(prevRealStr) + 1);
+  const wCrossTs = Date.now();
+  assert.equal((await service.withdrawKnowledge(lastAddedEntryId, { by: 'user:bob', name: 'Bob' }, false, wCrossTs)).ok, true);
+  const afterWithdrawReal = await service.getState();
+  assert.equal(afterWithdrawReal.real_rings.rings_total, prevRealStr, '撤回跨质数词条后实长年轮必须减回去');
+  assert.equal((await service.restoreKnowledge(lastAddedEntryId, { by: 'user:bob', name: 'Bob' }, false, wCrossTs + 1000)).ok, true);
+  const afterRestoreReal = await service.getState();
+  assert.equal(afterRestoreReal.real_rings.rings_total, afterCross.real_rings.rings_total, '恢复词条后实长年轮必须加回来');
+  console.log('✓ 实长年轮跨质数+1、撤回即减、恢复即加校验通过');
 
   // 5. 超过 5,000 行分页测试：灌满至 5,001 个生效领域
   const rawStore = await benchStore(KNOWLEDGE_TREE_BENCH);

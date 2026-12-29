@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto';
 import { Service, type Context } from '@deepseek-ai/cordis';
 import { benchStore, type BenchStore, type DatasetInput } from './bench-store.ts';
 import { createBench, getBench } from './bench-registry.ts';
-import { depthFormula, milestoneOf, type DepthFormula, type MilestoneProgress } from '../knowledge-tree-math.ts';
+import { depthFormula, milestoneOf, realRingsFormula, type DepthFormula, type MilestoneProgress, type RealRingsFormula } from '../knowledge-tree-math.ts';
 
 export const KNOWLEDGE_TREE_BENCH = 'knowledge-tree';
 /** 非管理员本人撤回后的自助撤销窗口：5 分钟 */
@@ -117,8 +117,10 @@ export interface KnowledgeTreeState {
   bench: string;
   max_depth: number;
   formula: DepthFormula;
+  real_rings: RealRingsFormula;
   next_depth_preview: DepthFormula;
   milestone: MilestoneProgress;
+  formula_milestone: MilestoneProgress;
   totals: {
     meta_active: number;
     domains: number;
@@ -686,6 +688,7 @@ export class KnowledgeTreeService extends Service {
     ]);
     const { activeDomains, activeKnowledge, maxDepth } = this.computeActiveState(domains, knowledge);
     const formula = depthFormula(maxDepth);
+    const realRings = realRingsFormula(activeDomains.length, activeKnowledge.length);
     const nextPreview = depthFormula(maxDepth + 1);
     const contributors = new Set<string>();
     for (const d of activeDomains) contributors.add(d.created_by);
@@ -700,8 +703,10 @@ export class KnowledgeTreeService extends Service {
       bench: KNOWLEDGE_TREE_BENCH,
       max_depth: maxDepth,
       formula,
+      real_rings: realRings,
       next_depth_preview: nextPreview,
-      milestone: milestoneOf(formula.rings_total),
+      milestone: milestoneOf(realRings.rings_total),
+      formula_milestone: milestoneOf(formula.rings_total),
       totals: {
         meta_active: meta.filter((m) => m.status === 'active').length,
         domains: activeDomains.length,
@@ -721,6 +726,7 @@ export class KnowledgeTreeService extends Service {
   async getRings(): Promise<{
     max_depth: number;
     formula: DepthFormula;
+    real_rings: RealRingsFormula;
     milestone: MilestoneProgress;
     events: GrowthEvent[];
     active_bands: GrowthEvent[];
@@ -734,6 +740,7 @@ export class KnowledgeTreeService extends Service {
     ]);
     const { activeDomains, activeKnowledge, maxDepth } = this.computeActiveState(domains, knowledge);
     const formula = depthFormula(maxDepth);
+    const realRings = realRingsFormula(activeDomains.length, activeKnowledge.length);
 
     // 构造当前生效的 0..maxDepth 层年代带供年轮剖面图绘制（退层后不再画已撤回的层）
     const breakerByDepth = new Map<number, DomainNode>();
@@ -779,7 +786,7 @@ export class KnowledgeTreeService extends Service {
     }
     for (const k of activeKnowledge) touch(k.created_by, k.created_by_name).knowledge++;
     const contributors = [...board.values()].sort((a, b) => (b.breakthroughs * 5 + b.branches * 2 + b.knowledge) - (a.breakthroughs * 5 + a.branches * 2 + a.knowledge));
-    return { max_depth: maxDepth, formula, milestone: milestoneOf(formula.rings_total), events, active_bands: activeBands, contributors };
+    return { max_depth: maxDepth, formula, real_rings: realRings, milestone: milestoneOf(realRings.rings_total), events, active_bands: activeBands, contributors };
   }
 
   async getTree(opts: { q?: string; depth?: number; meta_domain_id?: string; include_withdrawn?: boolean } = {}): Promise<{
@@ -921,7 +928,7 @@ export class KnowledgeTreeService extends Service {
     actor: KnowledgeTreeActor,
     now = Date.now(),
     internalOpts?: { failAfter?: 'domain' | 'knowledge' | 'growth' },
-  ): Promise<{ ok: true; domain: DomainNode; knowledge: KnowledgeEntry[]; growth_event: GrowthEvent | null; state: KnowledgeTreeState } | KnowledgeTreeRefusal> {
+  ): Promise<{ ok: true; domain: DomainNode; knowledge: KnowledgeEntry[]; growth_event: GrowthEvent | null; state: KnowledgeTreeState; real_rings_added: number } | KnowledgeTreeRefusal> {
     const parentId = typeof input.parent_id === 'number' && Number.isInteger(input.parent_id) && input.parent_id >= 0 ? input.parent_id : -1;
     if (parentId < 0) return refuse(400, 'parent_invalid', '父领域编号须为非负整数（0 表示从元领域根分叉）', { field: 'parent_id' });
     const nameCheck = checkText(input.name, 'name', '领域名称', TEXT_LIMITS.domain_name, { required: true });
@@ -954,6 +961,7 @@ export class KnowledgeTreeService extends Service {
       try {
         const s = await this.store();
         const { activeDomains, activeKnowledge, maxDepth: currentMaxDepth } = await this.reconcile(s, actor.by, now);
+        const beforeReal = realRingsFormula(activeDomains.length, activeKnowledge.length);
         const meta = await this.allMeta(s);
 
         const boundMeta = meta.find((m) => m.id === metaDomainId && m.status === 'active');
@@ -1114,7 +1122,8 @@ export class KnowledgeTreeService extends Service {
           now,
         );
         const state = await this.getState();
-        return { ok: true as const, domain, knowledge, growth_event: growthEvent, state };
+        const realRingsAdded = Math.max(0, Number(BigInt(state.real_rings.rings_total) - BigInt(beforeReal.rings_total)));
+        return { ok: true as const, domain, knowledge, growth_event: growthEvent, state, real_rings_added: realRingsAdded };
       } catch (e) {
         if (isBenchLimitError(e)) return refuse(507, 'storage_full', '知识树台库已满了，无法继续写入');
         throw e;
@@ -1127,7 +1136,7 @@ export class KnowledgeTreeService extends Service {
     input: { domain_id?: unknown; term?: unknown; definition?: unknown },
     actor: KnowledgeTreeActor,
     now = Date.now(),
-  ): Promise<{ ok: true; entry: KnowledgeEntry } | KnowledgeTreeRefusal> {
+  ): Promise<{ ok: true; entry: KnowledgeEntry; real_rings: RealRingsFormula; real_rings_added: number } | KnowledgeTreeRefusal> {
     const domainId = typeof input.domain_id === 'number' && Number.isInteger(input.domain_id) && input.domain_id > 0 ? input.domain_id : 0;
     if (!domainId) return refuse(400, 'domain_id_invalid', '所属领域编号须为正整数', { field: 'domain_id' });
     const termCheck = checkText(input.term, 'term', '名词', TEXT_LIMITS.term, { required: true });
@@ -1173,8 +1182,15 @@ export class KnowledgeTreeService extends Service {
           withdrawn_by: '',
           withdrawn_at: 0,
         };
+        const beforeReal = realRingsFormula(activeDomains.length, activeKnowledge.length);
+        const afterReal = realRingsFormula(activeDomains.length, activeKnowledge.length + 1);
         await this.syncVars(s, maxDepth, depthFormula(maxDepth), activeDomains.length, activeKnowledge.length + 1, actor.by, now);
-        return { ok: true as const, entry };
+        return {
+          ok: true as const,
+          entry,
+          real_rings: afterReal,
+          real_rings_added: Math.max(0, Number(BigInt(afterReal.rings_total) - BigInt(beforeReal.rings_total))),
+        };
       } catch (e) {
         if (isBenchLimitError(e)) return refuse(507, 'storage_full', '知识树台库已满了，无法继续写入');
         throw e;
@@ -1564,14 +1580,14 @@ export class KnowledgeTreeService extends Service {
       };
     }
 
-    const MAX_MCP_BYTES = 52 * 1024;
+    const MAX_MCP_BYTES = 62 * 1024;
     const page: SearchItem['item'][] = [];
     let idx = offset;
     while (idx < total && page.length < limit) {
       const cand = hits[idx].item;
       page.push(cand);
       const nextCursor = idx + 1 < total ? String(idx + 1) : null;
-      const bytes = Buffer.byteLength(JSON.stringify({ query, total, items: page, next_cursor: nextCursor }), 'utf8');
+      const bytes = mcpEnvelopeBytes({ query, total, items: page, next_cursor: nextCursor });
       if (bytes > MAX_MCP_BYTES && page.length > 1) {
         page.pop();
         break;
@@ -1595,7 +1611,7 @@ export class KnowledgeTreeService extends Service {
     | { ok: true; result: Record<string, unknown> }
     | KnowledgeTreeRefusal
   > {
-    const MAX_MCP_BYTES = 52 * 1024;
+    const MAX_MCP_BYTES = 62 * 1024;
     const PAGE_CAP = 50;
 
     let domainId: number | null = null;
@@ -1624,6 +1640,8 @@ export class KnowledgeTreeService extends Service {
       }
 
       const formula = depthFormula(maxDepth);
+      const realRings = realRingsFormula(reachableDomains.length, reachableKnowledge.length);
+      const ringsNote = 'real_rings 为实长年轮（84 + 生效领域数 + 生效词条数以内的质数个数，随写入增、撤回减）；rings_total 为按层数算的圈数（由当前最大深度按公式算得，管架子分叉与拔高）；两者独立，谁大谁小都有可能。';
       const activeMeta = meta
         .filter((m) => m.status === 'active')
         .map((m) => ({
@@ -1653,7 +1671,9 @@ export class KnowledgeTreeService extends Service {
         const payload = {
           scope: 'overview',
           max_depth: maxDepth,
+          real_rings: realRings.rings_total,
           rings_total: formula.rings_total,
+          rings_note: ringsNote,
           domains_count: reachableDomains.length,
           knowledge_count: reachableKnowledge.length,
           meta_domains: activeMeta,
@@ -1661,7 +1681,7 @@ export class KnowledgeTreeService extends Service {
           top_domains: topPage,
           next_cursor: nextCursor,
         };
-        if (Buffer.byteLength(JSON.stringify(payload), 'utf8') > MAX_MCP_BYTES && topPage.length > 1) {
+        if (mcpEnvelopeBytes(payload) > MAX_MCP_BYTES && topPage.length > 1) {
           topPage.pop();
           break;
         }
@@ -1673,7 +1693,9 @@ export class KnowledgeTreeService extends Service {
         result: {
           scope: 'overview',
           max_depth: maxDepth,
+          real_rings: realRings.rings_total,
           rings_total: formula.rings_total,
+          rings_note: ringsNote,
           domains_count: reachableDomains.length,
           knowledge_count: reachableKnowledge.length,
           meta_domains: activeMeta,
@@ -1736,7 +1758,7 @@ export class KnowledgeTreeService extends Service {
     let kIdx = phase === 'k' ? offset : 0;
 
     const fits = (candCursor: string | null) =>
-      Buffer.byteLength(JSON.stringify({ ...baseEnvelope, children: childrenPage, knowledge: knowPage, next_cursor: candCursor }), 'utf8') <= MAX_MCP_BYTES;
+      mcpEnvelopeBytes({ ...baseEnvelope, children: childrenPage, knowledge: knowPage, next_cursor: candCursor }) <= MAX_MCP_BYTES;
 
     let budgetHit = false;
     while (cIdx < allChildren.length && childrenPage.length < PAGE_CAP) {
@@ -1782,6 +1804,15 @@ export class KnowledgeTreeService extends Service {
       },
     };
   }
+}
+
+/** 按 /mcp 的 JSON-RPC text 双重转义外壳计算实际 UTF-8 字节数（含引号与换行转义膨胀） */
+function mcpEnvelopeBytes(payload: unknown): number {
+  const inner = JSON.stringify(payload);
+  return Buffer.byteLength(
+    JSON.stringify({ jsonrpc: '2.0', id: 999999, result: { content: [{ type: 'text', text: inner }] } }),
+    'utf8',
+  );
 }
 
 export interface ReachableKnowledgeTreeDomain {

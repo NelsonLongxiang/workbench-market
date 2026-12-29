@@ -283,3 +283,88 @@ export function depthFormula(depth: number, opts?: { noCache?: boolean }): Depth
   if (!opts?.noCache && depthCache.size < 256) depthCache.set(depth, out);
   return out;
 }
+
+/** 实长年轮基数：0 条写入时对应 84（23 圈，与第 0 层起点对齐） */
+export const REAL_RINGS_BASE = 84;
+const REAL_SIEVE_MAX = 1_000_000;
+
+export interface RealRingsFormula {
+  base: number;
+  written_total: number;
+  sum_value: number;
+  rings_total: string;
+  last_prime: string;
+  next_prime: string;
+  exact: boolean;
+}
+
+let cachedSieveLimit = 0;
+let cachedPi: Uint32Array | null = null;
+let cachedComposite: Uint8Array | null = null;
+
+function ensurePrimePrefix(limit: number): { pi: Uint32Array; composite: Uint8Array } {
+  const target = Math.min(REAL_SIEVE_MAX, Math.max(2048, limit + 128));
+  if (cachedPi && cachedComposite && cachedSieveLimit >= target) {
+    return { pi: cachedPi, composite: cachedComposite };
+  }
+  const size = Math.min(REAL_SIEVE_MAX, Math.max(target, cachedSieveLimit * 2));
+  const composite = new Uint8Array(size + 1);
+  composite[0] = 1;
+  composite[1] = 1;
+  for (let i = 2; i * i <= size; i++) {
+    if (!composite[i]) {
+      for (let j = i * i; j <= size; j += i) composite[j] = 1;
+    }
+  }
+  const pi = new Uint32Array(size + 1);
+  let count = 0;
+  for (let i = 2; i <= size; i++) {
+    if (!composite[i]) count++;
+    pi[i] = count;
+  }
+  cachedSieveLimit = size;
+  cachedPi = pi;
+  cachedComposite = composite;
+  return { pi, composite };
+}
+
+/**
+ * 实长年轮：84 + 生效领域数 + 生效词条数，它以内有几个质数就是几圈。
+ *   · 0 条（84）= 23 圈；100 条（184）= 42 圈；300 条（384）= 76 圈；1,000 条（1,084）= 180 圈。
+ *   · 撤回时生效计数减少，实长年轮随之回落；恢复时回升。
+ */
+export function realRingsFormula(activeDomains: number, activeKnowledge: number): RealRingsFormula {
+  const dom = Number.isFinite(activeDomains) && activeDomains > 0 ? Math.floor(activeDomains) : 0;
+  const know = Number.isFinite(activeKnowledge) && activeKnowledge > 0 ? Math.floor(activeKnowledge) : 0;
+  const written = dom + know;
+  const sum = REAL_RINGS_BASE + written;
+
+  if (sum <= REAL_SIEVE_MAX) {
+    const { pi, composite } = ensurePrimePrefix(sum);
+    let lastP = sum;
+    while (lastP >= 2 && composite[lastP]) lastP--;
+    let nextP = sum + 1;
+    while (nextP <= cachedSieveLimit && composite[nextP]) nextP++;
+    const nextStr = nextP <= cachedSieveLimit ? String(nextP) : nextPrimeBig(BigInt(sum)).toString();
+    return {
+      base: REAL_RINGS_BASE,
+      written_total: written,
+      sum_value: sum,
+      rings_total: String(pi[sum]),
+      last_prime: String(lastP),
+      next_prime: nextStr,
+      exact: true,
+    };
+  }
+
+  const big = BigInt(sum);
+  return {
+    base: REAL_RINGS_BASE,
+    written_total: written,
+    sum_value: sum,
+    rings_total: approxPiBig(big).toString(),
+    last_prime: prevPrimeBig(big).toString(),
+    next_prime: nextPrimeBig(big).toString(),
+    exact: false,
+  };
+}
