@@ -2,9 +2,10 @@
 """会话页「改名」浏览器回归（只给市场属主）；合成实例和假节点由 scripts/sessions-browser.mjs 起：
      node scripts/sessions-browser.mjs scripts/session-rename-browser.py
   · 只有行上 can 含 rename 时标题旁才显示「改名」按钮；老版本节点/无 rename 的行不显示（不摆灰按钮）；
-  · 点开就地编辑，回车或点「好」保存，Esc 或点「取消」保留旧名；空名/超 100 字就地拦下；
+  · 点开就地编辑，回车或点「保存」保存，Esc 或点「取消」保留旧名；空名/超 100 字就地拦下；
   · 回来以节点给的 name 为准，标题、左侧清单、首页卡片三处同步换成新名；
   · shows: 'reopen' 时提示「那边的窗口要重开才看得到新名」；
+  · 能直接说话的会话首次改名返回 409 browser-asks 带短码时，就地显示短码并自动等待放行，只点一次「保存」就改成；
   · 改失败（409 window/draft）保留旧名并写清原因；暂态 504 重试沿用同一个 request_id 只改一次；
   · 两档桌面视口（1366×768、1093×614）深浅主题下点得中、看得清、不横滚，并输出 4 张截图供评审。"""
 import json, os, sys, time, traceback, urllib.parse, urllib.request
@@ -66,6 +67,8 @@ def walk(p):
     until(pg, lambda: head_h2(pg) == ['点检排班'] and T(pg, 'session-rename').count() == 1)
     T(pg, 'session-rename').click()
     T(pg, 'session-rename-input').wait_for()
+    save_label = T(pg, 'session-rename-save').inner_text().strip()
+    check('就地编辑确认按钮文案为「保存」', save_label == '保存', save_label)
     T(pg, 'session-rename-input').fill('   ')
     T(pg, 'session-rename-save').click()
     empty_err = until(pg, lambda: T(pg, 'session-rename-error').count() == 1) and T(pg, 'session-rename-error').inner_text()
@@ -107,6 +110,20 @@ def walk(p):
     reqs = renames_for(CODEX_ID)[n0:]
     same_rid = len(reqs) == 2 and reqs[0]['request_id'] == reqs[1]['request_id']
     check('Codex 改名：504 沿用同一 request_id 重试、标题/列表同步且提示「那边的窗口要重开才看得到新名」', reopen_ok and same_rid and row_by(pg, '巡检脚本总复核').count() >= 1, [reopen_ok, reqs, toasts(pg)])
+
+    # 5b) 能说话的会话（can 含 say，非 elsewhere）首次改名先回 409 browser-asks 带短码，再回成功：
+    #     页面应显示短码提示并等待重试，只点一次「保存」即改成新名且沿用同一 request_id
+    n1 = len(renames_for(CODEX_ID))
+    ctl(renames=[[409, {'code': 'browser-asks', 'confirm': 'K7M9'}], {'name': '巡检脚本授权后', 'shows': 'reopen'}])
+    T(pg, 'session-rename').click()
+    T(pg, 'session-rename-input').fill('巡检脚本授权后')
+    T(pg, 'session-rename-save').click()
+    saw_code = until(pg, lambda: T(pg, 'session-rename-confirm').count() == 1 and 'K7M9' in T(pg, 'session-rename-confirm').inner_text(), 6000)
+    confirm_text = T(pg, 'session-rename-confirm').inner_text() if T(pg, 'session-rename-confirm').count() else ''
+    done_after_ask = until(pg, lambda: head_h2(pg) == ['巡检脚本授权后'] and T(pg, 'session-rename-form').count() == 0, 12000)
+    reqs_ask = renames_for(CODEX_ID)[n1:]
+    same_rid_ask = len(reqs_ask) == 2 and reqs_ask[0]['request_id'] == reqs_ask[1]['request_id']
+    check('能说话的会话首次改名遇到 409 browser-asks：显示短码并自动等放行，只点一次就改成', saw_code and done_after_ask and same_rid_ask and row_by(pg, '巡检脚本授权后').count() >= 1, [saw_code, confirm_text, done_after_ask, reqs_ask])
 
     # 6) 权限对抗：普通员工直接 POST /api/node-sessions/rename 403，且节点 0 请求；跨站 403
     node_id = next(x for x in pg.request.get(M + '/api/node-sessions').json()['nodes'] if x['url'] == JIA)['id']

@@ -301,7 +301,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
     setRenaming('saving');
     setRenameErr(null);
     setRenameConfirm(null);
-    const waits = elsewhere(row) ? { stop: ac.signal, confirm: (code: string | null) => setRenameConfirm(code) } : undefined;
+    const waits = { stop: ac.signal, confirm: (code: string | null) => setRenameConfirm(code) };
     const r = await renameSession(row.node, row.id, cleaned, byHand(true), ac.signal, waits);
     if (renameAbort.current === ac) renameAbort.current = null;
     if (ac.signal.aborted) return;
@@ -351,7 +351,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
               onChange={(e) => { setDraftName(e.target.value); if (renameErr) setRenameErr(null); }}
               onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); cancelRename(); } }}
               data-testid="session-rename-input" />
-            <Button type="primary" size="small" htmlType="submit" loading={renaming === 'saving'} data-testid="session-rename-save">好</Button>
+            <Button type="primary" size="small" htmlType="submit" loading={renaming === 'saving'} data-testid="session-rename-save">保存</Button>
             <Button size="small" onClick={cancelRename} data-testid="session-rename-cancel">取消</Button>
           </form>
         </div> : <div className="wm-ss-who">
