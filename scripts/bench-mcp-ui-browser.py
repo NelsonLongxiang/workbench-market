@@ -325,8 +325,8 @@ with sync_playwright() as p:
     def rest(path): return ctx.request.get(M + path, headers=admin).json()
     def stored(): return next(x['grants'] for x in rest('/api/mcp/sessions') if x['id'] == lv['id'])
     tools = rest('/api/mcp/tools'); sort = {t['name']: t['category'] for t in tools}
-    three = ['session_list', 'session_read', 'session_say'] # 进会话的：只有登录着的属主本人给得出去，管理口令来改的不摆
-    can = {t['name'] for t in tools if not (t.get('always_allowed') or t.get('delegated_only') or t.get('bench_scoped'))} - set(three)
+    five = ['session_list', 'session_read', 'session_watch_list', 'session_say', 'session_watch_note'] # 进会话的：只有登录着的属主本人给得出去，管理口令来改的不摆
+    can = {t['name'] for t in tools if not (t.get('always_allowed') or t.get('delegated_only') or t.get('bench_scoped'))} - set(five)
     box, note = pg.locator('.ant-modal').filter(has_text='授权编辑：sess-levels'), pg.locator('.ant-message-notice')
     lines, diff, save = box.locator('[data-testid=grant-row]'), box.get_by_test_id('grant-diff'), box.get_by_test_id('grant-save')
     def edit(): pg.locator('[data-testid=mcp-grants-edit][data-name=sess-levels]').first.click(); lines.first.wait_for(); painted(pg)
@@ -363,10 +363,11 @@ with sync_playwright() as p:
         return found, pg.locator('.ant-message-notice'), found.locator('[data-testid=grant-row]'), found.get_by_test_id('grant-diff'), found.get_by_test_id('grant-save')
     ctx = ctx_for(cfg['session_owner']); pg = ctx.new_page(); pg.set_viewport_size({'width': 1366, 'height': 768}); pg.set_default_timeout(8000); box, note, lines, diff, save = dialog()
     pg.goto(f'{M}/mcp-gateways'); edit(); first = level('session'); give('every', 'write'); together = level('session'); give('session', 'write'); code = keep(); done('存好了'); now = stored()
-    check('登录着的属主本人：「进会话」单独一行；「全部一起」给到「能改」不带上它，点了这一行才给，存得下', [first, together, code] == ['none', 'none', 200] and set(three) <= set(now) and len(now) > 15, (first, together, code, now))
+    check('登录着的属主本人：「进会话」单独一行；「全部一起」给到「能改」不带上它，点了这一行才给，存得下', [first, together, code] == ['none', 'none', 200] and set(five) <= set(now) and len(now) > 15, (first, together, code, now))
     ctx.close(); ctx = b.new_context(viewport={'width': 1366, 'height': 768}); pg = ctx.new_page(); pg.set_default_timeout(8000); box, note, lines, diff, save = dialog()
     enter('/mcp-gateways'); edit(); strays_ = box.get_by_test_id('grant-strays').locator('[data-token]'); seen = strays_.all(); told = box.get_by_test_id('grant-strays').inner_text()
     here = [x.get_attribute('data-token') for x in seen]; box.locator('[data-testid=grant-strays] [data-token=session_say]').click(); code = keep(); done('存好了'); now = stored()
-    check('管理口令来改：看得到它有这三个，写明只有属主本人给得出去；收回一个照样行，另外两个留着', set(three) <= set(here) and told.count('只有属主本人给得出去') == 3 and code == 200 and 'session_say' not in now and set(three[:2]) <= set(now), (here, told, code, now))
+    kept_four = {t for t in five if t != 'session_say'}
+    check('管理口令来改：看得到它有这五个，写明只有属主本人给得出去；收回一个照样行，另外四个留着', set(five) <= set(here) and told.count('只有属主本人给得出去') == 5 and code == 200 and 'session_say' not in now and kept_four <= set(now), (here, told, code, now))
     ctx.close(); b.close()
 print(f'\nbench-mcp-ui-browser: {ok} 过 / {fail} 败'); sys.exit(1 if fail else 0)
