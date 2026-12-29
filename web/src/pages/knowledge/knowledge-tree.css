@@ -677,3 +677,28 @@
   margin: var(--wm-space-1) 0 var(--wm-space-2);
   font-size: var(--wm-font-size-caption);
 }
+
+.wm-kt-front-motion-bar {
+  position: absolute;
+  right: var(--wm-space-2);
+  bottom: var(--wm-space-2);
+  z-index: 6;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 210px;
+  padding: 6px 8px;
+  border-radius: var(--wm-radius-md);
+  background: var(--wm-color-surface);
+  border: 1px solid var(--wm-color-border-strong);
+  box-shadow: var(--wm-shadow-2);
+  color: var(--wm-color-text);
+  font-size: var(--wm-font-size-caption);
+  line-height: 1.35;
+}
+
+.wm-kt-front-motion-text {
+  text-align: right;
+}

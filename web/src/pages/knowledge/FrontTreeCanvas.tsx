@@ -16,9 +16,10 @@ import { useTokens } from '../../theme';
 import {
   LEAF_COUNTS, LEAF_SIZES, TIME_SPEEDS, VISUAL_MAX_DEPTH, WEATHER_LABELS, WEATHER_PRESETS,
   ancestorPathOf, beijingHourNow, buildFrontTreeModel, clamp, computeDawnDuskGlow, computeNightness, computeScenePalette, formatClockLabel,
-  hitTestFrontBranch, hitTestMetaRootLabel, initialLodFor, layoutMetaRootLabels, mix, mixHex, projectFrontTree, trunkGirthFor,
+  hitTestFrontBranch, hitTestMetaRootLabel, initialLodFor, layoutLevel1BranchLabels, layoutMetaRootLabels, mix, mixHex, projectFrontTree, trunkGirthFor,
   type DynamicScenePalette, type MetaRootLabelBox, type ProjectedBranch, type ProjectedFrontTree, type TimeSpeed, type WeatherKind, type WeatherParams, type WeatherSelection,
 } from './front-tree-layout';
+import { getMotionState, subscribeMotionState, writeMotionOverride, type MotionState } from './motion-pref';
 
 interface FrontTreeCanvasProps {
   domains: DomainTreeNode[];
@@ -103,12 +104,6 @@ function parseRingsNumber(raw: string): number {
   return Number.isFinite(n) && n > 0 ? n : 23;
 }
 
-function prefersReducedMotion(): boolean {
-  return typeof window !== 'undefined'
-    && typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
-
 /** 生成 260 颗确定性初始雨雪粒子，避免首帧空白 */
 function createParticles() {
   let sd = 20261229;
@@ -170,7 +165,9 @@ export default function FrontTreeCanvas({
   const [hoveredMeta, setHoveredMeta] = useState<MetaRootLabelBox | null>(null);
   const [replayState, setReplayState] = useState<'idle' | 'playing' | 'paused'>('idle');
   const [statusNote, setStatusNote] = useState<string>('');
-  const [reduced, setReduced] = useState<boolean>(prefersReducedMotion);
+  const [motion, setMotion] = useState<MotionState>(getMotionState);
+  const reduced = motion.reduced;
+  const systemReduced = motion.systemReduced;
 
   const model = useMemo(() => buildFrontTreeModel(domains, metaDomains, maxDepth), [domains, metaDomains, maxDepth]);
   const matchedSet = useMemo(() => (matchedIds ? new Set(matchedIds) : null), [matchedIds]);
@@ -185,7 +182,7 @@ export default function FrontTreeCanvas({
     const initSel = readStoredWeather();
     const initKind: WeatherKind = initSel === 'auto' ? 'sun' : initSel;
     const initPreset = WEATHER_PRESETS[initKind];
-    const initReduced = prefersReducedMotion();
+    const initReduced = getMotionState().reduced;
     return {
       width: 0,
       height: 0,
@@ -304,17 +301,12 @@ export default function FrontTreeCanvas({
     a.needsDraw = true;
   }, [domains, maxDepth, realRings.rings_total, formula.domain_count, formula.meta_count, model.writtenCount, model.visualDepth, reduced]);
 
-  // 监听 prefers-reduced-motion 变化
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const onChange = () => {
-      setReduced(mq.matches);
-      animRef.current.needsDraw = true;
-    };
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
+  // 监听单一动效状态源（系统 prefers-reduced-motion + 用户在本浏览器的选择）
+  useEffect(() => subscribeMotionState((next) => {
+    setMotion(next);
+    animRef.current.needsDraw = true;
+    animRef.current.lastFrameTs = performance.now();
+  }), []);
 
   const highlightSet = useMemo(() => {
     const target = hovered?.id ?? selectedId;
@@ -327,6 +319,18 @@ export default function FrontTreeCanvas({
 
   const drawFrameRef = useRef<((now: number) => void) | null>(null);
 
+  const ensureMotionByUserAction = () => {
+    const cur = getMotionState();
+    if (cur.reduced) {
+      writeMotionOverride('play');
+    }
+  };
+
+  const handleMotionToggle = () => {
+    const cur = getMotionState();
+    writeMotionOverride(cur.reduced ? 'play' : 'pause');
+  };
+
   const handleWeatherChange = (next: WeatherSelection) => {
     setWeatherSel(next);
     try { window.localStorage.setItem(STORAGE_WEATHER_KEY, next); } catch { /* ignore */ }
@@ -334,19 +338,8 @@ export default function FrontTreeCanvas({
     a.wsel = next;
     const activeKind: WeatherKind = next === 'auto' ? a.wnow : next;
     if (next !== 'auto') a.wnow = next;
-    if (reduced) {
-      const staticKind: WeatherKind = next === 'auto' ? 'sun' : next;
-      Object.assign(a.wCur, WEATHER_PRESETS[staticKind]);
-      a.cover = staticKind === 'snow' ? 1 : 0;
-      blownRef.current = [];
-      paletteKeyRef.current = '';
-      const nextLabel = formatClockLabel(a.hour, staticKind);
-      clockTextRef.current = nextLabel;
-      setClockText(nextLabel);
-      a.needsDraw = true;
-      drawFrameRef.current?.(performance.now());
-      return;
-    }
+    // 用户主动选了天气也算要它动：直接开动并记住在这个浏览器里
+    ensureMotionByUserAction();
     const nextLabel = formatClockLabel(a.hour, activeKind);
     clockTextRef.current = nextLabel;
     setClockText(nextLabel);
@@ -358,6 +351,8 @@ export default function FrontTreeCanvas({
     try { window.localStorage.setItem(STORAGE_SPEED_KEY, String(next)); } catch { /* ignore */ }
     const a = animRef.current;
     a.speed = next;
+    // 用户主动选了非零倍速也算要它动：直接开动并记住在这个浏览器里
+    if (next > 0) ensureMotionByUserAction();
     a.needsDraw = true;
   };
 
@@ -1029,40 +1024,36 @@ export default function FrontTreeCanvas({
       g.fillText(ringCap, rx0, capY + 0.5);
     }
 
-    // ── 第 1 层领域常驻标签 ──
+    // ── 第 1 层领域常驻标签（12 根以内全标，放不下就错开，不丢名字） ──
     {
-      const level1 = (proj.branches[0] ?? []).filter((b) => b.occupied && b.domainName);
-      if (level1.length > 0) {
-        const sorted = [...level1].sort((b1, b2) => {
-          const p1 = (b1.domainId !== null && highlightSet.has(b1.domainId)) ? 1000 : b1.z;
-          const p2 = (b2.domainId !== null && highlightSet.has(b2.domainId)) ? 1000 : b2.z;
-          return p2 - p1;
-        });
-        g.font = '600 12px "Segoe UI","Microsoft YaHei",system-ui,sans-serif';
+      g.font = '600 12px "Segoe UI","Microsoft YaHei",system-ui,sans-serif';
+      const l1Boxes = layoutLevel1BranchLabels(proj, highlightSet, (text) => g.measureText(text).width);
+      cv.dataset.level1Labels = String(l1Boxes.length);
+      cv.dataset.level1LabelNames = l1Boxes.map((b) => b.domainName).join(',');
+      if (l1Boxes.length > 0) {
         g.textAlign = 'center';
         g.textBaseline = 'middle';
-        const boxes: { x1: number; y1: number; x2: number; y2: number }[] = [];
-        for (const b of sorted.slice(0, 18)) {
-          const text = [...b.domainName].length > 10 ? `${[...b.domainName].slice(0, 9).join('')}…` : b.domainName;
-          const twPx = g.measureText(text).width + 14;
-          const thPx = 22;
-          const lx = clamp(b.x, twPx / 2 + 8, W - twPx / 2 - 8);
-          const ly = clamp(b.y - 14, 72, gy - 16);
-          const box = { x1: lx - twPx / 2, y1: ly - thPx / 2, x2: lx + twPx / 2, y2: ly + thPx / 2 };
-          const overlaps = boxes.some((o) => !(box.x2 < o.x1 - 4 || box.x1 > o.x2 + 4 || box.y2 < o.y1 - 3 || box.y1 > o.y2 + 3));
-          if (overlaps && !(b.domainId !== null && highlightSet.has(b.domainId))) continue;
-          boxes.push(box);
-
-          const isHi = b.domainId !== null && highlightSet.has(b.domainId);
+        for (const box of l1Boxes) {
+          const dist = Math.hypot(box.cx - box.anchorX, box.cy - box.anchorY);
+          if (dist > 26) {
+            g.strokeStyle = box.highlighted ? P.highlight : P.labelBorder;
+            g.lineWidth = 1;
+            g.globalAlpha = 0.65;
+            g.beginPath();
+            g.moveTo(box.anchorX, box.anchorY);
+            g.lineTo(box.cx, box.cy);
+            g.stroke();
+            g.globalAlpha = 1;
+          }
           g.fillStyle = P.labelBg;
-          g.strokeStyle = isHi ? P.highlight : P.labelBorder;
-          g.lineWidth = isHi ? 1.8 : 1;
+          g.strokeStyle = box.highlighted ? P.highlight : P.labelBorder;
+          g.lineWidth = box.highlighted ? 1.8 : 1;
           g.beginPath();
-          g.roundRect(box.x1, box.y1, twPx, thPx, 6);
+          g.roundRect(box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1, 6);
           g.fill();
           g.stroke();
           g.fillStyle = P.labelInk;
-          g.fillText(text, lx, ly + 0.5);
+          g.fillText(box.text, box.cx, box.cy + 0.5);
         }
       }
     }
@@ -1255,7 +1246,7 @@ export default function FrontTreeCanvas({
     if (hoveredMeta !== null) setHoveredMeta(null);
   };
 
-  // 顶上「从种子长起」：按真实建立时间重放，倍速管快慢，放完停在现在的样子
+  // 顶上「从种子长起」：按真实建立时间重放，倍速管快慢，放完停在现在的样子；点了也算要它动
   const handleReplayToggle = () => {
     const a = animRef.current;
     if (a.replayMode === 'playing') {
@@ -1263,6 +1254,7 @@ export default function FrontTreeCanvas({
       setReplayState('paused');
       return;
     }
+    ensureMotionByUserAction();
     if (a.replayMode === 'paused') {
       a.replayMode = 'playing';
       a.lastFrameTs = performance.now();
@@ -1369,6 +1361,21 @@ export default function FrontTreeCanvas({
           {hoveredMeta.metaDef && (
             <div className="wm-kt-front-meta-tip-def">{hoveredMeta.metaDef}</div>
           )}
+        </div>
+      )}
+
+      {/* 右下：系统关闭动画效果（或用户手动停住）时给明示与一键切换 */}
+      {(systemReduced || motion.override === 'pause') && (
+        <div className="wm-kt-front-motion-bar" data-testid="kt-motion-banner">
+          {reduced && <span className="wm-kt-front-motion-text">你的电脑关了动画效果，树先停着。</span>}
+          <Button
+            size="small"
+            type={reduced ? 'primary' : 'default'}
+            data-testid="kt-motion-toggle"
+            onClick={handleMotionToggle}
+          >
+            {reduced ? '让它动起来' : '停住'}
+          </Button>
         </div>
       )}
 

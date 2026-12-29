@@ -64,8 +64,13 @@ function buildScenario(depth, mode, metaList = META6) {
   };
 
   if (depth === 1) {
-    const n = mode === 'one' ? 1 : mode === 'quarter' ? 3 : 12;
-    for (let i = 0; i < n; i++) addNode(0, 1, L1_NAMES[i], mode === 'one' ? 3 : mode === 'quarter' ? 2 + (i % 3) : 4 + (i % 4));
+    if (mode === 'seven') {
+      const names7 = ['策略组', '风险控制', '交易撮合', '清结算', '账户账务', '渠道对接', '规则演进'];
+      names7.forEach((nm, i) => addNode(0, 1, nm, 2 + (i % 3)));
+    } else {
+      const n = mode === 'one' ? 1 : mode === 'quarter' ? 3 : 12;
+      for (let i = 0; i < n; i++) addNode(0, 1, L1_NAMES[i], mode === 'one' ? 3 : mode === 'quarter' ? 2 + (i % 3) : 4 + (i % 4));
+    }
   } else if (depth === 3) {
     // quarter: 3 个主象限向下长满 3 层（1/4 树冠有叶、3/4 光枝）；full: 12 个主象限全长满 3 层
     const mainCount = mode === 'quarter' ? 3 : 12;
@@ -239,6 +244,7 @@ async function main() {
     'd0-meta15': buildScenario(0, 'empty', META15),
     'd1-one': buildScenario(1, 'one'),
     'd1-quarter': buildScenario(1, 'quarter'),
+    'd1-seven': buildScenario(1, 'seven', META7),
     'd1-full': buildScenario(1, 'full'),
     'd3-quarter': buildScenario(3, 'quarter'),
     'd3-full': buildScenario(3, 'full'),

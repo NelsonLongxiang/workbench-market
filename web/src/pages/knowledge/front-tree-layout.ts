@@ -193,6 +193,31 @@ export interface ProjectInput {
 export type WeatherKind = 'sun' | 'cloud' | 'rain' | 'wind' | 'snow';
 export type WeatherSelection = 'auto' | WeatherKind;
 export type TimeSpeed = 0 | 1 | 2 | 5 | 10 | 30;
+export type MotionOverride = 'auto' | 'play' | 'pause';
+
+export const STORAGE_MOTION_KEY = 'wm.ktree.motion';
+
+/** 单一裁定：系统减少动效设置 + 用户在本浏览器的选择，决定当前是否停画 */
+export function resolveReducedMotion(systemReduced: boolean, override: MotionOverride): boolean {
+  if (override === 'play') return false;
+  if (override === 'pause') return true;
+  return systemReduced;
+}
+
+export interface Level1BranchLabelBox {
+  readonly domainId: number;
+  readonly domainName: string;
+  readonly text: string;
+  readonly x1: number;
+  readonly y1: number;
+  readonly x2: number;
+  readonly y2: number;
+  readonly cx: number;
+  readonly cy: number;
+  readonly anchorX: number;
+  readonly anchorY: number;
+  readonly highlighted: boolean;
+}
 
 export interface WeatherParams {
   cloud: number;
@@ -1066,6 +1091,122 @@ export function hitTestMetaRootLabel(boxes: readonly MetaRootLabelBox[], mx: num
     if (mx >= b.x1 && mx <= b.x2 && my >= b.y1 && my <= b.y2) return b;
   }
   return null;
+}
+
+/**
+ * 计算正面画布第 1 层领域常驻标签位置（纯函数，画布绘制与单测共用）：
+ *   · 12 根以内全部标出，放不下就按近邻螺旋/网格错开，不丢名字、互不重叠、不出画布（地面以上）；
+ *   · 超过 12 根时优先标高亮与靠前枝（最多 18 个）。
+ */
+export function layoutLevel1BranchLabels(
+  proj: ProjectedFrontTree,
+  highlightSet: ReadonlySet<number>,
+  measureWidth: (text: string) => number,
+): Level1BranchLabelBox[] {
+  const { width: W, gy } = proj;
+  const level1 = (proj.branches[0] ?? []).filter((b) => b.occupied && b.domainId !== null && b.domainName);
+  if (level1.length === 0) return [];
+
+  const mustKeepAll = level1.length <= BASE_MAIN_BRANCHES;
+  const sorted = [...level1].sort((b1, b2) => {
+    const p1 = (b1.domainId !== null && highlightSet.has(b1.domainId)) ? 1000 : b1.z;
+    const p2 = (b2.domainId !== null && highlightSet.has(b2.domainId)) ? 1000 : b2.z;
+    return p2 - p1;
+  });
+
+  const thPx = 22;
+  const minY = 56 + thPx / 2;
+  const maxY = Math.max(minY, gy - 14 - thPx / 2);
+  const padX = 8;
+  const boxes: Level1BranchLabelBox[] = [];
+
+  const collides = (x1: number, y1: number, x2: number, y2: number, gapX: number, gapY: number): boolean =>
+    boxes.some((o) => !(x2 <= o.x1 - gapX || x1 >= o.x2 + gapX || y2 <= o.y1 - gapY || y1 >= o.y2 + gapY));
+
+  const tryPlace = (
+    cxRaw: number,
+    cyRaw: number,
+    twPx: number,
+    gapX: number,
+    gapY: number,
+  ): { x1: number; y1: number; x2: number; y2: number; cx: number; cy: number } | null => {
+    const halfW = twPx / 2;
+    const cx = clamp(cxRaw, halfW + padX, Math.max(halfW + padX, W - halfW - padX));
+    const cy = clamp(cyRaw, minY, maxY);
+    const x1 = cx - halfW;
+    const y1 = cy - thPx / 2;
+    const x2 = cx + halfW;
+    const y2 = cy + thPx / 2;
+    if (x1 < 0 || x2 > W || y1 < 0 || y2 > gy) return null;
+    if (collides(x1, y1, x2, y2, gapX, gapY)) return null;
+    return { x1, y1, x2, y2, cx, cy };
+  };
+
+  const dxSteps = [0, -28, 28, -58, 58, -92, 92, -130, 130, -172, 172];
+  const dySteps = [0, -26, 26, -52, 52, -78, 78, -104, 104, -130, 130];
+
+  for (const b of sorted.slice(0, 18)) {
+    const domainId = b.domainId!;
+    const text = [...b.domainName].length > 10 ? `${[...b.domainName].slice(0, 9).join('')}…` : b.domainName;
+    const twPx = Math.min(Math.max(44, measureWidth(text) + 14), Math.max(80, W - padX * 2));
+    const idealX = clamp(b.x, twPx / 2 + padX, W - twPx / 2 - padX);
+    const idealY = clamp(b.y - 14, minY, maxY);
+    const isHi = highlightSet.has(domainId);
+
+    // 1. 首选贴近枝梢的原位
+    let chosen = tryPlace(idealX, idealY, twPx, 4, 3);
+
+    // 2. 放不下就按近邻螺旋错开，优先选离枝梢最近的无重叠位置
+    if (!chosen && (mustKeepAll || isHi)) {
+      let bestDist2 = Infinity;
+      for (const dy of dySteps) {
+        for (const dx of dxSteps) {
+          if (dx === 0 && dy === 0) continue;
+          const cand = tryPlace(idealX + dx, idealY + dy, twPx, 3, 2);
+          if (!cand) continue;
+          const d2 = ((cand.cx - idealX) ** 2) + ((cand.cy - idealY) ** 2) * 1.15;
+          if (d2 < bestDist2) {
+            bestDist2 = d2;
+            chosen = cand;
+          }
+        }
+      }
+    }
+
+    // 3. 12 根以内兜底全画布网格扫描（零间距仍保证绝不重叠、绝不出画布、绝不丢名字）
+    if (!chosen && mustKeepAll) {
+      let bestDist2 = Infinity;
+      const halfW = twPx / 2;
+      for (let gyY = minY; gyY <= maxY; gyY += thPx + 2) {
+        for (let gxX = halfW + padX; gxX <= W - halfW - padX; gxX += 24) {
+          const cand = tryPlace(gxX, gyY, twPx, 1, 1);
+          if (!cand) continue;
+          const d2 = ((cand.cx - idealX) ** 2) + ((cand.cy - idealY) ** 2);
+          if (d2 < bestDist2) {
+            bestDist2 = d2;
+            chosen = cand;
+          }
+        }
+      }
+    }
+
+    if (!chosen) continue;
+    boxes.push({
+      domainId,
+      domainName: b.domainName,
+      text,
+      x1: chosen.x1,
+      y1: chosen.y1,
+      x2: chosen.x2,
+      y2: chosen.y2,
+      cx: chosen.cx,
+      cy: chosen.cy,
+      anchorX: b.x,
+      anchorY: b.y,
+      highlighted: isHi,
+    });
+  }
+  return boxes;
 }
 
 /** 指针命中测试：优先返回离指针最近且最靠前的已写领域枝 */

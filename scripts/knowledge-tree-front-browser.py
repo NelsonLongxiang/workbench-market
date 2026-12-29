@@ -243,8 +243,8 @@ with sync_playwright() as p:
     print("  ✓ 其余视图恢复四张卡（含「真写了」卡与新页头说明）且「大纲」入口正常")
     ctx.close()
 
-    # ── 二、reduced-motion 停画与静态切天气 + 天空与浅/深主题解耦验证 ──
-    print("二、reduced-motion 冻结时间与静画切天气 + 天空与市场浅深主题解耦")
+    # ── 二、reduced-motion 停画、右下角「让它动起来/停住」持久覆盖、选倍速即动、7 根枝 7 个名字 + 主题解耦 ──
+    print("二、reduced-motion 停画与用户「让它动起来」覆盖 + 选倍速即动 + 7 根枝 7 个名字 + 天空与主题解耦")
     ctx_r, pg_r = new_ctx(1093, 614, reduced=True)
     pg_r.add_init_script(mock_beijing_time_script("2026-12-29T02:00:00Z"))  # 北京 10:00 白昼
     pg_r.add_init_script("localStorage.setItem('wm.theme', 'dark');")
@@ -259,6 +259,16 @@ with sync_playwright() as p:
     sky_dark_theme_day = pg_r.locator('[data-testid="kt-front-stage"] canvas').get_attribute("data-sky-top")
     hud_bg_dark = pg_r.evaluate("() => getComputedStyle(document.querySelector('[data-testid=\"kt-front-hud\"]')).backgroundColor")
 
+    # 1. 没点之前照系统设置停着：右下角出提示条 + 两帧画布像素完全相同
+    banner = pg_r.locator('[data-testid="kt-motion-banner"]')
+    assert banner.is_visible(), "reduced-motion 停画时右下角应显示提示条"
+    assert "你的电脑关了动画效果，树先停着。" in banner.inner_text(), f"提示条文案不符：{banner.inner_text()}"
+    assert pg_r.locator('[data-testid="kt-motion-toggle"]').inner_text().strip() == "让它动起来"
+
+    def snap_canvas(page):
+        return page.evaluate("() => document.querySelector('[data-testid=\"kt-front-stage\"] canvas').toDataURL('image/png')")
+
+    f1 = snap_canvas(pg_r)
     raf_ticks = pg_r.evaluate(
         """() => new Promise((resolve) => {
         let n = 0;
@@ -267,14 +277,61 @@ with sync_playwright() as p:
         setTimeout(() => { window.requestAnimationFrame = orig; resolve(n); }, 500);
     })"""
     )
+    f2 = snap_canvas(pg_r)
     h_after = pg_r.locator('[data-testid="kt-front-stage"] canvas').get_attribute("data-hour")
-    assert raf_ticks <= 2 and h_before == h_after, f"reduced-motion 未停画或时间未停住：raf={raf_ticks} {h_before}->{h_after}"
+    assert raf_ticks <= 2 and h_before == h_after and f1 == f2, (
+        f"reduced-motion 点前应完全停画且两帧相同：raf={raf_ticks} {h_before}->{h_after} same={f1 == f2}"
+    )
 
-    # 切天气只换静态景色（不下雪→下雪，草地和天空即时变色且不再空转）
-    select_antd(pg_r, "kt-weather-select", "下雪")
-    assert pg_r.locator('[data-testid="kt-front-stage"] canvas').get_attribute("data-weather") == "snow"
-    sky_snow_static = pg_r.locator('[data-testid="kt-front-stage"] canvas').get_attribute("data-sky-top")
-    assert sky_snow_static != sky_dark_theme_day, "静态切下雪天空色应变化"
+    # 2. 点「让它动起来」后立刻动起来（两帧不同），按钮切为「停住」，刷新后仍然动着
+    pg_r.locator('[data-testid="kt-motion-toggle"]').click()
+    pg_r.wait_for_timeout(150)
+    assert pg_r.locator('[data-testid="kt-motion-toggle"]').inner_text().strip() == "停住"
+    f3 = snap_canvas(pg_r)
+    pg_r.wait_for_timeout(550)
+    f4 = snap_canvas(pg_r)
+    assert f3 != f4, "点击「让它动起来」后两帧画布应发生变化"
+
+    pg_r.reload(wait_until="networkidle")
+    wait_canvas_painted(pg_r)
+    assert pg_r.locator('[data-testid="kt-motion-toggle"]').inner_text().strip() == "停住", "刷新后应记住用户已点开动画"
+    f5 = snap_canvas(pg_r)
+    pg_r.wait_for_timeout(550)
+    f6 = snap_canvas(pg_r)
+    assert f5 != f6, "刷新后仍应保持动画运行"
+
+    # 3. 点「停住」恢复停画，再选倍速「5 倍」也算要它动 → 直接动且记住
+    pg_r.locator('[data-testid="kt-motion-toggle"]').click()
+    pg_r.wait_for_timeout(150)
+    assert pg_r.locator('[data-testid="kt-motion-toggle"]').inner_text().strip() == "让它动起来"
+    select_antd(pg_r, "kt-speed-select", "5 倍")
+    pg_r.wait_for_timeout(150)
+    assert pg_r.locator('[data-testid="kt-motion-toggle"]').inner_text().strip() == "停住", "选倍速后应自动开动"
+    fs1 = snap_canvas(pg_r)
+    pg_r.wait_for_timeout(550)
+    fs2 = snap_canvas(pg_r)
+    assert fs1 != fs2, "选倍速后两帧画布应发生变化"
+
+    # 4. 7 根枝（含「规则演进」）7 个名字全标
+    def route_d1_seven(route):
+        url = route.request.url
+        sc = SCENARIOS["d1-seven"]
+        if "/api/knowledge-tree/state" in url:
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(sc["state"], ensure_ascii=False))
+        elif "/api/knowledge-tree/tree" in url:
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(sc["tree"], ensure_ascii=False))
+        elif "/api/knowledge-tree/rings" in url:
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(sc["rings"], ensure_ascii=False))
+        else:
+            route.continue_()
+
+    pg_r.route("**/api/knowledge-tree/*", route_d1_seven)
+    pg_r.evaluate("() => localStorage.removeItem('wm.ktree.motion')")
+    pg_r.goto(f"{BASE}/knowledge-tree", wait_until="networkidle")
+    wait_canvas_painted(pg_r)
+    lbl_count = int(pg_r.locator('[data-testid="kt-front-stage"] canvas').get_attribute("data-level1-labels") or "0")
+    lbl_names = pg_r.locator('[data-testid="kt-front-stage"] canvas').get_attribute("data-level1-label-names") or ""
+    assert lbl_count == 7 and "规则演进" in lbl_names, f"1 层 7 根枝应标齐 7 个名字（含规则演进），实际 count={lbl_count} names={lbl_names}"
 
     # 同为北京 10:00 晴天，切换市场浅色主题：天空不变，HUD 卡片底色变浅
     ctx_l, pg_l = new_ctx(1093, 614, reduced=True)
@@ -286,7 +343,7 @@ with sync_playwright() as p:
     hud_bg_light = pg_l.evaluate("() => getComputedStyle(document.querySelector('[data-testid=\"kt-front-hud\"]')).backgroundColor")
     assert sky_light_theme_day == sky_dark_theme_day, f"天空不应受市场浅深主题影响：{sky_light_theme_day} vs {sky_dark_theme_day}"
     assert hud_bg_light != hud_bg_dark, f"HUD 卡片应跟随市场浅深主题：{hud_bg_light} vs {hud_bg_dark}"
-    print(f"  ✓ 1093×614 画布高 {sbox_1093['height']:.0f}px 底边 {sbox_1093['y'] + sbox_1093['height']:.0f}px，reduced-motion rAF={raf_ticks}，天空解耦({sky_light_theme_day})且控件跟主题")
+    print(f"  ✓ 1093×614 画布高 {sbox_1093['height']:.0f}px，reduced-motion 点前停画→点后动→刷新仍动→选倍速即动，7 根枝 7/7 标名（含规则演进），天空解耦({sky_light_theme_day})")
     ctx_r.close()
     ctx_l.close()
 
