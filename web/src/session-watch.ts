@@ -99,9 +99,15 @@ let watch: SessionWatch | null = null;
 export const sessionGeneration = (): number => watch?.generation() ?? 0;
 export const subscribeSession = (fn: () => void): (() => void) => watch?.subscribe(fn) ?? (() => undefined);
 
+/** 首次检查的结果只对发起它的登录身份有效。 */
+export type InitialSessionCheck = {
+  result: Promise<{ status: number; body: unknown }>;
+  current: () => boolean;
+};
+
 /** 应用启动时调一次。onLost：身份变了要做的事（清共用缓存等）。
  *  装在 window.fetch 上：同源 /api/ 回 401 就去确认；请求发出时记下世代号，回来时世代号已经变了就丢弃（这个 Promise 不再结束）。 */
-export function installSessionWatch(onLost: () => void, onInitial?: (check: Promise<{ status: number; body: unknown }>) => void): void {
+export function installSessionWatch(onLost: () => void, onInitial?: (check: InitialSessionCheck) => void): void {
   if (watch || typeof window === 'undefined') return;
   const raw = window.fetch.bind(window);
   const origin = window.location.origin;
@@ -116,8 +122,11 @@ export function installSessionWatch(onLost: () => void, onInitial?: (check: Prom
     ask: () => {
       const check = ask();
       // 仅启动时把同一份应答交给首屏。切回前台、定时和 401 复查始终重新问服务端。
-      onInitial?.(check);
-      onInitial = undefined;
+      if (onInitial) {
+        const at = w.generation();
+        onInitial({ result: check, current: () => w.generation() === at });
+        onInitial = undefined;
+      }
       return check;
     },
     onLost: () => { onLost(); window.dispatchEvent(new Event(SESSION_LOST)); },
