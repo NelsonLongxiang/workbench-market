@@ -1,4 +1,4 @@
-/** #318 SOP 交付空间（/sops/:slug，PATTERNS.md §4）：头部（状态 + 开始执行）+ 执行记录 / 交付物 / 定义三个标签。
+/** #318 SOP 交付空间（/sops/:slug，PATTERNS.md §4）：执行记录 / 交付物 / 流程图（可选） / 定义。
  *  标签记在 ?tab=，刷新和分享链接不丢。执行记录只用元数据列表接口；交付物逐个 run 取附件，读授权由服务端判，
  *  未授权的 run 只显示「需要读授权」——前端不藏、也不绕。 */
 import { useEffect, useMemo, useState } from 'react';
@@ -13,6 +13,7 @@ import { paging } from '../paging';
 import WmPage from '../components/WmPage';
 import RelTime from '../components/RelTime';
 import { SOP_STATUS } from './Sops';
+import SopProcessMap from './sop/SopProcessMap';
 
 export const RUN_STATUS: Record<SopRun['status'], { color: string; label: string }> = {
   running: { color: 'processing', label: '执行中' },
@@ -28,7 +29,7 @@ export function SopStatusTag({ status }: { status: SopApp['status'] }) {
   return <Tooltip title={meta.hint}><Tag style={meta.style}>{meta.label}</Tag></Tooltip>;
 }
 
-const TABS = ['runs', 'deliverables', 'definition'] as const;
+const TABS = ['runs', 'deliverables', 'definition', 'process'] as const;
 type TabKey = (typeof TABS)[number];
 const RECENT = 20;
 
@@ -39,29 +40,62 @@ export default function SopSpace() {
   const tab: TabKey = (TABS as readonly string[]).includes(params.get('tab') ?? '') ? (params.get('tab') as TabKey) : 'runs';
   const { message } = App.useApp();
   const [sop, setSop] = useState<SopApp | null | undefined>(undefined);
+  const [listError, setListError] = useState('');
   const [runs, setRuns] = useState<SopRun[]>([]);
   const [runsLoading, setRunsLoading] = useState(true);
   const [closureEvents, setClosureEvents] = useState<SopRunClosureEvent[]>([]);
   const [def, setDef] = useState<SopDefinition | null>(null);
   const [defErr, setDefErr] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const showProcess = tab === 'process';
 
   useEffect(() => {
+    let live = true;
     setSop(undefined);
-    api.listSops().then((list) => setSop(list.find((s) => s.slug === slug) ?? null)).catch((e) => { message.error(`加载 SOP 失败：${(e as Error).message}`); setSop(null); });
+    setListError('');
+    api.listSops().then((list) => { if (live) setSop(list.find((s) => s.slug === slug) ?? null); })
+      .catch((e) => { if (live) setListError((e as Error).message || '流程清单暂时不可用'); });
+    return () => { live = false; };
+  }, [slug, attempt]);
+
+  // 直接查图只需要清单和同版定义。离开流程图后才取执行相关的元数据。
+  useEffect(() => {
+    if (showProcess) return;
+    let live = true;
+    setRuns([]);
     setRunsLoading(true);
-    api.listSopRuns({ slug }).then(setRuns).catch((e) => message.error(`加载执行记录失败：${(e as Error).message}`)).finally(() => setRunsLoading(false));
-    api.getSopDefinition(slug).then((d) => { if (Array.isArray(d?.steps)) { setDef(d); setDefErr(''); } else { setDef(null); setDefErr('定义数据不完整'); } }).catch((e) => { setDef(null); setDefErr((e as Error).message); });
-  }, [slug, message]);
+    api.listSopRuns({ slug }).then(rows => { if (live) setRuns(rows); })
+      .catch((e) => { if (live) message.error(`加载执行记录失败：${(e as Error).message}`); })
+      .finally(() => { if (live) setRunsLoading(false); });
+    return () => { live = false; };
+  }, [slug, message, showProcess]);
 
   useEffect(() => {
+    let live = true;
+    setDef(null);
+    setDefErr('');
+    api.getSopDefinition(slug, undefined, showProcess).then(d => {
+      if (!live) return;
+      if (d?.slug !== slug || !Array.isArray(d.steps)) setDefErr('定义数据不完整');
+      else setDef(d);
+    }).catch(e => { if (live) setDefErr((e as Error).message); });
+    return () => { live = false; };
+  }, [slug, showProcess, attempt]);
+
+  useEffect(() => {
+    if (showProcess) return;
     let live = true;
     setClosureEvents([]);
     api.getSopClosureEvents(slug).then(r => { if (live) setClosureEvents(r.closure_events ?? []); })
       .catch(() => { if (live) message.error('加载作废记录失败'); });
     return () => { live = false; };
-  }, [slug, message]);
+  }, [slug, message, showProcess]);
 
-  if (sop === undefined) return <WmPage trail={[{ title: slug }]} loading />;
+  if (listError) return <WmPage trail={[{ title: slug }]}>
+    <Result status="warning" title="未能读取流程清单" subTitle={listError}
+      extra={<Button onClick={() => setAttempt(i => i + 1)}>重新读取</Button>} />
+  </WmPage>;
+  if (sop === undefined || (sop && sop.slug !== slug)) return <WmPage trail={[{ title: slug }]} loading />;
   if (sop === null) {
     return (
       <WmPage trail={[{ title: slug }]}>
@@ -76,14 +110,14 @@ export default function SopSpace() {
     <WmPage
       title={sop.title}
       trail={[{ title: sop.title }]}
-      tags={<SopStatusTag status={sop.status} />}
-      subTitle={sop.description || undefined}
+      tags={<><SopStatusTag status={sop.status} />{showProcess && <Tag>第 {sop.active_version} 版</Tag>}</>}
+      subTitle={showProcess ? undefined : sop.description || undefined}
       extra={(
         <Tooltip title={sop.status === 'published' ? '新窗口打开执行页' : SOP_STATUS[sop.status].hint}>
           <Button type="primary" icon={<PlayCircleOutlined />} href={`/sop/${sop.slug}/`} target="_blank" disabled={sop.status !== 'published'}>开始执行</Button>
         </Tooltip>
       )}
-      content={(
+      content={!showProcess && (
         <Descriptions size="small" column={{ xs: 1, sm: 2, lg: 4 }}>
           <Descriptions.Item label="编号"><Typography.Text className="wm-mono">{sop.code || def?.code || '-'}</Typography.Text></Descriptions.Item>
           <Descriptions.Item label="版本"><Typography.Text className="wm-mono">v{sop.active_version} / {sop.versions.length}</Typography.Text></Descriptions.Item>
@@ -97,7 +131,7 @@ export default function SopSpace() {
         onChange={(k) => setParams(k === 'runs' ? {} : { tab: k }, { replace: true })}
         destroyInactiveTabPane
         items={[
-          { key: 'runs', label: `执行记录 ${runs.length}`, children: <>
+          { key: 'runs', label: showProcess || runsLoading ? '执行记录' : `执行记录 ${runs.length}`, children: <>
             {closureEvents.length > 0 && <section aria-label="作废记录" className="wm-mb-2">
               {closureEvents.map(event => <Typography.Paragraph key={event.batch + '/' + event.action}>
                 <RelTime value={event.at} /> · {event.action === 'close' ? '作废' : '撤销作废'} {event.run_id ? <Link to={`/sops/${slug}/runs/${event.run_id}`} className="wm-mono">#{event.run_id}</Link> : `${event.run_count} 条运行 · 批次 ${event.batch}`}{event.actor ? ` · ${runActorText(event.actor)}` : ''} · {event.reason}
@@ -106,6 +140,10 @@ export default function SopSpace() {
             <RunsTable slug={slug} runs={runs} loading={runsLoading} published={sop.status === 'published'} />
           </> },
           { key: 'deliverables', label: '交付物', children: <Deliverables runs={runs} /> },
+          ...(sop.has_process_map || showProcess ? [{
+            key: 'process', label: '流程图',
+            children: <SopProcessMap sop={sop} definition={def} error={defErr} retry={() => setAttempt(i => i + 1)} />,
+          }] : []),
           { key: 'definition', label: '定义', children: <Definition sop={sop} def={def} defErr={defErr} /> },
         ]}
       />

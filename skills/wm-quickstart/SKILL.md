@@ -1,6 +1,6 @@
 ---
 name: wm-quickstart
-version: 1.5.2
+version: 1.5.3
 description: 工作台市场·快速开始构建——builder/agent 视角 15 分钟从零建台：新台默认走数据视图（不写 HTML，见 wm-data-views），登记外部工作台、发布自产台（台的仓库 main + app_sync）、文件/数据双通道、交付空间模式、发布纪律（仓库 PR → main → app_sync）、三闸。当需要「在市场上建一个台」「发布页面/交付物」「自产台怎么上线」时加载。
 ---
 
@@ -76,7 +76,7 @@ MCP `workbench_register({name, url, type:'web', description})` → 自动探活�
 - 判据：写读全链见 references/write-read.md
 - 数据层规范（数据放哪、怎么读、读不到怎么办）：references/data-layer.md
 - 台的读写约定（常量 AGENTS.md）：references/workbench-agents.md
-- SOP 步骤字段的校验属性与文件清单字段：references/sop-fields.md
+- [SOP 步骤字段、文件清单与业务流程和工作流程的双层图](references/sop-fields.md)
 
 
 ## sandbox 运行约束（#170 P11 / #198）

@@ -1,18 +1,19 @@
 /**
- * SOP 执行页的路由：GET /sop/<slug>/（这一条正则路由）。原样搬自 index.ts，一个字没改，只多了两格缩进。
+ * SOP 执行页的路由：GET /sop/<slug>/（这一条正则路由）。
  * 根路径出内置执行页（服务端渲染活跃版本的 sop.yaml，没上架 403）；别的路径出活跃版本目录里的附件，HTML 附件注入台令牌。
  *
  * app 是 HTTP 服务，不是 Express 应用本身：注册的写法和 Express 一样，路由挂在调用那一刻的位置，注册可以撤销。
  * index.ts 里别的路由也在用、还没挪成模块的东西，经第二个参数传进来；处理函数照旧用原来的名字。
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { join, posix, relative } from 'node:path';
 import type { HttpService } from '../http.ts';
 import { svc } from '../context.ts';
 import type { SopService } from '../services/sop.ts';
 import type { AppRow } from '../db.ts';
 import type { renderSopRunner as renderSopRunnerRaw } from '../sop-runner.ts';
 import { isInsideRoot } from '../path-inside.ts';
+import { PROCESS_FILE } from '../sop-process.ts';
 
 type SopManifest = Parameters<typeof renderSopRunnerRaw>[0];
 
@@ -56,6 +57,8 @@ export function registerSopPageRoutes(app: HttpService, deps: SopPageDeps): void
     if (rel === '.' || rel.startsWith('/') || rel.startsWith('..')) return res.status(400).json({ error: '路径非法' });
     const abs = join(root, rel);
     if (!isInsideRoot(root, abs)) return res.status(400).json({ error: '路径非法' });
+    // 流程图由同版定义接口提供，不作为执行附件下发。
+    if (relative(root, abs).toLowerCase() === PROCESS_FILE) return res.status(404).json({ error: 'not found' });
     if (!existsSync(abs)) return res.status(404).json({ error: `file not found: ${rel}` });
     // #198（裁 A）：自产台入口/子页面注入按台令牌——sandbox 页面凭它调本台 data/files
     if (/\.html?$/i.test(rel)) {

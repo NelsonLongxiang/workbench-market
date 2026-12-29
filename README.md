@@ -580,6 +580,7 @@ dataset-drop-tickets.ts（删除数据集的一次性确认票，#1439 §2：市
   sop-field-rules.ts（SOP 字段规则：从步骤 HTML 读 required/pattern/长度/类型、条件必填 data-required-if、字段间数值关系 data-check 与文件清单 data-type="file-list"，完成时服务端校验，文件清单另按文件面实际 hash 逐行核）
   sop-field-save.ts（未挂载字段保存路由）
   sop-field-upload.ts（未挂载惰性文件上传路由）
+  sop-process.ts（同版流程图的格式校验、层内依赖和分列）
   sop-read-auth.ts（#309 run 私有读授权：读能力 + 主体 grant）
   sop-readonly-assembly.ts（冻结清单与run装配）
   sop-readonly-channel.ts（只读隔离字段通道）

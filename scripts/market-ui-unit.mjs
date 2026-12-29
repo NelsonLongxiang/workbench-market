@@ -37,6 +37,8 @@ ok('流程：只列已发布的；草稿、停用的、任务中心的录入模�
 ok('流程：版本、在办数（没有在办的不写）、去处 /sops/<slug>', sops[1].caption === '第 3 版' && sops[0].usage === '在办 2 件' && sops[1].usage === '' && sops[0].href === '/sops/p-a' && sops[0].description === '说明');
 ok('流程：在办数读不到时不写，不说成 0', sopCards([sop('p-a')], null)[0].usage === '');
 ok('流程：slug 里的怪字符编码进地址', sopCards([sop('a b')], null)[0].href === '/sops/a%20b');
+ok('只有明确提供流程图的版本显示图入口', sopCards([sop('a', { has_process_map: true })], null)[0].processMap === true
+  && !sopCards([sop('b', { has_process_map: 'true' })], null)[0].processMap && !sops[0].processMap);
 
 // 技能
 const sks = skillCards([skill('s-2', { name: '乙技能', layer: 2, layer_name: '开发运维', family_parent: '族一', legacy: true, versions: 3 }), skill('s-1', { name: '甲技能' }), skill('s-0', { versions: 0 })]);

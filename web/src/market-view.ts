@@ -69,6 +69,8 @@ export interface MarketCard {
   href: string;
   /** 流程的执行页（市场外壳之外的一页）；别的种类没有 */
   run?: string;
+  /** 有同版流程图时直达双层图，旧版仍可查步骤。 */
+  processMap?: boolean;
   action: '打开' | '查看';
 }
 
@@ -143,6 +145,7 @@ export function sopCards(list: unknown, running: Map<string, number> | null): Ma
       const n = running?.get(s.slug) ?? 0;
       return {
         key: `sop-${s.slug}`, kind: '流程' as const,
+        processMap: s.has_process_map === true,
         icon: initialOf(name), initial: true,
         testDemo: isTestOrDemo(name, String(s.description ?? '')) || NON_OFFICIAL_MARKER.test(s.kind),
         name, caption: Number.isInteger(s.active_version) && s.active_version > 0 ? `第 ${s.active_version} 版` : '',

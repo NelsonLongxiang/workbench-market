@@ -1381,6 +1381,10 @@ function publishAppBody(b: any, source?: { repo: string; path: string; commit: s
     const yf = files.find((f) => f.path === 'sop.yaml');
     if (!yf) throw new HttpError(400, 'SOP 发布必须包含 sop.yaml（混合源：结构化字段 + 步骤内嵌 HTML）');
     const parsedManifest = parseSopManifest(yf.content);
+    const processMap = files.find(f => f.path === PROCESS_FILE);
+    if (processMap) {
+      try { parseSopProcess(processMap.content, parsedManifest.steps); } catch (e) { bad((e as Error).message); }
+    }
     const meta = (parseYaml(yf.content) as any).meta;
     if (slug !== 'task-center' && meta !== undefined) bad('meta 仅允许 task-center 内置元台');
     if (slug === 'task-center' && (meta !== 'task-center' || taskCenterSteps.some(s => !parsedManifest.steps.some(v => v.key === s.key)))) bad('task-center 必须保留 meta 与六个固定步骤');
@@ -1880,7 +1884,7 @@ function sopTransition(slug: string, from: string[], to: string, label: string):
   return updated;
 }
 
-registerSopStateRoutes(http, { appDetail, getApp, sameOriginGuard, adminGuard, sopTransition });
+registerSopStateRoutes(http, { appDetail, getApp, sameOriginGuard, adminGuard, sopTransition, appsRoot });
 
 // ---------- SOP Runner：GET /sop/:slug/ → 内置执行页（读活跃版本 sop.yaml 服务端渲染）----------
 /** #321：执行页内联 DESIGN.md 生成的 --wm-* 变量，与市场前端同色同字号 */
@@ -2937,6 +2941,8 @@ function serveApp(req: express.Request, res: express.Response) {
   if (rel.endsWith('/')) rel += 'index.html';
   const abs = join(root, rel);
   if (!isInsideRoot(root, abs)) return res.status(400).json({ error: '路径非法' });
+  // SOP 的流程图只走定义接口，预览槽也遵循相同的读取约定。
+  if (a.kind === 'sop' && relative(root, abs).toLowerCase() === PROCESS_FILE) return res.status(404).json({ error: 'not found' });
   res.setHeader('X-App-Version', `v${ver}`);
   if (!existsSync(abs)) {
     // #94 P2（L6）：冷版本回读——物化已 prune·版本链在——经 layerfs 服务取该版 Commit 文件集
@@ -3274,6 +3280,7 @@ import { endpointStatsMiddleware, flushEndpointStats } from './endpoint-stats.ts
 import { flushDatasetReads } from './services/bench-dataset-reads.ts';
 import { fetchMainFiles, normalizeSource, SourceError, SOURCE_BRANCH } from './github-source.ts';
 import { checkRecord, parseContract, type DataContract } from './app-data-contract.ts';
+import { parseSopProcess, PROCESS_FILE } from './sop-process.ts';
 import { timeLimitSelfCheck } from './time-limit.ts';
 import { sniff, type Sniff } from './file-sniff.ts';
 import { checkRunData, extractFieldRules, fileListRows, type FieldRule } from './sop-field-rules.ts';

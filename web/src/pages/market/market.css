@@ -4,6 +4,7 @@
 /* 卡片外面一层：放卡片（整张是「打开」的链接）和右下角的「详情」入口，两者是兄弟，不套链接。
    右上角在原型里是质量评级那一格，不放东西；「详情」（流程是「执行」）是右下「打开 →」旁边一个次要的文字链接 */
 .wm-mkt-cell { position: relative; display: flex; min-width: 0; }
+.wm-mkt-topics > .ant-btn-link { margin-left: auto; }
 .wm-mkt-cell > .wm-mkt-card { flex: 1; min-width: 0; }
 /* 底行给右下角的「详情」「执行」让出位置：「打开 →」往左挪两个字加一格间距 */
 .wm-mkt-cell:has(.wm-mkt-detail) .wm-mkt-go { margin-right: calc(2em + var(--wm-space-3)); }
@@ -15,6 +16,9 @@
 }
 .wm-mkt-detail:hover { color: var(--wm-color-primary); background: var(--wm-color-primary-subtle); text-decoration: underline; }
 .wm-mkt-detail:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: 2px; }
+.wm-mkt-cell:has(.wm-mkt-process) .wm-mkt-go { margin-right: calc(5em + 2 * var(--wm-space-4)); white-space: nowrap; }
+.wm-mkt-process { right: calc(2em + 2 * var(--wm-space-4) + 1px); color: var(--wm-color-primary); font-weight: var(--wm-font-weight-body-strong); }
+.wm-mkt-layers { margin-left: var(--wm-space-2); color: var(--wm-color-primary); white-space: nowrap; }
 
 /* 「全部」里一类一段；第一段紧跟着筛选那一行，不再空一截 */
 .wm-mkt-sec:first-of-type .wm-sec-h { margin-top: 0; }
