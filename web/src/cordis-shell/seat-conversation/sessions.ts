@@ -623,19 +623,20 @@ export function createSeatSessions<Scope>(options: {
       begun.delete(requestId);
       const texts: string[] = [];
       const stagedImages: { readonly receiptId: string; readonly draft: StagedDraftImage }[] = [];
+      const badAttachment = () => unsupported(snapshot.getSnapshot().canImages ? '这种附件，只能发 PNG、JPEG、WebP 图片' : '图片或附件，只能发纯文字');
       for (const part of content) {
         if (part.type === 'text' && typeof part.text === 'string') {
           texts.push(part.text);
         } else if (part.type === 'file' && typeof part.receiptId === 'string') {
           const draft = options.resolveDraftImage?.(part.receiptId);
           if (!draft) {
-            const refused = unsupported('这种附件，只能发 PNG、JPEG、WebP 图片');
+            const refused = badAttachment();
             patch({ unsent: refused.ok ? null : refused.error.message, promptAttempted: true });
             return refused;
           }
           stagedImages.push({ receiptId: part.receiptId, draft });
         } else {
-          const refused = unsupported('这种附件，只能发 PNG、JPEG、WebP 图片');
+          const refused = badAttachment();
           patch({ unsent: refused.ok ? null : refused.error.message, promptAttempted: true });
           return refused;
         }
