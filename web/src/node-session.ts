@@ -216,7 +216,7 @@ export function sessionChannel(node: string, session: string, web = false): Sess
       if (wire.action === 'stop' && inWindow) return halted(r.body);
       const sent = actionResult(wire, r.body, '已叫醒它，正在处理这句话。') ?? { ok: false, text: '节点没说清结果。先看看会话里有没有这句话。', unavailable: false };
       if (!sent.ok) return sent;
-      return { ...sent, requestId: id, ...(sent.queued ? { data: whenSeen(r.body.until, session.split(':')[0], web) } : {}) };
+      return { ...sent, ...(action.action !== 'stop' && action.requestId ? { requestId: id } : {}), ...(sent.queued ? { data: whenSeen(r.body.until, session.split(':')[0], web) } : {}) };
     },
     async recall(targetSaid: string, signal: AbortSignal, hand?: SaidWith, waits?: Waits): Promise<RecallResult> {
       const id = requestId();
