@@ -2,15 +2,15 @@ name: CI
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
 # 同一个 PR 推了新提交，旧提交上还在跑的那一轮就取消：旧头的结果没人用，却占着并发名额。
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 jobs:
   odoo-operator-synthetic:
-    if: github.event_name == 'pull_request'
+    if: (github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,7 +23,7 @@ jobs:
         shell: pwsh
         run: ./scripts/ops/odoo-readonly-preflight-test.ps1
   browser-security:
-    if: github.event_name == 'pull_request'
+    if: (github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'workflow_dispatch'
     # #292 M4 真实浏览器反例：有口令不嵌 /go/、跳出清口令、登录弹窗不复制口令且无 opener（bfcache 未命中记 SKIP）
     # 系统镜像钉在 24.04：ubuntu-latest 换成 26.04 之后，钉住的 Playwright 不认这个系统，装浏览器那一步直接失败。
     # 装浏览器和它的两份缓存在 .github/actions/browser-env（e2e 也用）。
@@ -203,7 +203,7 @@ jobs:
           fi
   # 外壳那几步单独一项：「UI 外壳」一步就占 browser-security 的三成，拆出来并行，两项各约 7 分钟。加新的浏览器测试：讲外壳、菜单、页面骨架的放这里，别的放上面。
   browser-shell:
-    if: github.event_name == 'pull_request'
+    if: (github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
     env:
       PLAYWRIGHT_VERSION: '1.57.0'
@@ -293,7 +293,7 @@ jobs:
           fi
   # 完整端到端：控制面开（M1 双面）、控制面关（WM_CONTROL_PORT=0）各一份，互相并行，也和 browser-security 并行（原来串在它后面）。
   e2e:
-    if: github.event_name == 'pull_request'
+    if: (github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
     strategy:
       fail-fast: false
@@ -345,6 +345,7 @@ jobs:
           fi
   # 身份单测与对抗组、团队席位烟测。原来挤在变异分片 1 里和变异抢同一台机器，那一项因此总是整轮最长的；单独一项跑，不用互相等。
   identity-suites:
+    if: (github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
     steps:
       - uses: actions/checkout@v4
@@ -366,6 +367,7 @@ jobs:
   # 身份接缝与主体：#1532 按 4 分片并行跑满全量变体（零覆盖损失），再由同名汇聚作业 identity-seam 连同上面那一项统一收口，保持必需检查名不变。
   # 分片 1 同时承担 9 套基线自检；分片 2..4 专跑各自均衡分摊的变体。
   identity-seam-shard:
+    if: (github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
     strategy:
       fail-fast: false
@@ -410,7 +412,7 @@ jobs:
           fi
   identity-seam:
     needs: [identity-suites, identity-seam-shard]
-    if: always()
+    if: always() && ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     steps:
       - name: 核对身份单测与全部 4 个变异分片均通过（#1532）
@@ -418,7 +420,7 @@ jobs:
           echo "identity-suites ${{ needs.identity-suites.result }}；identity-seam-shard ${{ needs.identity-seam-shard.result }}"
           [ "${{ needs.identity-suites.result }}" = success ] && [ "${{ needs.identity-seam-shard.result }}" = success ]
   upgrade-smoke:
-    if: github.event_name == 'pull_request'
+    if: (github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'workflow_dispatch'
     # 线上发布分支的库换成这份代码启动两次（自检、只加不改、幂等、回填），再退回发布分支能读能写；全程合成数据、只听回环
     runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
     steps:
@@ -440,7 +442,7 @@ jobs:
       - name: 事项回填不挡启动（后台分批、每片让出事件循环；启动到能应答不随事件数增长·中途被杀重启接着跑、终态同一次跑完·重跑逐行相同、版本没变跳过·回填期间进来的事实不丢不重复）
         run: node scripts/work-item-backfill-test.mjs
   tsc-and-syntax:
-    if: github.event_name == 'pull_request'
+    if: (github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
     steps:
       - uses: actions/checkout@v4
@@ -578,8 +580,8 @@ jobs:
         run: node --disable-warning=ExperimentalWarning scripts/db-schema-probe-test.mjs
       - name: 多个进程同时打开主库（启动迁移不互相撞·视图在事务里比定义、一样就跳过、变了照样更新·旧库缺列补回来和新建的一样·补列和补列加回填只做一次·去掉事务里的再核一次必红·每个子进程有超时不挂住）
         env:
-          STARTUP_RACE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
-          STARTUP_RACE_BRANCH: ${{ github.head_ref }}
+          STARTUP_RACE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          STARTUP_RACE_BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
           rounds=1
           if [[ "$STARTUP_RACE_REPOSITORY" == "$GITHUB_REPOSITORY" && "$STARTUP_RACE_BRANCH" == fix/1510-startup-race-utf8 ]]; then
@@ -848,7 +850,7 @@ jobs:
           echo "server failed to boot" >&2; exit 1
   # 要起实例的冒烟：门户、SOP、A2A、MCP、台数据、技能、冷备。从 tsc-and-syntax 里分出来并行跑；秒级单测和路线体检留在那边。
   server-smokes:
-    if: github.event_name == 'pull_request'
+    if: (github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
     steps:
       - uses: actions/checkout@v4
@@ -1019,7 +1021,7 @@ jobs:
   # 从 tsc-and-syntax 分出来并行跑的重套件（各自起隔离实例，不用前面步骤的产物）。
   # 秒级单测、类型检查和路线体检留在 tsc-and-syntax；新加的重套件放这里或 server-smokes 都行，只看几边的时长差不多。
   server-suites:
-    if: github.event_name == 'pull_request'
+    if: (github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
     steps:
       - uses: actions/checkout@v4
@@ -1057,7 +1059,7 @@ jobs:
   # 契约联调：上游 a2a-net 的 superagent 宿主当对端（宿主自己从 process face 签发确认、进展、提问、结果回执），市场在回环上收。
   # 改入站（回执、进展、跟进、验签）的 PR 都要过它。上游钉 next/0.8 的 f458294（#610 合并提交：preview.13 之上修掉了对 bots.a2a 里远端成员误发 superagent-member）。
   upstream-contract:
-    if: github.event_name == 'pull_request'
+    if: (github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04 # 和 browser-security 同一个镜像，换镜像另开 PR 一起换
     timeout-minutes: 30
     permissions:
