@@ -86,8 +86,27 @@ function older({ from, to, entries }: JsonObject, before = Infinity): JsonObject
   return { events, ...(from > 0 ? { next: from } : {}) };
 }
 
-/** 还在排队、还没被会话读到的几句：0.8.44 起用 said，0.8.42/0.8.43 用 request_id（同一个号）；两样都没有的是窗内手打或别人说的话，照次序保留 */
-const SAID_ID = /^[A-Za-z0-9._:-]{1,64}$/, LOST_WHY = /^[a-z0-9_-]{1,40}$/i, QUEUED_BY = new Set<unknown>(['window', 'other']);
+/** 还在排队、还没被会话读到的几句：0.8.44 起用 said，0.8.42/0.8.43 用 request_id（同一个号）；两样都没有的是窗内手打或别人说的话（0.8.44 起带 from），照次序保留 */
+const SAID_ID = /^[A-Za-z0-9._:-]{1,64}$/, LOST_WHY = /^[a-z0-9_-]{1,40}$/i, QUEUED_BY = new Set<unknown>(['window', 'other']), FROM_KIND = /^[a-z0-9_-]{1,40}$/i;
+/** 非属主排着的话是谁发的：只收 kind 与 name，名字去掉控制字符并截到 80 字 */
+export function queuedFromOf(raw: unknown): JsonObject | undefined {
+  if (!object(raw) || typeof raw.kind !== 'string' || !FROM_KIND.test(raw.kind)) return undefined;
+  const cleaned = typeof raw.name === 'string' ? raw.name.replace(/[\u0000-\u001f\u007f]/g, ' ').trim() : '';
+  const name = cleaned ? [...cleaned].slice(0, 80).join('') : undefined;
+  return { kind: raw.kind, ...(name ? { name } : {}) };
+}
+/** 读页里没有编号的排队行只放白名单字段；多带的字段一律不放，from.name 截到 80 字 */
+export function unnumberedQueuedOf(item: JsonObject): JsonObject {
+  const from = queuedFromOf(item.from);
+  return {
+    ...(typeof item.text === 'string' && item.text.length > 0 ? { text: item.text } : {}),
+    ...(typeof item.at === 'number' && Number.isFinite(item.at) && item.at > 0 ? { at: item.at } : {}),
+    ...(item.cut === true ? { cut: true } : {}),
+    ...(typeof item.lost === 'string' && LOST_WHY.test(item.lost) ? { lost: item.lost } : {}),
+    ...(QUEUED_BY.has(item.by) ? { by: item.by as string } : {}),
+    ...(from ? { from } : {}),
+  };
+}
 function queuedOf(raw: unknown, chars: number): JsonObject[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const seen = new Set<string>(), out: JsonObject[] = [];
@@ -105,10 +124,11 @@ function queuedOf(raw: unknown, chars: number): JsonObject[] | undefined {
       : typeof item.at === 'string' && Number.isFinite(Date.parse(item.at)) && Date.parse(item.at) > 0 ? Date.parse(item.at) : undefined;
     const lost = typeof item.lost === 'string' && LOST_WHY.test(item.lost) ? item.lost : undefined;
     const by = QUEUED_BY.has(item.by) ? item.by as string : undefined;
+    const from = said === undefined ? queuedFromOf(item.from) : undefined;
     const rawText = typeof item.text === 'string' && item.text.length > 0 ? item.text : undefined;
     const text = rawText !== undefined ? rawText.slice(0, chars) : undefined;
     const cut = rawText !== undefined && (item.cut === true || rawText.length > chars);
-    if (said === undefined && text === undefined && at === undefined) continue;
+    if (said === undefined && text === undefined && at === undefined && from === undefined) continue;
     out.push({
       ...(said !== undefined ? { said } : {}),
       ...(at !== undefined ? { at } : {}),
@@ -116,6 +136,7 @@ function queuedOf(raw: unknown, chars: number): JsonObject[] | undefined {
       ...(text !== undefined ? { text } : {}),
       ...(cut ? { cut: true } : {}),
       ...(by ? { by } : {}),
+      ...(from ? { from } : {}),
     });
   }
   return out;

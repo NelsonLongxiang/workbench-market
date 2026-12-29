@@ -288,6 +288,36 @@ def walk(p):
           [q_texts(pg), rec_btns(pg).count()])
     ctl(clearHeld=CODEX_ID)
 
+    # —— 6e) 0.8.44：属主的一句 + 定时提醒的一句 + 别的会话的一句排在一起，只有他那句有撤回，另两句写出是谁且带 cut 加省略号 ——
+    now_ms2 = round(time.time() * 1000)
+    ctl(injectQueued=[CODEX_ID, [
+        {'text': '每小时核对一次备件库存', 'at': now_ms2 - 2000, 'from': {'kind': 'schedule'}},
+        {'text': '请复核这批出库单号是否齐备', 'at': now_ms2 - 1000, 'cut': True, 'from': {'kind': 'a2a', 'name': '对账席'}},
+    ]])
+    open_session(pg, CODEX_ID)
+    report(pg, CODEX_ID, state='working', can=['read', 'say', 'steer', 'queue', 'stop', 'recall'], cannot=None)
+    if picked(pg) != '排在后面':
+        how(pg).get_by_text('排在后面', exact=True).click()
+    MSG_0844_OWN = send_text(pg, '先把三号台账核完再汇报')
+    check('0.8.44：他的一句与定时、别的会话排在一起，折叠标题数进全部 3 句',
+          until(pg, lambda: any('排着 3 句' in t for t in T(pg, 'seat-conversation-queue-toggle').all_inner_texts())),
+          T(pg, 'seat-conversation-queue-toggle').all_inner_texts())
+    T(pg, 'seat-conversation-queue-toggle').click()
+    check('0.8.44：定时与别的会话写出是谁且带 cut 末尾加省略号，只有他那句有「撤回」按钮',
+          until(pg, lambda: q_texts(pg) == [
+              '定时提醒：每小时核对一次备件库存',
+              '对账席发来的：请复核这批出库单号是否齐备…',
+              MSG_0844_OWN,
+          ] and rec_btns(pg).count() == 1
+            and q_items(pg).nth(0).get_by_test_id('seat-conversation-recall').count() == 0
+            and q_items(pg).nth(1).get_by_test_id('seat-conversation-recall').count() == 0
+            and q_items(pg).nth(2).get_by_test_id('seat-conversation-recall').count() == 1),
+          [q_texts(pg), rec_btns(pg).count()])
+    shot(pg, 'recall-from-mix_1366x768.png')
+    mix_pale = pale_in_both(pg, '[data-queue-dock]', shot=os.path.join(SHOT_DIR, 'recall-from-mix-dark_1366x768.png') if SHOT_DIR else None)
+    check('0.8.44：混排队列在浅深色下字色对比达标', mix_pale == [], mix_pale)
+    ctl(clearHeld=CODEX_ID)
+
     # —— 7) 两档视口 + 减少动效 + 浅深色对比度 + 鼠标可点面积 + 零横滚 ——
     WIDE = "() => [...document.querySelectorAll('.wm-main, .wm-ss-chat, [data-composer-card], [data-queue-dock]')].every((e) => e.scrollWidth <= e.clientWidth)"
     for w, h, red in [(1366, 768, False), (1093, 614, True)]:

@@ -1072,8 +1072,23 @@ test('还在转、自己歇一会儿的目标：不写在转，也不写断过�
   assert.deepEqual([at12(rests({ why: 'rest' })), at12(rests({ why: 'same-error', next: clock(0, 10, 25) }))], [['idle', '歇着', '目标歇着，12:30 再看 · 3/9 轮'], ['idle', '歇着', '同一个工具连着出错，目标歇着，12月25日 00:10 再试 · 3/9 轮']]);
   assert.equal(toneOf('idle'), 'plain');
   assert.deepEqual([at12(rests({ why: 'rest' }), { state: 'working', at: NOON }), at12(rests({ why: 'rest' }), { said: { text: '眼下没有要做的。', at: NOON + 1 } })], [['working', '在干活', '目标歇着，12:30 再看 · 3/9 轮'], ['unread', '还没看', '目标歇着，12:30 再看 · 3/9 轮']]);
-  assert.deepEqual([at12(rests({ why: 'rest', next: undefined })), at12(rests({ why: 'rest', times: 2, next: undefined }))], Array(2).fill(['idle', '空着', '目标在转 3/9 轮']), '没说几时再看的，不写歇着，也不写断过');
-  assert.deepEqual([at12(rests({ why: 'constructor' })), at12(rests({ why: undefined })), at12({ ...rests({ why: 'rest' }), state: 'stopped', why: 'paused' })], [...Array(2).fill(['idle', '空着', '目标在转 3/9 轮 · 模型断过，11:45 已自动接回']), ['idle', '等着接回', '模型断线，12:30 自动接回（第 1 次） · 3/9 轮']], '没见过的词照旧');
+  assert.deepEqual([at12(rests({ why: 'rest', next: undefined })), at12(rests({ why: 'rest', times: 2, next: undefined })), at12(rests({ why: 'same-mark', next: undefined }))], Array(3).fill(['idle', '空着', '目标在转 3/9 轮']), '没说几时再看的，不写歇着，也不写断过');
+  assert.deepEqual([at12(rests({ why: 'constructor' })), at12(rests({ why: undefined })), at12({ ...rests({ why: 'rest' }), state: 'stopped', why: 'paused' })], [...Array(2).fill(['idle', '歇着', '目标歇着，12:30 再看 · 3/9 轮']), ['idle', '等着接回', '模型断线，12:30 自动接回（第 1 次） · 3/9 轮']], 'active 且带 next 的不认识原因按歇着算，stopped 照旧');
+});
+test('0.8.44 目标歇着：same-mark 与编出来的原因都写「歇着」不写「在转」「模型断过」，真的模型断过仍照旧', () => {
+  const rests = (pickup) => ({ ...goal(), pickup: { times: 0, at: clock(11, 45), next: clock(12, 30), ...pickup } });
+  const sameMark = at12(rests({ why: 'same-mark' }));
+  assert.deepEqual(sameMark, ['idle', '歇着', '连着几轮停在同一处，目标歇着，12:30 再看 · 3/9 轮']);
+  assert.equal(sameMark.join(' ').includes('在转'), false);
+  assert.equal(sameMark.join(' ').includes('模型断过'), false);
+  const madeUp = at12(rests({ why: 'future-nap-reason' }));
+  assert.deepEqual(madeUp, ['idle', '歇着', '目标歇着，12:30 再看 · 3/9 轮']);
+  assert.equal(madeUp.join(' ').includes('在转'), false);
+  assert.equal(madeUp.join(' ').includes('模型断过'), false);
+  // 真的模型断过并已自动接回：state 为 active 且没有 next；真的模型断线等着接回：state 为 stopped 且带 next
+  assert.deepEqual(at12({ ...goal(), pickup: { times: 1, at: clock(11, 50) } }), ['idle', '空着', '目标在转 3/9 轮 · 模型断过，11:50 已自动接回']);
+  assert.deepEqual(at12({ ...goal(), pickup: { times: 1, at: clock(11, 50) } }, { state: 'working', at: NOON }), ['working', '在干活', '目标在转 3/9 轮 · 模型断过，11:50 已自动接回']);
+  assert.deepEqual(at12(taken({ next: clock(12, 5) })), ['idle', '等着接回', '模型断线，12:05 自动接回（第 1 次） · 3/9 轮']);
 });
 const PICK = '第 1 题：几点停？ 选项：1. 20:00：夜班之前；2. 22:00：夜班之后。去它在 Mac 上的窗口里点。';
 const farRow = (more = {}, id = 'claude-code:1') => allRows([{ node: node('peer_a'), asked: NOW, sessions: [session(id, { harness: 'claude-code', can: ['read', 'say'], at: NOW - 60_000, machine: { id: 'm1', name: '机器一', seen_at: NOW - 20_000 }, ...more })] }])[0];
