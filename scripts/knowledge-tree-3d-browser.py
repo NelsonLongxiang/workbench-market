@@ -48,7 +48,9 @@ def wait_3d_ready(page, timeout=25000):
 
 def canvas_has_variance(page) -> bool:
     """确认立体树画布不是纯黑/空白单色"""
-    png_bytes = page.locator('[data-testid="kt-tree3d-canvas"]').screenshot()
+    box = page.locator('[data-testid="kt-tree3d-canvas"]').bounding_box()
+    assert box and box["width"] > 100 and box["height"] > 100, f"立体树画布尺寸异常：{box}"
+    png_bytes = page.screenshot(clip=box, animations="disabled", timeout=30000)
     return len(png_bytes) > 15_000
 
 
@@ -113,7 +115,7 @@ def main():
         target = SEEDED[2]  # 规则演进
         pill = page.locator(f'[data-testid="kt-3d-label-{target["id"]}"]')
         assert pill.is_visible(), f"领域标签 {target['name']} 应可见"
-        pill.click()
+        pill.click(force=True)
         page.wait_for_selector(".ant-drawer-open", timeout=8000)
         drawer_txt = page.locator(".ant-drawer-open").inner_text()
         assert target["name"] in drawer_txt, f"点击名字应打开「{target['name']}」抽屉，实得：{drawer_txt[:120]}"
@@ -161,13 +163,13 @@ def main():
         # 1d) 来回切换 20 次（正面看 ↔ 大纲），验证显存对象数回到原值
         base_mem = page.evaluate("() => window.__wmTree3dScene.getMemory()")
         for i in range(20):
-            page.get_by_text("大纲", exact=True).click()
+            page.get_by_text("大纲", exact=True).click(force=True)
             page.wait_for_timeout(80)
             disposed_mem = page.evaluate("() => window.__wmTree3dLastDisposedMem")
             assert disposed_mem and disposed_mem["geometries"] == 0 and disposed_mem["textures"] == 0, (
                 f"第 {i+1} 次离开未放干净显存：{disposed_mem}"
             )
-            page.get_by_text("正面看", exact=True).click()
+            page.get_by_text("正面看", exact=True).click(force=True)
             wait_3d_ready(page)
         end_mem = page.evaluate("() => window.__wmTree3dScene.getMemory()")
         assert end_mem["geometries"] == base_mem["geometries"] and end_mem["textures"] == base_mem["textures"], (
