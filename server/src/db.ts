@@ -2667,6 +2667,37 @@ CREATE INDEX IF NOT EXISTS idx_session_says_by ON session_says (mcp_session, cre
 CREATE INDEX IF NOT EXISTS idx_session_says_at ON session_says (created_at);
 `);
 
+// 属主本人从市场发往会话的话（按 request_id 留底 7 天，用于跨电脑还原排队正文与撤回归属核对）。
+db.exec(`
+CREATE TABLE IF NOT EXISTS session_owner_says (
+  request_id TEXT PRIMARY KEY,
+  principal TEXT NOT NULL CHECK (principal <> ''),
+  node TEXT NOT NULL CHECK (node <> ''),
+  session TEXT NOT NULL CHECK (session <> ''),
+  text TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  recalled_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_session_owner_says_scope ON session_owner_says (principal, node, session, created_at);
+CREATE INDEX IF NOT EXISTS idx_session_owner_says_at ON session_owner_says (created_at);
+`);
+
+// 撤回排队消息留痕（谁、哪句、结果；绝不存正文）。
+db.exec(`
+CREATE TABLE IF NOT EXISTS session_recall_audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  by TEXT NOT NULL CHECK (by <> ''),
+  node TEXT NOT NULL CHECK (node <> ''),
+  session TEXT NOT NULL CHECK (session <> ''),
+  said TEXT NOT NULL CHECK (said <> ''),
+  request_id TEXT NOT NULL CHECK (request_id <> ''),
+  result TEXT NOT NULL CHECK (result <> ''),
+  status INTEGER NOT NULL,
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_session_recall_audit_said ON session_recall_audit (said, at);
+`);
+
 // 只读存档（清退旧对象时用）：一次清退一行，subject 写清退的是什么，payload 是清退前那几张表的全部行（JSON，代码生成），
 //   payload_sha256 是 payload 的摘要，row_counts 是各表行数。只增不改（下面三条触发器；启动自检核对它们在，见 APPEND_ONLY_TRIGGERS），
 //   删不掉，编号也就不会被重用（所以不用 AUTOINCREMENT）。

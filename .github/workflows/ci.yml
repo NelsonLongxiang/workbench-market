@@ -275,6 +275,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/sessions-browser.mjs scripts/session-rename-browser.py
+      - name: 会话页排着的话撤回浏览器回归（can.recall 显隐·空框/有字放回·已读/503 重核/做不到·刷新与换电脑·停下后仍能撤·lost 项放回与不要了·两档桌面与减少动效）
+        env:
+          PYTHON: python
+        run: node scripts/sessions-browser.mjs scripts/session-recall-browser.py
       - name: 失败归因
         if: failure()
         run: |

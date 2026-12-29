@@ -1,0 +1,322 @@
+#!/usr/bin/env node
+// ci-suite: identity
+/**
+ * TASK-171 + FIRST-173 + FIRST-175 服务端与对抗组回归（隔离实例 + 真数据库 + 假节点）：
+ * - 行上 can.recall / cannot.recall，老节点两者都没有；
+ * - 读页 queued: [{ said, at, lost? }] 按本人发话表补全 text 与 mine，跨电脑/新客户端可见，非本人不露正文；
+ * - POST /api/node-sessions/messages { action: 'recall', said, request_id, own: true } 走已有 owner-voice 委托，不多要一次授权；
+ * - recalled: true / why: 'read' | 'gone' / 409 no-recall（含老节点 404 归一）/ 503 recall-unconfirmed / 504 machine-silent / 同号幂等；
+ * - 对抗组：未登录、管理口令、CLI、普通员工、非属主管理员、跨站、缺 own/Origin、第二位属主撤第一位的话、撤智能体发的话、撤窗内手打的话、跨会话/跨节点冒充——一律 401/403 且节点 0 请求；
+ * - 留痕：session_recall_audit 记录谁、哪句、结果，正文绝不进库表与 stdout 日志。
+ */
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { SESSIONS } from './identity-fake-provider.mjs';
+import { fakeDshNode } from './lib/fake-dsh-node.mjs';
+import { ADMIN, LOCAL, nodeMarket } from './lib/node-market.mjs';
+import { startWithEnvironmentRetry } from './lib/self-probe-env.mjs';
+
+const OWNER = SESSIONS.admin;
+const OWNER_B = SESSIONS.beta; // 稍后授第二位属主，验证「只能撤本人发的话」
+const scope = ['session.list', 'session.read', 'session.prompt', 'session.stop'];
+const VOICE = ['session.owner-voice'];
+const dshSession = 'session-11223344-5566-7788-9900-aabbccddeeff';
+const dshOther = 'session-22334455-5566-7788-9900-aabbccddeeff';
+const codexSession = 'codex:019b67d2-1071-70a6-b254-0123456789ab';
+const SECRET_LINE = '合成机密排队正文-绝不进审计日志-7718';
+
+function makeNode(name, old = false) {
+  const state = {
+    queue: new Map(), // sessionId -> [{ said, at, lost? }]
+    readLog: new Set(),
+    recalledIds: new Map(),
+    scripted: [],
+    during: null,
+  };
+  const node = fakeDshNode(name, old ? scope : [scope, VOICE], {
+    '/__dsh_a2a/user/sessions': async () => {
+      await state.during?.();
+      const sessions = old
+        ? [{ id: dshSession, name: '旧版会话', joined: true, live: true, archived: false, status: 'running', mtimeMs: 1_790_000_000_000 }]
+        : [
+            { id: dshSession, name: 'DSH 排队会话', harness: 'dsh', state: 'working', can: ['read', 'say', 'stop', 'recall'], queued: (state.queue.get(dshSession) ?? []).length, mtimeMs: 1_790_000_000_000 },
+            { id: dshOther, name: 'DSH 另一会话', harness: 'dsh', state: 'working', can: ['read', 'say', 'stop'], cannot: { recall: 'no-entry' }, mtimeMs: 1_790_000_000_000 },
+            { id: codexSession, name: 'Codex 排队会话', harness: 'codex', machine: { id: 'm-1', name: '合成 Mac', seenAt: '2026-12-29T07:00:00Z' }, state: 'working', can: ['read', 'say', 'steer', 'queue', 'stop', 'recall'], mtimeMs: 1_790_000_000_000 },
+          ];
+      return [200, { ok: true, count: sessions.length, truncated: false, sessions, machine: { id: 'node-' + name, name: '合成节点' + name } }];
+    },
+    '/__dsh_a2a/user/session': async ({ query }) => {
+      await state.during?.();
+      if (old) return [200, { total: 0, from: 0, to: 0, stale: false, entries: [] }];
+      const queued = (state.queue.get(query.id) ?? []).map(({ said, at, lost }) => ({ said, at, ...(lost ? { lost } : {}) }));
+      return [200, { ok: true, id: query.id, format: 'events', events: [], now: { state: 'working' }, queued }];
+    },
+    '/__dsh_a2a/user/session/prompt': async ({ body, by }) => {
+      await state.during?.();
+      if (body.mode === 'trigger') return [409, { ok: false, code: 'busy', error: 'busy' }];
+      if (body.speaker && by !== 1) return [403, { ok: false, code: 'owner-voice-required', error: 'refused' }];
+      const list = state.queue.get(body.id) ?? [];
+      list.push({ said: body.request_id, at: Date.now() });
+      state.queue.set(body.id, list);
+      return [200, { ok: true, id: body.id, ...(body.speaker ? { speaker: body.speaker } : {}), delivered: 'queued', until: 'turn', request_id: body.request_id }];
+    },
+    '/__dsh_a2a/user/session/recall': async ({ body, by }) => {
+      await state.during?.();
+      if (old) return (res) => { res.writeHead(404); res.end(); };
+      if (by !== 1 || body.speaker?.kind !== 'owner') return [403, { ok: false, code: 'owner-voice-required', error: 'refused' }];
+      if (!body.id.startsWith('session-') && (!/^[\w-]{32,64}$/.test(body.browser?.id ?? '') || !body.browser?.name)) {
+        return [400, { ok: false, code: 'browser', error: 'bad browser' }];
+      }
+      const prev = state.recalledIds.get(body.request_id);
+      if (prev) return prev.said === body.said ? [200, { ...prev.told, replayed: true }] : [409, { ok: false, code: 'request-id-conflict', error: 'conflict' }];
+      const next = state.scripted.shift();
+      if (Array.isArray(next)) return [next[0], next[0] === 200 ? { ok: true, id: body.id, ...next[1] } : { ok: false, error: 'synthetic', ...next[1] }];
+      const list = state.queue.get(body.id) ?? [];
+      const idx = list.findIndex((x) => x.said === body.said);
+      if (idx >= 0) {
+        list.splice(idx, 1);
+        const told = { ok: true, id: body.id, recalled: true };
+        state.recalledIds.set(body.request_id, { said: body.said, told });
+        return [200, told];
+      }
+      const told = { ok: true, id: body.id, recalled: false, why: state.readLog.has(body.said) ? 'read' : 'gone' };
+      state.recalledIds.set(body.request_id, { said: body.said, told });
+      return [200, told];
+    },
+  });
+  return Object.assign(node, { state });
+}
+
+const one = makeNode('one', false);
+const two = makeNode('two', true);
+const local = (n) => 'http://127.0.0.1:' + n.server.address().port;
+const { start, close } = nodeMarket('session-recall-test', () => [
+  ['peer_01', local(one), 'active', one],
+  ['peer_02', local(two), 'active', two],
+]);
+const recallCalls = (n) => n.requests.filter((r) => r.path.endsWith('/recall'));
+
+let count = 0;
+async function check(name, fn) {
+  try { await fn(); }
+  catch (err) {
+    if (err instanceof assert.AssertionError) console.log('  ✗ ' + name);
+    throw err;
+  }
+  count++;
+  console.log('  ✓ ' + name);
+}
+
+try {
+  for (const n of [one, two]) { n.server.listen(0, '127.0.0.1'); await once(n.server, 'listening'); }
+  const srv = await startWithEnvironmentRetry((i) => start('recall-' + i, 'on', {}));
+  const { cli } = srv;
+  const owner = { viewer: OWNER };
+  const pair = async (peer, use) => {
+    const startRes = use === 'sessions'
+      ? await srv.call('POST', '/api/teams/seat-session/pair', { ...owner, body: { action: 'start', peer_id: peer } })
+      : await srv.call('POST', '/api/node-sessions/pair', { ...owner, body: { use, action: 'start', node: peer } });
+    assert.equal(startRes.status, 200, JSON.stringify(startRes.json));
+    const pollRes = use === 'sessions'
+      ? await srv.call('POST', '/api/teams/seat-session/pair', { ...owner, body: { action: 'poll', handle: startRes.json.handle } })
+      : await srv.call('POST', '/api/node-sessions/pair', { ...owner, body: { use, action: 'poll', handle: startRes.json.handle } });
+    assert.equal(pollRes.status, 200);
+    assert.equal(pollRes.json.state, 'approved');
+  };
+  await pair('peer_01', 'sessions');
+  await pair('peer_01', 'voice');
+  await pair('peer_02', 'sessions');
+
+  await check('清单暴露 can.recall 与 cannot.recall，老节点两者都没有', async () => {
+    const r1 = await srv.call('GET', '/api/node-sessions?node=peer_01', owner);
+    assert.equal(r1.status, 200);
+    const s1 = r1.json.sessions.find((s) => s.id === dshSession);
+    const s2 = r1.json.sessions.find((s) => s.id === dshOther);
+    const s3 = r1.json.sessions.find((s) => s.id === codexSession);
+    assert.ok(s1.can.includes('recall'));
+    assert.equal(s2.can.includes('recall'), false);
+    assert.deepEqual(s2.cannot, { recall: 'no-entry' });
+    assert.ok(s3.can.includes('recall'));
+
+    const r2 = await srv.call('GET', '/api/node-sessions?node=peer_02', owner);
+    assert.equal(r2.status, 200);
+    const oldRow = r2.json.sessions[0];
+    assert.equal(oldRow.can.includes('recall'), false);
+    assert.equal(oldRow.cannot, undefined);
+  });
+
+  await check('发两句排队后跨客户端读页还原正文与顺序，单撤第一句不乱第二句，且同号幂等', async () => {
+    const m1 = 'req-own-1', m2 = 'req-own-2';
+    const p1 = await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { node: 'peer_01', session: dshSession, action: 'queue', text: SECRET_LINE, request_id: m1, own: true } });
+    const p2 = await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { node: 'peer_01', session: dshSession, action: 'queue', text: '第二句保留', request_id: m2, own: true } });
+    assert.equal(p1.status, 200); assert.equal(p2.status, 200);
+
+    // 模拟窗内手打的一句混在队列里：读页不给 mine、不露别人正文
+    one.state.queue.get(dshSession).push({ said: 'native-win-99', at: Date.now() });
+
+    const page1 = await srv.call('GET', `/api/node-sessions/messages?node=peer_01&session=${encodeURIComponent(dshSession)}`, owner);
+    assert.equal(page1.status, 200);
+    assert.equal(page1.json.queued.length, 3);
+    assert.equal(page1.json.queued[0].said, m1);
+    assert.equal(page1.json.queued[0].text, SECRET_LINE);
+    assert.equal(page1.json.queued[0].mine, true);
+    assert.equal(page1.json.queued[1].said, m2);
+    assert.equal(page1.json.queued[1].text, '第二句保留');
+    assert.equal(page1.json.queued[1].mine, true);
+    assert.equal(page1.json.queued[2].said, 'native-win-99');
+    assert.equal(page1.json.queued[2].mine, undefined);
+    assert.equal(page1.json.queued[2].text, undefined);
+
+    // 撤回 m1（只用已有 owner-voice，无须新授权）
+    const rc1 = await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { node: 'peer_01', session: dshSession, action: 'recall', said: m1, request_id: 'rc-1', own: true } });
+    assert.equal(rc1.status, 200);
+    assert.deepEqual(rc1.json, { ok: true, id: dshSession, said: m1, recalled: true });
+
+    // 同 request_id 重放：幂等返回 replayed: true
+    const rc1Again = await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { node: 'peer_01', session: dshSession, action: 'recall', said: m1, request_id: 'rc-1', own: true } });
+    assert.equal(rc1Again.status, 200);
+    assert.equal(rc1Again.json.recalled, true);
+    assert.equal(rc1Again.json.replayed, true);
+
+    // m2 仍在队列原位
+    const page2 = await srv.call('GET', `/api/node-sessions/messages?node=peer_01&session=${encodeURIComponent(dshSession)}`, owner);
+    assert.equal(page2.json.queued[0].said, m2);
+    assert.equal(page2.json.queued[0].text, '第二句保留');
+  });
+
+  await check('外部 Codex 会话撤回带 browser 标识，支持 lost 项「不要了」走同一 recall 接口', async () => {
+    const mC = 'req-codex-1';
+    const sendC = await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { node: 'peer_01', session: codexSession, action: 'queue', text: '外部排队一句', request_id: mC, own: true } });
+    assert.equal(sendC.status, 200);
+    one.state.queue.get(codexSession)[0].lost = 'unsure';
+    const pageC = await srv.call('GET', `/api/node-sessions/messages?node=peer_01&session=${encodeURIComponent(codexSession)}`, owner);
+    assert.equal(pageC.json.queued[0].lost, 'unsure');
+    assert.equal(pageC.json.queued[0].text, '外部排队一句');
+    const rcC = await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { node: 'peer_01', session: codexSession, action: 'recall', said: mC, request_id: 'rc-codex-1', own: true } });
+    assert.equal(rcC.status, 200);
+    assert.equal(rcC.json.recalled, true);
+    const lastReq = recallCalls(one).at(-1);
+    assert.ok(lastReq.body.browser?.id && lastReq.body.browser?.name, '外部会话撤回需带 browser');
+  });
+
+  await check('read / gone / 409 no-recall / 503 unconfirmed / 504 silent 全部透传且不误删本人发话记录', async () => {
+    const m3 = 'req-own-3';
+    await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { node: 'peer_01', session: dshSession, action: 'queue', text: '测试各分支', request_id: m3, own: true } });
+
+    one.state.scripted.push([503, { code: 'recall-unconfirmed' }]);
+    const r503 = await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { node: 'peer_01', session: dshSession, action: 'recall', said: m3, request_id: 'rc-503', own: true } });
+    assert.equal(r503.status, 503);
+    assert.equal(r503.json.code, 'recall-unconfirmed');
+
+    one.state.scripted.push([504, { code: 'machine-silent' }]);
+    const r504 = await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { node: 'peer_01', session: dshSession, action: 'recall', said: m3, request_id: 'rc-504', own: true } });
+    assert.equal(r504.status, 504);
+    assert.equal(r504.json.code, 'machine-silent');
+
+    // 503/504 后不应标记 recalled_at：再读页仍看得到 text 与 mine
+    const afterUncertain = await srv.call('GET', `/api/node-sessions/messages?node=peer_01&session=${encodeURIComponent(dshSession)}`, owner);
+    assert.ok(afterUncertain.json.queued.some((q) => q.said === m3 && q.mine === true && q.text === '测试各分支'));
+
+    one.state.scripted.push([409, { code: 'no-recall', why: 'no-server' }]);
+    const r409 = await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { node: 'peer_01', session: dshSession, action: 'recall', said: m3, request_id: 'rc-409', own: true } });
+    assert.equal(r409.status, 409);
+    assert.equal(r409.json.code, 'no-recall');
+    assert.equal(r409.json.why, 'no-server');
+
+    // 模拟已被会话读到 -> why: 'read'
+    one.state.queue.set(dshSession, one.state.queue.get(dshSession).filter((x) => x.said !== m3));
+    one.state.readLog.add(m3);
+    const rRead = await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { node: 'peer_01', session: dshSession, action: 'recall', said: m3, request_id: 'rc-read', own: true } });
+    assert.equal(rRead.status, 200);
+    assert.deepEqual(rRead.json, { ok: true, id: dshSession, said: m3, recalled: false, why: 'read' });
+
+    // 再换一条已消失未读的 -> why: 'gone'
+    const m4 = 'req-own-4';
+    await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { node: 'peer_01', session: dshSession, action: 'queue', text: '已消失', request_id: m4, own: true } });
+    one.state.queue.set(dshSession, one.state.queue.get(dshSession).filter((x) => x.said !== m4));
+    const rGone = await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { node: 'peer_01', session: dshSession, action: 'recall', said: m4, request_id: 'rc-gone', own: true } });
+    assert.equal(rGone.status, 200);
+    assert.deepEqual(rGone.json, { ok: true, id: dshSession, said: m4, recalled: false, why: 'gone' });
+  });
+
+  await check('对抗组：未登录/管理口令/CLI/普通员工/跨站/缺 own/缺 Origin/第二位属主/智能体话/窗内话/跨会话冒充一律 401/403 且节点 0 请求', async () => {
+    const mOwn = 'req-own-guard';
+    await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { node: 'peer_01', session: dshSession, action: 'queue', text: '护栏验证一句', request_id: mOwn, own: true } });
+
+    // 登记智能体并发一句（进 session_says，绝不进 session_owner_says）
+    const mcpReg = await srv.call('POST', '/api/mcp/sessions', { headers: { ...LOCAL, 'x-admin-token': ADMIN }, body: { name: 'synthetic-agent-recall', responsibility: 'system' } });
+    assert.ok(mcpReg.json.token, JSON.stringify(mcpReg.json));
+    const grantRes = await srv.call('PUT', `/api/mcp/sessions/${mcpReg.json.id}/grants`, { ...owner, body: { grants: ['session_say', 'session_read', 'session_list'] } });
+    assert.equal(grantRes.status, 200, JSON.stringify(grantRes.json));
+    const agentSay = await srv.call('POST', '/api/mcp-rest/tools/session_say', {
+      headers: { authorization: 'Bearer ' + mcpReg.json.token },
+      body: { node: 'peer_01', session: dshSession, text: '智能体说的一句', how: 'queue' },
+    });
+    assert.equal(agentSay.status, 200, JSON.stringify(agentSay.json));
+    const agentSaidId = agentSay.json.id;
+    assert.ok(typeof agentSaidId === 'string' && agentSaidId.startsWith('say_'));
+
+    // 给 beta 授第二位 owner，测试「别人发的不能撤、且读页不露别人正文」
+    const g = await cli('POST', '/api/grants', { principal: 'user:beta', role: 'owner', scope: '*', reason: '合成：第二位属主对抗' });
+    await cli('POST', `/api/grants/${g.json.grant.id}/submit`);
+    assert.equal((await cli('POST', `/api/grants/${g.json.grant.id}/approve`)).status, 200);
+
+    const before = recallCalls(one).length + recallCalls(two).length;
+    const body = { node: 'peer_01', session: dshSession, action: 'recall', said: mOwn, request_id: 'rc-adv-1', own: true };
+
+    // 1. 匿名 / 管理口令 / CLI
+    assert.equal((await srv.call('POST', '/api/node-sessions/messages', { body })).status, 403);
+    assert.equal((await srv.call('POST', '/api/node-sessions/messages', { headers: { 'x-admin-token': ADMIN }, body })).status, 401);
+    assert.equal((await cli('POST', '/api/node-sessions/messages', body)).status, 401);
+    // 2. 普通员工
+    assert.equal((await srv.call('POST', '/api/node-sessions/messages', { viewer: SESSIONS.alpha, body })).status, 403);
+    // 3. 跨站
+    assert.equal((await srv.call('POST', '/api/node-sessions/messages', { ...owner, headers: { origin: 'https://cross-site.invalid', 'sec-fetch-site': 'cross-site' }, body })).status, 403);
+    // 4. 缺 own: true 或缺 Origin
+    assert.equal((await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { node: 'peer_01', session: dshSession, action: 'recall', said: mOwn, request_id: 'rc-no-own' } })).status, 403);
+    assert.equal((await srv.call('POST', '/api/node-sessions/messages', { ...owner, headers: { origin: null }, body: { ...body, request_id: 'rc-no-origin' } })).status, 403);
+    // 5. 第二位属主撤第一位属主的话 -> 403，且读页不露第一位正文
+    const rOwnerB = await srv.call('POST', '/api/node-sessions/messages', { viewer: OWNER_B, body: { ...body, request_id: 'rc-other-owner' } });
+    assert.equal(rOwnerB.status, 403);
+    assert.equal(rOwnerB.json.code, 'node_session_recall_not_yours');
+    const pageB = await srv.call('GET', `/api/node-sessions/messages?node=peer_01&session=${encodeURIComponent(dshSession)}`, { viewer: OWNER_B });
+    assert.equal(pageB.status, 200);
+    const leaked = pageB.json.queued.find((q) => q.said === mOwn);
+    assert.equal(leaked?.text, undefined, '不能把另一位属主的正文露给别人');
+    assert.equal(leaked?.mine, undefined);
+    // 6. 属主尝试撤智能体发的话 -> 403
+    const rAgent = await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { ...body, said: agentSaidId, request_id: 'rc-agent-msg' } });
+    assert.equal(rAgent.status, 403);
+    assert.equal(rAgent.json.code, 'node_session_recall_not_yours');
+    // 7. 属主尝试撤窗内手打的话 -> 403
+    const rNative = await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { ...body, said: 'native-win-99', request_id: 'rc-native-msg' } });
+    assert.equal(rNative.status, 403);
+    assert.equal(rNative.json.code, 'node_session_recall_not_yours');
+    // 8. 跨会话、跨节点冒充 -> 403
+    const rCrossSession = await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { ...body, session: dshOther, request_id: 'rc-cross-s' } });
+    assert.equal(rCrossSession.status, 403);
+    const rCrossNode = await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { ...body, node: 'peer_02', request_id: 'rc-cross-n' } });
+    assert.equal(rCrossNode.status, 403);
+
+    assert.equal(recallCalls(one).length + recallCalls(two).length, before, '全部对抗请求不得抵达节点');
+  });
+
+  await check('留痕：session_recall_audit 记录谁、哪句、结果，且正文不进留痕表与日志', async () => {
+    const rows = srv.db.prepare('SELECT by, node, session, said, request_id, result, status, at FROM session_recall_audit ORDER BY id').all();
+    assert.ok(rows.length >= 9, `应至少记 9 条撤回留痕，实际 ${rows.length}`);
+    const results = new Set(rows.map((r) => r.result));
+    for (const want of ['recalled', 'read', 'gone', 'no-recall', 'unconfirmed', 'silent', 'denied']) {
+      assert.ok(results.has(want), `留痕缺少结果 ${want}，实际 ${[...results].join(',')}`);
+    }
+    for (const r of rows) {
+      assert.ok(r.by && r.said && r.request_id && r.node && r.session && r.at > 0);
+      assert.equal(JSON.stringify(r).includes(SECRET_LINE), false, '正文绝不能进留痕');
+    }
+    assert.equal(String(srv.log ?? '').includes(SECRET_LINE), false, '正文绝不能进服务日志');
+  });
+
+  console.log(`\nsession-recall-test: ${count} passed / 0 failed`);
+} finally {
+  await close();
+  for (const n of [one, two]) { n.server.close(); n.server.closeAllConnections(); }
+}

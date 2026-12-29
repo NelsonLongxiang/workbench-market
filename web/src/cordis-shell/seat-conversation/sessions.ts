@@ -9,7 +9,7 @@
  */
 import { choiceIn } from '../../asked-view.ts';
 import type { Choice } from '../../choice-view.ts';
-import { byHand, newerIn, requestId as anyId, type PageAsk, type SessionBlock, type SessionEvent, type SessionPage, type SessionResult } from '../../seat-session.ts';
+import { byHand, newerIn, requestId as anyId, type PageAsk, type QueuedMessage, type SessionBlock, type SessionEvent, type SessionPage, type SessionResult } from '../../seat-session.ts';
 import { answered, goalOpen, saidIn, SOON, taskOf, unanswered, wordsIn, type Plan, type TaskSaid } from '../../sessions-view.ts';
 import type { Shelf, Unseen } from '../../unseen.ts';
 import type { ConversationDataSource, ConversationPage, Waits } from '../conversation-datasource.ts';
@@ -29,6 +29,22 @@ export interface SentMessage {
   readonly time: number;
   readonly text: string;
   readonly attachments: readonly never[];
+}
+/** 排在后面（或没送进去）的一句，画在输入框上方队列区 */
+export interface QueuedItem {
+  readonly requestId: string;
+  readonly text: string;
+  readonly time: number;
+  readonly mine: boolean;
+  /** 节点在 queued 里明说它还在排着（或没送进去） */
+  readonly serverBacked: boolean;
+  readonly lost?: string;
+}
+/** 撤回操作反馈：输入框已有字时附 restoreText 供点「放回输入框」 */
+export interface RecallNotice {
+  readonly text: string;
+  readonly tone: 'ok' | 'warn';
+  readonly restoreText?: string;
 }
 export type SeatResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: SeatFailure };
 
@@ -76,6 +92,16 @@ export interface SeatSnapshot {
   readonly receipt: string | null;
   /** 已经有内容以后，某一次重读没成：内容照样留着 */
   readonly readError: SeatFailure | null;
+  /** 排在后面（与没送进去）的几句，由市场自己的 QueueLine 渲染，避免上游灰按钮遮挡 */
+  readonly queuedItems: readonly QueuedItem[];
+  /** 这一行此刻能不能撤回（can.recall，409 no-recall 后自动关闭） */
+  readonly canRecall: boolean;
+  /** 撤不了的原因（cannot.recall）；老节点两处都没有时为 null */
+  readonly cannotRecall: string | null;
+  /** 正在撤回的那一句编号 */
+  readonly recallingId: string | null;
+  /** 最近一次撤回结果提示 */
+  readonly recallNotice: RecallNotice | null;
 }
 
 export function store<T>(initial: T) {
@@ -145,6 +171,11 @@ export function createSeatSessions<Scope>(options: {
   above?: () => ((e: SessionEvent) => boolean) | null;
   /** 上游要看的投影里市场给得出的几样（现在只有 modelSelection）；别的都是没有 */
   faces?: Readonly<Record<string, Observable<unknown>>>;
+  /** 这一行能不能撤回排着的话，及做不到的原因 */
+  canRecall?: boolean;
+  cannotRecall?: string;
+  /** 撤回成功或遇到 no-recall 后通知页面刷新清单 */
+  onRecalled?: () => void;
 }) {
   const { sessionId, datasource, scope } = options;
   const abort = new AbortController();
@@ -165,6 +196,10 @@ export function createSeatSessions<Scope>(options: {
   const unclaimed = new Map<number, string>();
   /** 说出去了、会话里还没看到的几句。known：说了以后的记录都看过，确实还没有；重新打开、中间隔着一段的，回头找过才算 */
   const waiting = new Map<string, Unseen & { known: boolean; missed?: boolean }>();
+  /** 节点最近一次明确报回来的 queued 列表；老节点没给过时为 null */
+  let serverQueued: readonly QueuedMessage[] | null = null;
+  /** 最近一次成功读页开始时间，用于区分「刚发出还没来得及进上一拍 queued」的新消息 */
+  let lastReadBegan = 0;
   const keep = () => options.shelf?.keep([...waiting.values()]);
   /** 没收下的那几句不再提 */
   const drop = () => { for (const said of [...waiting.values()]) if (said.missed) waiting.delete(said.id); };
@@ -200,6 +235,7 @@ export function createSeatSessions<Scope>(options: {
     openState: 'loading', openError: null, hasMore: false, historyWasPartial: false, loadingOlder: false,
     historyLoadStatus: 'idle', promptError: null, unsent: null, missed: null, empty: false, confirm: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false,
     left: null, long: false, goal: false, parked: 0, choice: null, voice: null, receipt: null, readError: null,
+    queuedItems: [], canRecall: !!options.canRecall, cannotRecall: options.cannotRecall ?? null, recallingId: null, recallNotice: null,
   });
   const patch = (change: Partial<SeatSnapshot>) => snapshot.set({ ...snapshot.getSnapshot(), ...change });
 
@@ -223,9 +259,10 @@ export function createSeatSessions<Scope>(options: {
   }
   /** 停下以后，排着的它先不看，等人再说一句才按先后接着看：DSH 和从网页上开的都是这样。在这里按停的马上就算，清单还是停以前读的也算；
    *  别处停的，过 10 秒还这样才算：两轮之间也会空一下。在等他批、等他选的不算停 */
+  const activeQueuedCount = (): number => buildQueuedItems().filter((x) => !x.lost).length;
   const parkedNow = (): number => {
     const still = !standing || standing.stopped || standing.asked < halted;
-    return still && (halted || (heldUp && Date.now() - heldUp >= 10_000)) ? [...waiting.values()].filter((said) => said.known && !said.missed && said.placement !== 'transcript').length : 0;
+    return still && (halted || (heldUp && Date.now() - heldUp >= 10_000)) ? activeQueuedCount() : 0;
   };
   const draw = () => {
     const entries = drawEvents(held, { more: next !== undefined, ends, sentAs, since }), end = entries.at(-2)?.event;
@@ -262,7 +299,7 @@ export function createSeatSessions<Scope>(options: {
   /** 这一件以后的，手上都有 */
   const covers = (after: number) => next === undefined || after >= (held[0]?.seq ?? Infinity);
   /** 没权限了或席位没了：已经显示的内容一并清掉 */
-  const withdraw = () => { restart({ events: [] }); waiting.clear(); draw(); patch({ pendingSubmissions: [], receipt: null }); };
+  const withdraw = () => { restart({ events: [] }); waiting.clear(); serverQueued = null; draw(); patch({ pendingSubmissions: [], queuedItems: [], receipt: null, recallNotice: null }); };
 
   /** 说出去的话出现了没有。先认一字不差的；节点可能在正文前加一行代输入标记，过长的还会截断，几句也可能并成一件，再认「包含开头那一段」 */
   const settle = (events: readonly SessionEvent[] = held) => {
@@ -283,16 +320,44 @@ export function createSeatSessions<Scope>(options: {
     claim((words, text) => words.includes(text.slice(0, HEAD)));
     if (waiting.size < before) keep();
   };
-  /** 列出来的就是还没看到的那几句。看到了的晚一帧撤：等真的那一条先画出来，中间不空一下 */
+  /** 生成给 QueueLine 画的排队清单：节点给过 queued 时按节点次序（含跨电脑恢复与 lost），否则沿用本地 waiting */
+  const buildQueuedItems = (): QueuedItem[] => {
+    if (serverQueued !== null) {
+      const items: QueuedItem[] = [];
+      const seen = new Set<string>();
+      for (const q of serverQueued) {
+        const local = waiting.get(q.said);
+        const text = typeof q.text === 'string' ? q.text : local?.text;
+        const mine = q.mine === true || !!local;
+        if (!mine || typeof text !== 'string') continue;
+        seen.add(q.said);
+        items.push({ requestId: q.said, text, time: q.at ?? local?.time ?? Date.now(), mine: true, serverBacked: true, ...(q.lost ? { lost: q.lost } : {}) });
+      }
+      for (const said of waiting.values()) {
+        if (said.placement === 'queued' && said.known && !said.missed && !seen.has(said.id) && said.time >= lastReadBegan) {
+          items.push({ requestId: said.id, text: said.text, time: said.time, mine: true, serverBacked: false });
+        }
+      }
+      return items;
+    }
+    return [...waiting.values()]
+      .filter((said) => said.placement === 'queued' && said.known && !said.missed)
+      .map((said) => ({ requestId: said.id, text: said.text, time: said.time, mine: true, serverBacked: false }));
+  };
+  /** 列出来的就是还没看到的那几句。看到了的晚一帧撤：等真的那一条先画出来，中间不空一下。queued 走市场自己的 QueueLine，不放进上游 QueueDock */
   const retire = () => {
-    const listed = () => [...waiting.values()].filter((said) => said.known && !said.missed);
+    const listed = () => [...waiting.values()].filter((said) => said.known && !said.missed && said.placement !== 'queued');
+    const queued = buildQueuedItems();
     const missed = () => [...waiting.values()].filter((said) => said.missed).map(({ text }) => text).join('\n') || null;
-    const { pendingSubmissions: was, missed: told } = snapshot.getSnapshot();
-    if (missed() === told && listed().map(({ id }) => id).join() === was.map((m) => m.requestId).join()) return;
+    const { pendingSubmissions: was, queuedItems: wasQ, missed: told } = snapshot.getSnapshot();
+    const sameQ = queued.length === wasQ.length && queued.every((a, i) => a.requestId === wasQ[i].requestId && a.lost === wasQ[i].lost && a.serverBacked === wasQ[i].serverBacked && a.text === wasQ[i].text);
+    if (sameQ && missed() === told && listed().map(({ id }) => id).join() === was.map((m) => m.requestId).join()) return;
     nextFrame(() => {
       if (disposed) return;
       const { pendingSubmissions, receipt } = snapshot.getSnapshot();
-      patch({ pendingSubmissions: listed().map((said) => pendingSubmissions.find((m) => m.requestId === said.id) ?? asSent(said)), missed: missed(), receipt: receiptFor && !waiting.has(receiptFor) ? null : receipt });
+      const nextQueued = buildQueuedItems();
+      const stillActive = (id: string) => waiting.has(id) || nextQueued.some((q) => q.requestId === id);
+      patch({ pendingSubmissions: listed().map((said) => pendingSubmissions.find((m) => m.requestId === said.id) ?? asSent(said)), queuedItems: nextQueued, missed: missed(), receipt: receiptFor && !stillActive(receiptFor) ? null : receipt });
     });
   };
   /** 说的时候到手上这一页，中间隔着一段：回头把那一段里两边说的话找一遍，找到的就是收下了。隔得太远的看不出来，不再提；没读成的下一次再找 */
@@ -356,6 +421,7 @@ export function createSeatSessions<Scope>(options: {
       return;
     }
     asked = turn;
+    lastReadBegan = began;
     if (after === undefined) wholeAt = Date.now();
     const { voice = null } = page;
     if (!fresh) {
@@ -366,6 +432,25 @@ export function createSeatSessions<Scope>(options: {
       patch({ loadingOlder: false, historyLoadStatus: 'idle', historyWasPartial: next !== undefined, long: true });
     } else held = [...held, ...fresh];
     if (!fresh || fresh.length) freshAt = Date.now();
+    // 节点明确报回 queued 时，按节点为准同步本地排队集合（支持换电脑打开与已送出/已撤回同步）
+    if (page.queued !== undefined) {
+      serverQueued = page.queued;
+      const liveIds = new Set(page.queued.map((q) => q.said));
+      let changed = false;
+      for (const q of page.queued) {
+        if (q.mine && typeof q.text === 'string' && !waiting.has(q.said)) {
+          waiting.set(q.said, { id: q.said, placement: 'queued', time: q.at ?? Date.now(), text: q.text, after: held.at(-1)?.seq ?? -1, known: true });
+          changed = true;
+        }
+      }
+      for (const [id, entry] of [...waiting]) {
+        if (entry.placement === 'queued' && !liveIds.has(id) && entry.time < began) {
+          waiting.delete(id);
+          changed = true;
+        }
+      }
+      if (changed) keep();
+    }
     settle();
     giveBack(began);
     finish();
@@ -375,7 +460,7 @@ export function createSeatSessions<Scope>(options: {
     void lookBack();
     const none = !held.length && next === undefined;
     // 重读成功＝人已经能核对上一次到底发没发出去，那句提示收掉
-    patch({ openState: 'open', openError: null, readError: null, voice, ...(quiet ? {} : { unsent: null }), hasMore: older(), blank: none && !standing, empty: none && !!standing && !waiting.size });
+    patch({ openState: 'open', openError: null, readError: null, voice, ...(quiet ? {} : { unsent: null }), hasMore: older(), blank: none && !standing, empty: none && !!standing && !waiting.size && !buildQueuedItems().length });
     if (!fresh && options.slow) void fill();
   }
 
@@ -425,14 +510,14 @@ export function createSeatSessions<Scope>(options: {
   }
 
   /** `text` 是接口给的结果原话（发给了当前轮、排上了队、停了、本来就没在跑） */
-  async function act(run: () => Promise<SessionResult<string>>): Promise<SeatResult<{ accepted: true; text: string; decision?: boolean; queued?: boolean; resumed?: boolean }>> {
+  async function act(run: () => Promise<SessionResult<string>>): Promise<SeatResult<{ accepted: true; text: string; decision?: boolean; queued?: boolean; resumed?: boolean; requestId?: string }>> {
     if (disposed) return { ok: false, error: { code: 'seat/closed', message: '会话已关闭' } };
     const result = await run();
     if (!result.ok) {
       if (result.unavailable && !disposed) withdraw();
       return { ok: false, error: { code: result.answered ? REFUSED : 'seat/action-failed', message: result.text } };
     }
-    return { ok: true, value: { accepted: true, text: result.data, ...(result.decision ? { decision: true } : {}), ...(result.queued ? { queued: true } : {}), ...(result.resumed ? { resumed: true } : {}) } };
+    return { ok: true, value: { accepted: true, text: result.data, ...(result.decision ? { decision: true } : {}), ...(result.queued ? { queued: true } : {}), ...(result.resumed ? { resumed: true } : {}), ...(result.requestId ? { requestId: result.requestId } : {}) } };
   }
 
   /** 重新打开以后还认得上次那几句：编号不能重 */
@@ -476,12 +561,12 @@ export function createSeatSessions<Scope>(options: {
       const plan = hand.own ? options.plan?.(text) : undefined;
       const asking = new AbortController(), asks: Waits = { stop: asking.signal, confirm: (confirm) => { if (!disposed && confirm !== snapshot.getSnapshot().confirm) patch({ confirm, unsent: null }); } };
       giveUp = () => asking.abort();
-      const say = (words: string) => act(() => datasource.send(words, how, abort.signal, hand, asks));
-      let result = await say(plan?.command ?? text), told: string | undefined;
+      const say = (words: string, rid?: string) => act(() => datasource.send(words, how, abort.signal, hand, asks, rid));
+      let result = await say(plan?.command ?? text, plan ? undefined : requestId), told: string | undefined;
       // 目标那一下有了答复，再原样说这一句：办成了、那台说办不了，都照样说。没送到的到此为止，字还留着
       if (plan && !disposed && (result.ok || result.error.code === REFUSED)) {
         told = result.ok ? plan.done : plan.refused;
-        result = await say(text);
+        result = await say(text, requestId);
       }
       if (disposed) return result;
       patch({ unsent: result.ok ? null : result.error.message, promptAttempted: true, receipt: told ?? null });
@@ -493,18 +578,22 @@ export function createSeatSessions<Scope>(options: {
       halted = heldUp = 0;
       accepted?.();
       const decided = !!result.value.decision;
-      receiptFor = decided || told ? null : requestId;
+      const wireId = result.value.requestId ?? requestId;
+      receiptFor = decided || told ? null : wireId;
       // 又说了一句：上次没收下的那几句不再提
       drop();
-      const mine: Unseen & { known: boolean } = { id: requestId, placement: result.value.queued ? 'queued' : placement, time: Date.now(), text, after, known: covers(after) };
-      if (!decided) waiting.set(requestId, mine);
+      const finalPlacement: Unseen['placement'] = result.value.queued ? 'queued' : placement;
+      const mine: Unseen & { known: boolean } = { id: wireId, placement: finalPlacement, time: Date.now(), text, after, known: covers(after) };
+      if (!decided) waiting.set(wireId, mine);
       // 发的工夫里定时重读可能已经读到它了：那就不用再写一条
       settle();
       keep();
-      const waits = waiting.has(requestId);
+      const waits = waiting.has(wireId);
       patch({
-        ...(waits ? { pendingSubmissions: [...snapshot.getSnapshot().pendingSubmissions, asSent(mine)] } : {}), missed: null, empty: false, parked: 0,
-        // 目标怎么样了先写。排在那台队里的那一条自己写着「已加入队列」；打进窗口的，几时看得到只有那台说得清，照写
+        ...(waits && finalPlacement !== 'queued' ? { pendingSubmissions: [...snapshot.getSnapshot().pendingSubmissions, asSent(mine)] } : {}),
+        queuedItems: buildQueuedItems(),
+        missed: null, empty: false, parked: 0, recallNotice: null,
+        // 目标怎么样了先写。排在那台队里的那一条自己写着「排着」；打进窗口的，几时看得到只有那台说得清，照写
         receipt: told ?? (decided || (waits && (placement !== 'queued' || result.value.queued)) ? result.value.text : null),
       });
       await refresh();
@@ -559,6 +648,90 @@ export function createSeatSessions<Scope>(options: {
     sessions,
     binding,
     refresh,
+    /** 撤回排着（或没送进去）的那一句：先问节点，没问到不提前拿掉，重读一遍 queued 再下结论 */
+    async recall(said: string, readDraft: () => string, writeDraft: (text: string) => void): Promise<void> {
+      if (disposed || !datasource.recall || snapshot.getSnapshot().recallingId !== null) return;
+      const item = snapshot.getSnapshot().queuedItems.find((x) => x.requestId === said);
+      if (!item) return;
+      const isLost = !!item.lost;
+      const hand = byHand(snapshot.getSnapshot().voice ?? true);
+      const asking = new AbortController(), asks: Waits = { stop: asking.signal, confirm: (confirm) => { if (!disposed && confirm !== snapshot.getSnapshot().confirm) patch({ confirm, unsent: null }); } };
+      giveUp = () => asking.abort();
+      patch({ recallingId: said, recallNotice: null });
+      const removeLocal = () => {
+        waiting.delete(said);
+        if (serverQueued !== null) serverQueued = serverQueued.filter((q) => q.said !== said);
+        keep();
+        const clearReceipt = receiptFor === said;
+        if (clearReceipt) receiptFor = null;
+        patch({ queuedItems: buildQueuedItems(), parked: parkedNow(), ...(clearReceipt ? { receipt: null } : {}) });
+      };
+      const doneRecalled = () => {
+        removeLocal();
+        if (isLost) {
+          patch({ recallNotice: { text: '已收起。', tone: 'ok' } });
+        } else if (!readDraft().trim()) {
+          writeDraft(item.text);
+          patch({ recallNotice: { text: '撤回了，原文已放回输入框。', tone: 'ok' } });
+        } else {
+          patch({ recallNotice: { text: '撤回了。', tone: 'ok', restoreText: item.text } });
+        }
+        options.onRecalled?.();
+      };
+      try {
+        const res = await datasource.recall(said, abort.signal, hand, asks);
+        if (disposed) return;
+        if (res.ok && res.recalled) {
+          doneRecalled();
+          void refresh(true);
+          return;
+        }
+        if (res.ok && !res.recalled) {
+          if (res.why === 'read') patch({ recallNotice: { text: '它已经读到了，撤不回。', tone: 'warn' } });
+          else patch({ recallNotice: { text: '这句已经不在排着了。', tone: 'warn' } });
+          void refresh(true);
+          return;
+        }
+        if (res.noRecall) {
+          patch({ canRecall: false, cannotRecall: res.text, recallNotice: { text: res.text, tone: 'warn' } });
+          options.onRecalled?.();
+          return;
+        }
+        if (res.unsure) {
+          // 断线/503/504：绝不先当成撤回了，写明「没问到，不知道撤没撤」并重读一遍 queued 再下结论
+          patch({ recallNotice: { text: '没问到，不知道撤没撤，正在重新核对…', tone: 'warn' } });
+          await refresh(true);
+          if (disposed) return;
+          if (snapshot.getSnapshot().readError !== null || serverQueued === null) {
+            patch({ recallNotice: { text: '没问到，不知道撤没撤。', tone: 'warn' } });
+            return;
+          }
+          const stillQueued = serverQueued.some((q) => q.said === said);
+          if (stillQueued) {
+            patch({ recallNotice: { text: '没问到，不知道撤没撤。重新核对后这句还在排着，可以再点撤回。', tone: 'warn' } });
+            return;
+          }
+          const mine = flat(item.text);
+          const inTranscript = held.some((e) => e.type === 'user/message' && !e.from?.startsWith('goal') && flat(saidIn(e)?.text ?? wordsIn(e)).includes(mine.slice(0, HEAD)));
+          if (inTranscript) {
+            patch({ recallNotice: { text: '它已经读到了，撤不回。', tone: 'warn' } });
+          } else {
+            doneRecalled();
+          }
+          return;
+        }
+        if (res.unavailable) withdraw();
+        patch({ recallNotice: { text: res.text, tone: 'warn' } });
+      } finally {
+        if (!disposed) patch({ recallingId: null });
+      }
+    },
+    clearRecallNotice(): void { if (!disposed) patch({ recallNotice: null }); },
+    setRecall(can: boolean, cannot?: string): void {
+      if (disposed) return;
+      const cur = snapshot.getSnapshot(), nextCannot = can ? null : cannot ?? null;
+      if (cur.canRecall !== can || cur.cannotRecall !== nextCannot) patch({ canRecall: can, cannotRecall: nextCannot });
+    },
     /** 不等他去那台电脑上点「允许」了：那句不送，字留着 */
     giveUp: (): void => giveUp?.(),
     /** 没收下的那几句他拿回去了 */
