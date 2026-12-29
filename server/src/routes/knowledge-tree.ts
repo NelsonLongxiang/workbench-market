@@ -109,6 +109,7 @@ export function registerKnowledgeTreeRoutes(app: HttpService, deps: KnowledgeTre
     res: express.Response,
     action: 'knowledge-tree.read' | 'knowledge-tree.branch-create' | 'knowledge-tree.knowledge-write' | 'knowledge-tree.meta-manage',
     kind: 'read' | 'write' | 'admin',
+    denied?: { error: string; message: string },
   ): Promise<{ actor: JudgedActor; display: KnowledgeTreeActor } | null> {
     res.set('Cache-Control', 'private, no-store');
     res.vary('Cookie');
@@ -131,7 +132,9 @@ export function registerKnowledgeTreeRoutes(app: HttpService, deps: KnowledgeTre
       return null;
     }
     if (!allowed) {
-      if (kind === 'admin') {
+      if (denied) {
+        res.status(403).json(denied);
+      } else if (kind === 'admin') {
         res.status(403).json({ error: 'knowledge_tree_meta_admin_only', message: '该操作仅限管理员执行' });
       } else {
         res.status(403).json({ error: 'knowledge_tree_forbidden', message: '当前账号没有执行该操作的权限' });
@@ -200,16 +203,12 @@ export function registerKnowledgeTreeRoutes(app: HttpService, deps: KnowledgeTre
   }));
 
   // 规则：新增分叉除管理员外都要审批；非管理员直调 /branches 拒 403，须走 /proposals 提交待审
-  app.post('/api/knowledge-tree/branches', { action: 'knowledge-tree.branch-create', kind: 'write', unauthenticated: 401 }, wrap(async (req, res) => {
-    const c = await decide(req, res, 'knowledge-tree.branch-create', 'write');
+  app.post('/api/knowledge-tree/branches', { action: 'knowledge-tree.meta-manage', kind: 'admin', unauthenticated: 401 }, wrap(async (req, res) => {
+    const c = await decide(req, res, 'knowledge-tree.meta-manage', 'admin', {
+      error: 'branch_approval_required',
+      message: '新增分叉需要管理员审批确认，请使用「提交分叉」提交待审',
+    });
     if (!c) return;
-    const isAdmin = may(c.actor, 'knowledge-tree.meta-manage', 'admin');
-    if (!isAdmin) {
-      return void res.status(403).json({
-        error: 'branch_approval_required',
-        message: '新增分叉需要管理员审批确认，请使用「提交分叉」提交待审',
-      });
-    }
     const b = bodyOf(req);
     const out = await ktree().createBranch(b, c.display, Date.now());
     if (!out.ok) return void refused(res, out);

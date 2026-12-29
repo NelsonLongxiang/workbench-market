@@ -127,7 +127,7 @@
       "GET /api/knowledge-tree/rings  -> knowledge-tree.read  read  （没认出人回 401）",
       "GET /api/knowledge-tree/meta  -> knowledge-tree.read  read  （没认出人回 401）",
       "GET /api/knowledge-tree/preview  -> knowledge-tree.read  read  （没认出人回 401）",
-      "POST /api/knowledge-tree/branches  -> knowledge-tree.branch-create  write  （没认出人回 401）",
+      "POST /api/knowledge-tree/branches  -> knowledge-tree.meta-manage  admin  （没认出人回 401）",
       "POST /api/knowledge-tree/proposals  -> knowledge-tree.branch-create  write  （没认出人回 401）",
       "GET /api/knowledge-tree/proposals  -> knowledge-tree.read  read  （没认出人回 401）",
       "GET /api/knowledge-tree/proposals/:id  -> knowledge-tree.read  read  （没认出人回 401）",
