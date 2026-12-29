@@ -303,7 +303,7 @@ export default function MachinePanel({
       {!cards.length ? (
         <div className="wm-mp-empty" data-testid="machine-panel-empty">
           <p>还没有收到机器负载信息。</p>
-          <p className="wm-mp-muted">节点升级到 0.8.45 并上报后，这里会显示各台机器的 CPU、内存与 DSH 服务内存。</p>
+          <p className="wm-mp-muted">节点升级到 0.8.44 并上报后，这里会显示各台机器的 CPU、内存与 DSH 服务内存。</p>
         </div>
       ) : (
         <>

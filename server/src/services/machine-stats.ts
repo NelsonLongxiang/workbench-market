@@ -1,5 +1,5 @@
 /**
- * 各台机器的 CPU、内存与 DSH 宿主水位（A2A-NET 0.8.45+，随 GET /__dsh_a2a/user/sessions 捎带）。
+ * 各台机器的 CPU、内存与 DSH 宿主水位（A2A-NET 0.8.44+，随 GET /__dsh_a2a/user/sessions 捎带）。
  *
  * 市场侧按 (machine_id, sampled_at) 落库保留 7 天、过期清扫；对外返回每台最新快照与近 24 小时走势，
  * 只给市场属主本人看（由 NodeSessionService.permit 判权）。不存路径、命令行、环境变量等私密信息。
