@@ -3,6 +3,7 @@ import { choiceIn } from './asked-view.ts';
 import type { Choice } from './choice-view.ts';
 import { settles } from './owner-asks.ts';
 import { actionResult, call, notWoken, ownProblem, pageOf, pageQuery, requestId, type PageAsk, type RecallResult, type SaidWith, type SessionEvent, type SessionPage, type SessionProblem, type SessionResult } from './seat-session.ts';
+import { NO_IMAGES_HINT, uploadSessionImage, type UploadedSessionImage } from './session-images.ts';
 import type { MachineHistoryPoint, MachineStat } from './machine-panel-view.ts';
 import type { SessionChannel, Waits } from './cordis-shell/conversation-datasource.ts';
 import { noRecallText, noStopText, tailOf, wordsIn, type NodeList, type NodeRow, type SessionRow, type SessionWatch, type Tail } from './sessions-view.ts';
@@ -71,6 +72,12 @@ function problem(status: number, body: Record<string, unknown> | null, doing?: '
   if (status === 0) return said(doing ? unsure : '连不上市场，稍后会再试。');
   // 首页上点的没有地方等：写明去点哪个框，点完再来
   if (code === 'browser-asks') return said(`第一次从这个浏览器对它说话，这句没有送过去。去那台电脑的屏幕上点「允许」（短码 ${String(body?.confirm ?? '看那边的框')}），再点一次。`);
+  if (code === 'no-images') return said(inChinese(body) ?? NO_IMAGES_HINT);
+  if (code === 'image-gone') return said('刚才传的图已过期，再点一次发送会重新上传。');
+  if (code === 'images') {
+    const why = String(body?.why ?? '');
+    return said(why === 'size' ? '单张图片不能超过 5 MB。' : why === 'type' ? '只支持 PNG、JPEG、WebP 图片。' : why === 'number' ? '一句话最多发 4 张图。' : '图片参数不对，请重试。');
+  }
   if (code === 'window') return said(untouched(body?.why, stop) ?? (stop ? '没有停它，去那边看一眼。' : '没有打进它的窗口，去那边看一眼。'));
   if (code === 'no-stop') return said(unstoppable(body?.why));
   if (code === 'stop-unconfirmed') return said(`按了停，还没看到它停下来。${AGAIN}`);
@@ -207,8 +214,9 @@ export function sessionChannel(node: string, session: string, web = false): Sess
       return page;
     },
     async act(action, signal, waits, closing = false) {
-      const text = action.action === 'stop' ? '' : action.text, key = JSON.stringify([text, 'own' in action]), last = doubts.get(place);
-      const again = text && last?.key === key && Date.now() - last.at < SAME_FOR ? last : undefined;
+      const text = action.action === 'stop' ? '' : action.text, images = action.action === 'stop' ? undefined : action.images;
+      const key = JSON.stringify([text, images ?? null, 'own' in action]), last = doubts.get(place);
+      const again = (text || images?.length) && last?.key === key && Date.now() - last.at < SAME_FOR ? last : undefined;
       const id = again?.id ?? (action.action !== 'stop' && action.requestId ? action.requestId : requestId());
       const wire = action.action === 'stop' ? action : (() => { const { requestId: _drop, ...rest } = action; return again ? { ...rest, action: again.how } : rest; })();
       const { r, asked, lost } = await insist(() => call(MESSAGES, signal, { node, session, ...wire, request_id: id }, closing), signal, waits, (x) => inWindow && lostIn(x));
@@ -225,6 +233,8 @@ export function sessionChannel(node: string, session: string, web = false): Sess
       if (!sent.ok) return sent;
       return { ...sent, ...(action.action !== 'stop' && action.requestId ? { requestId: id } : {}), ...(sent.queued ? { data: whenSeen(r.body.until, session.split(':')[0], web) } : {}) };
     },
+    uploadImage: (file: File, signal: AbortSignal, reqId: string): Promise<SessionResult<UploadedSessionImage>> =>
+      uploadSessionImage(node, session, file, reqId, signal),
     async recall(targetSaid: string, signal: AbortSignal, hand?: SaidWith, waits?: Waits, reqId?: string): Promise<RecallResult> {
       const id = reqId ?? requestId();
       const { r, asked } = await insist(() => call(MESSAGES, signal, { node, session, action: 'recall', said: targetSaid, request_id: id, ...hand }), signal, waits, () => false);

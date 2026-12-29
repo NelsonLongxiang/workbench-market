@@ -13,12 +13,13 @@
  */
 import type { UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { HttpError } from '../errors.ts';
-import { fail, object, OwnDelegateService, PROMPT_TIMEOUT_MS, type Hand, type JsonObject, type Person, type PinnedPeer } from './node-delegate.ts';
+import { bounded, fail, object, OwnDelegateService, PROMPT_TIMEOUT_MS, refusal, silent, type Hand, type JsonObject, type Person, type PinnedPeer } from './node-delegate.ts';
 import type { OwnerHandsService } from './owner-hands.ts';
+import { IMAGE_ID_SHAPE, type ImageMime } from './session-images.ts';
 
 /** 亲手发的一句带着的：浏览器的时区名，话里说的钟点按它算；browser：往别的电脑上的窗口里送的才有（owner-browser.ts） */
 export interface OwnWords { readonly timeZone?: string; readonly browser?: { readonly id: string; readonly name: string } }
-export interface PromptAsk { readonly mode: 'trigger' | 'steer' | 'queue'; readonly text: string; readonly requestId: string }
+export interface PromptAsk { readonly mode: 'trigger' | 'steer' | 'queue'; readonly text: string; readonly requestId: string; readonly images?: readonly string[] }
 export type Prompt = (id: string, ask: PromptAsk) => Promise<UserResult<JsonObject>>;
 export type { Hand };
 export type Browser = NonNullable<OwnWords['browser']>;
@@ -62,8 +63,11 @@ export class OwnerVoiceService extends OwnDelegateService {
     if (!own) return client;
     const hand = await this.hand(node, who, '这台现在不认你本人的话，这句没有发出去。再发一次，会按代办发。');
     if (typeof hand !== 'function') return hand;
-    const prompt: Prompt = async (id, { mode, text, requestId }) => {
-      const send = (zone?: string) => hand('prompt', { id, mode, text, request_id: requestId, ...(own.browser ? { browser: own.browser } : zone ? { time_zone: zone } : {}) }, PROMPT_TIMEOUT_MS);
+    const prompt: Prompt = async (id, { mode, text, requestId, images }) => {
+      const send = (zone?: string) => hand('prompt', {
+        id, mode, text, ...(images?.length ? { images } : {}), request_id: requestId,
+        ...(own.browser ? { browser: own.browser } : zone ? { time_zone: zone } : {}),
+      }, PROMPT_TIMEOUT_MS);
       const first = await send(own.timeZone);
       // 那台宿主不认识这个时区名：不带它再发一次，头一次什么都没投
       const said = !first.ok && first.code === 'time-zone' ? await send() : first;
@@ -72,5 +76,30 @@ export class OwnerVoiceService extends OwnDelegateService {
         : fail(502, 'owner_voice_unconfirmed', '节点收下了这句，但没说算不算你本人说的。看看会话里它上面写的是谁。');
     };
     return { ...client, prompt };
+  }
+
+  /** 用本人说话的同一份委托把原始图片字节直接转给节点（不落市场库、不写盘、不进日志） */
+  async uploadImage(node: PinnedPeer, who: Person, session: string, requestId: string, data: Buffer, mediaType: ImageMime): Promise<UserResult<JsonObject>> {
+    const mine = await this.own(node, who.principal, '这台现在不认你本人的话，图片没有送出去。', this.spec.code + '_refused');
+    if ('ok' in mine) return mine;
+    if (!this.isOwner(who.principal)) return this.notOwner();
+    if (!this.current(node)) return this.nodeChanged();
+    const url = `${node.root_url}/__dsh_a2a/user/session/image?${new URLSearchParams({ id: session, request_id: requestId })}`;
+    try {
+      const reply = await bounded(await fetch(url, {
+        method: 'POST', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(PROMPT_TIMEOUT_MS),
+        headers: { 'content-type': mediaType, 'x-dsh-owner-delegate': mine.secret },
+        body: new Uint8Array(data),
+      }));
+      const fields: unknown = await reply.json().catch(() => null);
+      if (reply.ok && object(fields) && fields.ok === true && typeof fields.image === 'string' && IMAGE_ID_SHAPE.test(fields.image)) {
+        const bytes = Number.isSafeInteger(fields.bytes) ? fields.bytes as number : data.length;
+        return { ok: true, image: fields.image, bytes, type: mediaType };
+      }
+      const done = refusal(reply.status, fields, mine.secret);
+      return !this.lost(done) ? done : mine.refuse();
+    } catch {
+      return silent();
+    }
   }
 }

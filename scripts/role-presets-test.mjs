@@ -112,7 +112,7 @@ try {
   const boss = { businessRead: v('user:boss', 'work-item.read'), decide: v('user:boss', 'change-request.approve'), admin: v('user:boss', 'principal.disable'), adminBusiness: v('user:boss', 'app-data.delete') };
   check(boss.businessRead === 'allow' && boss.decide === 'allow' && boss.admin === 'deny' && boss.adminBusiness === 'deny',
     '管理层：全公司的读、拍板可以；管理类一律没有（管主体、删数据都不行）', show(boss));
-  const talks = ['node-session.list', 'node-session.read', 'node-session.write', 'node-session.pair', 'node-session.draft-list', 'node-session.draft-decide', 'node-session.says',
+  const talks = ['node-session.list', 'node-session.read', 'node-session.write', 'node-session.image-upload', 'node-session.pair', 'node-session.draft-list', 'node-session.draft-decide', 'node-session.says',
     'node-session.open-list', 'node-session.open', 'node-session.permit', 'node-session.model-look', 'node-session.model', 'node-session.rename', 'node-session.file-list', 'node-session.file-read'];
   const talk = Object.fromEntries(['user:boss', 'user:sys', 'user:emp', 'user:both'].map((id) => [id, talks.map((a) => v(id, a))]));
   for (const name of ['admin-token', 'local-cli', 'anonymous']) talk[name] = talks.map((a) => v({ type: 'builtin', name }, a));

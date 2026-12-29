@@ -550,6 +550,8 @@ app.use((req, res, next) => {
   if (req.method === 'PUT' && MCP_REST_RAW_UPLOAD.test(req.path)) return next();
   // 数据视图的行写入：请求体原样递给台库的工作线程解析，不在这里解析（路由自己限大小）
   if (req.method === 'POST' && BENCH_ROWS_PATH.test(req.path)) return next();
+  // 会话发图上传：请求体是原始图片字节，路由内先认人再限大小与核文件头，不经 JSON 解析
+  if (req.method === 'POST' && /^\/api\/node-sessions\/images\/?$/i.test(req.path)) return next();
   // /a2a/direct 的 body 签名要原始字节（a2a-direct-sig.ts 的 X-WM-Body-Sha256）
   // 登录方式的失效通知（/login/<方式>/events）同样要原始字节：飞书的签名算在原始请求体上
   const keepRaw = req.method === 'POST' && (req.path.toLowerCase() === '/a2a/direct' || /^\/login\/[a-z0-9][a-z0-9-]{0,31}\/events$/i.test(req.path));

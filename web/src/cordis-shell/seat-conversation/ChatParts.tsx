@@ -9,6 +9,7 @@ import { taskIn } from '../../../../server/src/task-lines.ts';
 import { safeLink } from '../../bench-blocks/blocks-view.ts';
 import { fileIn, fullerIn } from '../../file-words.ts';
 import { AS_PROXY } from '../../seat-session.ts';
+import { formatImageSize, SESSION_IMAGE_MAX_COUNT } from '../../session-images.ts';
 import { longText, lostMessageText, plain, queuedFromLabel } from '../../sessions-view.ts';
 import { answerText } from './answer-text.ts';
 import type { Desk } from './drafts.ts';
@@ -174,7 +175,7 @@ export function Left({ node: { data }, useSession }: { node: { readonly data: Le
 export function QueueLine({ useSession, recall, putDraft, clearRecall }: {
   useSession: UseSession;
   recall: (said: string) => Promise<void>;
-  putDraft: (text: string) => void;
+  putDraft: (text: string, files?: readonly File[]) => void;
   clearRecall: () => void;
 }) {
   const items = useSession((s) => s.queuedItems);
@@ -204,11 +205,18 @@ export function QueueLine({ useSession, recall, putDraft, clearRecall }: {
           const lost = item.lost ? lostMessageText(item.lost) : null;
           const who = item.from ? queuedFromLabel(item.from) : '';
           const body = item.text ? (item.cut ? `${item.text}…` : item.text) : '';
+          const imgCount = item.imagePreviews?.length ?? 0;
+          const imgNote = imgCount > 0 ? `[图 ×${imgCount}]` : '';
           const label = who
             ? (body ? `${who}：${body}` : who)
-            : (body || (item.kind === 'other' ? '别人说的一句' : item.kind === 'window' ? '在它窗口里打的一句' : '原话没留下'));
+            : (body ? (imgNote ? `${imgNote} ${body}` : body) : imgNote || (item.kind === 'other' ? '别人说的一句' : item.kind === 'window' ? '在它窗口里打的一句' : '原话没留下'));
           return <li key={item.key} className={lost ? 'wm-chat-queue-row is-lost' : 'wm-chat-queue-row'} data-testid="seat-conversation-queued-item" data-said={item.requestId ?? undefined} data-lost={item.lost ?? undefined}>
-            <div className="wm-chat-queue-text" title={label}>{who ? <><span className="wm-chat-queue-from">{who}{body ? '：' : ''}</span>{body}</> : label}</div>
+            <div className="wm-chat-queue-text" title={label}>
+              {imgCount > 0 && <span className="wm-chat-queue-imgs" data-testid="seat-conversation-queued-images">
+                {item.imagePreviews!.map((p, idx) => <img key={`${p.url}:${idx}`} src={p.url} alt={p.name ?? '排队中的图片'} className="wm-chat-queue-thumb" />)}
+              </span>}
+              {who ? <><span className="wm-chat-queue-from">{who}{body ? '：' : ''}</span>{body}</> : (body || imgNote || label)}
+            </div>
             <div className="wm-chat-queue-meta">
               <span className={lost ? 'wm-chat-queue-status is-lost' : 'wm-chat-queue-status'} data-unsure={lost?.unsure ? '1' : undefined} role="status">
                 {lost ? lost.label : item.serverBacked ? '排着' : '已加入队列'}
@@ -228,7 +236,7 @@ export function QueueLine({ useSession, recall, putDraft, clearRecall }: {
     {notice && <div className="wm-chat-line">
       <p role={notice.tone === 'warn' ? 'alert' : 'status'} className="wm-chat-goal" data-testid="seat-conversation-recall-status">
         <span>{notice.text}</span>
-        {notice.restoreText && <button type="button" className="wm-chat-more" data-testid="seat-conversation-recall-restore" onClick={() => { putDraft(notice.restoreText!); clearRecall(); }}>放回输入框</button>}
+        {(notice.restoreText || notice.restoreFiles?.length) && <button type="button" className="wm-chat-more" data-testid="seat-conversation-recall-restore" onClick={() => { putDraft(notice.restoreText ?? '', notice.restoreFiles); clearRecall(); }}>放回输入框</button>}
       </p>
     </div>}
   </div>;
@@ -293,3 +301,124 @@ export function ModelLine({ uses, seat }: { uses: Observable<string>; seat: Obse
 }
 /** 换模型的菜单打开时，写在两行选择下面：换了几时起算、还改了什么 */
 export const ModelAfter = () => <p className="wm-chat-after">换了{AFTER}</p>;
+
+/** 输入框左下角「选图」按钮：只在节点报了 can.image 时出现；不支图的会话不渲染 */
+export function ImagePickButton({ canImages, count, onPick }: {
+  canImages: Observable<boolean>;
+  count: Observable<number>;
+  onPick: (files: readonly File[]) => void;
+}) {
+  const enabled = useSyncExternalStore(canImages.subscribe, canImages.getSnapshot);
+  const current = useSyncExternalStore(count.subscribe, count.getSnapshot);
+  const inputRef = useRef<HTMLInputElement>(null);
+  if (!enabled) return null;
+  const full = current >= SESSION_IMAGE_MAX_COUNT;
+  return <>
+    <input
+      ref={inputRef}
+      type="file"
+      accept="image/png,image/jpeg,image/webp"
+      multiple
+      hidden
+      data-testid="session-image-input"
+      onChange={(e) => {
+        const picked = e.target.files ? [...e.target.files] : [];
+        e.target.value = '';
+        if (picked.length > 0) onPick(picked);
+      }}
+    />
+    <button
+      type="button"
+      className="wm-chat-img-pick"
+      data-testid="session-image-pick"
+      aria-label="添加图片"
+      title={full ? `一句话最多发 ${SESSION_IMAGE_MAX_COUNT} 张图` : `添加图片（最多 ${SESSION_IMAGE_MAX_COUNT} 张，支持粘贴和拖拽）`}
+      disabled={full}
+      onClick={() => inputRef.current?.click()}
+    >
+      <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="2" y="2.5" width="12" height="11" rx="2" />
+        <circle cx="5.7" cy="6.2" r="1.1" />
+        <path d="M2.5 11.5l3.2-3.2 2.4 2.4 2-2 3.4 2.8" />
+      </svg>
+      <span>发图</span>
+    </button>
+  </>;
+}
+
+/** 输入框上方已选小图条（conversation.input.attachments）：支持逐张去掉，同步把上游 onAddFiles 接给粘贴/拖拽/撤回 */
+export function ImageDraftTray({ attachments, onAddFiles, onRemoveAttachment, bindBridge }: {
+  attachments: readonly { readonly kind: string; readonly id: string; readonly file: File; readonly previewUrl?: string }[];
+  onAddFiles: (files: readonly File[]) => void;
+  onRemoveAttachment: (id: string) => void;
+  bindBridge: (bridge: { addFiles: (files: readonly File[]) => void; count: number } | null) => void;
+}) {
+  const images = attachments.filter((a) => a.kind === 'image');
+  useEffect(() => {
+    bindBridge({ addFiles: onAddFiles, count: images.length });
+    return () => bindBridge(null);
+  }, [bindBridge, onAddFiles, images.length]);
+  if (images.length === 0) return null;
+  return <div className="wm-chat-img-tray" data-testid="session-image-tray">
+    {images.map((item) => (
+      <div key={item.id} className="wm-chat-img-item" data-testid="session-image-draft">
+        {item.previewUrl && <img src={item.previewUrl} alt={item.file.name || '待发图片'} className="wm-chat-img-thumb" />}
+        <span className="wm-chat-img-size">{formatImageSize(item.file.size)}</span>
+        <button
+          type="button"
+          className="wm-chat-img-remove"
+          data-testid="session-image-remove"
+          aria-label={`移除图片 ${item.file.name || ''}`.trim()}
+          title="移除这张图"
+          onClick={() => onRemoveAttachment(item.id)}
+        >×</button>
+      </div>
+    ))}
+    <span className="wm-chat-img-count" data-testid="session-image-count">{images.length}/{SESSION_IMAGE_MAX_COUNT}</span>
+  </div>;
+}
+
+/** 正文里展示用户发出的图（conversation.chat.user.images）：本页发出的有本地预览直接出图并可点开放大；刷新后/别处发的无字节时出清晰图签 */
+export function UserMessageImages({ images, compact }: {
+  images: readonly ({ readonly attachment?: { readonly attachmentId?: string; readonly previewUrl?: string; readonly name?: string }; readonly preview?: { readonly url: string; readonly name?: string } })[];
+  compact?: boolean;
+}) {
+  const [zoom, setZoom] = useState<{ url: string; name?: string } | null>(null);
+  useEffect(() => {
+    if (!zoom) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setZoom(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [zoom]);
+  if (!images.length) return null;
+  const lightbox = zoom ? (
+    <div className="wm-chat-img-lightbox" role="dialog" aria-modal="true" aria-label="查看大图" data-testid="seat-conversation-image-lightbox" onClick={() => setZoom(null)}>
+      <div className="wm-chat-img-lightbox-inner" onClick={(e) => e.stopPropagation()}>
+        <img src={zoom.url} alt={zoom.name ?? '已发送图片'} />
+        <button type="button" className="wm-chat-img-lightbox-close" aria-label="关闭预览" onClick={() => setZoom(null)}>×</button>
+      </div>
+    </div>
+  ) : null;
+  return <>
+    <div className={compact ? 'wm-chat-msg-imgs is-compact' : 'wm-chat-msg-imgs'} data-testid="seat-conversation-user-images">
+      {images.map((item, idx) => {
+        const url = item.preview?.url ?? item.attachment?.previewUrl;
+        const name = item.preview?.name ?? item.attachment?.name ?? '图片';
+        if (url) {
+          return <button key={`${url}:${idx}`} type="button" className="wm-chat-msg-img-btn" data-testid="seat-conversation-user-image" title="点击查看大图" onClick={() => setZoom({ url, name })}>
+            <img src={url} alt={name} className="wm-chat-msg-img" />
+          </button>;
+        }
+        return <span key={`${item.attachment?.attachmentId ?? idx}`} className="wm-chat-msg-img-chip" data-testid="seat-conversation-user-image-chip">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+            <rect x="2" y="2.5" width="12" height="11" rx="2" />
+            <circle cx="5.7" cy="6.2" r="1.1" />
+            <path d="M2.5 11.5l3.2-3.2 2.4 2.4 2-2 3.4 2.8" />
+          </svg>
+          <span>图片</span>
+        </span>;
+      })}
+    </div>
+    {lightbox && (typeof document === 'undefined' ? lightbox : createPortal(lightbox, document.body))}
+  </>;
+}

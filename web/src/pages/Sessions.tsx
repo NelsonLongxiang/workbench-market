@@ -481,7 +481,7 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
   const [how, setHow] = useState<'queue' | 'steer'>(() => (asking || windowHold ? 'steer' : 'queue'));
   /** 它停下来等他选、或者没等到自己往下做了：排在后面的，要等它做完这一轮才读得到，所以先换成现在插话 */
   useEffect(() => setHow(asking || windowHold ? 'steer' : 'queue'), [asking, windowHold]);
-  const canRecall = row.can.includes('recall'), cannotRecall = noRecallText(row.cannot?.recall);
+  const canRecall = row.can.includes('recall'), cannotRecall = noRecallText(row.cannot?.recall), canImage = row.can.includes('image');
   /** 说成了一句、停了一轮、窗口又读了一遍：清单里它的状态也马上再读，标题上写的和窗口里看到的是同一刻的 */
   const acted = useRef(onActed), stopped = useRef(onStopped), drafted = useRef(onDrafted), told = useRef(onTold), spoke = useRef(onSaid), slept = useRef(onAsleep), choose = useRef<(words: string, was: string) => void>(undefined), latest = useRef(row), openHands = useRef(() => {}), files = row.can.includes('files');
   acted.current = onActed;
@@ -503,7 +503,7 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
     const source = conversationDataSource(sessionChannel(row.node, row.id, fromWeb(row)));
     const done = (r: SessionResult<string>) => { if (r.ok) { saidAt.current = Date.now(); acted.current(); } return r; };
     const mounted = await dsh.mountConversation(container, {
-      id: row.id, name: row.name, slow, shelf: unseenIn(me, row.key), standing: standing.current, desk, onTask: setTask, onChoice: (choice) => onChoice(latest.current, choice), onChoose: (words, was) => choose.current?.(words, was), files, onFile: (file) => onFile(latest.current, file), canRecall: latest.current.can.includes('recall'), cannotRecall: noRecallText(latest.current.cannot?.recall), onRecalled: () => acted.current(),
+      id: row.id, name: row.name, slow, shelf: unseenIn(me, row.key), standing: standing.current, desk, onTask: setTask, onChoice: (choice) => onChoice(latest.current, choice), onChoose: (words, was) => choose.current?.(words, was), files, onFile: (file) => onFile(latest.current, file), canRecall: latest.current.can.includes('recall'), cannotRecall: noRecallText(latest.current.cannot?.recall), onRecalled: () => acted.current(), images: latest.current.can.includes('image'),
       // 能从这里换模型的，只有节点自己的 DSH 会话。没成的，多半是委托刚在那台上收回了：马上再读一遍，换回「开通换模型」的按钮
       models: row.site ? {
         read: async (signal) => { const r = await readModels(row.node, row.id, signal); if (!r.ok) onHostAgain(); return r; },
@@ -521,8 +521,11 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
           onRead(listed, recent.current, page.now);
           return page;
         },
-        send: async (text, mode, signal, hand, waits, requestId) => {
-          const { choice } = latest.current, r = done(await desk.send(text, (draft) => source.send(text, mode, signal, draft ? { ...hand, draft } : hand, waits, requestId)));
+        send: async (text, mode, signal, hand, waits, requestId, images) => {
+          const { choice } = latest.current;
+          const r = done(images?.length
+            ? await source.send(text, mode, signal, hand, waits, requestId, images)
+            : await desk.send(text, (draft) => source.send(text, mode, signal, draft ? { ...hand, draft } : hand, waits, requestId)));
           // 没有时限的，它停在那道题上，说的话读不到：还放在「等你」里
           if (r.ok && (choice?.until || choice?.over)) told.current(choice.at);
           if (r.ok) spoke.current(latest.current, text);
@@ -547,6 +550,7 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
   useEffect(() => { conversation?.setStanding(standing.current); }, [conversation, row.state, row.at, row.asked, row.waiting?.length, asleep]);
   useEffect(() => { conversation?.setFiles(files); }, [conversation, files]);
   useEffect(() => { conversation?.setRecall(canRecall, cannotRecall); }, [conversation, canRecall, cannotRecall]);
+  useEffect(() => { conversation?.setImages(canImage); }, [conversation, canImage]);
   useEffect(() => { hold.current = () => conversation?.hold(); }, [conversation, hold]);
   /** 它在忙的时候，这一句几时读得到。只有一种的不用他挑；那台没说的旧版，一律当插话送 */
   const when = readsWhen(row), mode = when === 'both' ? how : when === 'turn' ? 'queue' : 'steer';

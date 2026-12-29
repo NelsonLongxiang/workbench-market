@@ -29,8 +29,8 @@ export const ASK_FIRST_LINE = '【工作台市场·本人对自己的助理】�
 
 /** said：只要两边说的话，中间做了什么不要；steps：每句后面又做了几步也写上，files：它交出来的文件也给，都只给属主 */
 export type SessionOperation = { kind: 'read'; page: PageAsked; said?: boolean; steps?: boolean; files?: boolean }
-  /** own：属主本人在页面上亲手发的（owner-voice.ts）；没有就是代办 */
-  | { kind: 'steer' | 'queue'; text: string; requestId: string; own?: OwnWords }
+  /** own：属主本人在页面上亲手发的（owner-voice.ts）；没有就是代办；images：已上传到该节点的图号 */
+  | { kind: 'steer' | 'queue'; text: string; requestId: string; own?: OwnWords; images?: readonly string[] }
   | { kind: 'stop'; requestId: string };
 type SdkClient = ReturnType<typeof createUserClient>;
 export type SessionClient = Pick<SdkClient, 'read' | 'stop'> & { prompt: Prompt };
@@ -59,7 +59,8 @@ export async function actOnSession(client: SessionClient, id: string, op: Sessio
       ...(stopped && (command === 'ended' || command === 'goes-on') ? { command } : {}), ...(stopped && resumed === true ? { resumed } : {}) };
   }
   const delivered = op.kind === 'steer' ? 'steered' : 'queued';
-  const woke = await client.prompt(id, { mode: 'trigger', text: op.text, requestId: op.requestId });
+  const imgs = op.images?.length ? { images: op.images } : {};
+  const woke = await client.prompt(id, { mode: 'trigger', text: op.text, requestId: op.requestId, ...imgs });
   if (woke.ok) {
     // 本人说的「/goal …」：宿主当场办了，不进对话
     if (woke.delivered === 'command') {
@@ -73,7 +74,7 @@ export async function actOnSession(client: SessionClient, id: string, op: Sessio
   if (!TRIGGER_FALLBACK.has(String(woke.code))) return nodeFailure(woke, secret);
   const gone = still();
   if (gone) return gone;
-  const result = await client.prompt(id, { mode: op.kind, text: op.text, requestId: op.requestId });
+  const result = await client.prompt(id, { mode: op.kind, text: op.text, requestId: op.requestId, ...imgs });
   if (!result.ok) return nodeFailure(result, secret);
   if (result.delivered !== delivered) return fail(502, 'seat_session_node_response', '节点返回了无效操作结果');
   return { ok: true, delivered, woken: false, replayed: result.replayed === true };

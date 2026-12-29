@@ -19,15 +19,16 @@ import { createSeatConversationDataSource, type ConversationDataSource } from '.
 import { constant, freshContext, given, plugin, putIcons, wording } from './dsh-plugins.ts';
 import { loadDshUiRenderer } from './dsh-ui-renderer-loader.ts';
 import './dsh-theme.css';
-import { AnswerText, copyPath, DraftLine, FILE_OFF_HINT, FileNoticeContext, FileNoticeToast, FileOpenContext, FoundText, Left, LongText, ModelAfter, ModelLine, QueueLine, SayLine, TaskAnswer, Untimed, Who, type FileNotice, type FileWritten, type ModelSeat } from './seat-conversation/ChatParts.tsx';
+import { AnswerText, copyPath, DraftLine, FILE_OFF_HINT, FileNoticeContext, FileNoticeToast, FileOpenContext, FoundText, ImageDraftTray, ImagePickButton, Left, LongText, ModelAfter, ModelLine, QueueLine, SayLine, TaskAnswer, Untimed, UserMessageImages, Who, type FileNotice, type FileWritten, type ModelSeat } from './seat-conversation/ChatParts.tsx';
 import { ChoiceLine, type Choose } from './seat-conversation/ChoiceCard.tsx';
 import type { Desk } from './seat-conversation/drafts.ts';
 import { fromHere, LEFT_ROW, QUIET_ROW, seqOfRow } from './seat-conversation/events.ts';
 import { createModels, type ModelAccess } from './seat-conversation/models.ts';
-import { createSeatSessions, store, type Observable, type SeatSnapshot, type Standing } from './seat-conversation/sessions.ts';
+import { createSeatSessions, store, type Observable, type SeatSnapshot, type StagedDraftImage, type Standing } from './seat-conversation/sessions.ts';
 import { stayPut } from './seat-conversation/stay-put.ts';
 import type { Choice } from '../choice-view.ts';
-import type { SeatTarget, SessionEvent } from '../seat-session.ts';
+import { requestId as anyId, type SeatTarget, type SessionEvent } from '../seat-session.ts';
+import { NO_IMAGES_HINT, validateImageBatch } from '../session-images.ts';
 import { usesText } from '../session-model.ts';
 import type { Plan, TaskSaid } from '../sessions-view.ts';
 import type { Shelf } from '../unseen.ts';
@@ -68,6 +69,8 @@ export interface ConversationOptions {
   readonly canRecall?: boolean;
   readonly cannotRecall?: string;
   readonly onRecalled?: () => void;
+  /** 这个会话此刻能不能发图（严格按节点报的 can.image） */
+  readonly images?: boolean;
 }
 
 export interface MountedConversation {
@@ -89,6 +92,8 @@ export interface MountedConversation {
   readonly setFiles: (can: boolean) => void;
   /** 排着的话此刻能不能撤回及做不到的原因 */
   readonly setRecall: (can: boolean, cannot?: string) => void;
+  /** 这个会话此刻能不能发图 */
+  readonly setImages: (can: boolean) => void;
   /** 窗口就要变宽变窄了：眼前那一句留在原来的高度 */
   readonly hold: () => void;
   /** 先写好的第一句没说成，字放进了输入框（edit）：写明为什么 */
@@ -111,9 +116,14 @@ const CARDS = given(undefined, { 'react/jsx-runtime': { ...JsxRuntime, jsx } });
 const CHAT = { performanceUsage: 'compact' };
 
 /** 市场没有对应物的服务：给最小的空实现，凡是会写东西的一律如实说不支持。enter：输入框自己的设置（在干活时回车怎么发）；openFile：点了一步里的文件路径；models：换模型的几样 */
-function standIns(enter: object, openFile: (address: string, line?: number) => void, models?: ReturnType<typeof createModels>) {
+function standIns(
+  enter: object,
+  openFile: (address: string, line?: number) => void,
+  models?: ReturnType<typeof createModels>,
+  stageImage?: (file: File, mediaType: string, name?: string) => { ok: true; value: { receiptId: string } } | { ok: false; error: { code: string; message: string } },
+) {
   const form = { ...constant({ value: undefined }), set: async () => {} };
-  const refuse = async () => { throw new Error('席位会话不支持上传文件'); };
+  const refuse = async () => ({ ok: false as const, error: { code: 'seat/unsupported', message: '只支持发 PNG、JPEG、WebP 图片，暂不支持其他文件' } });
   const forms: Record<string, object> = { 'ui-conversation': { ...form, ...enter }, 'ui-chat': { ...form, ...constant({ value: CHAT }) } };
   return {
     configForms: { get: (name: string) => forms[name] ?? form, developerTools: { enabled: constant(false) } },
@@ -125,7 +135,10 @@ function standIns(enter: object, openFile: (address: string, line?: number) => v
     sidebarRight: { openResource: (address: string, how?: { params?: { line?: number } }) => openFile(address, how?.params?.line), openTab: () => {} },
     fileDrag: { actions: { prepare: async () => undefined, reportFailure: () => {} } },
     remoteAccess: { source: () => constant(undefined), whenAccess: () => () => {} },
-    fileUpload: { upload: refuse, uploadImage: refuse },
+    fileUpload: {
+      upload: refuse,
+      uploadImage: async (_sid: string, file: File, mediaType: string, name?: string) => (stageImage ? stageImage(file, mediaType, name) : refuse()),
+    },
     uiWorkspace: { openWorkspace: () => {}, openSession: () => {} },
     // 快捷键不接管：市场页面有自己的
     shortcuts: { catalog: constant([]), describeBinding: () => ({ keys: [] }), registerFixed: () => () => {}, observeFixedInput: () => () => {} },
@@ -135,7 +148,7 @@ function standIns(enter: object, openFile: (address: string, line?: number) => v
 export const mountSeatConversation = (container: HTMLElement, target: SeatTarget): Promise<MountedConversation> =>
   mountConversation(container, { id: target.seat_id, name: '席位', datasource: createSeatConversationDataSource(target) });
 
-export async function mountConversation(container: HTMLElement, { id, name, datasource: source, standing, confirmStop, plan, desk, onTask, onChoice, onChoose, slow, shelf, models: access, onFile, files, canRecall, cannotRecall, onRecalled }: ConversationOptions): Promise<MountedConversation> {
+export async function mountConversation(container: HTMLElement, { id, name, datasource: source, standing, confirmStop, plan, desk, onTask, onChoice, onChoose, slow, shelf, models: access, onFile, files, canRecall, cannotRecall, onRecalled, images: imagesAllowed }: ConversationOptions): Promise<MountedConversation> {
   const renderer = await loadDshUiRenderer();
   const locale = await plugin('@deepseek-ai/dsh-client-locale', () => import('@deepseek-ai/dsh-client-locale/client' as string));
   const uiSession = await plugin('@deepseek-ai/dsh-client-ui-session', () => import('@deepseek-ai/dsh-client-ui-session/client' as string));
@@ -163,6 +176,37 @@ export async function mountConversation(container: HTMLElement, { id, name, data
   const sendMode = () => (standing ? undefined : enter.getSnapshot().value.busyEnter);
   /** 点了一个文件：写在第几条里，看点的那一行 */
   const canFiles = store(!!files && !!onFile);
+  const canImages = store(!!imagesAllowed);
+  const draftImageCount = store(0);
+  const stagedDrafts = new Map<string, StagedDraftImage>();
+  let attachmentBridge: { addFiles: (files: readonly File[]) => void; count: number } | null = null;
+  const bindBridge = (next: { addFiles: (files: readonly File[]) => void; count: number } | null) => {
+    attachmentBridge = next;
+    draftImageCount.set(next?.count ?? 0);
+  };
+  const intakeImages = async (incoming: readonly File[]) => {
+    if (disposed || incoming.length === 0) return;
+    if (!canImages.getSnapshot()) {
+      seat?.fail(NO_IMAGES_HINT);
+      return;
+    }
+    const checked = await validateImageBatch(incoming, attachmentBridge?.count ?? 0);
+    if (disposed) return;
+    if (!checked.ok) {
+      seat?.fail(checked.error);
+      return;
+    }
+    if (checked.files.length > 0) {
+      seat?.fail('');
+      attachmentBridge?.addFiles(checked.files);
+    }
+  };
+  const stageImage = (file: File, mediaType: string, name?: string) => {
+    if (!canImages.getSnapshot()) return { ok: false as const, error: { code: 'seat/no-images', message: NO_IMAGES_HINT } };
+    const receiptId = `wm-img-${anyId()}`;
+    stagedDrafts.set(receiptId, { file, mediaType, name });
+    return { ok: true as const, value: { receiptId } };
+  };
   const fileNotice = store<FileNotice | null>(null);
   let noticeSeq = 0;
   const showFileNotice = (words: string, path: string, anchor: Element | null) => {
@@ -203,6 +247,55 @@ export async function mountConversation(container: HTMLElement, { id, name, data
   container.addEventListener('focusin', ({ relatedTarget: was }) => {
     if (was instanceof HTMLElement && !container.contains(was) && was.matches('input, textarea') && performance.now() - came > 300) was.focus({ preventScroll: true });
   }, { signal: listening.signal });
+  // 粘贴截图与拖拽图片：收不了图的会话拦下并提示「这个会话收不了图」；能收图的走客户端文件头+大小+张数核验
+  const clipboardFilesOf = (dt: DataTransfer | null): File[] => {
+    if (!dt) return [];
+    const out: File[] = [];
+    if (dt.items && dt.items.length > 0) {
+      for (const item of [...dt.items]) {
+        if (item.kind === 'file') {
+          const f = item.getAsFile();
+          if (f) out.push(f);
+        }
+      }
+    }
+    if (out.length === 0 && dt.files && dt.files.length > 0) out.push(...dt.files);
+    return out;
+  };
+  container.addEventListener('paste', (e) => {
+    const pasted = clipboardFilesOf(e.clipboardData);
+    if (pasted.length === 0) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    void intakeImages(pasted);
+  }, { capture: true, signal: listening.signal });
+  let dragDepth = 0;
+  const dropZone = container.parentElement ?? container;
+  const setDragging = (on: boolean) => { container.toggleAttribute('data-wm-image-drop', on); };
+  dropZone.addEventListener('dragenter', (e) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    dragDepth++;
+    if (canImages.getSnapshot()) setDragging(true);
+  }, { capture: true, signal: listening.signal });
+  dropZone.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = canImages.getSnapshot() ? 'copy' : 'none';
+  }, { capture: true, signal: listening.signal });
+  dropZone.addEventListener('dragleave', (e) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) setDragging(false);
+  }, { capture: true, signal: listening.signal });
+  dropZone.addEventListener('drop', (e) => {
+    dragDepth = 0;
+    setDragging(false);
+    const dropped = clipboardFilesOf(e.dataTransfer);
+    if (dropped.length === 0) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    void intakeImages(dropped);
+  }, { capture: true, signal: listening.signal });
   // 只记消息里点的：看着文件去输入框说一句、点一句现成话，回来还是刚才那一句
   container.addEventListener('click', ({ target }) => { const at = target as Element; if (at.closest('[data-conversation-scroll]') && !at.closest('[data-composer-seat]')) clicked = at; }, { capture: true, signal: listening.signal });
   // 停在最新一句上、一分钟没人碰过、也没选着字的时候，前面的可以收起来：只收离眼前还隔着一屏以上的，他看不出来
@@ -235,8 +328,14 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     await use({
       name: 'wm.seat.services',
       apply(ctx: any) {
-        for (const [name, value] of Object.entries(standIns(enter, openFile, models))) ctx.provide(name, value);
-        seat = createSeatSessions<unknown>({ sessionId: id, datasource, scope: ctx, sendMode, confirmStop, plan, onTask, onChoice, slow, shelf, above, faces: models && { modelSelection: models.face }, canRecall, cannotRecall, onRecalled });
+        for (const [name, value] of Object.entries(standIns(enter, openFile, models, stageImage))) ctx.provide(name, value);
+        seat = createSeatSessions<unknown>({
+          sessionId: id, datasource, scope: ctx, sendMode, confirmStop, plan, onTask, onChoice, slow, shelf, above,
+          faces: models && { modelSelection: models.face }, canRecall, cannotRecall, onRecalled,
+          canImages: !!imagesAllowed,
+          resolveDraftImage: (receiptId) => stagedDrafts.get(receiptId),
+          dropDraftImage: (receiptId) => { stagedDrafts.delete(receiptId); },
+        });
         if (standing) seat.setStanding(standing);
         ctx.provide('sessions', seat.sessions);
       },
@@ -308,12 +407,18 @@ export async function mountConversation(container: HTMLElement, { id, name, data
         put('conversation.user.text.node', { key: 'text' }, LongText);
         put('conversation.chat.assistant-actions', { id: 'wm.untimed', order: 0 }, Untimed);
         const say = (text: string) => seat!.binding.session.prompt([{ type: 'text', text }], 'queue');
-        const putDraft = (words: string) => edit((draft) => (draft.trim() ? `${draft.trimEnd()}\n${words}` : words));
+        const putDraft = (words: string, restoredFiles?: readonly File[]) => {
+          if (words) edit((draft) => (draft.trim() ? `${draft.trimEnd()}\n${words}` : words));
+          if (restoredFiles?.length) void intakeImages(restoredFiles);
+        };
         put('conversation.input.dock', { id: 'wm.queue', order: 12, inject: () => ({
-          recall: (said: string) => seat!.recall(said, read, (words: string) => { write(words); focus(); }),
+          recall: (said: string) => seat!.recall(said, read, (words: string) => { write(words); focus(); }, (restoredFiles) => intakeImages(restoredFiles)),
           putDraft,
           clearRecall: () => seat!.clearRecallNotice(),
         }) }, QueueLine);
+        put('conversation.input.left', { id: 'wm.image-pick', order: 1, inject: () => ({ canImages, count: draftImageCount, onPick: (picked: readonly File[]) => { void intakeImages(picked); } }) }, ImagePickButton);
+        put('conversation.input.attachments', { id: 'wm.image-tray', inject: () => ({ bindBridge }) }, ImageDraftTray);
+        put('conversation.chat.user.images', { id: 'wm.user-images' }, UserMessageImages);
         put('conversation.input.dock', { id: 'wm.say', order: 10, inject: () => ({ say, giveUp: () => seat!.giveUp(), back: (words: string) => { putDraft(words); seat!.forget(); } }) }, SayLine);
         if (desk) put('conversation.input.dock', { id: 'wm.draft', order: 11, inject: () => ({ desk }) }, DraftLine);
         if (onChoose) put('conversation.input.dock', { id: 'wm.choice', order: 9, inject: () => ({ choose: onChoose }) }, ChoiceLine);
@@ -384,6 +489,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     setModel,
     setFiles: (can) => { canFiles.set(can && !!onFile); if (can && onFile) clearFileNotice(); },
     setRecall: (can, cannot) => seat!.setRecall(can, cannot),
+    setImages: (can) => { canImages.set(can); seat!.setImages(can); },
     hold: still.hold,
     setUnsent: (why) => seat!.fail(why),
     state: seat!.binding.session,

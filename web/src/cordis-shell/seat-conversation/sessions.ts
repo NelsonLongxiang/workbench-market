@@ -10,10 +10,17 @@
 import { choiceIn } from '../../asked-view.ts';
 import type { Choice } from '../../choice-view.ts';
 import { byHand, newerIn, requestId as anyId, type PageAsk, type QueuedFrom, type QueuedMessage, type SessionBlock, type SessionEvent, type SessionPage, type SessionResult } from '../../seat-session.ts';
+import { NO_IMAGES_HINT } from '../../session-images.ts';
 import { answered, goalOpen, saidIn, SOON, taskOf, unanswered, wordsIn, type Plan, type TaskSaid } from '../../sessions-view.ts';
 import type { Shelf, Unseen } from '../../unseen.ts';
 import type { ConversationDataSource, ConversationPage, Waits } from '../conversation-datasource.ts';
-import { drawFrom, endOf, eventDrawer, LEFT, opened, SeatEventSource, SEQ_SPAN, type End } from './events.ts';
+import { drawFrom, endOf, eventDrawer, LEFT, opened, SeatEventSource, SEQ_SPAN, type End, type SentImagePreview } from './events.ts';
+
+export interface StagedDraftImage {
+  readonly file: File;
+  readonly mediaType: string;
+  readonly name?: string;
+}
 
 export interface Observable<T> {
   getSnapshot(): T;
@@ -28,7 +35,7 @@ export interface SentMessage {
   readonly placement: Unseen['placement'];
   readonly time: number;
   readonly text: string;
-  readonly attachments: readonly never[];
+  readonly attachments: readonly ({ readonly type: 'image'; readonly value: { readonly previewUrl: string; readonly name?: string } })[];
 }
 /** 排在后面（或没送进去）的一句，画在输入框上方队列区 */
 export interface QueuedItem {
@@ -43,12 +50,15 @@ export interface QueuedItem {
   /** 节点在 queued 里明说它还在排着（或没送进去） */
   readonly serverBacked: boolean;
   readonly lost?: string;
+  /** 本页发出并排着的图预览（仅留浏览器内存，不落盘） */
+  readonly imagePreviews?: readonly SentImagePreview[];
 }
-/** 撤回操作反馈：输入框已有字时附 restoreText 供点「放回输入框」 */
+/** 撤回操作反馈：输入框已有字时附 restoreText / restoreFiles 供点「放回输入框」 */
 export interface RecallNotice {
   readonly text: string;
   readonly tone: 'ok' | 'warn';
   readonly restoreText?: string;
+  readonly restoreFiles?: readonly File[];
 }
 export type SeatResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: SeatFailure };
 
@@ -106,6 +116,8 @@ export interface SeatSnapshot {
   readonly recallingId: string | null;
   /** 最近一次撤回结果提示 */
   readonly recallNotice: RecallNotice | null;
+  /** 这一行此刻能不能发图（严格按节点 can.image） */
+  readonly canImages: boolean;
 }
 
 export function store<T>(initial: T) {
@@ -148,7 +160,10 @@ function freshIn(held: readonly SessionEvent[], events: readonly SessionEvent[])
 
 /** 比对说过的话：换行、空格那边会改；长的只比开头这么多 */
 const flat = (text: string): string => text.replace(/\s+/g, ' ').trim(), HEAD = 200;
-const asSent = ({ id, placement, time, text }: Unseen): SentMessage => ({ requestId: id, placement, time, text, attachments: [] });
+const asSent = ({ id, placement, time, text }: Unseen, previews?: readonly SentImagePreview[]): SentMessage => ({
+  requestId: id, placement, time, text,
+  attachments: (previews ?? []).map((p) => ({ type: 'image' as const, value: { previewUrl: p.url, ...(p.name ? { name: p.name } : {}) } })),
+});
 
 /** 送到了，那台答的是这条命令现在办不了 */
 const REFUSED = 'seat/command-refused';
@@ -180,6 +195,10 @@ export function createSeatSessions<Scope>(options: {
   cannotRecall?: string;
   /** 撤回成功或遇到 no-recall 后通知页面刷新清单 */
   onRecalled?: () => void;
+  /** 这一行此刻能不能发图，以及读取/清理暂存草稿图 */
+  canImages?: boolean;
+  resolveDraftImage?: (receiptId: string) => StagedDraftImage | undefined;
+  dropDraftImage?: (receiptId: string) => void;
 }) {
   const { sessionId, datasource, scope } = options;
   const abort = new AbortController();
@@ -199,7 +218,13 @@ export function createSeatSessions<Scope>(options: {
   /** 第几件里还没认走的字：那边把排着的几句并成一件交给它的，认走一句划掉一句 */
   const unclaimed = new Map<number, string>();
   /** 说出去了、会话里还没看到的几句。known：说了以后的记录都看过，确实还没有；重新打开、中间隔着一段的，回头找过才算 */
-  const waiting = new Map<string, Unseen & { known: boolean; missed?: boolean }>();
+  const waiting = new Map<string, Unseen & { known: boolean; missed?: boolean; imageCount?: number }>();
+  /** 本页发出的图片预览（按 requestId 和按已落定 seq），仅驻浏览器内存，关闭会话即 revoke */
+  const sentImagePreviews = new Map<string, readonly SentImagePreview[]>();
+  const eventImagePreviews = new Map<number, readonly SentImagePreview[]>();
+  /** 排在队里时保留原始 File，撤回时原样放回输入框 */
+  const queuedFiles = new Map<string, readonly File[]>();
+  const createdUrls: string[] = [];
   /** 节点最近一次明确报回来的 queued 列表；老节点没给过时为 null */
   let serverQueued: readonly QueuedMessage[] | null = null;
   /** 最近一次成功读页开始时间，用于区分「刚发出还没来得及进上一拍 queued」的新消息 */
@@ -239,7 +264,7 @@ export function createSeatSessions<Scope>(options: {
     openState: 'loading', openError: null, hasMore: false, historyWasPartial: false, loadingOlder: false,
     historyLoadStatus: 'idle', promptError: null, unsent: null, missed: null, empty: false, confirm: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false,
     left: null, long: false, goal: false, parked: 0, choice: null, voice: null, receipt: null, readError: null,
-    queuedItems: [], canRecall: !!options.canRecall, cannotRecall: options.cannotRecall ?? null, recallingId: null, recallNotice: null,
+    queuedItems: [], canRecall: !!options.canRecall, cannotRecall: options.cannotRecall ?? null, recallingId: null, recallNotice: null, canImages: !!options.canImages,
   });
   const patch = (change: Partial<SeatSnapshot>) => snapshot.set({ ...snapshot.getSnapshot(), ...change });
 
@@ -273,7 +298,7 @@ export function createSeatSessions<Scope>(options: {
     return still && (halted || (heldUp && Date.now() - heldUp >= 10_000)) ? activeQueuedCount() : 0;
   };
   const draw = () => {
-    const entries = drawEvents(held, { more: next !== undefined, ends, sentAs, since }), end = entries.at(-2)?.event;
+    const entries = drawEvents(held, { more: next !== undefined, ends, sentAs, sentImages: eventImagePreviews, since }), end = entries.at(-2)?.event;
     const left = standing?.stopped && end?.type === LEFT ? end.seq : null;
     const was = snapshot.getSnapshot(), at = tucked(), long = (was.long || (at > 0 && held[at].type === 'assistant/message' && !standing?.running)) && older() && !opened(held, next !== undefined, since), goal = standing?.stopped ? standing.goal ?? goalOpen(held) : false, parked = parkedNow();
     if (was.left !== left || was.long !== long || was.goal !== goal || was.parked !== parked) patch({ left, long, goal, parked });
@@ -315,16 +340,26 @@ export function createSeatSessions<Scope>(options: {
     if (!before) return;
     // 宿主替目标补的几行不算：里面写着「停下」「先别做了」这些字，他排着的那一句会被当成到了
     const said = events.filter((e) => e.type === 'user/message' && !e.from?.startsWith('goal'));
-    const claim = (is: (words: string, text: string) => boolean) => {
-      for (const [id, { after, text }] of waiting) {
-        const mine = flat(text), hit = said.find((e) => e.seq > after && is(unclaimed.get(e.seq) ?? flat(saidIn(e)?.text ?? wordsIn(e)), mine));
+    const claim = (is: (words: string, text: string, e: SessionEvent, imageCount: number) => boolean) => {
+      for (const [id, { after, text, imageCount = 0 }] of waiting) {
+        const mine = flat(text);
+        const hit = said.find((e) => {
+          if (e.seq <= after) return false;
+          const evImgs = e.content.filter((b) => b.type === 'image').length;
+          if (mine === '' && imageCount > 0) return !sentAs.has(e.seq) && flat(saidIn(e)?.text ?? wordsIn(e)) === '' && evImgs === imageCount;
+          if (mine === '') return false;
+          return is(unclaimed.get(e.seq) ?? flat(saidIn(e)?.text ?? wordsIn(e)), mine, e, imageCount);
+        });
         if (!hit) continue;
-        unclaimed.set(hit.seq, (unclaimed.get(hit.seq) ?? flat(saidIn(hit)?.text ?? wordsIn(hit))).replace(mine.slice(0, HEAD), () => ''));
+        if (mine !== '') unclaimed.set(hit.seq, (unclaimed.get(hit.seq) ?? flat(saidIn(hit)?.text ?? wordsIn(hit))).replace(mine.slice(0, HEAD), () => ''));
         if (!sentAs.has(hit.seq)) sentAs.set(hit.seq, id);
+        const previews = sentImagePreviews.get(id);
+        if (previews?.length && !eventImagePreviews.has(hit.seq)) eventImagePreviews.set(hit.seq, previews);
+        queuedFiles.delete(id);
         waiting.delete(id);
       }
     };
-    claim((words, text) => words === text);
+    claim((words, text, e, imageCount) => words === text && (imageCount === 0 || e.content.filter((b) => b.type === 'image').length >= imageCount));
     claim((words, text) => words.includes(text.slice(0, HEAD)));
     if (waiting.size < before) keep();
   };
@@ -344,7 +379,8 @@ export function createSeatSessions<Scope>(options: {
           if (mine) {
             const text = q.cut && local?.text ? local.text : (typeof q.text === 'string' && q.text !== '' ? q.text : (local?.text ?? ''));
             const cut = q.cut === true && !local?.text;
-            items.push({ key: id, requestId: id, text, ...(cut ? { cut: true } : {}), kind: 'owner', time: q.at ?? local?.time ?? Date.now(), mine: true, serverBacked: true, ...(q.lost ? { lost: q.lost } : {}) });
+            const previews = sentImagePreviews.get(id);
+            items.push({ key: id, requestId: id, text, ...(cut ? { cut: true } : {}), kind: 'owner', time: q.at ?? local?.time ?? Date.now(), mine: true, serverBacked: true, ...(q.lost ? { lost: q.lost } : {}), ...(previews?.length ? { imagePreviews: previews } : {}) });
           } else {
             // 有 said 但不是本人的：照次序列出来、不给撤、不显示原话
             items.push({ key: id, requestId: id, text: '', kind: 'other', time: q.at ?? Date.now(), mine: false, serverBacked: true, ...(q.lost ? { lost: q.lost } : {}) });
@@ -368,14 +404,18 @@ export function createSeatSessions<Scope>(options: {
       }
       for (const said of waiting.values()) {
         if (said.placement === 'queued' && said.known && !said.missed && !seen.has(said.id) && said.time >= lastReadBegan) {
-          items.push({ key: said.id, requestId: said.id, text: said.text, kind: 'owner', time: said.time, mine: true, serverBacked: false });
+          const previews = sentImagePreviews.get(said.id);
+          items.push({ key: said.id, requestId: said.id, text: said.text, kind: 'owner', time: said.time, mine: true, serverBacked: false, ...(previews?.length ? { imagePreviews: previews } : {}) });
         }
       }
       return items;
     }
     return [...waiting.values()]
       .filter((said) => said.placement === 'queued' && said.known && !said.missed)
-      .map((said) => ({ key: said.id, requestId: said.id, text: said.text, kind: 'owner', time: said.time, mine: true, serverBacked: false }));
+      .map((said) => {
+        const previews = sentImagePreviews.get(said.id);
+        return { key: said.id, requestId: said.id, text: said.text, kind: 'owner' as const, time: said.time, mine: true, serverBacked: false, ...(previews?.length ? { imagePreviews: previews } : {}) };
+      });
   };
   /** 列出来的就是还没看到的那几句。看到了的晚一帧撤：等真的那一条先画出来，中间不空一下。启用 QueueLine 时 queued 不重复放进上游 QueueDock */
   const retire = () => {
@@ -386,14 +426,14 @@ export function createSeatSessions<Scope>(options: {
     const queued = buildQueuedItems();
     const missed = () => [...waiting.values()].filter((said) => said.missed).map(({ text }) => text).join('\n') || null;
     const { pendingSubmissions: was, queuedItems: wasQ, missed: told } = snapshot.getSnapshot();
-    const sameQ = queued.length === wasQ.length && queued.every((a, i) => a.key === wasQ[i].key && a.requestId === wasQ[i].requestId && a.kind === wasQ[i].kind && a.mine === wasQ[i].mine && a.lost === wasQ[i].lost && a.serverBacked === wasQ[i].serverBacked && a.text === wasQ[i].text && a.cut === wasQ[i].cut && a.from?.kind === wasQ[i].from?.kind && a.from?.name === wasQ[i].from?.name);
+    const sameQ = queued.length === wasQ.length && queued.every((a, i) => a.key === wasQ[i].key && a.requestId === wasQ[i].requestId && a.kind === wasQ[i].kind && a.mine === wasQ[i].mine && a.lost === wasQ[i].lost && a.serverBacked === wasQ[i].serverBacked && a.text === wasQ[i].text && a.cut === wasQ[i].cut && a.from?.kind === wasQ[i].from?.kind && a.from?.name === wasQ[i].from?.name && (a.imagePreviews?.length ?? 0) === (wasQ[i].imagePreviews?.length ?? 0));
     if (sameQ && missed() === told && listed().map(({ id }) => id).join() === was.map((m) => m.requestId).join()) return;
     nextFrame(() => {
       if (disposed) return;
       const { pendingSubmissions, receipt } = snapshot.getSnapshot();
       const nextQueued = buildQueuedItems();
       const stillActive = (id: string) => waiting.has(id) || nextQueued.some((q) => q.requestId === id);
-      patch({ pendingSubmissions: listed().map((said) => pendingSubmissions.find((m) => m.requestId === said.id) ?? asSent(said)), queuedItems: nextQueued, missed: missed(), receipt: receiptFor && !stillActive(receiptFor) ? null : receipt });
+      patch({ pendingSubmissions: listed().map((said) => pendingSubmissions.find((m) => m.requestId === said.id) ?? asSent(said, sentImagePreviews.get(said.id))), queuedItems: nextQueued, missed: missed(), receipt: receiptFor && !stillActive(receiptFor) ? null : receipt });
     });
   };
   /** 说的时候到手上这一页，中间隔着一段：回头把那一段里两边说的话找一遍，找到的就是收下了。隔得太远的看不出来，不再提；没读成的下一次再找 */
@@ -578,31 +618,75 @@ export function createSeatSessions<Scope>(options: {
       begun.set(requestId, input);
       return { requestId, abandon: () => { begun.delete(requestId); } };
     },
-    async prompt(content: ReadonlyArray<{ type: string; text?: string }>, mode: 'queue' | 'steer', _signal?: AbortSignal, requestId = newId()): Promise<SeatResult<{ accepted: true }>> {
+    async prompt(content: ReadonlyArray<{ type: string; text?: string; receiptId?: string }>, mode: 'queue' | 'steer', _signal?: AbortSignal, requestId = newId()): Promise<SeatResult<{ accepted: true }>> {
       const accepted = begun.get(requestId)?.onAccept;
       begun.delete(requestId);
-      if (!content.every((part) => part.type === 'text' && typeof part.text === 'string')) {
-        const refused = unsupported('图片和附件，只能发纯文字');
-        patch({ unsent: refused.ok ? null : refused.error.message, promptAttempted: true });
-        return refused;
+      const texts: string[] = [];
+      const stagedImages: { readonly receiptId: string; readonly draft: StagedDraftImage }[] = [];
+      for (const part of content) {
+        if (part.type === 'text' && typeof part.text === 'string') {
+          texts.push(part.text);
+        } else if (part.type === 'file' && typeof part.receiptId === 'string') {
+          const draft = options.resolveDraftImage?.(part.receiptId);
+          if (!draft) {
+            const refused = unsupported('这种附件，只能发 PNG、JPEG、WebP 图片');
+            patch({ unsent: refused.ok ? null : refused.error.message, promptAttempted: true });
+            return refused;
+          }
+          stagedImages.push({ receiptId: part.receiptId, draft });
+        } else {
+          const refused = unsupported('这种附件，只能发 PNG、JPEG、WebP 图片');
+          patch({ unsent: refused.ok ? null : refused.error.message, promptAttempted: true });
+          return refused;
+        }
       }
       const chosen = options.sendMode?.();
       const how = chosen ?? mode;
       // 页面不知道它在不在忙的（席位会话的抽屉），按人选的算
       const placement: Unseen['placement'] = !chosen && !snapshot.getSnapshot().running ? 'transcript' : how === 'steer' ? 'steering' : 'queued';
-      const text = content.map((part) => part.text).join('');
+      const text = texts.join('');
       const after = held.at(-1)?.seq ?? -1;
       const hand = byHand(snapshot.getSnapshot().voice);
       // 目标只认他本人的话：代办的只送这一句
       const plan = hand.own ? options.plan?.(text) : undefined;
+      let uploadedIds: string[] | undefined;
+      if (stagedImages.length > 0) {
+        if (!snapshot.getSnapshot().canImages || !datasource.uploadImage) {
+          patch({ unsent: NO_IMAGES_HINT, promptAttempted: true });
+          return { ok: false, error: { code: 'seat/no-images', message: NO_IMAGES_HINT } };
+        }
+        if (!hand.own) {
+          const msg = '只有属主本人在页面上亲手点才能发图，字和图都留在输入框。';
+          patch({ unsent: msg, promptAttempted: true });
+          return { ok: false, error: { code: 'seat/owner-required', message: msg } };
+        }
+        if (plan) {
+          const msg = '命令不能和图片一起发，请先去掉图片再发命令。';
+          patch({ unsent: msg, promptAttempted: true });
+          return { ok: false, error: { code: 'seat/command-with-images', message: msg } };
+        }
+        // 逐张传给节点：任一张断了或失败立刻中止，不发消息，字和图全留在输入框
+        const ids: string[] = [];
+        for (let i = 0; i < stagedImages.length; i++) {
+          const up = await datasource.uploadImage(stagedImages[i].draft.file, abort.signal, `${requestId}-i${i}`);
+          if (disposed) return { ok: false, error: { code: 'seat/closed', message: '会话已关闭' } };
+          if (!up.ok) {
+            if (up.unavailable) withdraw();
+            patch({ unsent: up.text, promptAttempted: true });
+            return { ok: false, error: { code: 'seat/image-upload-failed', message: up.text } };
+          }
+          ids.push(up.data.image);
+        }
+        uploadedIds = ids;
+      }
       const asking = new AbortController(), asks: Waits = { stop: asking.signal, confirm: (confirm) => { if (!disposed && confirm !== snapshot.getSnapshot().confirm) patch({ confirm, unsent: null }); } };
       giveUp = () => asking.abort();
-      const say = (words: string, rid?: string) => act(() => datasource.send(words, how, abort.signal, hand, asks, rid));
-      let result = await say(plan?.command ?? text, plan ? undefined : requestId), told: string | undefined;
+      const say = (words: string, rid?: string, imgs?: readonly string[]) => act(() => datasource.send(words, how, abort.signal, hand, asks, rid, imgs));
+      let result = await say(plan?.command ?? text, plan ? undefined : requestId, plan ? undefined : uploadedIds), told: string | undefined;
       // 目标那一下有了答复，再原样说这一句：办成了、那台说办不了，都照样说。没送到的到此为止，字还留着
       if (plan && !disposed && (result.ok || result.error.code === REFUSED)) {
         told = result.ok ? plan.done : plan.refused;
-        result = await say(text, requestId);
+        result = await say(text, requestId, uploadedIds);
       }
       if (disposed) return result;
       patch({ unsent: result.ok ? null : result.error.message, promptAttempted: true, receipt: told ?? null });
@@ -612,21 +696,35 @@ export function createSeatSessions<Scope>(options: {
         return result;
       }
       halted = heldUp = 0;
-      accepted?.();
       const decided = !!result.value.decision;
       const wireId = result.value.requestId ?? requestId;
+      let previews: SentImagePreview[] | undefined;
+      if (stagedImages.length > 0) {
+        previews = stagedImages.map(({ draft }) => {
+          const url = URL.createObjectURL(draft.file);
+          createdUrls.push(url);
+          return { url, name: draft.name ?? draft.file.name, mediaType: draft.mediaType };
+        });
+        sentImagePreviews.set(wireId, previews);
+        queuedFiles.set(wireId, stagedImages.map(({ draft }) => draft.file));
+        for (const { receiptId } of stagedImages) options.dropDraftImage?.(receiptId);
+      }
+      accepted?.();
       receiptFor = decided || told ? null : wireId;
       // 又说了一句：上次没收下的那几句不再提
       drop();
       const finalPlacement: Unseen['placement'] = result.value.queued ? 'queued' : placement;
-      const mine: Unseen & { known: boolean } = { id: wireId, placement: finalPlacement, time: Date.now(), text, after, known: covers(after) };
+      const mine: Unseen & { known: boolean; imageCount?: number } = {
+        id: wireId, placement: finalPlacement, time: Date.now(), text, after, known: covers(after),
+        ...(stagedImages.length > 0 ? { imageCount: stagedImages.length } : {}),
+      };
       if (!decided) waiting.set(wireId, mine);
       // 发的工夫里定时重读可能已经读到它了：那就不用再写一条
       settle();
       keep();
       const waits = waiting.has(wireId), mq = useMarketQueue();
       patch({
-        ...(waits && (!mq || finalPlacement !== 'queued') ? { pendingSubmissions: [...snapshot.getSnapshot().pendingSubmissions, asSent(mine)] } : {}),
+        ...(waits && (!mq || finalPlacement !== 'queued') ? { pendingSubmissions: [...snapshot.getSnapshot().pendingSubmissions, asSent(mine, previews)] } : {}),
         queuedItems: buildQueuedItems(),
         missed: null, empty: false, parked: 0, recallNotice: null,
         // 目标怎么样了先写。排在那台队里的那一条自己写着「排着」；打进窗口的，几时看得到只有那台说得清，照写
@@ -685,17 +783,19 @@ export function createSeatSessions<Scope>(options: {
     binding,
     refresh,
     /** 撤回排着（或没送进去）的那一句：先问节点，没问到不提前拿掉，重读一遍 queued 再下结论 */
-    async recall(said: string, readDraft: () => string, writeDraft: (text: string) => void): Promise<void> {
+    async recall(said: string, readDraft: () => string, writeDraft: (text: string) => void, restoreImages?: (files: readonly File[]) => Promise<void> | void): Promise<void> {
       if (disposed || !datasource.recall || snapshot.getSnapshot().recallingId !== null) return;
       const item = snapshot.getSnapshot().queuedItems.find((x) => x.mine && x.requestId === said);
       if (!item) return;
       const isLost = !!item.lost;
+      const savedFiles = queuedFiles.get(said);
       const hand = byHand(snapshot.getSnapshot().voice ?? true);
       const asking = new AbortController(), asks: Waits = { stop: asking.signal, confirm: (confirm) => { if (!disposed && confirm !== snapshot.getSnapshot().confirm) patch({ confirm, unsent: null }); } };
       giveUp = () => asking.abort();
       patch({ recallingId: said, recallNotice: null });
       const removeLocal = () => {
         waiting.delete(said);
+        queuedFiles.delete(said);
         if (serverQueued !== null) serverQueued = serverQueued.filter((q) => q.said !== said);
         keep();
         const clearReceipt = receiptFor === said;
@@ -704,15 +804,18 @@ export function createSeatSessions<Scope>(options: {
       };
       const doneRecalled = () => {
         removeLocal();
+        const hasFiles = !!savedFiles?.length;
         if (isLost) {
           patch({ recallNotice: { text: '已收起。', tone: 'ok' } });
-        } else if (!item.text) {
-          patch({ recallNotice: { text: '撤回了。', tone: 'ok' } });
+        } else if (!item.text && !hasFiles) {
+          patch({ recallNotice: { text: '撤回了（刷新页面后原图未留在本地，请重新选图）。', tone: 'ok' } });
         } else if (!readDraft().trim()) {
-          writeDraft(item.text);
-          patch({ recallNotice: { text: '撤回了，原文已放回输入框。', tone: 'ok' } });
+          if (item.text) writeDraft(item.text);
+          if (hasFiles) void restoreImages?.(savedFiles!);
+          const msg = item.text && hasFiles ? '撤回了，原文和图片已放回输入框。' : hasFiles ? '撤回了，图片已放回输入框。' : '撤回了，原文已放回输入框。';
+          patch({ recallNotice: { text: msg, tone: 'ok' } });
         } else {
-          patch({ recallNotice: { text: '撤回了。', tone: 'ok', restoreText: item.text } });
+          patch({ recallNotice: { text: '撤回了。', tone: 'ok', ...(item.text ? { restoreText: item.text } : {}), ...(hasFiles ? { restoreFiles: savedFiles } : {}) } });
         }
         options.onRecalled?.();
       };
@@ -773,12 +876,16 @@ export function createSeatSessions<Scope>(options: {
         retire();
       }
     },
+    setImages(can: boolean): void {
+      if (disposed) return;
+      if (snapshot.getSnapshot().canImages !== can) patch({ canImages: can });
+    },
     /** 不等他去那台电脑上点「允许」了：那句不送，字留着 */
     giveUp: (): void => giveUp?.(),
     /** 没收下的那几句他拿回去了 */
     forget(): void { drop(); keep(); patch({ missed: null }); },
     /** 开会话时先写好的第一句没说成，字已经放进输入框：原因和在这里说没发成的写在一处 */
-    fail(why: string): void { if (!disposed) patch({ unsent: why }); },
+    fail(why: string | null): void { if (!disposed) patch({ unsent: why || null }); },
     /** 在输入框上面写一句，留到下一次发 */
     note(words: string): void { if (!disposed) { receiptFor = null; patch({ receipt: words }); } },
     setChoice(choice: Choice | null): void { if (!disposed) patch({ choice }); },
@@ -804,6 +911,9 @@ export function createSeatSessions<Scope>(options: {
       if (disposed) return;
       disposed = true;
       abort.abort();
+      for (const url of createdUrls.splice(0)) {
+        try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+      }
     },
   };
 }
