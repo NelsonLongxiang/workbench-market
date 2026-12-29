@@ -65,6 +65,9 @@ export interface FrontTree3DCanvasProps {
   selectedId: number | null;
   canContribute: boolean;
   canDirectBranch?: boolean;
+  initialLowQuality?: boolean;
+  allowSoftwareStay?: boolean;
+  onReady?: () => void;
   onSelect: (nodeId: number) => void;
   onSelectProposal?: (proposalId: number) => void;
   onBranchFrom: (parentId: number) => void;
@@ -493,6 +496,9 @@ export default function FrontTree3DCanvas(props: FrontTree3DCanvasProps) {
     selectedId,
     canContribute,
     canDirectBranch = true,
+    initialLowQuality = false,
+    allowSoftwareStay = false,
+    onReady,
     onSelect,
     onSelectProposal,
     onBranchFrom,
@@ -509,7 +515,11 @@ export default function FrontTree3DCanvas(props: FrontTree3DCanvasProps) {
 
   const [weatherSel, setWeatherSel] = useState<WeatherSelection>(readStoredWeather);
   const [timeSpeed, setTimeSpeed] = useState<TimeSpeed>(readStoredSpeed);
-  const [quality, setQuality] = useState<Tree3DQuality>(readStoredQuality);
+  const [quality, setQuality] = useState<Tree3DQuality>(() => {
+    const w = typeof window !== 'undefined' ? (window as unknown as Record<string, unknown>) : null;
+    if (w?.__WM_KT_KEEP_TIER__) return readStoredQuality();
+    return initialLowQuality ? 'low' : readStoredQuality();
+  });
   const [motion, setMotion] = useState(getMotionState);
   const [replayState, setReplayState] = useState<'idle' | 'playing'>('idle');
   const [clockText, setClockText] = useState(() => formatClockLabel(beijingHourNow(), 'sun'));
@@ -548,6 +558,8 @@ export default function FrontTree3DCanvas(props: FrontTree3DCanvasProps) {
     onSelectProposal,
     onOpenMetaTab,
     onFallback2D,
+    onReady,
+    allowSoftwareStay,
     matchedIds,
     selectedId,
     weatherSel,
@@ -561,6 +573,8 @@ export default function FrontTree3DCanvas(props: FrontTree3DCanvasProps) {
     onSelectProposal,
     onOpenMetaTab,
     onFallback2D,
+    onReady,
+    allowSoftwareStay,
     matchedIds,
     selectedId,
     weatherSel,
@@ -1732,6 +1746,7 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
 
     // ── 帧循环、可见性停画与 2 秒帧率探测降档 ──
     let disposed = false;
+    let initialRendered = false;
     let rafId: number | null = null;
     let inViewport = true;
     let docVisible = !document.hidden;
@@ -1817,8 +1832,8 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
       else renderer.render(scene, camera);
       const renderElapsedMs = performance.now() - tRenderStart;
 
-      // 无显卡 + 减少动效只画单帧静图：若单帧即超 2.5 秒直接退回平面树，保证 6 秒内必有一棵树可看
-      if (isStatic && isSoftwareGl && renderElapsedMs > 2500 && !wGlobal.__WM_KT_DISABLE_AUTO_DEGRADE__) {
+      // 无显卡 + 减少动效只画单帧静图：若未手动点「看立体的」且单帧超 2.5 秒直接退回平面树
+      if (isStatic && isSoftwareGl && renderElapsedMs > 2500 && !propsRef.current.allowSoftwareStay && !wGlobal.__WM_KT_DISABLE_AUTO_DEGRADE__) {
         propsRef.current.onFallback2D('这台电脑带不动立体树，先看平面的');
         return;
       }
@@ -1833,13 +1848,17 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
 
       // 诊断数据（显存对象数、首屏出画时间与实时帧率）
       const mem = renderer.info.memory;
-      if (!stageEl.dataset.tree3dFirstFrameMs) {
+      const firstReady = !stageEl.dataset.tree3dFirstFrameMs;
+      if (firstReady) {
         stageEl.dataset.tree3dFirstFrameMs = String(Math.round(performance.now() - mountStartMs));
       }
       stageEl.dataset.tree3dReady = '1';
       stageEl.dataset.tree3dQuality = quality;
       stageEl.dataset.tree3dGeo = String(mem.geometries);
       stageEl.dataset.tree3dTex = String(mem.textures);
+      if (firstReady) {
+        propsRef.current.onReady?.();
+      }
 
       if (!isStatic) {
         fpsFrames++;
@@ -1850,8 +1869,8 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
           fpsFrames = 0;
           fpsSince = nowMs;
         }
-        // 开头 2 秒量帧数（软件渲染直入低档后量 2 秒；非软件高档极低帧 1.8 秒后直跨低档，确保 6 秒内完成退回且不卡死）
-        if (!probed && !propsRef.current.reduced && !wGlobal.__WM_KT_DISABLE_AUTO_DEGRADE__) {
+        // 开头 2 秒量帧数（用户主动在无显卡环境点「看立体的」时不再自动踢回平面；其余情况掉帧自动降档/退回平面）
+        if (!probed && !propsRef.current.reduced && !propsRef.current.allowSoftwareStay && !wGlobal.__WM_KT_DISABLE_AUTO_DEGRADE__) {
           if (probeStartTs === null) probeStartTs = nowMs;
           probeFrames++;
           const elapsed = nowMs - probeStartTs;
@@ -1882,7 +1901,7 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
     };
 
     const scheduleLoop = () => {
-      if (disposed || !inViewport || !docVisible) return;
+      if (disposed || !initialRendered || !inViewport || !docVisible) return;
       if (propsRef.current.reduced) {
         if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
         renderOnce(performance.now(), true);
@@ -1893,7 +1912,7 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
     };
 
     const requestStaticFrame = () => {
-      if (disposed) return;
+      if (disposed || !initialRendered) return;
       if (propsRef.current.reduced || rafId === null) {
         renderOnce(performance.now(), propsRef.current.reduced);
       }
@@ -1936,7 +1955,7 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
         requestStaticFrame();
       },
       rebuildTreeMesh: () => {
-        if (builtLayout === propsRef.current.layout) return;
+        if (!initialRendered || builtLayout === propsRef.current.layout) return;
         rebuildTreeMesh();
         renderOnce(performance.now(), true);
       },
@@ -1983,16 +2002,61 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
       : null;
     ro?.observe(stageEl);
 
-    // 首次建树与首帧绘制（即使 reduced=true 也会完整画出一张静图）
-    rebuildTreeMesh();
-    updateSize();
-    updateLighting(10);
-    updateCamera(true);
-    renderOnce(performance.now(), true);
-    scheduleLoop();
+    // 首次建树与首帧绘制（软件渲染按单个对象分批编译着色器并在每批间让出 16ms 给浏览器输入事件，避免阻塞用户切「大纲」）
+    const pendingTimers: number[] = [];
+    const yieldTick = (ms = 16) => new Promise<void>((resolve) => {
+      const tid = window.setTimeout(() => {
+        const idx = pendingTimers.indexOf(tid);
+        if (idx >= 0) pendingTimers.splice(idx, 1);
+        resolve();
+      }, ms);
+      pendingTimers.push(tid);
+    });
+
+    if (isSoftwareGl) {
+      void (async () => {
+        await yieldTick(16);
+        if (disposed) return;
+        rebuildTreeMesh();
+        updateSize();
+        updateLighting(10);
+        updateCamera(true);
+        const renderables: { obj: T.Object3D; vis: boolean }[] = [];
+        scene.traverse((obj) => {
+          const anyObj = obj as T.Mesh;
+          if (anyObj.isMesh || (obj as T.Points).isPoints || (obj as T.Line).isLine) {
+            renderables.push({ obj, vis: obj.visible });
+            obj.visible = false;
+          }
+        });
+        for (const entry of renderables) {
+          if (disposed) return;
+          if (!entry.vis) continue;
+          entry.obj.visible = true;
+          renderer.compile(scene, camera);
+          entry.obj.visible = false;
+          await yieldTick(16);
+        }
+        if (disposed) return;
+        for (const entry of renderables) entry.obj.visible = entry.vis;
+        initialRendered = true;
+        renderOnce(performance.now(), true);
+        if (!disposed) scheduleLoop();
+      })();
+    } else {
+      rebuildTreeMesh();
+      updateSize();
+      updateLighting(10);
+      updateCamera(true);
+      initialRendered = true;
+      renderOnce(performance.now(), true);
+      scheduleLoop();
+    }
 
     return () => {
       disposed = true;
+      for (const tid of pendingTimers) window.clearTimeout(tid);
+      pendingTimers.length = 0;
       if (rafId !== null) cancelAnimationFrame(rafId);
       io?.disconnect();
       ro?.disconnect();

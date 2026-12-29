@@ -12,6 +12,7 @@
 import json
 import os
 import sys
+import time
 import urllib.request
 from playwright.sync_api import sync_playwright
 
@@ -37,13 +38,26 @@ def api_post(path, body):
         return json.loads(r.read().decode("utf-8"))
 
 
-def wait_3d_ready(page, timeout=25000):
-    page.wait_for_selector('[data-testid="kt-tree3d-canvas"]', timeout=timeout)
+def wait_3d_ready(page, timeout=35000):
     page.wait_for_function(
-        "() => document.querySelector('[data-testid=\"kt-front-stage\"]')?.dataset?.tree3dReady === '1'",
+        """() => {
+            const c = document.querySelector('[data-testid="kt-tree3d-canvas"]');
+            const st = c?.closest('[data-testid="kt-front-stage"]');
+            const live = c?.closest('.wm-kt-3d-live-host');
+            return Boolean(c && st?.dataset?.tree3dReady === '1' && live);
+        }""",
         timeout=timeout,
     )
-    page.wait_for_timeout(350)
+    page.wait_for_timeout(300)
+
+
+def enter_3d_if_software(page, timeout=45000):
+    """在无显卡软件渲染环境下，默认先画平面树；显存/拾取等立体检查先点「看立体的」再测"""
+    page.wait_for_selector('[data-testid="kt-front-stage"]', timeout=15000)
+    btn = page.locator('[data-testid="kt-try-3d-btn"]')
+    if btn.count() > 0 and btn.first.is_visible() and btn.first.is_enabled():
+        btn.first.click()
+    wait_3d_ready(page, timeout=timeout)
 
 
 def canvas_has_variance(page) -> bool:
@@ -58,7 +72,7 @@ def measure_fps(page, tier: str, ms: int = 1800) -> float:
     page.add_init_script("window.__WM_KT_KEEP_TIER__ = true;")
     page.evaluate(f"() => localStorage.setItem('wm.ktree.3d.quality', '{tier}')")
     page.reload(wait_until="networkidle")
-    wait_3d_ready(page)
+    enter_3d_if_software(page)
     fps = page.evaluate(
         f"""() => new Promise((resolve) => {{
             let frames = 0;
@@ -95,7 +109,91 @@ def main():
     errors = []
 
     with sync_playwright() as p:
-        # 启用硬件或软件 WebGL（Headless Chromium SwiftShader 在 CI 无 GPU 环境也能跑 WebGL）
+        # ===== 0. 软件渲染（SwiftShader 无显卡）专项验证：默认 6 秒内出平面树且零下载 three，点「看立体的」不卡死（切「大纲」< 2 秒），本次打开内记住不再问第二次 =====
+        sw_browser = p.chromium.launch(
+            headless=True,
+            args=[
+                "--disable-gpu",
+                "--use-gl=angle",
+                "--use-angle=swiftshader",
+                "--enable-unsafe-swiftshader",
+            ],
+        )
+        sw_ctx = sw_browser.new_context(viewport={"width": 1366, "height": 768})
+        sw_ctx.add_cookies([{"name": "session_id", "value": COOKIE, "url": BASE}])
+        sw_page = sw_ctx.new_page()
+        sw_page.on("pageerror", lambda e: errors.append(f"sw pageerror: {e}"))
+        sw_chunks = []
+        sw_page.on("response", lambda r: sw_chunks.append(r.url) if "FrontTree3DCanvas" in r.url else None)
+        sw_page.goto(f"{BASE}/knowledge-tree", wait_until="domcontentloaded")
+        sw_2d = sw_page.evaluate("""() => new Promise((resolve, reject) => {
+            const t0 = performance.now();
+            const timer = setInterval(() => {
+                const elapsed = Math.round(performance.now() - t0);
+                const fb = document.querySelector('[data-testid="kt-3d-fallback-banner"]');
+                const btn = document.querySelector('[data-testid="kt-try-3d-btn"]');
+                const c2d = document.querySelector('[data-testid="kt-front-stage"] canvas:not([data-testid="kt-tree3d-canvas"])');
+                if (fb && btn && c2d) {
+                    clearInterval(timer);
+                    resolve({ elapsedMs: elapsed, text: fb.innerText.trim(), btnText: btn.innerText.trim() });
+                } else if (elapsed >= 6000) {
+                    clearInterval(timer);
+                    reject(new Error('软件渲染默认 6 秒内未画出平面树'));
+                }
+            }, 50);
+        })""")
+        assert sw_2d["elapsedMs"] < 6000, f"软件渲染默认出平面树超时：{sw_2d}"
+        assert "这台电脑没有显卡，先看平面的" in sw_2d["text"], f"软件渲染提示不符：{sw_2d}"
+        assert "看立体的" in sw_2d["btnText"], f"缺少「看立体的」按钮：{sw_2d}"
+        assert not sw_chunks, f"软件渲染默认不应下载 three / FrontTree3DCanvas chunk：{sw_chunks}"
+        assert sw_page.locator('[data-testid="kt-tree3d-canvas"]').count() == 0, "软件渲染默认不应建立体画布"
+        sw_page.wait_for_timeout(150)
+        sw_page.screenshot(path=os.path.join(SHOTS, "review-softgl-2d_1366x768.png"))
+        print(f"  ✓ 软件渲染默认 {sw_2d['elapsedMs']}ms 出平面树，零下载 three，提示「这台电脑没有显卡，先看平面的」+「看立体的」")
+
+        # 点「看立体的」：平面树留着、写「正在长出来」，且期间点「大纲」2 秒内必有反应（不卡死）
+        sw_page.locator('[data-testid="kt-try-3d-btn"]').click()
+        sw_page.wait_for_timeout(40)
+        t_outline = time.monotonic()
+        sw_page.get_by_text("大纲", exact=True).click()
+        sw_page.wait_for_selector(".wm-kt-outline-wrap", timeout=2000)
+        outline_ms = int((time.monotonic() - t_outline) * 1000)
+        assert outline_ms < 2000, f"加载立体树期间点「大纲」响应过慢：{outline_ms}ms"
+        print(f"  ✓ 点「看立体的」期间页面不卡死：切「大纲」仅 {outline_ms}ms 响应")
+
+        # 再切回「正面看」：本次打开内记住已选，不再停在「看立体的」询问，直接长出立体树并替换平面树
+        sw_page.get_by_text("正面看", exact=True).click()
+        wait_3d_ready(sw_page, timeout=45000)
+        assert len(sw_chunks) >= 1, "点「看立体的」后应按需下载 FrontTree3DCanvas"
+        assert canvas_has_variance(sw_page), "软件渲染主动点「看立体的」后应画出立体树"
+        assert sw_page.locator('[data-testid="kt-3d-fallback-banner"]').count() == 0, "立体树出画后应换掉平面树提示条"
+        print("  ✓ 本次打开内记住选择不再二次询问，软件渲染点「看立体的」后成功出立体树并无缝替换平面树")
+        sw_ctx.close()
+
+        # 软件渲染 + 减少动效：6 秒内出平面树、零下载 three、保留「让它动起来」
+        sw_red_ctx = sw_browser.new_context(viewport={"width": 1093, "height": 614}, reduced_motion="reduce")
+        sw_red_ctx.add_cookies([{"name": "session_id", "value": COOKIE, "url": BASE}])
+        sw_red_pg = sw_red_ctx.new_page()
+        sw_red_chunks = []
+        sw_red_pg.on("response", lambda r: sw_red_chunks.append(r.url) if "FrontTree3DCanvas" in r.url else None)
+        sw_red_pg.goto(f"{BASE}/knowledge-tree", wait_until="domcontentloaded")
+        sw_red_ms = sw_red_pg.evaluate("""() => new Promise((resolve, reject) => {
+            const t0 = performance.now();
+            const timer = setInterval(() => {
+                const elapsed = Math.round(performance.now() - t0);
+                const fb = document.querySelector('[data-testid="kt-3d-fallback-banner"]');
+                const c2d = document.querySelector('[data-testid="kt-front-stage"] canvas:not([data-testid="kt-tree3d-canvas"])');
+                if (fb && c2d) { clearInterval(timer); resolve(elapsed); }
+                else if (elapsed >= 6000) { clearInterval(timer); reject(new Error('软件渲染+减少动效超 6000ms 未出平面树')); }
+            }, 50);
+        })""")
+        assert sw_red_ms < 6000 and not sw_red_chunks, f"软件渲染+减少动效未满足 6s/零下载：ms={sw_red_ms} chunks={sw_red_chunks}"
+        assert sw_red_pg.locator('[data-testid="kt-motion-toggle"]').is_visible(), "软件渲染+减少动效平面树应保留「让它动起来」"
+        print(f"  ✓ 软件渲染 + 减少动效 {sw_red_ms}ms 出平面树，零下载 three，保留「让它动起来」")
+        sw_red_ctx.close()
+        sw_browser.close()
+
+        # 启用硬件或软件 WebGL（Headless Chromium 在 CI 无 GPU 环境为 SwiftShader，先点「看立体的」再测立体树能力）
         browser = p.chromium.launch(
             args=[
                 "--use-gl=angle",
@@ -120,8 +218,8 @@ def main():
         print("  ✓ 打开 /market 时零下载 FrontTree3DCanvas（按需加载）")
 
         page.goto(f"{BASE}/knowledge-tree", wait_until="networkidle")
-        wait_3d_ready(page)
-        assert len(downloaded_on_market) >= 1, "打开知识树正面看应按需下载 FrontTree3DCanvas"
+        enter_3d_if_software(page)
+        assert len(downloaded_on_market) >= 1, "打开立体树后应按需下载 FrontTree3DCanvas"
         assert canvas_has_variance(page), "立体树画面不应为空白"
         print("  ✓ 立体树首帧渲染完成，画面有内容")
 
@@ -269,7 +367,7 @@ def main():
         if FULL_SHOTS:
             page.evaluate("() => localStorage.setItem('wm.ktree.3d.quality', 'high')")
             page.reload(wait_until="networkidle")
-            wait_3d_ready(page)
+            enter_3d_if_software(page)
             scenes = [
                 ("day", 10.0, "sun"),
                 ("dusk", 18.1, "sun"),
@@ -380,7 +478,7 @@ def main():
             sw_page.add_init_script("window.__WM_KT_DISABLE_AUTO_DEGRADE__ = true; window.__WM_KT_KEEP_TIER__ = true;")
             t_nav = sw_page.evaluate("() => performance.now()")
             sw_page.goto(f"{BASE}/knowledge-tree", wait_until="networkidle")
-            wait_3d_ready(sw_page, timeout=30000)
+            enter_3d_if_software(sw_page, timeout=45000)
             sw_info = sw_page.evaluate("""() => {
                 const st = document.querySelector('[data-testid="kt-front-stage"]');
                 return {

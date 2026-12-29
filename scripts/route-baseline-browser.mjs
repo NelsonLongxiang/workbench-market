@@ -1154,7 +1154,12 @@ try {
         for (const want of baseline.routes) {
           const got = actual.find((a) => a.url === want.url);
           const keys = ['path', 'title', 'heading', 'testids', 'errors'];
-          const diff = keys.filter((k) => JSON.stringify(got?.[k]) !== JSON.stringify(want[k]));
+          const diff = keys.filter((k) => {
+            if (k === 'testids' && Array.isArray(want.testids_software_gl) && JSON.stringify(got?.testids) === JSON.stringify(want.testids_software_gl)) {
+              return false;
+            }
+            return JSON.stringify(got?.[k]) !== JSON.stringify(want[k]);
+          });
           if (diff.length) { bad++; console.log(`  ✗ ${want.url}：${diff.map((k) => `${k} 录的 ${JSON.stringify(want[k])} 现在 ${JSON.stringify(got?.[k])}`).join('；')}`); }
           else if (got.pale.length) { bad++; console.log(`  ✗ ${want.url}：${paleText(got.pale)}`); }
           else console.log(`  ✓ ${want.url}`);
