@@ -177,7 +177,11 @@ def main():
         page.wait_for_timeout(150)
         print("  ✓ 夜间 21:30 自动切换暗底月光标签并点亮树冠月光边")
 
-        # 1d) 来回切换 20 次（正面看 ↔ 大纲），验证显存对象数回到原值
+        # 1d) 来回切换 20 次（正面看 ↔ 大纲），固定同画质与晴天稳态后取基线，验证每次卸载清零且切换后显存对象数严格相等
+        page.wait_for_load_state("networkidle")
+        page.evaluate("() => window.__wmTree3dScene.setWeather('sun')")
+        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        base_q = page.locator('[data-testid="kt-front-stage"]').get_attribute("data-tree3d-quality")
         base_mem = page.evaluate("() => window.__wmTree3dScene.getMemory()")
         for i in range(20):
             page.get_by_text("大纲", exact=True).click(force=True)
@@ -188,11 +192,15 @@ def main():
             )
             page.get_by_text("正面看", exact=True).click(force=True)
             wait_3d_ready(page)
+        page.evaluate("() => window.__wmTree3dScene.setWeather('sun')")
+        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        end_q = page.locator('[data-testid="kt-front-stage"]').get_attribute("data-tree3d-quality")
         end_mem = page.evaluate("() => window.__wmTree3dScene.getMemory()")
+        assert end_q == base_q, f"切换 20 次前后画质档位不一致：base={base_q} end={end_q}"
         assert end_mem["geometries"] == base_mem["geometries"] and end_mem["textures"] == base_mem["textures"], (
-            f"切换 20 次后显存对象数未回到原值：base={base_mem} end={end_mem}"
+            f"切换 20 次后显存对象数未回到原值（quality={base_q}）：base={base_mem} end={end_mem}"
         )
-        print(f"  ✓ 来回切换 20 次显存完全释放并回到原值（geo={end_mem['geometries']}, tex={end_mem['textures']}）")
+        print(f"  ✓ 来回切换 20 次显存完全释放并回到原值（quality={base_q}, geo={end_mem['geometries']}, tex={end_mem['textures']}）")
 
         # ===== 2. 减少动效时 6 秒内必有一棵树可看（立体树或自动退回平面树双态皆认）且保留「让它动起来」 =====
         ctx_red = browser.new_context(viewport={"width": 1093, "height": 614}, reduced_motion="reduce")

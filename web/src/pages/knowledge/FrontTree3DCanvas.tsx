@@ -74,6 +74,7 @@ export interface FrontTree3DCanvasProps {
 
 const STORAGE_WEATHER_KEY = 'wm.ktree.weather';
 const STORAGE_SPEED_KEY = 'wm.ktree.speed';
+const EMPTY_PROPOSALS: EnrichedBranchProposal[] = [];
 const AUTO_WEATHER_POOL: readonly WeatherKind[] = ['sun', 'sun', 'cloud', 'rain', 'wind', 'snow'];
 const VALID_WEATHERS = new Set<string>(['auto', 'sun', 'cloud', 'rain', 'wind', 'snow']);
 const VALID_SPEEDS = new Set<number>(TIME_SPEEDS);
@@ -482,7 +483,7 @@ export default function FrontTree3DCanvas(props: FrontTree3DCanvasProps) {
   const {
     domains,
     metaDomains,
-    proposals = [],
+    proposals = EMPTY_PROPOSALS,
     maxDepth,
     formula,
     realRings,
@@ -1127,6 +1128,7 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
     let pointerStageX: number | null = null;
     let pointerStageY: number | null = null;
     let treeBounds: Tree3DBounds = computeTree3DBounds(propsRef.current.layout);
+    let builtLayout: ReturnType<typeof buildTree3DLayout> | null = null;
 
     // HTML 标签池
     let domLabelEls: { tipIdx: number; el: HTMLButtonElement; w: number; h: number }[] = [];
@@ -1176,6 +1178,7 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
     const rebuildTreeMesh = () => {
       disposeTreeMeshes();
       const lay = propsRef.current.layout;
+      builtLayout = lay;
       const woodBuild = buildTubesGeometry(lay.woodTubes, false);
       woodTriOwner = woodBuild.triOwnerId;
       woodVertOwner = woodBuild.vertexOwnerId;
@@ -1933,8 +1936,9 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
         requestStaticFrame();
       },
       rebuildTreeMesh: () => {
+        if (builtLayout === propsRef.current.layout) return;
         rebuildTreeMesh();
-        requestStaticFrame();
+        renderOnce(performance.now(), true);
       },
       refreshHighlights: () => {
         applyHighlights();
