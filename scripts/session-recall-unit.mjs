@@ -2,9 +2,9 @@
 // ci-suite: unit
 /** 排着的话撤回纯逻辑与客户端调用单测（session-page.ts + sessions-view.ts + seat-session.ts + node-session.ts）。 */
 import assert from 'node:assert/strict';
-import { sessionPage } from '../server/src/services/session-page.ts';
+import { sessionPage, unnumberedQueuedOf } from '../server/src/services/session-page.ts';
 import { pageOf } from '../web/src/seat-session.ts';
-import { lostMessageText, noRecallText } from '../web/src/sessions-view.ts';
+import { lostMessageText, noRecallText, queuedFromLabel } from '../web/src/sessions-view.ts';
 import { sessionChannel } from '../web/src/node-session.ts';
 import { createSeatSessions } from '../web/src/cordis-shell/seat-conversation/sessions.ts';
 
@@ -369,6 +369,124 @@ await test('FIRST-192/195：无 said 行与非本人 said 行照次序列出、�
     assert.equal(snap.queuedItems[0].mine, true);
   }
   svc0842.dispose();
+});
+
+await test('0.8.44 queued[].from：服务端白名单截断 80 字且多带字段出不来、前端 pageOf/queuedFromLabel/buildQueuedItems 完整支持', async () => {
+  const longName = '巡检'.repeat(50); // 100 字
+  const cleaned = unnumberedQueuedOf({
+    text: '请复核这批单号',
+    at: 1_790_000_030_000,
+    cut: true,
+    lost: 'busy',
+    by: 'other',
+    from: { kind: 'a2a', name: longName, extraFrom: 'nope' },
+    extraTop: 'should-not-leak',
+    mine: true,
+    token: 'secret',
+  });
+  assert.deepEqual(cleaned, {
+    text: '请复核这批单号',
+    at: 1_790_000_030_000,
+    cut: true,
+    lost: 'busy',
+    by: 'other',
+    from: { kind: 'a2a', name: '巡检'.repeat(40) },
+  });
+  assert.equal([...cleaned.from.name].length, 80);
+
+  // sessionPage 保留无 said 行的 from，拒绝非法 kind，对有 said 行不带 from
+  const sp = sessionPage({
+    events: [],
+    queued: [
+      { text: '定时任务内容', at: 1_790_000_031_000, cut: true, from: { kind: 'schedule', extra: 1 }, leak: 'x' },
+      { text: '对账来件', at: 1_790_000_032_000, from: { kind: 'a2a', name: longName } },
+      { text: '非法来源', at: 1_790_000_033_000, from: { kind: 'bad kind!' } },
+      { said: 'own-9', at: 1_790_000_034_000, from: { kind: 'a2a', name: '伪造' } },
+    ],
+  }, {}, { steps: true });
+  assert.equal(sp.ok, true);
+  assert.deepEqual(sp.queued, [
+    { at: 1_790_000_031_000, text: '定时任务内容', cut: true, from: { kind: 'schedule' } },
+    { at: 1_790_000_032_000, text: '对账来件', from: { kind: 'a2a', name: '巡检'.repeat(40) } },
+    { at: 1_790_000_033_000, text: '非法来源' },
+    { said: 'own-9', at: 1_790_000_034_000 },
+  ]);
+
+  // pageOf 透传 from 与 cut
+  const parsed = pageOf({
+    events: [],
+    queued: [
+      { text: '定时任务内容', at: 1_790_000_031_000, cut: true, from: { kind: 'schedule' } },
+      { text: '对账来件', at: 1_790_000_032_000, from: { kind: 'a2a', name: '对账席' } },
+    ],
+  });
+  assert.equal(parsed.ok, true);
+  assert.deepEqual(parsed.data.queued, [
+    { at: 1_790_000_031_000, text: '定时任务内容', cut: true, from: { kind: 'schedule' } },
+    { at: 1_790_000_032_000, text: '对账来件', from: { kind: 'a2a', name: '对账席' } },
+  ]);
+
+  // queuedFromLabel 覆盖全部 6 种 + 没名字 + 未知 kind
+  assert.deepEqual([
+    queuedFromLabel({ kind: 'schedule' }),
+    queuedFromLabel({ kind: 'schedule', name: '早会' }),
+    queuedFromLabel({ kind: 'goal' }),
+    queuedFromLabel({ kind: 'deputy', name: '总调度' }),
+    queuedFromLabel({ kind: 'deputy' }),
+    queuedFromLabel({ kind: 'agent', name: '运维席' }),
+    queuedFromLabel({ kind: 'agent' }),
+    queuedFromLabel({ kind: 'a2a', name: '对账席' }),
+    queuedFromLabel({ kind: 'a2a' }),
+    queuedFromLabel({ kind: 'plugin', name: '工单插件' }),
+    queuedFromLabel({ kind: 'plugin' }),
+    queuedFromLabel({ kind: 'unknown-future', name: '神秘来源' }),
+  ], [
+    '定时提醒',
+    '定时提醒',
+    '目标的下一轮',
+    '总调度替你说的',
+    '代办替你说的',
+    '运维席发来的',
+    '智能体发来的',
+    '对账席发来的',
+    '别的会话发来的',
+    '工单插件发来的',
+    '插件发来的',
+    '别人发来的',
+  ]);
+
+  // buildQueuedItems 保留 from、cut，全部数进清单，非属主不给 mine 与 requestId
+  const svcFrom = createSeatSessions({
+    sessionId: 'seat-0844-from',
+    scope: {},
+    canRecall: true,
+    datasource: {
+      readPage: async () => ({
+        events: [{ type: 'user/message', seq: 1, content: [{ type: 'text', text: '开头' }] }],
+        queued: [
+          { at: 1_790_000_031_000, text: '每小时核对一次库存', from: { kind: 'schedule' } },
+          { at: 1_790_000_032_000, text: '请复核这批单号', cut: true, from: { kind: 'a2a', name: '对账席' } },
+          { said: 'own-0844-1', at: 1_790_000_033_000, text: '属主自己排的一句', mine: true },
+        ],
+      }),
+      send: async () => ({ ok: true, data: 'ok' }),
+      stop: async () => ({ ok: true, data: 'ok' }),
+      recall: async () => ({ ok: true, recalled: true }),
+    },
+  });
+  await svcFrom.refresh(true);
+  await new Promise((r) => setTimeout(r, 25));
+  const items = svcFrom.binding.session.getSnapshot().queuedItems;
+  assert.equal(items.length, 3);
+  assert.deepEqual(
+    items.map(({ requestId, text, cut, from, kind, mine }) => ({ requestId, text, cut, from, kind, mine })),
+    [
+      { requestId: undefined, text: '每小时核对一次库存', cut: undefined, from: { kind: 'schedule' }, kind: 'other', mine: false },
+      { requestId: undefined, text: '请复核这批单号', cut: true, from: { kind: 'a2a', name: '对账席' }, kind: 'other', mine: false },
+      { requestId: 'own-0844-1', text: '属主自己排的一句', cut: undefined, from: undefined, kind: 'owner', mine: true },
+    ],
+  );
+  svcFrom.dispose();
 });
 
 console.log(`session-recall-unit: ${passed} passed / 0 failed`);

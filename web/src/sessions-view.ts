@@ -310,6 +310,19 @@ export function lostMessageText(lost: string): { label: string; unsure?: true } 
   const reason = LOST_WHY.get(lost);
   return { label: reason ? `没送进去：${reason}` : '没送进去，原因不明' };
 }
+/** 非属主排着的话（0.8.44 起 queued[].from）是谁发来的 */
+export function queuedFromLabel(from: { readonly kind: string; readonly name?: string }): string {
+  const name = from.name?.trim() || '';
+  switch (from.kind) {
+    case 'schedule': return '定时提醒';
+    case 'goal': return '目标的下一轮';
+    case 'deputy': return name ? `${name}替你说的` : '代办替你说的';
+    case 'agent': return name ? `${name}发来的` : '智能体发来的';
+    case 'a2a': return name ? `${name}发来的` : '别的会话发来的';
+    case 'plugin': return name ? `${name}发来的` : '插件发来的';
+    default: return '别人发来的';
+  }
+}
 /** 单子上的一件认哪个名字：点了回答先收走、没发成再放回来，都照它（todo-send.ts） */
 export const talkKey = (r: Pick<Row, 'key'>, need: string): string => `talk ${r.key} ${need}`;
 /** 在这里答了的几题先收走：几秒内还能撤回，没答成会放回来。它停在那里等的都答了，就算接着往下做了；清单再读到它，照清单写。out：单子上先不摆的几件 */
@@ -562,15 +575,22 @@ const helpless = ({ failed }: Pick<Row, 'failed'>): boolean => !!failed && [NO_K
 const STANDS: Record<string, string> = { paused: '目标按停了', disarmed: '目标停着', blocked: '它说目标做不下去', 'round-limit': '目标的轮数用完了' };
 /** 停着、可是宿主到点会自己接着转的：不用他管 */
 const healing = ({ goal }: Pick<Row, 'goal'>): boolean => goal?.state === 'stopped' && !!goal.pickup?.next && !goal.pickup.over;
-/** 还在转、可是自己歇着的：没事可做，或者连着几轮停在同一句报错上。到点接着转，不用他管 */
-const RESTS = new Map([['rest', ['目标歇着', '再看']], ['same-error', ['同一个工具连着出错，目标歇着', '再试']]]);
-const napping = ({ goal }: Pick<Row, 'goal'>): boolean => goal?.state === 'active' && !!goal.pickup?.next && RESTS.has(goal.pickup.why ?? '');
+/** 还在转、可是自己歇着的：没事可做，或者连着几轮停在同一句报错/同一处上。到点接着转，不用他管 */
+const RESTS = new Map([
+  ['rest', ['目标歇着', '再看']],
+  ['same-error', ['同一个工具连着出错，目标歇着', '再试']],
+  ['same-mark', ['连着几轮停在同一处，目标歇着', '再看']],
+]);
+const napping = ({ goal }: Pick<Row, 'goal'>): boolean => goal?.state === 'active' && !!goal.pickup?.next;
 /** 停下的目标，宿主几时自己接、接没接成；接回了的，也写一句断过；歇着的，写明几时再看 */
 function pickupLine({ state, pickup }: Goal, now: number, broke: string): string {
   if (!pickup) return '';
   const { times, at, next, over, why = '' } = pickup, rest = RESTS.get(why);
-  if (state === 'active' && rest) return next ? `${rest[0]}，${clockOf(next, now)} ${rest[1]}` : '';
-  if (state === 'active') return at ? `模型断过，${clockOf(at, now)} 已自动接回` : '';
+  if (state === 'active' && next) {
+    const [say, then] = rest ?? RESTS.get('rest')!;
+    return `${say}，${clockOf(next, now)} ${then}`;
+  }
+  if (state === 'active') return rest || !at ? '' : `模型断过，${clockOf(at, now)} 已自动接回`;
   if (next && !over) return why.startsWith('restart') ? `那台重启过，${clockOf(next, now)} 自动接着做` : `${broke}，${clockOf(next, now)} 自动接回（第 ${times + 1} 次）`;
   if (why === 'restart-old') return '那台停了太久，没有自动接，等你处理';
   if (why === 'restart-twice') return '那台连着重启，没有自动接，等你处理';

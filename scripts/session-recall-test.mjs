@@ -52,7 +52,7 @@ function makeNode(name, old = false) {
         state.omitQueuedOnce = false;
         return [200, { ok: true, id: query.id, format: 'events', events: [], now: { state: 'working' } }];
       }
-      const queued = (state.queue.get(query.id) ?? []).map(({ said, at, lost }) => ({ said, at, ...(lost ? { lost } : {}) }));
+      const queued = (state.queue.get(query.id) ?? []).map((item) => (item._raw ? item._raw : { said: item.said, at: item.at, ...(item.lost ? { lost: item.lost } : {}) }));
       return [200, { ok: true, id: query.id, format: 'events', events: [], now: { state: 'working' }, queued }];
     },
     '/__dsh_a2a/user/session/prompt': async ({ body, by }) => {
@@ -541,6 +541,84 @@ try {
     assert.equal(rdKept.status, 200);
     assert.equal(rdKept.json.queued.find((q) => q.said === unlistedId)?.text, '仍排着的原文不能清');
     assert.equal(srv.db.prepare('SELECT text FROM session_owner_says WHERE request_id = ?').get(unlistedId).text, '仍排着的原文不能清');
+  });
+
+  await check('0.8.44 无编号排队行白名单：只放 text/at/cut/lost/by 与 from.kind/name（名字截到 80 字），多带的字段出不来', async () => {
+    const longName = '对账席'.repeat(35); // 105 字
+    const ts = 1_790_000_020_000;
+    one.state.queue.set(dshSession, [
+      {
+        _raw: {
+          text: '请复核这批单号',
+          at: ts,
+          cut: true,
+          from: { kind: 'a2a', name: longName, extra_from: 'secret-from', senderSessionId: 'session-hidden' },
+          extra: 'should-not-appear',
+          mine: true,
+          token: 'secret-token-leak',
+          delegateId: 'deg-hidden',
+        },
+      },
+      {
+        _raw: {
+          text: '每小时核对一次库存',
+          at: ts + 1000,
+          from: { kind: 'schedule', scheduleId: 'sch-1' },
+          internal: 'hidden-meta',
+        },
+      },
+      {
+        _raw: {
+          text: '继续推进下一轮',
+          at: ts + 2000,
+          from: { kind: 'goal', round: 4 },
+          goalId: 'goal-secret',
+        },
+      },
+      {
+        _raw: {
+          text: '窗口里直接打的',
+          at: ts + 3000,
+          lost: 'busy',
+          by: 'window',
+          rawHeader: 'drop-me',
+        },
+      },
+      {
+        _raw: {
+          text: '坏来源不放行',
+          at: ts + 4000,
+          from: { kind: 'bad kind!', name: '非法' },
+          extra2: 123,
+        },
+      },
+    ]);
+
+    const rd = await srv.call('GET', `/api/node-sessions/messages?node=peer_01&session=${encodeURIComponent(dshSession)}`, owner);
+    assert.equal(rd.status, 200);
+    assert.equal(rd.json.queued?.length, 5, JSON.stringify(rd.json.queued));
+
+    const [a2aRow, schedRow, goalRow, winRow, badFromRow] = rd.json.queued;
+    assert.deepEqual(Object.keys(a2aRow).sort(), ['at', 'cut', 'from', 'text']);
+    assert.equal(a2aRow.text, '请复核这批单号');
+    assert.equal(a2aRow.at, ts);
+    assert.equal(a2aRow.cut, true);
+    assert.equal('extra' in a2aRow, false);
+    assert.equal('mine' in a2aRow, false);
+    assert.equal('token' in a2aRow, false);
+    assert.equal('delegateId' in a2aRow, false);
+    assert.deepEqual(Object.keys(a2aRow.from).sort(), ['kind', 'name']);
+    assert.equal(a2aRow.from.kind, 'a2a');
+    assert.equal([...a2aRow.from.name].length, 80);
+    assert.equal(a2aRow.from.name, [...longName].slice(0, 80).join(''));
+    assert.equal('extra_from' in a2aRow.from, false);
+    assert.equal('senderSessionId' in a2aRow.from, false);
+
+    assert.deepEqual(schedRow, { at: ts + 1000, text: '每小时核对一次库存', from: { kind: 'schedule' } });
+    assert.deepEqual(goalRow, { at: ts + 2000, text: '继续推进下一轮', from: { kind: 'goal' } });
+    assert.deepEqual(winRow, { at: ts + 3000, lost: 'busy', text: '窗口里直接打的', by: 'window' });
+    assert.deepEqual(badFromRow, { at: ts + 4000, text: '坏来源不放行' });
+    one.state.queue.set(dshSession, []);
   });
 
   console.log(`\nsession-recall-test: ${count} passed / 0 failed`);

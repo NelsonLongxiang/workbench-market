@@ -9,7 +9,7 @@ import { taskIn } from '../../../../server/src/task-lines.ts';
 import { safeLink } from '../../bench-blocks/blocks-view.ts';
 import { fileIn, fullerIn } from '../../file-words.ts';
 import { AS_PROXY } from '../../seat-session.ts';
-import { longText, lostMessageText, plain } from '../../sessions-view.ts';
+import { longText, lostMessageText, plain, queuedFromLabel } from '../../sessions-view.ts';
 import { answerText } from './answer-text.ts';
 import type { Desk } from './drafts.ts';
 import { UNTIMED, type LeftRow } from './events.ts';
@@ -202,9 +202,13 @@ export function QueueLine({ useSession, recall, putDraft, clearRecall }: {
         {listVisible && items.map((item) => {
           const busyThis = item.requestId !== undefined && recallingId === item.requestId, busyAny = recallingId !== null;
           const lost = item.lost ? lostMessageText(item.lost) : null;
-          const label = item.text || (item.kind === 'other' ? '别人说的一句' : item.kind === 'window' ? '在它窗口里打的一句' : '原话没留下');
+          const who = item.from ? queuedFromLabel(item.from) : '';
+          const body = item.text ? (item.cut ? `${item.text}…` : item.text) : '';
+          const label = who
+            ? (body ? `${who}：${body}` : who)
+            : (body || (item.kind === 'other' ? '别人说的一句' : item.kind === 'window' ? '在它窗口里打的一句' : '原话没留下'));
           return <li key={item.key} className={lost ? 'wm-chat-queue-row is-lost' : 'wm-chat-queue-row'} data-testid="seat-conversation-queued-item" data-said={item.requestId ?? undefined} data-lost={item.lost ?? undefined}>
-            <div className="wm-chat-queue-text" title={label}>{label}</div>
+            <div className="wm-chat-queue-text" title={label}>{who ? <><span className="wm-chat-queue-from">{who}{body ? '：' : ''}</span>{body}</> : label}</div>
             <div className="wm-chat-queue-meta">
               <span className={lost ? 'wm-chat-queue-status is-lost' : 'wm-chat-queue-status'} data-unsure={lost?.unsure ? '1' : undefined} role="status">
                 {lost ? lost.label : item.serverBacked ? '排着' : '已加入队列'}

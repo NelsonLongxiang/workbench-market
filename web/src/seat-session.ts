@@ -6,8 +6,10 @@ export interface ByHand { own: true; time_zone: string }
 /** 一句话带着的：是不是本人亲手发的；draft：照哪份智能体替他拟的草稿发的（只有「会话」页有） */
 export type SaidWith = Partial<ByHand> & { draft?: string };
 export type SeatAction = ({ action: 'steer' | 'queue'; text: string; requestId?: string } & SaidWith) | { action: 'stop' };
-/** 节点报上来的还在排着（或没送进去）的一句：said（或老宿主的 request_id）是说那句时的编号；没有编号的是窗内手打或别人说的话；text 与 mine 由节点或市场服务端补全 */
-export interface QueuedMessage { said?: string; at?: number; lost?: string; text?: string; cut?: boolean; mine?: boolean; by?: 'window' | 'other' }
+/** 非属主排着的话是谁发来的（0.8.44 起） */
+export interface QueuedFrom { kind: string; name?: string }
+/** 节点报上来的还在排着（或没送进去）的一句：said（或老宿主的 request_id）是说那句时的编号；没有编号的是窗内手打或别人说的话（0.8.44 起带 from）；text 与 mine 由节点或市场服务端补全 */
+export interface QueuedMessage { said?: string; at?: number; lost?: string; text?: string; cut?: boolean; mine?: boolean; by?: 'window' | 'other'; from?: QueuedFrom }
 /** 撤回排着的话的应答 */
 export type RecallResult =
   | { ok: true; recalled: true; replayed?: boolean }
@@ -147,7 +149,11 @@ export function pageOf({ events, next, anew, now, voice, queued }: Record<string
         : undefined;
     const at = typeof r.at === 'number' && Number.isFinite(r.at) ? r.at : undefined;
     const text = typeof r.text === 'string' ? r.text : undefined;
-    if (said === undefined && text === undefined && at === undefined) return [];
+    const rawFrom = record(r.from);
+    const fromKind = typeof rawFrom?.kind === 'string' && rawFrom.kind.trim() ? rawFrom.kind.trim() : undefined;
+    const fromName = typeof rawFrom?.name === 'string' && rawFrom.name.trim() ? rawFrom.name.trim() : undefined;
+    const from: QueuedFrom | undefined = !said && fromKind ? { kind: fromKind, ...(fromName ? { name: fromName } : {}) } : undefined;
+    if (said === undefined && text === undefined && at === undefined && from === undefined) return [];
     const by: 'window' | 'other' | undefined = r.by === 'window' || r.by === 'other' ? r.by : undefined;
     return [{
       ...(said !== undefined ? { said } : {}),
@@ -157,6 +163,7 @@ export function pageOf({ events, next, anew, now, voice, queued }: Record<string
       ...(r.cut === true ? { cut: true } : {}),
       ...(r.mine === true ? { mine: true } : {}),
       ...(by !== undefined ? { by } : {}),
+      ...(from ? { from } : {}),
     }];
   }) : undefined;
   return Array.isArray(events) ? { ok: true, data: { events, ...(typeof next === 'number' ? { next } : {}), ...(anew === true ? { anew } : {}), ...(now ? { now: now as Doing } : {}), ...(typeof voice === 'boolean' ? { voice } : {}), ...(listed !== undefined ? { queued: listed } : {}) } }
