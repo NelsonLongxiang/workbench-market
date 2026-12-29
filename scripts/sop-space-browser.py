@@ -352,5 +352,20 @@ with sync_playwright() as p:
     go(f"/sops/{V['slug']}")
     log = cp.locator('section[aria-label=作废记录]'); log.wait_for()
     check('SOP 页的动态里写着作废了哪一条，点编号回到那条记录', f"#{V['stuck']}" in log.inner_text() and '重复开的，用另一条' in log.inner_text() and log.locator('a').get_attribute('href') == VOID + str(V['stuck']), log.inner_text())
+    # 在隔离实例的另一份浏览器存储里，从执行记录新开一条，核对没有接管原来的记录。
+    fresh = b.new_page()
+    fresh.set_default_timeout(10000)
+    def statuses():
+        return {r['id']: r['status'] for r in fresh.request.get(M + f"/api/sop/runs?slug={V['slug']}").json()}
+    original_states = statuses()
+    fresh.goto(M + f"/sops/{V['slug']}")
+    with fresh.expect_popup() as opened:
+        fresh.get_by_role('link', name=re.compile('开始执行')).click()
+    runner = opened.value
+    with runner.expect_response(lambda r: r.url.endswith('/finish') and r.request.method == 'POST', timeout=10000) as finished:
+        runner.get_by_role('button', name='完成执行', exact=True).click(timeout=10000)
+    new_id = finished.value.json().get('id')
+    check('执行记录仍能单独新开并办完，原在途记录保持原状', finished.value.ok and new_id and new_id not in original_states
+          and original_states.get(V['sent']) == 'running' and statuses() == {**original_states, new_id: 'finished'})
     b.close()
 print(f'sop-space-browser: {ok} passed / {fail} failed'); sys.exit(1 if fail else 0)
