@@ -4,7 +4,7 @@
  *   · 三主视角：「知识树视图」（横着看 / 圆着看 / 大纲）、「年轮生长视图」（首屏完整年轮 + 破层/撤回流水 + 贡献榜）、「系统元领域」（全员只读，管理员可维护与恢复已撤回记录）；
  *   · 节点右侧抽屉：绑定元领域、名词解释、补充词条（带字数统计）、向下分叉、本人/管理员撤回。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Alert, App, Button, Card, Col, Divider, Drawer, Dropdown, Empty, Form, Input, List, Modal, Popconfirm, Progress, Row, Segmented, Select, Skeleton, Space, Table, Tag, Typography,
@@ -26,7 +26,11 @@ import TreeCanvas, { type TreeLayoutMode } from './TreeCanvas';
 import FrontTreeCanvas from './FrontTreeCanvas';
 import RingsCanvas from './RingsCanvas';
 import { getMotionState } from './motion-pref';
+import { getOptedIn3DInSession, probeWebGLCapability, setOptedIn3DInSession } from './webgl-probe';
 import './knowledge-tree.css';
+
+// 立体树按需加载：只有打开「正面看」时才下载 three，其余页面体积不变
+const FrontTree3DCanvas = lazy(() => import('./FrontTree3DCanvas'));
 
 type MainTab = 'tree' | 'rings' | 'meta';
 type TreeViewMode = 'front' | TreeLayoutMode;
@@ -45,6 +49,33 @@ export default function KnowledgeTree() {
 
   const [tab, setTab] = useState<MainTab>('tree');
   const [layout, setLayout] = useState<TreeViewMode>('front');
+  const [webglProbe] = useState(() => probeWebGLCapability());
+  const [softwareOptIn, setSoftwareOptIn] = useState<boolean>(() => getOptedIn3DInSession());
+  const [ready3D, setReady3D] = useState(false);
+  const [fallback2DReason, setFallback2DReason] = useState<string | null>(() => (
+    webglProbe.status === 'unavailable' ? '这台电脑带不动立体树，先看平面的' : null
+  ));
+
+  useEffect(() => {
+    if (tab !== 'tree' || layout !== 'front') {
+      setReady3D(false);
+    }
+  }, [tab, layout]);
+
+  const handleTry3D = useCallback(() => {
+    setOptedIn3DInSession(true);
+    setSoftwareOptIn(true);
+    setReady3D(false);
+  }, []);
+
+  const handle3DReady = useCallback(() => {
+    setReady3D(true);
+  }, []);
+
+  const handleFallback2D = useCallback((reason: string) => {
+    setReady3D(false);
+    setFallback2DReason(reason);
+  }, []);
   const [query, setQuery] = useState('');
   const [depthFilter, setDepthFilter] = useState<number | undefined>(undefined);
   const [metaFilter, setMetaFilter] = useState<string | undefined>(undefined);
@@ -912,27 +943,101 @@ export default function KnowledgeTree() {
 
               {/* 主内容区 */}
               {tab === 'tree' && (
-                layout === 'front' ? (
-                  <FrontTreeCanvas
-                    domains={tree.domains}
-                    metaDomains={tree.meta_domains}
-                    proposals={pendingProposals}
-                    maxDepth={state.max_depth}
-                    formula={state.formula}
-                    realRings={state.real_rings}
-                    knowledgeCount={state.totals.knowledge}
-                    milestoneName={state.milestone.current.name}
-                    activeBands={rings.active_bands ?? rings.events}
-                    matchedIds={tree.matched_ids}
-                    selectedId={selectedId}
-                    canContribute={canContribute}
-                    canDirectBranch={canDirectBranch}
-                    onSelect={openNode}
-                    onSelectProposal={(pid) => void openProposalModal(pid)}
-                    onBranchFrom={(pid) => void openBranchModal(pid)}
-                    onOpenMetaTab={() => setTab('meta')}
-                  />
-                ) : (
+                layout === 'front' ? (() => {
+                  const isSoftGl = webglProbe.status === 'software';
+                  const mount3D = !fallback2DReason && (!isSoftGl || softwareOptIn);
+                  const show2D = Boolean(fallback2DReason) || (isSoftGl && (!softwareOptIn || !ready3D));
+                  const loadingSoft3D = isSoftGl && softwareOptIn && !ready3D && !fallback2DReason;
+                  return (
+                    <div className="wm-kt-front-host" data-webgl-status={webglProbe.status}>
+                      {show2D && (
+                        <div className="wm-kt-front-fallback-wrap">
+                          <Alert
+                            type="info"
+                            showIcon
+                            className="wm-kt-3d-fallback-banner"
+                            data-testid="kt-3d-fallback-banner"
+                            message={fallback2DReason ? (
+                              fallback2DReason
+                            ) : (
+                              <div className="wm-kt-3d-fallback-bar">
+                                <span>
+                                  {loadingSoft3D
+                                    ? '这台电脑没有显卡，立体树正在长出来…'
+                                    : '这台电脑没有显卡，先看平面的'}
+                                </span>
+                                <Button
+                                  size="small"
+                                  type="primary"
+                                  loading={loadingSoft3D}
+                                  disabled={loadingSoft3D}
+                                  data-testid="kt-try-3d-btn"
+                                  onClick={handleTry3D}
+                                >
+                                  {loadingSoft3D ? '正在长出来' : '看立体的'}
+                                </Button>
+                              </div>
+                            )}
+                          />
+                          <FrontTreeCanvas
+                            domains={tree.domains}
+                            metaDomains={tree.meta_domains}
+                            proposals={pendingProposals}
+                            maxDepth={state.max_depth}
+                            formula={state.formula}
+                            realRings={state.real_rings}
+                            knowledgeCount={state.totals.knowledge}
+                            milestoneName={state.milestone.current.name}
+                            activeBands={rings.active_bands ?? rings.events}
+                            matchedIds={tree.matched_ids}
+                            selectedId={selectedId}
+                            canContribute={canContribute}
+                            canDirectBranch={canDirectBranch}
+                            onSelect={openNode}
+                            onSelectProposal={(pid) => void openProposalModal(pid)}
+                            onBranchFrom={(pid) => void openBranchModal(pid)}
+                            onOpenMetaTab={() => setTab('meta')}
+                          />
+                        </div>
+                      )}
+                      {mount3D && (
+                        <div className={show2D ? 'wm-kt-3d-preload-host' : 'wm-kt-3d-live-host'}>
+                          <Suspense
+                            fallback={show2D ? null : (
+                              <div className="wm-kt-front-stage wm-kt-3d-loading" data-testid="kt-3d-loading">
+                                立体树正在长出来…
+                              </div>
+                            )}
+                          >
+                            <FrontTree3DCanvas
+                              domains={tree.domains}
+                              metaDomains={tree.meta_domains}
+                              proposals={pendingProposals}
+                              maxDepth={state.max_depth}
+                              formula={state.formula}
+                              realRings={state.real_rings}
+                              knowledgeCount={state.totals.knowledge}
+                              milestoneName={state.milestone.current.name}
+                              activeBands={rings.active_bands ?? rings.events}
+                              matchedIds={tree.matched_ids}
+                              selectedId={selectedId}
+                              canContribute={canContribute}
+                              canDirectBranch={canDirectBranch}
+                              initialLowQuality={isSoftGl}
+                              allowSoftwareStay={isSoftGl && softwareOptIn}
+                              onReady={handle3DReady}
+                              onSelect={openNode}
+                              onSelectProposal={(pid) => void openProposalModal(pid)}
+                              onBranchFrom={(pid) => void openBranchModal(pid)}
+                              onOpenMetaTab={() => setTab('meta')}
+                              onFallback2D={handleFallback2D}
+                            />
+                          </Suspense>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })() : (
                   <TreeCanvas
                     mode={layout}
                     domains={tree.domains}

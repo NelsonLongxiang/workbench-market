@@ -12,8 +12,8 @@ const SERVER = process.env.WM_DEV_SERVER || 'http://127.0.0.1:9800';
  * 上游几个产物一执行就要调 window.__ModuleLoader__.load，进了首屏整页白屏；它们带的高亮、公式、表格与 PDF 库也不该拖慢首屏。
  */
 const SEAT_CONVERSATION_HOST = /\/src\/cordis-shell\/(conversation|file)-host\.ts$/;
-/** 图表库（echarts 和它的画布库 zrender）不进 vendor：只有带图表的块用到，按需加载成单独的块 */
-const CHARTS = /^(echarts|zrender)(\/|$)/;
+/** 图表库（echarts/zrender）与知识树立体渲染库（three）不进 vendor：只在使用它们的页面按需加载成单独的块 */
+const CHARTS = /^(echarts|zrender|three)(\/|$)/;
 type ModuleInfoOf = (id: string) => { isEntry: boolean; importers: readonly string[]; dynamicImporters: readonly string[] } | null;
 function onlyForSeatConversation(id: string, getModuleInfo: ModuleInfoOf): boolean {
   const seen = new Set([id]);

@@ -718,6 +718,7 @@
       "react-router-dom",
       "shiki",
       "simple-icons",
+      "three",
       "zod",
       "zustand"
     ],

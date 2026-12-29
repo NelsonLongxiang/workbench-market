@@ -3095,7 +3095,7 @@ export class KnowledgeTreeService extends Service {
           total: 0,
           items: [],
           next_cursor: null,
-          note: '树上还没有，可以请人到知识树页补上',
+          note: '树上还没有，可以用 knowledge_tree_write 写上；没有合适的枝就用 knowledge_tree_propose_branch 提请',
         },
       };
     }
