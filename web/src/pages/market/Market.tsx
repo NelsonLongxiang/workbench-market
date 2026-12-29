@@ -17,7 +17,7 @@ import RelTime from '../../components/RelTime';
 import WmPage from '../../components/WmPage';
 import { useRecent } from '../../components/Recent';
 import { getMarketConnectors, getMarketRunningSops, getMarketSettings, getMarketSkills, getMarketSops, getMarketWorkbenches, listBenchViewNames } from '../../api';
-import { adminActive, subscribeAdminToken } from '../../admin-token';
+import { adminActive, adminTokenPresent, subscribeAdminToken } from '../../admin-token';
 import { isPatrolOff } from '../../bench-link-view';
 import FoundViews from './FoundViews';
 import ProcessDirectory from './ProcessDirectory';
@@ -25,9 +25,22 @@ import { MissingDescriptionCard } from './MissingDescription';
 import { NO_DESCRIPTION, PAGE_ROWS, inTopic, shouldWarnMissingDescription, cardsOf, connectorCards, directoryCards, emptyText, filterCards, findViews, needsDescription, runningBySlug, searchEmptyText, sectionsOf, skillCards, sopCards, sourceProblem, tabFromQuery, tabsFor, topicsOf, viewIndexOf, workbenchCards } from '../../market-view';
 import type { MarketCard, MarketKind, MarketSection, MarketTab, SourceResult, ViewIndex } from '../../market-view';
 
-type Sources = { wb: SourceResult | null; sop: SourceResult | null; skill: SourceResult | null; conn: SourceResult | null; settings: SourceResult | null };
-const NONE: Sources = { wb: null, sop: null, skill: null, conn: null, settings: null };
-const ok = (r: SourceResult | null) => !!r && r.status >= 200 && r.status < 300;
+const ok = (r: SourceResult | null): r is SourceResult => !!r && r.status >= 200 && r.status < 300;
+
+/** 每份清单独立就绪，只在当前页面与身份内复用。退出分类时取消未完成的请求。 */
+function useSource(needed: boolean, load: (signal: AbortSignal) => Promise<SourceResult>, attempt = 0) {
+  const [saved, save] = useState<{ attempt: number; result: SourceResult }>();
+  const result = saved?.attempt === attempt ? saved.result : null;
+  useEffect(() => {
+    if (!needed || result) return;
+    const controller = new AbortController();
+    void load(controller.signal).then(value => {
+      if (!controller.signal.aborted) save({ attempt, result: value });
+    });
+    return () => controller.abort();
+  }, [needed, load, result, attempt]);
+  return needed ? result : null;
+}
 /** 主题那一排的第一个：这个人最近打开过的台 */
 const RECENT = '最近用过';
 
@@ -87,9 +100,20 @@ function Section({ s, row, onMore, page, turn }: { s: MarketSection; row: number
 }
 
 export default function Market() {
+  const [viewer, setViewer] = useState(() => ({ admin: adminActive(), revision: 0 }));
+  useEffect(() => subscribeAdminToken(() => {
+    const admin = adminActive();
+    // 同一登录态的站内授予在首屏稍后确认。此时原请求已带登录身份，只需补管理员栏目。
+    // 换口令、撤销或更换授予则丢弃全部结果。切换登录身份由外壳按世代重挂。
+    const grant = admin && !adminTokenPresent();
+    setViewer(prev => ({ admin, revision: !prev.admin && grant ? prev.revision : prev.revision + 1 }));
+  }), []);
+  return <Catalog key={viewer.revision} admin={viewer.admin} />;
+}
+
+function Catalog({ admin }: { admin: boolean }) {
   const [params, setParams] = useSearchParams();
   const row = Grid.useBreakpoint().xxl ? 4 : 3; // 和 index.css 的 .wm-mkt-grid 对着：窗口 1600 以上一行四张
-  const [admin, setAdmin] = useState(adminActive());
   // 连接器只给管理员：别人地址里带 ?k=连接器 也落「全部」
   const asked = tabFromQuery(params.get('k'));
   const tab: MarketTab = tabsFor(admin).includes(asked) ? asked : '全部';
@@ -101,8 +125,6 @@ export default function Market() {
   }, [tab]);
   const urlQ = (params.get('q') ?? '').slice(0, 100);
   const [q, setQ] = useState(urlQ);
-  const [src, setSrc] = useState<Sources>(NONE);
-  const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [running, setRunning] = useState<SourceResult | null>(null);
   const [showTestDemo, setShowTestDemo] = useState(tab === '流程' && params.get('demo') === '1');
@@ -122,34 +144,33 @@ export default function Market() {
   // 只有流程目录把搜索词记进返回地址。离开时沿用市场当前搜索。
   useEffect(() => { if (tab === '流程') setQ(urlQ); }, [tab, urlQ]);
 
-  useEffect(() => subscribeAdminToken(() => setAdmin(adminActive())), []);
-  useEffect(() => {
-    let live = true;
-    setLoading(true);
-    // 连接器只给管理员去问（不是管理员的不发这个请求）；公开设置用于判断定期巡检是否开启（#1220）
-    void Promise.all([getMarketWorkbenches(), getMarketSops(), getMarketSkills(), admin ? getMarketConnectors() : Promise.resolve(null), getMarketSettings()]).then(([wb, sop, skill, conn, settings]) => {
-      if (!live) return;
-      setSrc({ wb, sop, skill, conn, settings });
-      setLoading(false);
-    });
-    return () => { live = false; };
-  }, [admin, attempt]);
+  const all = tab === '全部';
+  const wb = useSource(viewsHere, getMarketWorkbenches);
+  const settings = useSource(viewsHere, getMarketSettings);
+  const sop = useSource(all || tab === '流程', getMarketSops, attempt);
+  const skill = useSource(all || tab === '技能', getMarketSkills);
+  const conn = useSource(admin && (all || tab === '连接器'), getMarketConnectors);
 
   // 只有「全部」展示在办数。直接进入流程目录不取任务信息。
   useEffect(() => {
-    if (tab !== '全部') return;
-    let live = true;
-    void getMarketRunningSops().then(result => { if (live) setRunning(result); });
-    return () => { live = false; };
-  }, [tab, admin]);
+    if (!all) return;
+    const controller = new AbortController();
+    setRunning(null);
+    void getMarketRunningSops(controller.signal).then(result => {
+      if (!controller.signal.aborted) setRunning(result);
+    });
+    return () => controller.abort();
+  }, [all]);
 
-  const patrolOff = ok(src.settings) && isPatrolOff(src.settings!.body);
+  // 巡检设置还没到时先展示台，避免误标离线。
+  const patrolOff = !settings || (ok(settings) && isPatrolOff(settings.body));
+  const counts = all ? running : null;
   const cards = useMemo(() => [
-    ...(ok(src.wb) ? workbenchCards(src.wb!.body, window.location.origin, patrolOff) : []),
-    ...(ok(src.sop) ? sopCards(src.sop!.body, ok(running) ? runningBySlug(running!.body) : null) : []),
-    ...(ok(src.skill) ? skillCards(src.skill!.body) : []),
-    ...(admin && ok(src.conn) ? connectorCards(src.conn!.body) : []),
-  ], [src, admin, patrolOff, running]);
+    ...(ok(wb) ? workbenchCards(wb.body, window.location.origin, patrolOff) : []),
+    ...(ok(sop) ? sopCards(sop.body, ok(counts) ? runningBySlug(counts.body) : null) : []),
+    ...(ok(skill) ? skillCards(skill.body) : []),
+    ...(ok(conn) ? connectorCards(conn.body) : []),
+  ], [wb, sop, skill, conn, patrolOff, counts]);
   const byTab = useMemo(() => cardsOf(cards, tab), [cards, tab]);
   const listed = useMemo(() => directoryCards(byTab, showTestDemo, onlyNeedsDescription), [byTab, showTestDemo, onlyNeedsDescription]);
   // 最近用过、主题：点一下筛，再点一下放开；记在地址里（?t=），刷新、从台里回来都还在
@@ -171,8 +192,11 @@ export default function Market() {
   const found = findingViews && viewIdx ? findViews(viewIdx.views, q).filter((v) => showTestDemo || !v.testDemo) : [];
   const noMatch = q.trim() && narrowed.length > 0 ? searchEmptyText(q, tab)
     : onlyNeedsDescription || byTab.length > 0 ? '没有符合当前筛选的条目。' : emptyText(tab, admin);
-  const problems = ([['工作台', src.wb], ['流程', src.sop], ['技能', src.skill], ...(admin ? [['连接器', src.conn]] : [])] as [MarketKind, SourceResult | null][])
-    .filter(([k]) => tab === '全部' || tab === k)
+  const sources: [MarketKind, SourceResult | null][] = [['工作台', wb], ['流程', sop], ['技能', skill]];
+  if (admin) sources.push(['连接器', conn]);
+  const visible = sources.filter(([k]) => all || tab === k);
+  const loading = visible.filter(([, r]) => !r).map(([k]) => k);
+  const problems = visible
     .map(([k, r]) => ({ k, p: sourceProblem(k, r) }))
     .filter((x) => x.p);
   const pick = (t: MarketTab) => {
@@ -221,7 +245,7 @@ export default function Market() {
         />
       </div>
       {tab !== '流程' && <div className="wm-mkt-topics">
-        {viewsHere && !loading && (mine.length > 0 || topics.length > 0) && <div role="group" aria-label="按主题筛" data-testid="mkt-topics">
+        {viewsHere && wb && (mine.length > 0 || topics.length > 0) && <div role="group" aria-label="按主题筛" data-testid="mkt-topics">
           {[...(mine.length > 0 ? [{ word: RECENT, n: mine.length }] : []), ...topics].map((x) => (
             <button key={x.word} type="button" className="wm-pick" aria-pressed={topic === x.word} data-testid="mkt-topic" onClick={() => go('t', topic === x.word ? '' : x.word)}>{x.word} {x.n}</button>
           ))}
@@ -230,7 +254,7 @@ export default function Market() {
       </div>}
       {problems.map(({ k, p }) => <Alert key={k} className="wm-mkt-alert" type={p!.type} showIcon message={p!.text} />)}
       {findingViews && viewIdx && <FoundViews key={q} found={found} first={row * PAGE_ROWS} index={viewIdx} onRetry={() => setViewIdx(null)} />}
-      {loading ? <Skeleton active /> : tab === '流程'
+      {loading.length && !shown.length ? <Skeleton active /> : tab === '流程'
         ? <ProcessDirectory cards={listed} query={q} view={params.get('view')} switchView={v => go('view', v)}
             page={page} turn={turn} filters={filters} retry={() => setAttempt(n => n + 1)} empty={problems.length ? '' : noMatch} />
         : shown.length > 0
@@ -238,6 +262,7 @@ export default function Market() {
           : sectionsOf(shown, q.trim() !== '' || onlyNeedsDescription || topic !== '', row).map((s) => <Section key={s.kind} s={s} row={row} onMore={() => { toTop.current = true; }} {...(s.kind === '工作台' ? { page, turn } : {})} />)
         : findingViews && !viewIdx ? <Skeleton active />
           : problems.length === 0 && found.length === 0 && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={noMatch} />}
+      {loading.length > 0 && shown.length > 0 && <div className="wm-mkt-loading" role="status">正在读取{loading.join('、')}…</div>}
     </WmPage>
   );
 }

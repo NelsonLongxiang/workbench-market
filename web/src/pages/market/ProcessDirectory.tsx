@@ -25,32 +25,47 @@ const labels = { business: '业务流程', work: '工作流程' };
 const kinds: FlowKind[] = ['business', 'work'];
 const pageSize = 6;
 
-/** 目录只读取通过上架与显示筛选的同版定义。限制请求并发，换页签或切换身份时丢弃旧结果。 */
+/** 优先读有图的规程。只把已返回的项目交给目录归组，未返回不等于没有关联或读取失败。 */
 function useDirectory(cards: MarketCard[]) {
-  const [loaded, setLoaded] = useState<{ cards: MarketCard[]; entries: Map<string, Listing> }>();
+  const [loaded, setLoaded] = useState<{ cards: MarketCard[]; entries: Map<string, Listing>; pending: number; waitingForMap: boolean }>();
   useEffect(() => {
     const controller = new AbortController();
     const defs = new Map<string, SopDefinition>();
+    const queue = [...cards].sort((a, b) => Number(!!b.processMap) - Number(!!a.processMap));
+    const pending = new Set(queue);
+    let timer: number | undefined;
+    // 快速连续返回的定义一起更新。慢项仍在等待时，其他流程已能搜索、打开。
+    function publish() {
+      timer = undefined;
+      if (controller.signal.aborted) return;
+      const ready = cards.filter(card => !pending.has(card));
+      setLoaded({ cards, entries: flowDirectory(ready, defs), pending: pending.size,
+        waitingForMap: cards.some(card => card.processMap && pending.has(card)) });
+    }
     let cursor = 0;
     async function next() {
-      while (cursor < cards.length && !controller.signal.aborted) {
-        const card = cards[cursor++];
-        if (!card.sop) continue;
+      while (cursor < queue.length && !controller.signal.aborted) {
+        const card = queue[cursor++];
         try {
+          if (!card.sop) continue;
           const { slug, version } = card.sop;
           const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(25000)]);
           defs.set(card.key, await api.getSopDefinition(slug, version, !!card.processMap, signal));
         } catch {
           // 单独显示读取失败的工作流程，其余定义可继续查阅。
+        } finally {
+          pending.delete(card);
+          if (!controller.signal.aborted && pending.size && timer === undefined) timer = window.setTimeout(publish, 80);
         }
       }
     }
-    void Promise.all(Array.from({ length: Math.min(3, cards.length) }, next)).then(() => {
-      if (!controller.signal.aborted) setLoaded({ cards, entries: flowDirectory(cards, defs) });
+    void Promise.all(Array.from({ length: Math.min(3, queue.length) }, next)).then(() => {
+      window.clearTimeout(timer);
+      publish();
     });
-    return () => controller.abort();
+    return () => { controller.abort(); window.clearTimeout(timer); };
   }, [cards]);
-  return loaded?.cards === cards ? loaded.entries : undefined;
+  return loaded?.cards === cards ? loaded : undefined;
 }
 
 function meta(item: Listing) {
@@ -96,16 +111,17 @@ function FlowLink({ item, matches, from }: {
 }
 
 export default function ProcessDirectory({ cards, query, view, switchView, page, turn, filters, empty, retry }: Props) {
-  const entries = useDirectory(cards);
+  const loaded = useDirectory(cards);
+  const entries = loaded?.entries;
   const result = useMemo(() => entries && findFlows(entries, query), [entries, query]);
-  if (!entries || !result) return <Skeleton active paragraph={{ rows: 4 }} />;
-  const mode: FlowKind = view === 'business' || view === 'work' ? view : result.business.length ? 'business' : 'work';
+  if (!loaded || !entries || !result) return <Skeleton active paragraph={{ rows: 4 }} />;
+  const mode: FlowKind = view === 'business' || view === 'work' ? view : result.business.length || loaded.waitingForMap ? 'business' : 'work';
   const business = mode === 'business';
   const list = result[mode], relatedLabel = business ? '支撑该业务的工作流程' : '关联的业务流程';
   const loose = result.work.filter(item => !item.related.length && !item.unavailable);
   const unavailable = [...entries.values()].filter(e => e.unavailable).length;
   const current = Math.min(page, Math.max(1, Math.ceil(list.length / pageSize)));
-  const subtitle = !cards.length ? empty : query.trim() ? '没找到匹配的' + labels[mode]
+  const subtitle = loaded.pending ? '' : !cards.length ? empty : query.trim() ? '没找到匹配的' + labels[mode]
     : '暂未登记业务流程，可以切换到工作流程查看步骤。';
   return <section className="wm-dir" data-testid="flow-directory" aria-label="流程目录">
     <div className="wm-dir-toolbar">
@@ -117,6 +133,7 @@ export default function ProcessDirectory({ cards, query, view, switchView, page,
       </div>
       <div className="wm-dir-options">{filters}<ProcessTerms /></div>
     </div>
+    {loaded.pending > 0 && <div className="wm-mkt-loading" role="status">还有 {loaded.pending} 项流程正在读取…</div>}
     {unavailable > 0 && <Alert type="warning" showIcon message={`${unavailable} 项流程的定义或关联暂不可用，仍可查看其余流程。`}
       action={<Button size="small" onClick={retry}>重新读取</Button>} />}
     {list.length > 0 ? <>
