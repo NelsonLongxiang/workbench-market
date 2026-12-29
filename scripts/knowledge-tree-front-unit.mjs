@@ -25,8 +25,10 @@ import {
   hitTestFrontBranch,
   hitTestMetaRootLabel,
   initialLodFor,
+  layoutLevel1BranchLabels,
   layoutMetaRootLabels,
   projectFrontTree,
+  resolveReducedMotion,
 } from '../web/src/pages/knowledge/front-tree-layout.ts';
 
 let pass = 0, fail = 0;
@@ -306,6 +308,51 @@ console.log('六、取景比例（地面 ≥ 72%、d0/d1 占半高以上、d3/d6
     && palNight.sky[0] !== palSnow.sky[0] && palSnow.sky[0] !== palDusk.sky[0]
     && palSnow.grass !== computeScenePalette(10, 0.08, 0).grass
     && crLightHud >= 7 && crDarkHud >= 7);
+}
+
+console.log('七、减少动效单一裁定（resolveReducedMotion）与 1 层 ≤ 12 根枝全标不丢名字（含 7 根枝「规则演进」）');
+{
+  ok('resolveReducedMotion 按系统设置与用户选择单一裁定',
+    resolveReducedMotion(true, 'auto') === true
+    && resolveReducedMotion(true, 'play') === false
+    && resolveReducedMotion(true, 'pause') === true
+    && resolveReducedMotion(false, 'auto') === false
+    && resolveReducedMotion(false, 'pause') === true
+    && resolveReducedMotion(false, 'play') === false);
+
+  const names7 = ['策略组', '风险控制', '交易撮合', '清结算', '账户账务', '渠道对接', '规则演进'];
+  const d7 = names7.map((name, i) => mkDomain(i + 1, 0, 1, name, 2, 1735000000000 + i * 1000));
+  const m7 = buildFrontTreeModel(d7, META6, 1);
+  const d12 = Array.from({ length: 12 }, (_, i) => mkDomain(i + 1, 0, 1, i === 6 ? '规则演进' : `主枝领域${i + 1}`, 2, 1735000000000 + i * 1000));
+  const m12 = buildFrontTreeModel(d12, META6, 1);
+  const measure = (text) => [...text].length * 12;
+
+  for (const [label, model, expectedNames] of [
+    ['7 根枝（含规则演进）', m7, names7],
+    ['12 根枝', m12, d12.map((x) => x.name)],
+  ]) {
+    let allOk = true;
+    for (const [w, h] of [[1140, 590], [880, 430]]) {
+      for (const ang of [0, 0.7, 1.5, 2.3]) {
+        const pr = projectFrontTree(model, { width: w, height: h, depthVal: 1, ringsValue: 26, angle: ang, time: 0, reducedMotion: true, lod: 0 });
+        const boxes = layoutLevel1BranchLabels(pr, new Set(), measure);
+        const gotNames = new Set(boxes.map((b) => b.domainName));
+        if (boxes.length !== expectedNames.length || !expectedNames.every((n) => gotNames.has(n))) {
+          allOk = false;
+        }
+        for (let i = 0; i < boxes.length; i++) {
+          const a = boxes[i];
+          if (a.x1 < 0 || a.x2 > w || a.y1 < 0 || a.y2 > pr.gy) allOk = false;
+          for (let j = i + 1; j < boxes.length; j++) {
+            const b = boxes[j];
+            const ov = !(a.x2 <= b.x1 || a.x1 >= b.x2 || a.y2 <= b.y1 || a.y1 >= b.y2);
+            if (ov) allOk = false;
+          }
+        }
+      }
+    }
+    ok(`${label}：两档尺寸与多角度下 ${expectedNames.length}/${expectedNames.length} 全标、零重叠、不出画布`, allOk);
+  }
 }
 
 console.log(`\nknowledge-tree-front-unit: ${pass} 过 / ${fail} 败`);

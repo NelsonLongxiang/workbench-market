@@ -21,6 +21,7 @@ import {
 import TreeCanvas, { type TreeLayoutMode } from './TreeCanvas';
 import FrontTreeCanvas from './FrontTreeCanvas';
 import RingsCanvas from './RingsCanvas';
+import { getMotionState } from './motion-pref';
 import './knowledge-tree.css';
 
 type MainTab = 'tree' | 'rings' | 'meta';
@@ -98,9 +99,7 @@ export default function KnowledgeTree() {
     stopCelebration();
     setRingsCelebration({ ringsAfter: nextRings, ringsAdded, exact });
 
-    const reducedMotion = typeof window !== 'undefined'
-      && typeof window.matchMedia === 'function'
-      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reducedMotion = getMotionState().reduced;
 
     if (reducedMotion || prevRings === nextRings) {
       setAnimatedRings(null);
