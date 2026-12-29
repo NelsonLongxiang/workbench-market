@@ -463,7 +463,7 @@ export class KnowledgeTreeService extends Service {
       }
     }
 
-    // 初始系统元领域：空表时自动灌入 6 条默认元领域与元领域知识
+    // 初始系统元领域：空表时自动灌入默认元领域与元领域知识
     const metaRes = await s.query({ dataset: 'meta_domains', limit: 1 });
     if (metaRes.rows.length === 0) {
       await s.append(

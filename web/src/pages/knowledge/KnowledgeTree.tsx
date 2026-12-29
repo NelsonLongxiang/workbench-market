@@ -640,6 +640,7 @@ export default function KnowledgeTree() {
                     canContribute={canContribute}
                     onSelect={openNode}
                     onBranchFrom={(pid) => void openBranchModal(pid)}
+                    onOpenMetaTab={() => setTab('meta')}
                   />
                 ) : (
                   <TreeCanvas

@@ -48,14 +48,22 @@ export interface BranchSlot {
   readonly extraFork: boolean;
 }
 
+export const MAX_META_ROOT_LABELS = 12;
+
 export interface RootSlot {
   readonly level: number;
   readonly index: number;
   readonly parentIndex: number;
   readonly v: Vec3;
   readonly l: number;
-  /** 绑定到六条最粗主根的系统元领域名称（仅第 0 层前六大主根有值） */
+  /** 绑定到主根的系统元领域信息（按生效元领域数量动态分配，最多 12 个） */
+  metaId: string;
   metaLabel: string;
+  metaTerm: string;
+  metaDef: string;
+  metaSide: '' | 'left' | 'right';
+  metaOrder: number;
+  metaOverflowCount: number;
   readonly featured: boolean;
 }
 
@@ -112,8 +120,33 @@ export interface ProjectedRoot {
   readonly x: number;
   readonly y: number;
   readonly z: number;
+  readonly metaId: string;
   readonly metaLabel: string;
+  readonly metaTerm: string;
+  readonly metaDef: string;
+  readonly metaSide: '' | 'left' | 'right';
+  readonly metaOrder: number;
+  readonly metaOverflowCount: number;
   readonly featured: boolean;
+}
+
+export interface MetaRootLabelBox {
+  readonly x1: number;
+  readonly y1: number;
+  readonly x2: number;
+  readonly y2: number;
+  readonly textX: number;
+  readonly textY: number;
+  readonly align: 'left' | 'right';
+  readonly fontSize: number;
+  readonly label: string;
+  readonly metaId: string;
+  readonly metaTerm: string;
+  readonly metaDef: string;
+  readonly isOverflow: boolean;
+  readonly overflowCount: number;
+  readonly side: 'left' | 'right';
+  readonly order: number;
 }
 
 export interface ProjectedFrontTree {
@@ -258,38 +291,50 @@ function forkDirection(parentV: Vec3, theta: number, spread: number, upBias: num
   ]);
 }
 
-/** 选出 6 条在正面视角左右各三条舒展展开的主根索引，用于标注六类系统元领域 */
-function pickSixMetaRootIndices(level0: readonly { v: Vec3 }[]): number[] {
-  const targets: readonly [number, number][] = [
-    [-0.86, -0.26],
-    [-0.62, -0.52],
-    [-0.36, -0.78],
-    [0.36, -0.78],
-    [0.62, -0.52],
-    [0.86, -0.26],
-  ];
+/** 按生效元领域数量在正面视角左右均分挑选主根（左 ceil(n/2) 个、右 floor(n/2) 个，自上而下排布） */
+function pickMetaRootIndices(
+  level0: readonly { v: Vec3 }[],
+  leftCount: number,
+  rightCount: number,
+): { left: number[]; right: number[] } {
+  const buildTargets = (count: number, sign: -1 | 1): [number, number][] => {
+    const out: [number, number][] = [];
+    for (let i = 0; i < count; i++) {
+      const t = count === 1 ? 0.35 : i / (count - 1);
+      const tx = sign * mix(0.88, 0.34, t);
+      const ty = mix(-0.22, -0.82, t);
+      out.push([tx, ty]);
+    }
+    return out;
+  };
   const used = new Set<number>();
-  const picked: number[] = [];
-  for (const [tx, ty] of targets) {
-    let bestIdx = -1;
-    let bestScore = Infinity;
-    for (let i = 0; i < level0.length; i++) {
-      if (used.has(i)) continue;
-      const [vx, vy, vz] = level0[i].v;
-      const dx = vx - tx;
-      const dy = vy - ty;
-      const score = dx * dx * 3.2 + dy * dy * 1.4 + (vz < -0.15 ? 0.45 : 0);
-      if (score < bestScore) {
-        bestScore = score;
-        bestIdx = i;
+  const pickSide = (targets: readonly [number, number][]): number[] => {
+    const picked: number[] = [];
+    for (const [tx, ty] of targets) {
+      let bestIdx = -1;
+      let bestScore = Infinity;
+      for (let i = 0; i < level0.length; i++) {
+        if (used.has(i)) continue;
+        const [vx, vy, vz] = level0[i].v;
+        const dx = vx - tx;
+        const dy = vy - ty;
+        const score = dx * dx * 3.2 + dy * dy * 1.4 + (vz < -0.15 ? 0.45 : 0);
+        if (score < bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx >= 0) {
+        used.add(bestIdx);
+        picked.push(bestIdx);
       }
     }
-    if (bestIdx >= 0) {
-      used.add(bestIdx);
-      picked.push(bestIdx);
-    }
-  }
-  return picked;
+    return picked;
+  };
+  return {
+    left: pickSide(buildTargets(leftCount, -1)),
+    right: pickSide(buildTargets(rightCount, 1)),
+  };
 }
 
 /** 构建确定性 3D 骨架并将真实领域绑定到枝位 */
@@ -382,17 +427,64 @@ export function buildFrontTreeModel(
       parentIndex: -1,
       v: [Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)],
       l: rootRng.range(0.7, 1.15),
+      metaId: '',
       metaLabel: '',
+      metaTerm: '',
+      metaDef: '',
+      metaSide: '',
+      metaOrder: -1,
+      metaOverflowCount: 0,
       featured: false,
     });
   }
-  const activeMeta = metaDomains.filter((m) => m.status === 'active').slice(0, 6);
-  const featuredIndices = pickSixMetaRootIndices(level0Roots);
-  featuredIndices.forEach((rootIdx, i) => {
-    const m = activeMeta[i];
-    if (!m) return;
+  // 最近加的生效元领域排在最上面，一眼看得到；1～12 个全标，超过 12 个末尾标「还有 N 个」
+  const activeMeta = metaDomains
+    .filter((m) => m.status === 'active')
+    .map((m, idx) => ({ m, idx }))
+    .sort((a, b) => ((b.m.updated_at || 0) - (a.m.updated_at || 0)) || (a.idx - b.idx))
+    .map((x) => x.m);
+  const overflowCount = activeMeta.length > MAX_META_ROOT_LABELS ? activeMeta.length - (MAX_META_ROOT_LABELS - 1) : 0;
+  const displayMeta: { id: string; name: string; term: string; def: string; overflowCount: number }[] = overflowCount > 0
+    ? [
+      ...activeMeta.slice(0, MAX_META_ROOT_LABELS - 1).map((m) => ({
+        id: m.id, name: m.name, term: m.meta_term, def: m.meta_def, overflowCount: 0,
+      })),
+      {
+        id: '__meta_overflow__',
+        name: `还有 ${overflowCount} 个`,
+        term: '',
+        def: `共 ${activeMeta.length} 个生效系统元领域，点击打开「系统元领域」查看全部`,
+        overflowCount,
+      },
+    ]
+    : activeMeta.map((m) => ({ id: m.id, name: m.name, term: m.meta_term, def: m.meta_def, overflowCount: 0 }));
+
+  const leftCount = Math.ceil(displayMeta.length / 2);
+  const rightCount = displayMeta.length - leftCount;
+  const { left: leftRootIndices, right: rightRootIndices } = pickMetaRootIndices(level0Roots, leftCount, rightCount);
+
+  const assignMetaRoot = (rootIdx: number, item: (typeof displayMeta)[number], side: 'left' | 'right', order: number) => {
     const slot = level0Roots[rootIdx];
-    level0Roots[rootIdx] = { ...slot, l: Math.max(slot.l, 1.18), metaLabel: m.name, featured: true };
+    level0Roots[rootIdx] = {
+      ...slot,
+      l: Math.max(slot.l, 1.18),
+      metaId: item.id,
+      metaLabel: item.name,
+      metaTerm: item.term,
+      metaDef: item.def,
+      metaSide: side,
+      metaOrder: order,
+      metaOverflowCount: item.overflowCount,
+      featured: true,
+    };
+  };
+  leftRootIndices.forEach((rootIdx, order) => {
+    const item = displayMeta[order];
+    if (item) assignMetaRoot(rootIdx, item, 'left', order);
+  });
+  rightRootIndices.forEach((rootIdx, order) => {
+    const item = displayMeta[leftCount + order];
+    if (item) assignMetaRoot(rootIdx, item, 'right', order);
   });
   roots.push(level0Roots);
 
@@ -412,7 +504,13 @@ export function buildFrontTreeModel(
           parentIndex: pi,
           v: forkDirection(p.v, th, s, -0.03),
           l,
+          metaId: '',
           metaLabel: '',
+          metaTerm: '',
+          metaDef: '',
+          metaSide: '',
+          metaOrder: -1,
+          metaOverflowCount: 0,
           featured: false,
         });
       }
@@ -589,7 +687,7 @@ export function projectFrontTree(model: FrontTreeModel, input: ProjectInput): Pr
   const wind = input.windStrength ?? 0.25;
   const Dv = clamp(input.depthVal, 0, VISUAL_MAX_DEPTH);
   const cx = width / 2;
-  // 地面以上占画布高的 74%（满足 ≥ 72% 要求，地下 26% 舒展根系与六类元领域标签）
+  // 地面以上占画布高的 74%（满足 ≥ 72% 要求，地下 26% 舒展根系与生效系统元领域标签）
   const gy = height * (width < 640 ? 0.72 : 0.74);
   const baseHeight = 74 + Dv * 31;
   // 树干粗细看真写了多少（实长年轮），高矮看层数
@@ -789,7 +887,13 @@ export function projectFrontTree(model: FrontTreeModel, input: ProjectInput): Pr
           x: cx + (nx * cosA + nz * sinA) * S,
           y: gy + Math.max(2, (-ny * S) * dep),
           z: nz * cosA - nx * sinA,
+          metaId: slot.metaId,
           metaLabel: slot.metaLabel,
+          metaTerm: slot.metaTerm,
+          metaDef: slot.metaDef,
+          metaSide: slot.metaSide,
+          metaOrder: slot.metaOrder,
+          metaOverflowCount: slot.metaOverflowCount,
           featured: slot.featured,
         });
       }
@@ -836,6 +940,132 @@ function distSqToQuad(px: number, py: number, x0: number, y0: number, xm: number
     ax = bx; ay = by;
   }
   return best;
+}
+
+/**
+ * 计算正面画布地下系统元领域标签的位置包围盒（纯函数，画布绘制、悬停/点击命中与单测共用同一算法）：
+ *   · 左 ceil(n/2) 个、右 floor(n/2) 个；按 metaOrder 自上而下排列（最新加的在左上第一行，超出 12 个时「还有 N 个」在右下末行）；
+ *   · 自适应行高与字号，确保 1366×768 与 1093×614 两档尺寸下 1～12 个均不重影、不压根、不出画布。
+ */
+export function layoutMetaRootLabels(
+  proj: ProjectedFrontTree,
+  measureWidth: (text: string, fontSize: number) => number,
+): MetaRootLabelBox[] {
+  const { width: W, height: H, cx, gy } = proj;
+  if (H - gy < 40) return [];
+  const featured = (proj.roots[0] ?? []).filter((r) => r.featured && r.metaLabel);
+  if (featured.length === 0) return [];
+
+  const leftGroup = featured
+    .filter((r) => r.metaSide === 'left')
+    .sort((a, b) => a.metaOrder - b.metaOrder);
+  const rightGroup = featured
+    .filter((r) => r.metaSide === 'right')
+    .sort((a, b) => a.metaOrder - b.metaOrder);
+
+  const maxPerSide = Math.max(leftGroup.length, rightGroup.length, 1);
+  const topPad = 8;
+  const bottomPad = 6;
+  const availH = Math.max(20, H - gy - topPad - bottomPad);
+  const rawStep = availH / maxPerSide;
+  const thPx = Math.min(20, Math.max(14, Math.floor(rawStep) - 1));
+  const fontSize = thPx <= 16 ? 11 : 12;
+  const minY = gy + topPad + thPx / 2;
+  const maxY = H - bottomPad - thPx / 2;
+
+  const yPositions = (count: number): number[] => {
+    if (count <= 0) return [];
+    if (count === 1) return [minY + Math.min(18, (maxY - minY) * 0.35)];
+    const step = Math.min(26, (maxY - minY) / (count - 1));
+    const span = step * (count - 1);
+    const start = minY + Math.max(0, (maxY - minY - span) * 0.25);
+    const ys: number[] = [];
+    for (let i = 0; i < count; i++) ys.push(start + i * step);
+    return ys;
+  };
+
+  // 按当前纵带量出全部根系（含外延细根）的左右外缘，保证标签紧贴根端外侧且完全不压根
+  const outerEdgeAtY = (ly: number, side: 'left' | 'right', fallback: number): number => {
+    let edge = fallback;
+    const band = Math.max(12, thPx * 0.75);
+    for (let k = 0; k < proj.roots.length; k++) {
+      for (const r of proj.roots[k]) {
+        if (Math.abs(r.y - ly) > band && Math.abs(r.ym - ly) > band) continue;
+        if (side === 'left') {
+          if (r.x < edge) edge = r.x;
+          if (r.xm < edge) edge = r.xm;
+        } else {
+          if (r.x > edge) edge = r.x;
+          if (r.xm > edge) edge = r.xm;
+        }
+      }
+    }
+    return edge;
+  };
+
+  const out: MetaRootLabelBox[] = [];
+  const leftYs = yPositions(leftGroup.length);
+  leftGroup.forEach((r, idx) => {
+    const ly = leftYs[idx];
+    const w = Math.min(Math.max(48, measureWidth(r.metaLabel, fontSize) + 14), Math.max(80, cx - 24));
+    const leftOuter = outerEdgeAtY(ly, 'left', r.x);
+    const rightEdge = clamp(Math.min(r.x - 8, leftOuter - 10, cx - 24), w + 8, cx - 16);
+    const x1 = rightEdge - w;
+    out.push({
+      x1,
+      y1: ly - thPx / 2,
+      x2: rightEdge,
+      y2: ly + thPx / 2,
+      textX: rightEdge - 7,
+      textY: ly + 0.5,
+      align: 'right',
+      fontSize,
+      label: r.metaLabel,
+      metaId: r.metaId,
+      metaTerm: r.metaTerm,
+      metaDef: r.metaDef,
+      isOverflow: r.metaOverflowCount > 0,
+      overflowCount: r.metaOverflowCount,
+      side: 'left',
+      order: r.metaOrder,
+    });
+  });
+
+  const rightYs = yPositions(rightGroup.length);
+  rightGroup.forEach((r, idx) => {
+    const ly = rightYs[idx];
+    const w = Math.min(Math.max(48, measureWidth(r.metaLabel, fontSize) + 14), Math.max(80, W - cx - 24));
+    const rightOuter = outerEdgeAtY(ly, 'right', r.x);
+    const leftEdge = clamp(Math.max(r.x + 8, rightOuter + 10, cx + 24), cx + 16, W - w - 8);
+    out.push({
+      x1: leftEdge,
+      y1: ly - thPx / 2,
+      x2: leftEdge + w,
+      y2: ly + thPx / 2,
+      textX: leftEdge + 7,
+      textY: ly + 0.5,
+      align: 'left',
+      fontSize,
+      label: r.metaLabel,
+      metaId: r.metaId,
+      metaTerm: r.metaTerm,
+      metaDef: r.metaDef,
+      isOverflow: r.metaOverflowCount > 0,
+      overflowCount: r.metaOverflowCount,
+      side: 'right',
+      order: r.metaOrder,
+    });
+  });
+
+  return out;
+}
+
+/** 检测指针是否命中某枚地下系统元领域标签 */
+export function hitTestMetaRootLabel(boxes: readonly MetaRootLabelBox[], mx: number, my: number): MetaRootLabelBox | null {
+  for (const b of boxes) {
+    if (mx >= b.x1 && mx <= b.x2 && my >= b.y1 && my <= b.y2) return b;
+  }
+  return null;
 }
 
 /** 指针命中测试：优先返回离指针最近且最靠前的已写领域枝 */

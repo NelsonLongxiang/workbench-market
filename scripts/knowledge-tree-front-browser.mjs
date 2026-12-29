@@ -40,7 +40,7 @@ const META6 = [
 const L1_NAMES = ['清结算', '交易撮合', '账户账务', '风险控制', '渠道对接', '合规审计', '商品目录', '履约交付', '用户增长', '数据治理', '研发效能', '基础架构'];
 
 /** 按层级与填充比例构造由真实 depthFormula 驱动的场景快照 */
-function buildScenario(depth, mode) {
+function buildScenario(depth, mode, metaList = META6) {
   const domains = [];
   let nextId = 1;
   const t0 = 1735000000000;
@@ -51,7 +51,7 @@ function buildScenario(depth, mode) {
       parent_id: parentId,
       depth: d,
       name,
-      meta_domain_id: META6[id % 6].id,
+      meta_domain_id: metaList[id % metaList.length].id,
       is_depth_breaker: false,
       created_by: 'user:alpha',
       created_by_name: '共养成员',
@@ -164,12 +164,12 @@ function buildScenario(depth, mode) {
       real_rings: realRings,
       next_depth_preview: nextPreview,
       milestone,
-      totals: { meta_active: 6, domains: domains.length, knowledge: totalKnow, contributors: domains.length ? 1 : 0, growth_events: activeBands.length },
+      totals: { meta_active: metaList.filter((m) => m.status === 'active').length, domains: domains.length, knowledge: totalKnow, contributors: domains.length ? 1 : 0, growth_events: activeBands.length },
       updated_at: t0 + domains.length * 60_000,
       actor_by: 'user:alpha',
       can: { contribute: true, manage_meta: true },
     },
-    tree: { max_depth: depth, meta_domains: META6, domains, matched_ids: null },
+    tree: { max_depth: depth, meta_domains: metaList, domains, matched_ids: null },
     rings: { max_depth: depth, formula, real_rings: realRings, milestone, events: activeBands, active_bands: activeBands, contributors: [] },
   };
 }
@@ -214,9 +214,29 @@ async function main() {
   }
   if (!ready) throw new Error(`实例未起来：${log.trim().split('\n').slice(-8).join(' | ')}`);
 
+  const META7 = [
+    ...META6,
+    { id: 'meta-domain-ops', name: '业务与合规', category: '扩展元领域', meta_term: '经营底线', meta_def: '记录线上真实经营规则与合规约束，悬停时应看到这两行说明并排在最上面。', status: 'active', updated_by: 'user:owner', updated_at: 1735100000000 },
+  ];
+  const META15 = [
+    ...META7,
+    ...Array.from({ length: 8 }, (_, idx) => ({
+      id: `meta-extra-${idx + 1}`,
+      name: `扩展域${idx + 1}`,
+      category: '扩展元领域',
+      meta_term: `扩展名词${idx + 1}`,
+      meta_def: `第 ${idx + 1} 条扩展系统元领域说明。`,
+      status: 'active',
+      updated_by: 'user:owner',
+      updated_at: 1735050000000 + idx * 1000,
+    })),
+  ];
+
   // 生成全部截图场景 JSON 文件供 Playwright 快速切换抓取
   const scenarios = {
     'd0': buildScenario(0, 'empty'),
+    'd0-meta7': buildScenario(0, 'empty', META7),
+    'd0-meta15': buildScenario(0, 'empty', META15),
     'd1-one': buildScenario(1, 'one'),
     'd1-quarter': buildScenario(1, 'quarter'),
     'd1-full': buildScenario(1, 'full'),

@@ -4,7 +4,7 @@
  * 画法忠实于样稿（昼夜天空/日月星/漂云/远山/草地/泥土/雨雪风叶/三分枝/二分根/年轮树干与剖面/参照人影），并接入真实服务端数据：
  *   · 天空与景色按时间与天气在昼夜两套配色间平滑过渡，与市场浅色/深色主题解耦；工具条、左上数字卡与下拉框仍走 --wm-* 主题令牌；
  *   · 树叶主绿取自模板主色，画内场景色登记在 DESIGN.md「知识树正面画布专用色」；
- *   · 树冠撑满画布（地面以上 ≥ 72%，树顶 ≤ 6%），六类系统元领域直接贴在左右各三条主根末端（无连线、不压根）；
+ *   · 树冠撑满画布（地面以上 ≥ 72%，树顶 ≤ 6%），生效系统元领域按数量左右均分贴在主根外侧（无连线、不压根；超 12 个末项标「还有 N 个」可点去系统元领域）；
  *   · 拖动绕看、指向显名、点击开抽屉并点亮根到枝一路；右上可调天气、时间倍速与「从种子长起」真实时间线重放；
  *   · 切走/隐藏/prefers-reduced-motion 停画（减少动态效果时冻结时间与雨雪动画，选天气仅换静态景色）；单帧超时自动降细度。
  */
@@ -16,8 +16,8 @@ import { useTokens } from '../../theme';
 import {
   LEAF_COUNTS, LEAF_SIZES, TIME_SPEEDS, VISUAL_MAX_DEPTH, WEATHER_LABELS, WEATHER_PRESETS,
   ancestorPathOf, beijingHourNow, buildFrontTreeModel, clamp, computeDawnDuskGlow, computeNightness, computeScenePalette, formatClockLabel,
-  hitTestFrontBranch, initialLodFor, mix, mixHex, projectFrontTree, trunkGirthFor,
-  type DynamicScenePalette, type ProjectedBranch, type ProjectedFrontTree, type TimeSpeed, type WeatherKind, type WeatherParams, type WeatherSelection,
+  hitTestFrontBranch, hitTestMetaRootLabel, initialLodFor, layoutMetaRootLabels, mix, mixHex, projectFrontTree, trunkGirthFor,
+  type DynamicScenePalette, type MetaRootLabelBox, type ProjectedBranch, type ProjectedFrontTree, type TimeSpeed, type WeatherKind, type WeatherParams, type WeatherSelection,
 } from './front-tree-layout';
 
 interface FrontTreeCanvasProps {
@@ -34,6 +34,7 @@ interface FrontTreeCanvasProps {
   canContribute: boolean;
   onSelect: (nodeId: number) => void;
   onBranchFrom: (parentId: number) => void;
+  onOpenMetaTab?: () => void;
 }
 
 const STORAGE_WEATHER_KEY = 'wm.ktree.weather';
@@ -130,27 +131,6 @@ interface BlownLeaf {
   s: number;
 }
 
-/** 给同侧 3 枚主根标签按纵向顺序分离间距，贴在主根末端且互不重叠 */
-function spreadSideLabels(
-  items: { x: number; y: number; text: string; width: number }[],
-  minY: number,
-  maxY: number,
-  minGap: number,
-): number[] {
-  if (items.length === 0) return [];
-  const ys = items.map((it) => clamp(it.y, minY, maxY));
-  for (let i = 1; i < ys.length; i++) {
-    if (ys[i] < ys[i - 1] + minGap) ys[i] = ys[i - 1] + minGap;
-  }
-  if (ys[ys.length - 1] > maxY) {
-    ys[ys.length - 1] = maxY;
-    for (let i = ys.length - 2; i >= 0; i--) {
-      if (ys[i] > ys[i + 1] - minGap) ys[i] = Math.max(minY, ys[i + 1] - minGap);
-    }
-  }
-  return ys;
-}
-
 export default function FrontTreeCanvas({
   domains,
   metaDomains,
@@ -165,12 +145,14 @@ export default function FrontTreeCanvas({
   canContribute,
   onSelect,
   onBranchFrom,
+  onOpenMetaTab,
 }: FrontTreeCanvasProps) {
   const tokens = useTokens();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const projectedRef = useRef<ProjectedFrontTree | null>(null);
+  const metaBoxesRef = useRef<MetaRootLabelBox[]>([]);
   const spritesRef = useRef<HTMLCanvasElement[]>([]);
   const paletteRef = useRef<DynamicScenePalette | null>(null);
   const paletteKeyRef = useRef<string>('');
@@ -185,6 +167,7 @@ export default function FrontTreeCanvas({
   });
   const clockTextRef = useRef<string>(clockText);
   const [hovered, setHovered] = useState<{ id: number; name: string; depth: number; knowledgeCount: number } | null>(null);
+  const [hoveredMeta, setHoveredMeta] = useState<MetaRootLabelBox | null>(null);
   const [replayState, setReplayState] = useState<'idle' | 'playing' | 'paused'>('idle');
   const [statusNote, setStatusNote] = useState<string>('');
   const [reduced, setReduced] = useState<boolean>(prefersReducedMotion);
@@ -688,7 +671,7 @@ export default function FrontTreeCanvas({
     drawRoots(false);
     drawRoots(true);
 
-    // 六条最粗的元领域主根
+    // 生效系统元领域主根（加粗突出）
     const featuredRoots = proj.roots[0]?.filter((r) => r.featured) ?? [];
     if (featuredRoots.length > 0) {
       const fw = Math.max(2.6, rootWidth(0) * S * 1.55);
@@ -1084,77 +1067,29 @@ export default function FrontTreeCanvas({
       }
     }
 
-    // ── 六条最粗主根名字：去掉连线，左右各三个直接贴在主根末端外侧，对齐且不压根 ──
-    if (featuredRoots.length > 0 && H - gy >= 44) {
-      g.font = '600 12px "Segoe UI","Microsoft YaHei",system-ui,sans-serif';
+    // ── 生效系统元领域主根名字：按数量左右均分，最新加的在最上，无连线、不压根、不出画布 ──
+    const metaBoxes = layoutMetaRootLabels(proj, (text, fontSize) => {
+      g.font = `600 ${fontSize}px "Segoe UI","Microsoft YaHei",system-ui,sans-serif`;
+      return g.measureText(text).width;
+    });
+    metaBoxesRef.current = metaBoxes;
+    if (metaBoxes.length > 0) {
       g.textBaseline = 'middle';
-      const named = [...featuredRoots].filter((r) => r.metaLabel).sort((a1, b1) => a1.x - b1.x);
-      const mid = Math.ceil(named.length / 2);
-      const leftGroup = named.slice(0, mid).sort((a1, b1) => a1.y - b1.y).map((r) => ({
-        x: r.x,
-        y: r.y,
-        text: r.metaLabel,
-        width: g.measureText(r.metaLabel).width + 14,
-      }));
-      const rightGroup = named.slice(mid).sort((a1, b1) => a1.y - b1.y).map((r) => ({
-        x: r.x,
-        y: r.y,
-        text: r.metaLabel,
-        width: g.measureText(r.metaLabel).width + 14,
-      }));
-
-      const thPx = 20;
-      const minY = gy + 15;
-      const maxY = H - 13;
-      const minGap = Math.min(26, Math.max(22, (maxY - minY) / Math.max(1, Math.max(leftGroup.length, rightGroup.length))));
-
-      // 按当前纵带量出全部根系（含外延细根）的左右外缘，保证标签紧贴根端且完全不压根
-      const outerEdgeAtY = (ly: number, side: 'left' | 'right', fallback: number): number => {
-        let edge = fallback;
-        for (let k = 0; k < proj.roots.length; k++) {
-          for (const r of proj.roots[k]) {
-            if (Math.abs(r.y - ly) > 16 && Math.abs(r.ym - ly) > 16) continue;
-            if (side === 'left') {
-              if (r.x < edge) edge = r.x;
-              if (r.xm < edge) edge = r.xm;
-            } else {
-              if (r.x > edge) edge = r.x;
-              if (r.xm > edge) edge = r.xm;
-            }
-          }
+      for (const box of metaBoxes) {
+        g.font = `600 ${box.fontSize}px "Segoe UI","Microsoft YaHei",system-ui,sans-serif`;
+        g.textAlign = box.align;
+        g.fillStyle = P.rootLabelBg;
+        g.beginPath();
+        g.roundRect(box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1, 5);
+        g.fill();
+        if (box.isOverflow) {
+          g.strokeStyle = P.highlight;
+          g.lineWidth = 1;
+          g.stroke();
         }
-        return edge;
-      };
-
-      // 左侧 3 枚：紧贴左侧根端外缘（右对齐），对齐且不压根
-      const leftYs = spreadSideLabels(leftGroup, minY, maxY, minGap);
-      g.textAlign = 'right';
-      leftGroup.forEach((it, idx) => {
-        const ly = leftYs[idx];
-        const leftOuter = outerEdgeAtY(ly, 'left', it.x);
-        const rightEdge = clamp(Math.min(it.x - 8, leftOuter - 10, cx - 28), it.width + 8, cx - 18);
-        g.fillStyle = P.rootLabelBg;
-        g.beginPath();
-        g.roundRect(rightEdge - it.width, ly - thPx / 2, it.width, thPx, 5);
-        g.fill();
         g.fillStyle = P.rootLabelInk;
-        g.fillText(it.text, rightEdge - 7, ly + 0.5);
-      });
-
-      // 右侧 3 枚：紧贴右侧根端外缘（左对齐），对齐且不压根
-      const rightYs = spreadSideLabels(rightGroup, minY, maxY, minGap);
-      g.textAlign = 'left';
-      rightGroup.forEach((it, idx) => {
-        const ly = rightYs[idx];
-        const rightOuter = outerEdgeAtY(ly, 'right', it.x);
-        const leftEdge = clamp(Math.max(it.x + 8, rightOuter + 10, cx + 28), cx + 18, W - it.width - 8);
-        g.fillStyle = P.rootLabelBg;
-        g.beginPath();
-        g.roundRect(leftEdge, ly - thPx / 2, it.width, thPx, 5);
-        g.fill();
-        g.fillStyle = P.rootLabelInk;
-        g.fillText(it.text, leftEdge + 7, ly + 0.5);
-      });
+        g.fillText(box.label, box.textX, box.textY);
+      }
     }
 
     // ── 单帧耗时守卫：超 14ms 自动降一档细度 ──
@@ -1272,7 +1207,17 @@ export default function FrontTreeCanvas({
     const proj = projectedRef.current;
     if (!proj) return;
     const rect = cv.getBoundingClientRect();
-    const hit: ProjectedBranch | null = hitTestFrontBranch(proj, e.clientX - rect.left, e.clientY - rect.top, 14);
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const metaHit = hitTestMetaRootLabel(metaBoxesRef.current, mx, my);
+    if (metaHit) {
+      if (hovered !== null) setHovered(null);
+      if (hoveredMeta?.metaId !== metaHit.metaId) setHoveredMeta(metaHit);
+      return;
+    }
+    if (hoveredMeta !== null) setHoveredMeta(null);
+
+    const hit: ProjectedBranch | null = hitTestFrontBranch(proj, mx, my, 14);
     if (hit && hit.domainId !== null) {
       if (hovered?.id !== hit.domainId) {
         setHovered({ id: hit.domainId, name: hit.domainName, depth: hit.domainDepth, knowledgeCount: hit.knowledgeCount });
@@ -1291,7 +1236,14 @@ export default function FrontTreeCanvas({
     const cv = canvasRef.current;
     if (!proj || !cv) return;
     const rect = cv.getBoundingClientRect();
-    const hit = hitTestFrontBranch(proj, e.clientX - rect.left, e.clientY - rect.top, 16);
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const metaHit = hitTestMetaRootLabel(metaBoxesRef.current, mx, my);
+    if (metaHit?.isOverflow) {
+      onOpenMetaTab?.();
+      return;
+    }
+    const hit = hitTestFrontBranch(proj, mx, my, 16);
     if (hit && hit.domainId !== null) {
       onSelect(hit.domainId);
     }
@@ -1300,6 +1252,7 @@ export default function FrontTreeCanvas({
   const handlePointerLeave = () => {
     animRef.current.dragX = null;
     if (hovered !== null) setHovered(null);
+    if (hoveredMeta !== null) setHoveredMeta(null);
   };
 
   // 顶上「从种子长起」：按真实建立时间重放，倍速管快慢，放完停在现在的样子
@@ -1344,7 +1297,7 @@ export default function FrontTreeCanvas({
     <div ref={stageRef} className="wm-kt-front-stage" data-testid="kt-front-stage">
       <canvas
         ref={canvasRef}
-        className={hovered ? 'wm-kt-front-canvas wm-kt-front-canvas-pointer' : 'wm-kt-front-canvas'}
+        className={hovered || hoveredMeta?.isOverflow ? 'wm-kt-front-canvas wm-kt-front-canvas-pointer' : 'wm-kt-front-canvas'}
         role="img"
         aria-label={ariaLabel}
         onPointerDown={handlePointerDown}
@@ -1401,10 +1354,21 @@ export default function FrontTreeCanvas({
         </Space>
       </div>
 
-      {/* 仅在鼠标指向枝条时短暂浮出领域名，平时画布底部保持干净 */}
+      {/* 仅在鼠标指向枝条或地下系统元领域标签时短暂浮出提示，平时画布底部保持干净 */}
       {hovered && (
         <div className="wm-kt-front-hover-tip" data-testid="kt-front-hover-tip">
           <strong>{hovered.name}</strong> · 第 {hovered.depth} 层 · {hovered.knowledgeCount} 条词条（点击打开详情）
+        </div>
+      )}
+      {!hovered && hoveredMeta && (
+        <div className="wm-kt-front-hover-tip wm-kt-front-meta-tip" data-testid="kt-front-meta-tip">
+          <div>
+            <strong>{hoveredMeta.label}</strong>
+            {hoveredMeta.metaTerm ? ` · ${hoveredMeta.metaTerm}` : ''}
+          </div>
+          {hoveredMeta.metaDef && (
+            <div className="wm-kt-front-meta-tip-def">{hoveredMeta.metaDef}</div>
+          )}
         </div>
       )}
 

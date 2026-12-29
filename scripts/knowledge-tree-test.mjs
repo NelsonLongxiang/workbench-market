@@ -400,6 +400,41 @@ try {
   assert.equal(initState.formula.rings_total, '23');
   assert.ok(getBench(KNOWLEDGE_TREE_BENCH));
 
+  // 2b. 变异守卫：① createBranch 跨过质数时 real_rings_added > 0；② state.milestone 用的是实长年轮，不是按层数算的圈数
+  // 当前 0 领域 0 词条（基数 84，下个质数 89，需要 +5 个写入跨过 89）：
+  // 建 4 层单链（每层 1 域 + 1 词条，共 4 域 + 4 词条 = 8 写入，合值 92，实长 24 圈；按层数算第 4 层是 179 圈）
+  let prevChainParent = 0;
+  let sawRealRingsJump = false;
+  const createdChainIds = [];
+  for (let d = 1; d <= 4; d++) {
+    const br = await service.createBranch(
+      {
+        parent_id: prevChainParent,
+        name: `实长里程碑探针第${d}层`,
+        meta_domain_id: 'meta-evolution',
+        initial_knowledge: [{ term: `探针词${d}`, definition: `第 ${d} 层探针解释` }],
+      },
+      { by: 'user:alice', name: 'Alice' },
+    );
+    assert.equal(br.ok, true);
+    if (br.real_rings_added > 0) sawRealRingsJump = true;
+    prevChainParent = br.domain.id;
+    createdChainIds.push(br.domain.id);
+  }
+  assert.equal(sawRealRingsJump, true, '新增分叉跨过质数 89 时应答 real_rings_added 必须大于 0');
+  const probeState = await service.getState();
+  assert.equal(probeState.max_depth, 4);
+  assert.equal(probeState.real_rings.rings_total, '24');
+  assert.equal(probeState.formula.rings_total, '285');
+  assert.equal(probeState.milestone.current.name, milestoneOf(probeState.real_rings.rings_total).current.name, 'state.milestone 必须按实长年轮算');
+  assert.notEqual(probeState.milestone.current.name, probeState.formula_milestone.current.name, '4 层少词条时实长里程碑与按层数算的里程碑应明显区分，防止退回 formula');
+  // 清理探针单链（从最深层往回撤，恢复 0 层基线供后续用例继续跑）
+  for (const cid of [...createdChainIds].reverse()) {
+    const w = await service.withdrawDomain(cid, { by: 'user:alice', name: 'Alice' }, false);
+    assert.equal(w.ok, true);
+  }
+  console.log('✓ 实长年轮守卫通过：新增分叉跨质数 real_rings_added > 0，且 state.milestone 严格使用实长年轮（非按层数公式）');
+
   const longDomain = await service.createBranch({ parent_id: 0, name: '名'.repeat(81), meta_domain_id: 'meta-ontology', initial_knowledge: [{ term: 'a', definition: 'b' }] }, { by: 'user:alice', name: 'Alice' });
   assert.equal(longDomain.ok, false);
   assert.equal(longDomain.http, 400);

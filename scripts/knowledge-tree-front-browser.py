@@ -429,7 +429,7 @@ with sync_playwright() as p:
                 route.continue_()
 
         pg_d.route("**/api/knowledge-tree/*", handle_depth)
-        for sc_key in ["d0", "d1-one", "d1-quarter", "d1-full", "d6-full"]:
+        for sc_key in ["d0", "d0-meta7", "d1-one", "d1-quarter", "d1-full", "d6-full"]:
             cur_sc["key"] = sc_key
             pg_d.goto(f"{BASE}/knowledge-tree", wait_until="networkidle")
             wait_canvas_painted(pg_d)
@@ -440,9 +440,9 @@ with sync_playwright() as p:
             trunk_r = float(cv_el.get_attribute("data-trunk-width-ratio"))
             cw_r = float(cv_el.get_attribute("data-canopy-width-ratio"))
             tree_h = gy_r - top_r
-            if sc_key == "d0":
-                assert 0.55 <= above_r <= 0.65, f"{vp_tag} d0 小苗高度应占地面以上 55%～65%，实际 {above_r:.3f}"
-                assert trunk_r <= 0.05, f"{vp_tag} d0 树干底宽应不超过树高 5%，实际 {trunk_r:.4f}"
+            if sc_key in ("d0", "d0-meta7"):
+                assert 0.55 <= above_r <= 0.65, f"{vp_tag} {sc_key} 小苗高度应占地面以上 55%～65%，实际 {above_r:.3f}"
+                assert trunk_r <= 0.05, f"{vp_tag} {sc_key} 树干底宽应不超过树高 5%，实际 {trunk_r:.4f}"
             elif sc_key == "d1-full":
                 assert tree_h >= 0.50, f"{vp_tag} {sc_key} 小树高度不足半画布：{tree_h:.3f}"
             elif sc_key == "d6-full":
@@ -451,6 +451,43 @@ with sync_playwright() as p:
             pg_d.screenshot(path=out_file, full_page=False)
             shot_count += 1
             print(f"  ✓ {os.path.basename(out_file)} (地面={gy_r*100:.1f}%, 树顶={top_r*100:.1f}%, 占地上={above_r*100:.1f}%, 干宽/树高={trunk_r*100:.2f}%, 冠宽={cw_r*100:.1f}%)")
+
+        # 额外验证 d0-meta15：悬停顶部元领域出名词+解释，点击「还有 4 个」跳到「系统元领域」
+        if width == 1366:
+            cur_sc["key"] = "d0-meta15"
+            pg_d.goto(f"{BASE}/knowledge-tree", wait_until="networkidle")
+            wait_canvas_painted(pg_d)
+            box15 = pg_d.locator('[data-testid="kt-front-stage"] canvas').bounding_box()
+            saw_meta_tip = False
+            for rx in [0.18, 0.24, 0.30, 0.36, 0.42]:
+                for ry in [0.76, 0.78, 0.80, 0.82]:
+                    pg_d.mouse.move(box15["x"] + box15["width"] * rx, box15["y"] + box15["height"] * ry)
+                    pg_d.wait_for_timeout(30)
+                    mt = pg_d.locator('[data-testid="kt-front-meta-tip"]')
+                    if mt.count() > 0 and "经营底线" in mt.inner_text():
+                        saw_meta_tip = True
+                        break
+                if saw_meta_tip:
+                    break
+            assert saw_meta_tip, "悬停最新元领域主根标签未浮出名词与解释提示"
+            clicked_overflow = False
+            for rx in [0.56, 0.62, 0.68, 0.74, 0.80]:
+                for ry in [0.92, 0.94, 0.96, 0.98]:
+                    px = box15["x"] + box15["width"] * rx
+                    py = box15["y"] + box15["height"] * ry
+                    pg_d.mouse.move(px, py)
+                    pg_d.wait_for_timeout(30)
+                    mt = pg_d.locator('[data-testid="kt-front-meta-tip"]')
+                    if mt.count() > 0 and "还有 4 个" in mt.inner_text():
+                        pg_d.mouse.click(px, py)
+                        pg_d.wait_for_timeout(350)
+                        if pg_d.locator(".ant-table").is_visible():
+                            clicked_overflow = True
+                            break
+                if clicked_overflow:
+                    break
+            assert clicked_overflow, "点击「还有 4 个」未能切到「系统元领域」页"
+            print("  ✓ 15 元领域悬停显示名词与解释，点击「还有 4 个」切到「系统元领域」")
         ctx_d.close()
 
     browser.close()

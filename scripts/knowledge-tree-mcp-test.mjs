@@ -227,7 +227,7 @@ async function main() {
         !m.isError && r.status === 200 && JSON.stringify(m.payload) === JSON.stringify(r.json),
         `${m.isError},${r.status}`);
       const ov = m.payload;
-      ok('总览含深度、实长年轮、按层数算的圈数与口径说明、领域数、名词数、6 类元领域和第 1 层领域（不含已撤回）',
+      ok('总览含深度、实长年轮、按层数算的圈数与口径说明、领域数、名词数、生效系统元领域和第 1 层领域（不含已撤回）',
         ov.scope === 'overview'
         && ov.max_depth === 2
         && ov.real_rings === '23'

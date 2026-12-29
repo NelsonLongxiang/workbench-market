@@ -2,7 +2,7 @@
 /**
  * 知识树「正面看」纯位置算法单测（零 DOM / 零浏览器）：
  *   1. 确定性：同样的数据两次排布与投影完全一致；
- *   2. 0 领域基线：12 根光枝、55 条主根、6 条最粗主根标 6 类生效元领域；
+ *   2. 0 领域基线与动态生效元领域主根：12 根光枝、55 条主根、按生效元领域数量（0/1/6/7/12/15）左右均分标注主根；
  *   3. 真写领域占位与超额分叉：第 1 层占主枝（超 12 自动增枝）、子领域占父枝分叉（超 3 自动增叉），未写保持光枝；
  *   4. 第 7 层以上视觉封顶第 6 层，真实深度与词条数照实保留；成环/已撤回不死循环；
  *   5. 指针命中测试与从根到选中枝的路径点亮；
@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import {
   BASE_MAIN_BRANCHES,
   BASE_MAIN_ROOTS,
+  MAX_META_ROOT_LABELS,
   VISUAL_MAX_DEPTH,
   ancestorPathOf,
   beijingHourNow,
@@ -22,7 +23,9 @@ import {
   contrastRatioHex,
   formatClockLabel,
   hitTestFrontBranch,
+  hitTestMetaRootLabel,
   initialLodFor,
+  layoutMetaRootLabels,
   projectFrontTree,
 } from '../web/src/pages/knowledge/front-tree-layout.ts';
 
@@ -56,10 +59,10 @@ const mkDomain = (id, parentId, depth, name, kCount = 2, createdAt = id * 1000, 
   knowledge: [],
 });
 
-console.log('一、0 个领域基线与六大元领域主根');
+console.log('一、0 个领域基线与动态系统元领域主根（0 / 1 / 6 / 7 / 12 / 15 个）');
 {
   const m0 = buildFrontTreeModel([], META6, 0);
-  const p0 = projectFrontTree(m0, { width: 1093, height: 320, depthVal: 0, ringsValue: 23, angle: 0, time: 0, reducedMotion: true, lod: 0 });
+  const p0 = projectFrontTree(m0, { width: 1093, height: 430, depthVal: 0, ringsValue: 23, angle: 0, time: 0, reducedMotion: true, lod: 0 });
   const featured = p0.roots[0].filter((r) => r.featured);
   ok('0 个领域时恰有 12 根光枝、0 根已占枝、55 条主根',
     m0.branches.length === 1
@@ -67,9 +70,90 @@ console.log('一、0 个领域基线与六大元领域主根');
     && m0.branches[0].every((b) => b.domainId === null)
     && m0.roots[0].length === BASE_MAIN_ROOTS
     && p0.hitTargets.length === 0);
-  ok('六条最粗主根标满 6 类系统元领域名字',
+  ok('6 个生效元领域时左右各 3 条主根全部标出',
     featured.length === 6 && META6.every((m) => featured.some((r) => r.metaLabel === m.name)),
     JSON.stringify(featured.map((r) => r.metaLabel)));
+
+  const makeMetas = (n) => Array.from({ length: n }, (_, i) => ({
+    id: `meta-${String(i + 1).padStart(2, '0')}`,
+    name: `元领域${i + 1}`,
+    category: '扩展元领域',
+    meta_term: `核心名词${i + 1}`,
+    meta_def: `第 ${i + 1} 个元领域的详细业务解释，用于验证悬停展示前两行。`,
+    status: 'active',
+    updated_by: 'user:owner',
+    updated_at: 1735000000000 + (i + 1) * 1000,
+  }));
+  const approxMeasure = (txt, fs) => [...txt].length * fs;
+
+  for (const count of [0, 1, 6, 7, 12, 15]) {
+    const metas = makeMetas(count);
+    const mod = buildFrontTreeModel([], metas, 0);
+    const expectedShown = Math.min(count, MAX_META_ROOT_LABELS);
+    const expectedLeft = Math.ceil(expectedShown / 2);
+    const expectedRight = expectedShown - expectedLeft;
+    let allViewportOk = true;
+    let detail = '';
+
+    for (const [vw, vh] of [[1140, 590], [880, 430]]) {
+      const pr = projectFrontTree(mod, { width: vw, height: vh, depthVal: 0, ringsValue: 23, angle: 0, time: 0, reducedMotion: true, lod: 0 });
+      const boxes = layoutMetaRootLabels(pr, approxMeasure);
+      const leftBoxes = boxes.filter((b) => b.side === 'left').sort((a, b) => a.order - b.order);
+      const rightBoxes = boxes.filter((b) => b.side === 'right').sort((a, b) => a.order - b.order);
+      if (boxes.length !== expectedShown || leftBoxes.length !== expectedLeft || rightBoxes.length !== expectedRight) {
+        allViewportOk = false;
+        detail = `${vw}x${vh} count=${boxes.length} (L=${leftBoxes.length},R=${rightBoxes.length})`;
+        break;
+      }
+      // 不出画布且互不重叠
+      for (let i = 0; i < boxes.length; i++) {
+        const b = boxes[i];
+        if (b.x1 < 0 || b.x2 > vw || b.y1 < pr.gy || b.y2 > vh) {
+          allViewportOk = false;
+          detail = `${vw}x${vh} out-of-bounds ${JSON.stringify(b)} gy=${pr.gy}`;
+          break;
+        }
+        for (let j = i + 1; j < boxes.length; j++) {
+          const o = boxes[j];
+          const overlap = !(b.x2 <= o.x1 || b.x1 >= o.x2 || b.y2 <= o.y1 || b.y1 >= o.y2);
+          if (overlap) {
+            allViewportOk = false;
+            detail = `${vw}x${vh} overlap ${b.label} & ${o.label}`;
+            break;
+          }
+        }
+        if (!allViewportOk) break;
+      }
+      if (!allViewportOk) break;
+      // 最近加的排在最上面（左上第一行）
+      if (count >= 1) {
+        const newestName = metas[metas.length - 1].name;
+        if (leftBoxes[0]?.label !== newestName) {
+          allViewportOk = false;
+          detail = `${vw}x${vh} newest expected ${newestName} got ${leftBoxes[0]?.label}`;
+          break;
+        }
+        // 悬停命中测试带名词和解释
+        const hit = hitTestMetaRootLabel(boxes, (leftBoxes[0].x1 + leftBoxes[0].x2) / 2, (leftBoxes[0].y1 + leftBoxes[0].y2) / 2);
+        if (!hit || hit.metaTerm !== metas[metas.length - 1].meta_term || !hit.metaDef.includes('详细业务解释')) {
+          allViewportOk = false;
+          detail = `${vw}x${vh} hover hit mismatch`;
+          break;
+        }
+      }
+      // 超过 12 个时末项标「还有 N 个」并可命中
+      if (count > MAX_META_ROOT_LABELS) {
+        const lastRight = rightBoxes[rightBoxes.length - 1];
+        const expectOver = count - (MAX_META_ROOT_LABELS - 1);
+        if (!lastRight || !lastRight.isOverflow || lastRight.label !== `还有 ${expectOver} 个`) {
+          allViewportOk = false;
+          detail = `${vw}x${vh} overflow expected 还有 ${expectOver} 个 got ${lastRight?.label}`;
+          break;
+        }
+      }
+    }
+    ok(`${count} 个生效元领域：显示 ${expectedShown} 枚（左 ${expectedLeft} 右 ${expectedRight}），两档尺寸不重影不出画布${count > 12 ? `且末项标「还有 ${count - 11} 个」` : ''}`, allViewportOk, detail);
+  }
 }
 
 console.log('二、确定性（同样数据两次排布完全一致）');
