@@ -2702,6 +2702,30 @@ CREATE TABLE IF NOT EXISTS session_recall_audit (
 CREATE INDEX IF NOT EXISTS idx_session_recall_audit_said ON session_recall_audit (said, at);
 `);
 
+// 会话「帮我盯」（services/session-watches.ts）：按节点＋会话全号一行。
+// 属主本人才能开关；登记过的智能体只能读名单、写「看过」记录（关掉以后写入被拒）。
+// 会话不在清单里、那台读不到时留着不自动关。时间由代码生成（毫秒）。
+db.exec(`
+CREATE TABLE IF NOT EXISTS session_watches (
+  node TEXT NOT NULL CHECK (node <> ''),
+  session TEXT NOT NULL CHECK (session <> ''),
+  enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+  enabled_by TEXT NOT NULL DEFAULT '',
+  enabled_at INTEGER,
+  last_checked_by TEXT NOT NULL DEFAULT '',
+  last_checked_at INTEGER,
+  last_action TEXT NOT NULL DEFAULT '',
+  next_check_at INTEGER,
+  last_said_by TEXT NOT NULL DEFAULT '',
+  last_said_at INTEGER,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (node, session)
+);
+CREATE INDEX IF NOT EXISTS idx_session_watches_enabled ON session_watches (enabled, updated_at);
+`);
+addColumnIfMissing('session_watches', "last_said_by TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing('session_watches', 'last_said_at INTEGER');
+
 // 只读存档（清退旧对象时用）：一次清退一行，subject 写清退的是什么，payload 是清退前那几张表的全部行（JSON，代码生成），
 //   payload_sha256 是 payload 的摘要，row_counts 是各表行数。只增不改（下面三条触发器；启动自检核对它们在，见 APPEND_ONLY_TRIGGERS），
 //   删不掉，编号也就不会被重用（所以不用 AUTOINCREMENT）。

@@ -13,6 +13,7 @@
  *   GET  /api/node-sessions/model?node&session    一个会话现在用哪个模型、能换成哪几个（services/session-model.ts）
  *   POST /api/node-sessions/model                 换一个。只收本人在页面上亲手点的
  *   POST /api/node-sessions/rename                给会话改名（services/session-rename.ts）。只收本人在页面上亲手点的，一个 request_id 只改一次
+ *   POST /api/node-sessions/watch                 开关会话的「帮我盯」（services/session-watches.ts）。只收市场属主本人在页面上亲手点的
  *   GET  /api/node-sessions/files?node&session&path&at   会话那台电脑上的一个路径是什么：文件夹列名字，文件给大小和时间（services/session-files.ts）
  *   GET  /api/node-sessions/file?node&session&path&at    一个文件的字节，一律按附件给
  *   POST /api/node-sessions/pair                  给一个节点配一份委托（use：voice 是属主本人的话，hands 是他亲手办的几样：说话、换模型、重置，files 是看会话文件夹里的文件，handed 再加上会话亲手交给他的，sessions 是看会话、替人说话那一份），start 出要对的短码和去哪点，节点上点过「允许」以后 poll 领
@@ -32,6 +33,7 @@ import type { SessionDraftService } from '../services/session-drafts.ts';
 import { answersOf, openWhat, type SessionOpenService } from '../services/session-open.ts';
 import { modelChoice, type SessionModelService } from '../services/session-model.ts';
 import { cleanRename, type SessionRenameService } from '../services/session-rename.ts';
+import type { SessionWatchService } from '../services/session-watches.ts';
 import type { OwnerHandsService } from '../services/owner-hands.ts';
 import type { FileFlow, SessionFilesService, SessionHandedService } from '../services/session-files.ts';
 import type { NodeDelegateService } from '../services/node-delegate.ts';
@@ -168,6 +170,15 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
     const name = cleanRename(body.name);
     byHand(req, body, '改名');
     return renames().rename(person, node, session, name, requestId, SESSION_ID.test(session) ? undefined : browserOf(req, person));
+  }));
+
+  app.post('/api/node-sessions/watch', { action: 'node-session.watch', kind: 'write', statusNotVerdict: JUDGED_HERE }, route(async (req, person) => {
+    const no = sessions().permit(person);
+    if ('ok' in no) return no;
+    const body = bodyOf(req), node = nodeOf(body.node), session = sessionOf(body.session);
+    if (typeof body.enabled !== 'boolean') throw new HttpError(400, 'enabled 只能是 true 或 false', { code: 'enabled_invalid' });
+    byHand(req, body, '开关「帮我盯」');
+    return svc<SessionWatchService>('sessionWatches').set(person, node, session, body.enabled);
   }));
 
   /** 哪台、哪个会话、哪个路径。路径照会话写的原样递过去，落在哪、给不给看由节点定；空的是会话的文件夹 */

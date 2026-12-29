@@ -12,7 +12,7 @@ import type { Choice } from './choice-view';
 import { getChoice, getDrafts, getNodes, getSessions, getTail } from './node-session';
 import type { Watching } from './owner-asks';
 import type { SessionProblem } from './seat-session';
-import { allRows, MARKS_KEY, marksText, near, newMarks, parseMarks, seenTo, tellsAsks, withAnswered, withChoice, withDrafts, withLive, withTail, worthAsk, worthLook, worthScan, type Live, type Looked, type Marks, type NodeList, type NodeRow, type Row, type Tail } from './sessions-view';
+import { allRows, MARKS_KEY, marksText, near, newMarks, parseMarks, seenTo, tellsAsks, withAnswered, withChoice, withDrafts, withLive, withTail, worthAsk, worthLook, worthScan, type Live, type Looked, type Marks, type NodeList, type NodeRow, type Row, type SessionWatch, type Tail } from './sessions-view';
 import { takenOut } from './todo-send';
 import { inOrder, isOlder, sideTodos, type Placed } from './todo-view';
 import { useAsks } from './use-asks';
@@ -199,6 +199,20 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
       ? { ...l, sessions: l.sessions.map((s) => (s.id === sessionId ? { ...s, name } : s)) }
       : l)));
   }, []);
+  /** 开关「帮我盯」成功后立即更新本地清单与跨页缓存 */
+  const watched = useCallback((nodeId: string, sessionId: string, watch: SessionWatch | null) => {
+    setLists((all) => all && all.map((l) => (l.node.id === nodeId && l.sessions
+      ? {
+          ...l,
+          sessions: l.sessions.map((s) => {
+            if (s.id !== sessionId) return s;
+            if (watch) return { ...s, watch };
+            const { watch: _drop, ...rest } = s;
+            return rest;
+          }),
+        }
+      : l)));
+  }, []);
   const latest = useRef(lists);
   latest.current = lists;
 
@@ -221,5 +235,5 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
   }, [lists, rows, placed, marks, out]);
   useEffect(() => { if (on && known && clear.current) tellSide(todos?.length); }, [on, known, todos, reading, looking, asking, late]);
   useEffect(() => { if (known && lists) carry.set(KEPT, { who: who.current, lists, drafts, found, read: read.current, asks: asks.current } satisfies Kept); }, [known, lists, drafts, found, who, asks, shown]);
-  return { lists, problem, rows, drafts: placed, todos, older, me: who.current, marks, change, reading, looking, asking, clear: clear.current, note, noteChoice, again, renamed, nodesAgain: useCallback(() => void readNodes(page.current.signal), [readNodes]), draftsAgain: useCallback(() => void readDrafts(page.current.signal), [readDrafts]) };
+  return { lists, problem, rows, drafts: placed, todos, older, me: who.current, marks, change, reading, looking, asking, clear: clear.current, note, noteChoice, again, renamed, watched, nodesAgain: useCallback(() => void readNodes(page.current.signal), [readNodes]), draftsAgain: useCallback(() => void readDrafts(page.current.signal), [readDrafts]) };
 }

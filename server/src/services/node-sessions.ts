@@ -23,6 +23,7 @@ import type { SessionFilesService } from './session-files.ts';
 import { goalByHand, type Browser, type OwnerVoiceService } from './owner-voice.ts';
 import type { GrantService } from './grant.ts';
 import type { PrincipalService } from './principal.ts';
+import type { SessionWatchService } from './session-watches.ts';
 import { acceptsIndexedText, indexedReport } from '../session-sources.ts';
 import { besidesTask } from '../task-lines.ts';
 
@@ -329,8 +330,15 @@ export class NodeSessionService extends NodeDelegateService {
       });
       this.sweepOwnerSays();
       for (const row of sessions) this.rememberRecall(peerId, String(row.id), (row.can as string[]).includes('recall'));
+      const watches = (this.ctx.get('sessionWatches') as SessionWatchService).activeForNode(peerId);
+      const rowsWithWatch = watches.size
+        ? sessions.map((row) => {
+            const watch = watches.get(String(row.id));
+            return watch ? { ...row, watch } : row;
+          })
+        : sessions;
       return {
-        ok: true, sessions, truncated: listed.truncated === true || rows.length > MAX_ROWS,
+        ok: true, sessions: rowsWithWatch, truncated: listed.truncated === true || rows.length > MAX_ROWS,
         machine: machineOf(machine), ...(Array.isArray(clicks) ? { clicks: clicksOf(clicks) } : {}), ...(unjoined.length ? { outside: unjoined } : {}), ...(reached(version, DIRECT) ? { direct: true } : {}),
       };
     };

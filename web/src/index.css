@@ -1625,8 +1625,11 @@ button.wm-chat-option:hover { background: var(--wm-color-row-hover); }
 .wm-ss > .wm-top > .wm-top-sub { order: 2; flex: 1 1 auto; }
 /* 页头的几张小卡：每种状态几个，点了到那一段 */
 .wm-ss-many { display: flex; flex-wrap: wrap; gap: var(--wm-space-2); }
-.wm-ss-many > button { min-height: 32px; padding: 0 var(--wm-space-3); border: 1px solid var(--wm-state); border-radius: var(--wm-radius-md); background: var(--wm-state-bg); color: var(--wm-state-ink); font: inherit; cursor: pointer; }
+.wm-ss-many > button { min-height: 32px; padding: 0 var(--wm-space-2); border: 1px solid var(--wm-state); border-radius: var(--wm-radius-md); background: var(--wm-state-bg); color: var(--wm-state-ink); font: inherit; white-space: nowrap; cursor: pointer; }
 .wm-ss-many > button:hover { box-shadow: inset 0 0 0 1px var(--wm-state); }
+.wm-ss-many > button.wm-ss-watch-chip { border-color: var(--wm-color-primary); background: var(--wm-color-primary-subtle); color: var(--wm-color-primary); }
+.wm-ss-many > button.wm-ss-watch-chip:hover { box-shadow: inset 0 0 0 1px var(--wm-color-primary); }
+.wm-ss-many > button.wm-ss-watch-chip[aria-pressed=true] { background: var(--wm-color-primary); color: var(--wm-color-on-primary); }
 /* 状态签：实色底、反白的字；真在干活的，前面一个一亮一暗的点 */
 .wm-ss-sign { flex: none; display: inline-flex; align-items: center; gap: var(--wm-space-1); padding: 1px 7px; border-radius: var(--wm-radius-sm); background: var(--wm-state); color: var(--wm-color-on-primary); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-body-strong); white-space: nowrap; }
 .wm-ss-sign[data-tone=plain] { background: var(--wm-color-neutral-bg); color: var(--wm-color-neutral); }
@@ -1643,7 +1646,7 @@ button.wm-ss-n:hover { box-shadow: inset 0 0 0 1px var(--wm-state); }
 .wm-ss-find { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: var(--wm-space-2); padding: var(--wm-space-2) var(--wm-space-3); border-bottom: 1px solid var(--wm-color-border); }
 .wm-ss-find:has(> a) > :last-child { grid-column: 1 / -1; }
 .wm-ss > .wm-top > .wm-top-actions { order: 3; }
-.wm-ss .wm-top-actions > .ant-select { width: 168px; }
+.wm-ss .wm-top-actions > .ant-select { width: 120px; }
 /* 来源用产品图标和文字，状态色仍只属于状态签。名称与机器分别排，机器名过长不会挤掉来源。 */
 .wm-harness { flex: none; display: inline-flex; align-items: center; vertical-align: middle; gap: var(--wm-space-1); white-space: nowrap; color: var(--wm-color-text); font-size: var(--wm-font-size-control); font-weight: var(--wm-font-weight-control); line-height: var(--wm-line-height-control); }
 .wm-session-identity { --wm-mark-size: 28px; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; min-width: 0; }
@@ -1691,6 +1694,7 @@ button.wm-ss-row { cursor: pointer; }
 .wm-ss-out > div { flex: 1; min-width: 0; }
 .wm-ss-name { display: flex; align-items: center; gap: var(--wm-space-2); }
 .wm-ss-name b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--wm-font-weight-body-strong); }
+.wm-ss-watch-tag { flex: none; display: inline-flex; align-items: center; padding: 1px 6px; border: 1px solid var(--wm-color-primary); border-radius: var(--wm-radius-sm); background: var(--wm-color-primary-subtle); color: var(--wm-color-primary); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-caption-strong); line-height: 18px; white-space: nowrap; }
 .wm-ss-name .ant-typography { flex: none; margin-left: auto; font-size: var(--wm-font-size-caption); }
 [data-tone=plain] .wm-ss-name b { color: var(--wm-color-text-secondary); font-weight: var(--wm-font-weight-body); }
 .wm-ss-quiet { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); overflow-wrap: anywhere; }
@@ -1716,7 +1720,12 @@ button.wm-ss-row { cursor: pointer; }
 .wm-ss-rename .ant-btn { flex: none; min-height: 32px; }
 .wm-ss-rename-note, .wm-ss-rename-err { flex: 1 0 100%; grid-column: 1 / -1; font-size: var(--wm-font-size-caption); line-height: var(--wm-line-height-caption); }
 .wm-ss-rename-err { color: var(--wm-color-danger-text); }
-.wm-ss-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--wm-space-2); margin-left: auto; }
+.wm-ss-watch-line { flex: 1 0 100%; grid-column: 1 / -1; display: flex; align-items: center; gap: var(--wm-space-2); min-width: 0; font-size: var(--wm-font-size-caption); line-height: var(--wm-line-height-caption); color: var(--wm-color-text-secondary); white-space: nowrap; overflow: hidden; }
+.wm-ss-watch-line[data-stale=true] .wm-ss-watch-status { color: var(--wm-color-warning-text); font-weight: var(--wm-font-weight-caption-strong); }
+.wm-ss-watch-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wm-ss-watch-hint { flex: none; padding-left: var(--wm-space-2); border-left: 1px solid var(--wm-color-border-strong); color: var(--wm-color-text-secondary); white-space: nowrap; }
+.wm-ss-acts { display: flex; flex-wrap: nowrap; justify-content: flex-end; gap: var(--wm-space-2); margin-left: auto; }
+.wm-ss-acts .ant-btn { flex: none; white-space: nowrap; }
 /* 窄双栏：按钮只占第一行，第二行可以一直写到右边。更窄时把状态签移到按钮下方。 */
 @media (min-width: 992px) and (max-width: 1199px) {
   .wm-ss-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-2); }

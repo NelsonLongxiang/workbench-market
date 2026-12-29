@@ -20,6 +20,7 @@ import { fail, type JsonObject } from './node-delegate.ts';
 import { isSessionId, type Actor, type NodeSessionService } from './node-sessions.ts';
 import { SESSION_ID, type SessionOperation } from './seat-sessions.ts';
 import { nodeAt, wordsFrom } from './session-drafts.ts';
+import type { SessionWatchService } from './session-watches.ts';
 import { MAX_PLACE } from './session-page.ts';
 
 const TEN_MINUTES = 10 * 60_000, KEEP = 30 * 86_400_000;
@@ -70,6 +71,7 @@ function lineOf(r: JsonObject): JsonObject {
     ...(said ? { said: noSecrets([...said.text].slice(0, 120).join('')), said_at: iso(said.at) } : {}), at: iso(r.at),
     // 别的机器报来的，就算说得了话，那台也只收属主本人的
     ...(can.includes('read') ? {} : { read: false }), ...(own && can.includes('say') ? {} : { say: false }),
+    ...(r.watch ? { watch: r.watch } : {}),
   };
 }
 /** 会话里的一件事：谁说的、说了什么；要过程的还有调了什么。它想的不给 */
@@ -90,9 +92,10 @@ export class SessionAgentService extends Service {
   }
 
   private get sessions(): NodeSessionService { return this.ctx.get('nodeSessions') as NodeSessionService; }
+  private get watches(): SessionWatchService { return this.ctx.get('sessionWatches') as SessionWatchService; }
   private sweep(now: number): void { db.prepare(`UPDATE session_says SET text = '' WHERE text <> '' AND created_at < ?`).run(now - KEEP); }
 
-  /** 三个工具都从这里进（mcpInvokeTool 已经核过授权）。没有登记过的身份不行，网关关着也一样 */
+  /** 会话侧智能体工具都从这里进（mcpInvokeTool 已经核过授权）。没有登记过的身份不行，网关关着也一样 */
   async call(tool: string, args: JsonObject, by: Caller | null): Promise<JsonObject> {
     if (!by) return refuse(403, 'session_agent_unregistered', '看会话、对会话说话要带登记过的 MCP 令牌：市场要写明是谁');
     const mcp = this.ctx.get('mcp') as McpService, author = mcp.callerName(by);
@@ -101,6 +104,8 @@ export class SessionAgentService extends Service {
       return now?.id === by.id && (JSON.parse(now.grants) as unknown[]).includes(tool) ? { principal: `mcp:${by.name}`, display_name: `${[...author].slice(0, 27).join('')}（智能体）` }
         : fail(403, 'session_agent_revoked', '你的登记，或者给你的这一项，刚被收回');
     };
+    if (tool === 'session_watch_list') return this.watchList(args, who);
+    if (tool === 'session_watch_note') return this.watchNote(args, author, who);
     return tool === 'session_say' ? this.say(args, by, author, who) : tool === 'session_read' ? this.read(args, by, who) : this.list(args, by, who);
   }
 
@@ -110,6 +115,42 @@ export class SessionAgentService extends Service {
   private target(args: JsonObject): { node: string; session: string } {
     const node = this.nodeOf(args.node).id, { session } = args;
     return isSessionId(session) ? { node, session } : refuse(400, 'session_agent_session_invalid', '会话编号写法不对：照 session_list 里的 id 写全');
+  }
+
+  /** 读「帮我盯」名单：只读，不能开关 */
+  private watchList(args: JsonObject, who: () => Actor | UserFailure): JsonObject {
+    const may = who();
+    if ('ok' in may) return passOn(may);
+    for (const k of Object.keys(args)) {
+      if (k === 'enabled') return refuse(403, 'session_watch_toggle_forbidden', '智能体不能替属主开关「帮我盯」，只能读名单与写看过记录');
+      if (k !== 'node') return refuse(400, 'session_watch_args_invalid', `不支持参数：${k}`);
+    }
+    let nodeId: string | undefined;
+    if (args.node !== undefined) {
+      const raw = String(args.node ?? '');
+      const peers = this.ctx.get('a2aPeers') as A2aPeerService;
+      nodeId = nodeAt(peers, raw)?.id ?? (/^peer_[0-9a-f]{1,59}$/.test(raw) ? raw : undefined);
+      if (!nodeId) return refuse(404, 'session_agent_node_unknown', '没有登记这个节点：照 session_list 里的 node 写，或者写它的主机:端口');
+    }
+    return { watches: this.watches.listActive(nodeId) };
+  }
+
+  /** 写「看过」记录（可选 said: true 同步记最后一次谁替他说的话、几点）：仅对已打开的会话生效，不能替属主开关，也不能自报谁看的/谁说的 */
+  private watchNote(args: JsonObject, author: string, who: () => Actor | UserFailure): JsonObject {
+    const may = who();
+    if ('ok' in may) return passOn(may);
+    const allowed = new Set(['node', 'session', 'action', 'next_check_at', 'said']);
+    for (const k of Object.keys(args)) {
+      if (k === 'enabled') return refuse(403, 'session_watch_toggle_forbidden', '智能体不能替属主开关「帮我盯」，只能写看过记录');
+      if (!allowed.has(k)) return refuse(400, 'session_watch_args_invalid', `不支持参数：${k}`);
+    }
+    const rawNode = String(args.node ?? '');
+    const peers = this.ctx.get('a2aPeers') as A2aPeerService;
+    const nodeId = nodeAt(peers, rawNode)?.id ?? (/^peer_[0-9a-f]{1,59}$/.test(rawNode) && peers.byId(rawNode) ? rawNode : undefined);
+    if (!nodeId) return refuse(404, 'session_agent_node_unknown', '没有登记这个节点：照 session_list 里的 node 写，或者写它的主机:端口');
+    if (!isSessionId(args.session)) return refuse(400, 'session_agent_session_invalid', '会话编号写法不对：照 session_list 里的 id 写全');
+    const watch = this.watches.note(author, nodeId, args.session, args.action, args.next_check_at, args.said);
+    return { ok: true, watch };
   }
 
   private async list({ node, find }: JsonObject, by: Caller, who: () => Actor | UserFailure): Promise<JsonObject> {
