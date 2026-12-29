@@ -943,14 +943,22 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--wm-space-2);
   flex: 1 1 auto;
   min-height: 0;
 }
 
 .wm-kt-3d-fallback-banner {
-  flex: none;
-  padding: 6px 12px;
+  position: absolute;
+  top: 54px;
+  right: var(--wm-space-2);
+  z-index: 6;
+  max-width: calc(100% - 16px);
+  padding: 4px 10px;
+  box-shadow: var(--wm-shadow-2);
+}
+
+.wm-kt-3d-fallback-banner .ant-btn {
+  min-height: 32px;
 }
 
 .wm-kt-3d-fallback-bar {

@@ -104,6 +104,52 @@ def close_drawer(page):
     page.wait_for_timeout(120)
 
 
+def rects_overlap(a, b) -> bool:
+    return not (a["x"] + a["width"] <= b["x"] or b["x"] + b["width"] <= a["x"] or a["y"] + a["height"] <= b["y"] or b["y"] + b["height"] <= a["y"])
+
+
+def assert_fallback_1093_layout(page, label: str, *, expect_try_btn: bool, expect_motion_bar: bool):
+    """TASK-176：1093×614 下带降级提示条时，平面树画布仍 >= 420px，提示与按钮看得全、点得到、不压 HUD/动效提示。"""
+    sbox = page.locator('[data-testid="kt-front-stage"]').bounding_box()
+    assert sbox is not None and sbox["height"] >= 420 and sbox["y"] + sbox["height"] <= 618, (
+        f"{label} 1093×614 画布高度/底边不达标：{sbox}"
+    )
+    fbox = page.locator('[data-testid="kt-3d-fallback-banner"]').bounding_box()
+    assert fbox is not None and fbox["width"] > 120 and fbox["height"] >= 24, f"{label} 降级提示条尺寸异常：{fbox}"
+    assert fbox["x"] >= 0 and fbox["y"] >= 0 and fbox["x"] + fbox["width"] <= 1093 and fbox["y"] + fbox["height"] <= 614, (
+        f"{label} 降级提示条超出 1093×614 视口：{fbox}"
+    )
+    for sel, name in (
+        ('[data-testid="kt-front-hud"]', "左上 HUD"),
+        ('[data-testid="kt-front-actions"]', "右上工具栏"),
+    ):
+        other = page.locator(sel).bounding_box()
+        if other is not None:
+            assert not rects_overlap(fbox, other), f"{label} 降级提示条与{name}重叠：fb={fbox} other={other}"
+    if expect_motion_bar:
+        mbox = page.locator('[data-testid="kt-motion-banner"]').bounding_box()
+        assert mbox is not None, f"{label} 缺少减少动效提示条"
+        assert not rects_overlap(fbox, mbox), f"{label} 降级提示条与减少动效提示条重叠：fb={fbox} motion={mbox}"
+    if expect_try_btn:
+        btn = page.locator('[data-testid="kt-try-3d-btn"]')
+        assert btn.is_visible() and btn.is_enabled(), f"{label} 「看立体的」按钮不可见或不可点"
+        bbox = btn.bounding_box()
+        assert bbox is not None and bbox["height"] >= 32 and bbox["width"] >= 32, f"{label} 「看立体的」点击热区不足 32px：{bbox}"
+        assert bbox["x"] >= 0 and bbox["y"] >= 0 and bbox["x"] + bbox["width"] <= 1093 and bbox["y"] + bbox["height"] <= 614, (
+            f"{label} 「看立体的」按钮超出 1093×614 视口：{bbox}"
+        )
+        cx, cy = bbox["x"] + bbox["width"] / 2, bbox["y"] + bbox["height"] / 2
+        hit = page.evaluate(
+            """([x, y]) => {
+                const el = document.elementFromPoint(x, y);
+                return Boolean(el && (el.dataset?.testid === 'kt-try-3d-btn' || el.closest?.('[data-testid="kt-try-3d-btn"]')));
+            }""",
+            [cx, cy],
+        )
+        assert hit, f"{label} 「看立体的」按钮中心点({cx:.1f},{cy:.1f})被遮挡，点不到"
+    return sbox, fbox
+
+
 def main():
     os.makedirs(SHOTS, exist_ok=True)
     errors = []
@@ -170,7 +216,23 @@ def main():
         print("  ✓ 本次打开内记住选择不再二次询问，软件渲染点「看立体的」后成功出立体树并无缝替换平面树")
         sw_ctx.close()
 
-        # 软件渲染 + 减少动效：6 秒内出平面树、零下载 three、保留「让它动起来」
+        # 软件渲染 @ 1093×614（TASK-176）：画布 >= 420、提示与「看立体的」看得全点得到
+        sw_small_ctx = sw_browser.new_context(viewport={"width": 1093, "height": 614})
+        sw_small_ctx.add_cookies([{"name": "session_id", "value": COOKIE, "url": BASE}])
+        sw_small_pg = sw_small_ctx.new_page()
+        sw_small_pg.on("pageerror", lambda e: errors.append(f"sw-1093 pageerror: {e}"))
+        sw_small_pg.goto(f"{BASE}/knowledge-tree", wait_until="networkidle")
+        sw_small_pg.wait_for_selector('[data-testid="kt-3d-fallback-banner"]', timeout=15000)
+        sw_small_sbox, _ = assert_fallback_1093_layout(sw_small_pg, "无显卡(SwiftShader)", expect_try_btn=True, expect_motion_bar=False)
+        sw_small_pg.screenshot(path=os.path.join(SHOTS, "task176-softgl_1093x614.png"))
+        sw_small_pg.locator('[data-testid="kt-try-3d-btn"]').click()
+        sw_small_pg.wait_for_timeout(100)
+        sw_small_txt = sw_small_pg.locator('[data-testid="kt-3d-fallback-banner"]').inner_text() if sw_small_pg.locator('[data-testid="kt-3d-fallback-banner"]').count() > 0 else "已进立体"
+        assert "正在长出来" in sw_small_txt or sw_small_txt == "已进立体", f"1093×614 点「看立体的」无反应：{sw_small_txt}"
+        print(f"  ✓ 无显卡 @ 1093×614 平面树画布高 {sw_small_sbox['height']:.0f}px (>=420)，提示完整且「看立体的」可点")
+        sw_small_ctx.close()
+
+        # 软件渲染 + 减少动效：6 秒内出平面树、零下载 three、保留「让它动起来」、1093×614 画布 >= 420 且不重叠
         sw_red_ctx = sw_browser.new_context(viewport={"width": 1093, "height": 614}, reduced_motion="reduce")
         sw_red_ctx.add_cookies([{"name": "session_id", "value": COOKIE, "url": BASE}])
         sw_red_pg = sw_red_ctx.new_page()
@@ -189,7 +251,9 @@ def main():
         })""")
         assert sw_red_ms < 6000 and not sw_red_chunks, f"软件渲染+减少动效未满足 6s/零下载：ms={sw_red_ms} chunks={sw_red_chunks}"
         assert sw_red_pg.locator('[data-testid="kt-motion-toggle"]').is_visible(), "软件渲染+减少动效平面树应保留「让它动起来」"
-        print(f"  ✓ 软件渲染 + 减少动效 {sw_red_ms}ms 出平面树，零下载 three，保留「让它动起来」")
+        sw_red_sbox, _ = assert_fallback_1093_layout(sw_red_pg, "无显卡+减少动效", expect_try_btn=True, expect_motion_bar=True)
+        sw_red_pg.screenshot(path=os.path.join(SHOTS, "task176-softgl-reduced_1093x614.png"))
+        print(f"  ✓ 软件渲染 + 减少动效 {sw_red_ms}ms 出平面树，零下载 three，画布高 {sw_red_sbox['height']:.0f}px (>=420) 且与「让它动起来」零重叠")
         sw_red_ctx.close()
         sw_browser.close()
 
@@ -343,7 +407,7 @@ def main():
         print(f"  ✓ 减少动效 6 秒内出树（{mode_zh}，{red_res['elapsedMs']}ms，quality={red_res['quality']}）且沿用 158 甲「让它动起来」开关")
         ctx_red.close()
 
-        # ===== 3. 强制无 WebGL 自动换回平面树 =====
+        # ===== 3. 强制无 WebGL 自动换回平面树（1366×768 + 1093×614 + 减少动效，TASK-176 画布 >= 420） =====
         ctx_no = browser.new_context(viewport={"width": 1366, "height": 768})
         ctx_no.add_cookies([{"name": "session_id", "value": COOKIE, "url": BASE}])
         ctx_no.add_init_script("window.__WM_KT_FORCE_NO_WEBGL__ = true;")
@@ -357,6 +421,29 @@ def main():
         assert pg_no.locator('[data-testid="kt-front-stage"] canvas').count() == 1, "退回后应渲染平面树 canvas"
         print("  ✓ 强制无 WebGL 自动换回平面树并提示「这台电脑带不动立体树，先看平面的」")
         ctx_no.close()
+
+        for reduced in (False, True):
+            ctx_no_s = browser.new_context(
+                viewport={"width": 1093, "height": 614},
+                **({"reduced_motion": "reduce"} if reduced else {}),
+            )
+            ctx_no_s.add_cookies([{"name": "session_id", "value": COOKIE, "url": BASE}])
+            ctx_no_s.add_init_script("window.__WM_KT_FORCE_NO_WEBGL__ = true;")
+            pg_no_s = ctx_no_s.new_page()
+            pg_no_s.on("pageerror", lambda e: errors.append(f"no-webgl-1093 pageerror: {e}"))
+            pg_no_s.goto(f"{BASE}/knowledge-tree", wait_until="networkidle")
+            pg_no_s.wait_for_selector('[data-testid="kt-3d-fallback-banner"]', timeout=15000)
+            b_txt = pg_no_s.locator('[data-testid="kt-3d-fallback-banner"]').inner_text()
+            assert "这台电脑带不动立体树，先看平面的" in b_txt, f"1093×614 无 WebGL 提示不符：{b_txt}"
+            no_sbox, _ = assert_fallback_1093_layout(
+                pg_no_s,
+                f"完全无 WebGL({'减少动效' if reduced else '常规'})",
+                expect_try_btn=False,
+                expect_motion_bar=reduced,
+            )
+            pg_no_s.screenshot(path=os.path.join(SHOTS, f"task176-nowebgl{'-reduced' if reduced else ''}_1093x614.png"))
+            print(f"  ✓ 完全无 WebGL @ 1093×614（reduced={reduced}）平面树画布高 {no_sbox['height']:.0f}px (>=420)，提示完整且零重叠")
+            ctx_no_s.close()
 
         # ===== 4. 三档帧率实测 + 7 枝 7 根四景色双视口截图 =====
         fps_report = {}
