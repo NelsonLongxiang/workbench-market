@@ -96,10 +96,35 @@ function makeNode(name, old = false) {
 
 const one = makeNode('one', false);
 const two = makeNode('two', true);
+/** 0.8.42 真实宿主夹具：无 can.recall / cannot.recall，queued 每行只有 text / at / request_id，没有 said */
+const three = (() => {
+  const state = { queue: new Map() };
+  const node = fakeDshNode('three', [scope, VOICE], {
+    '/__dsh_a2a/user/sessions': async () => [200, {
+      ok: true, count: 1, truncated: false,
+      sessions: [{ id: dshSession, name: '0.8.42 宿主会话', harness: 'claude-code', machine: { id: 'm-0842', name: '合成0842电脑', seenAt: '2026-12-29T07:00:00Z' }, state: 'working', can: ['read', 'say', 'steer', 'queue', 'stop'], queued: (state.queue.get(dshSession) ?? []).length, mtimeMs: 1_790_000_000_000 }],
+      machine: { id: 'node-three', name: '合成0842节点' },
+    }],
+    '/__dsh_a2a/user/session': async ({ query }) => [200, {
+      ok: true, id: query.id, format: 'events', events: [], now: { state: 'working' },
+      queued: state.queue.get(query.id) ?? [],
+    }],
+    '/__dsh_a2a/user/session/prompt': async ({ body }) => {
+      if (body.mode === 'trigger') return [409, { ok: false, code: 'busy', error: 'busy' }];
+      const list = state.queue.get(body.id) ?? [];
+      list.push({ text: body.text, at: Date.now(), request_id: body.request_id });
+      state.queue.set(body.id, list);
+      return [200, { ok: true, id: body.id, ...(body.speaker ? { speaker: body.speaker } : {}), delivered: 'queued', until: 'turn', request_id: body.request_id }];
+    },
+  });
+  node.version = '0.8.42';
+  return Object.assign(node, { state });
+})();
 const local = (n) => 'http://127.0.0.1:' + n.server.address().port;
 const { start, close } = nodeMarket('session-recall-test', () => [
   ['peer_01', local(one), 'active', one],
   ['peer_02', local(two), 'active', two],
+  ['peer_03', local(three), 'active', three],
 ]);
 const recallCalls = (n) => n.requests.filter((r) => r.path.endsWith('/recall'));
 
@@ -115,7 +140,7 @@ async function check(name, fn) {
 }
 
 try {
-  for (const n of [one, two]) { n.server.listen(0, '127.0.0.1'); await once(n.server, 'listening'); }
+  for (const n of [one, two, three]) { n.server.listen(0, '127.0.0.1'); await once(n.server, 'listening'); }
   const srv = await startWithEnvironmentRetry((i) => start('recall-' + i, 'on', {}));
   const { cli } = srv;
   const owner = { viewer: OWNER };
@@ -134,6 +159,8 @@ try {
   await pair('peer_01', 'voice');
   await pair('peer_02', 'sessions');
   await pair('peer_02', 'voice');
+  await pair('peer_03', 'sessions');
+  await pair('peer_03', 'voice');
 
   await check('清单暴露 can.recall 与 cannot.recall，老节点两者都没有', async () => {
     const r1 = await srv.call('GET', '/api/node-sessions?node=peer_01', owner);
@@ -458,8 +485,66 @@ try {
     assert.equal(rc.json.recalled, true);
   });
 
+  await check('FIRST-192/195：0.8.42 宿主（queued 只有 text/at/request_id 无 said，无 can.recall）连读三次仍在、原文不丢、混排无 said 行不报错、非本人不露原话', async () => {
+    const list0842 = await srv.call('GET', '/api/node-sessions?node=peer_03', owner);
+    assert.equal(list0842.status, 200);
+    const row0842 = list0842.json.sessions[0];
+    assert.equal(row0842.can.includes('recall'), false, '0.8.42 行没有 can.recall');
+    assert.equal(row0842.cannot, undefined, '0.8.42 行没有 cannot.recall');
+
+    // 先混进一条窗内手打（无 said 无 request_id）、一条窗内无字行、一条别人带 request_id 的行
+    three.state.queue.set(dshSession, [
+      { text: '窗内直接手打一句', at: 1_790_000_001_000 },
+      { at: 1_790_000_002_000 },
+      { text: '别人口密文-绝不可泄', at: 1_790_000_003_000, request_id: 'other-req-0842' },
+    ]);
+
+    // 属主再发一句排在后面（0.8.42 宿主只记 { text, at, request_id }，不写 said）
+    const own0842Id = 'say-0842-own-1';
+    const send0842 = await srv.call('POST', '/api/node-sessions/messages', {
+      ...owner,
+      body: { node: 'peer_03', session: dshSession, action: 'queue', text: '0.8.42排着的一句', request_id: own0842Id, own: true },
+    });
+    assert.equal(send0842.status, 200, JSON.stringify(send0842.json));
+
+    // 连读三次页：都在、顺序不乱、原文不丢、非本人不露原话、无 said 不误匹配
+    for (let i = 0; i < 3; i++) {
+      const rd = await srv.call('GET', `/api/node-sessions/messages?node=peer_03&session=${encodeURIComponent(dshSession)}`, owner);
+      assert.equal(rd.status, 200);
+      assert.equal(rd.json.queued?.length, 4, `第 ${i + 1} 次读页应返回全部 4 行，实得 ${JSON.stringify(rd.json.queued)}`);
+      assert.deepEqual(rd.json.queued[0], { at: 1_790_000_001_000, text: '窗内直接手打一句' });
+      assert.deepEqual(rd.json.queued[1], { at: 1_790_000_002_000 });
+      assert.equal(rd.json.queued[2].said, 'other-req-0842');
+      assert.equal(rd.json.queued[2].mine, undefined);
+      assert.equal(rd.json.queued[2].text, undefined, '非本人的 request_id 行绝不能露原话');
+      assert.equal(rd.json.queued[3].said, own0842Id);
+      assert.equal(rd.json.queued[3].mine, true);
+      assert.equal(rd.json.queued[3].text, '0.8.42排着的一句', '老宿主还排着的那句原文不得被清掉');
+    }
+
+    // 换另一位属主读：本人那句对别人也不露原话
+    const rdB = await srv.call('GET', `/api/node-sessions/messages?node=peer_03&session=${encodeURIComponent(dshSession)}`, { viewer: OWNER_B });
+    assert.equal(rdB.status, 200);
+    const seenByB = rdB.json.queued.find((q) => q.said === own0842Id);
+    assert.ok(seenByB, '另一位属主也应看到占位行');
+    assert.equal(seenByB.mine, undefined);
+    assert.equal(seenByB.text, undefined, '绝不能把另一位属主的 0.8.42 原话露给别人');
+
+    // 老宿主若本地库里留过原文（例如未先读清单时发话），只要还在 queued 里，超过 5 分钟读页也不得把原文清掉
+    const unlistedId = 'say-0842-kept-6m';
+    const ownerPrincipal = srv.db.prepare('SELECT principal FROM session_owner_says WHERE request_id = ?').get(own0842Id).principal;
+    const sixMinAgo = Date.now() - 6 * 60 * 1000;
+    srv.db.prepare('INSERT INTO session_owner_says (request_id, principal, node, session, text, recallable, created_at) VALUES (?, ?, ?, ?, ?, 0, ?) ON CONFLICT (request_id) DO NOTHING')
+      .run(unlistedId, ownerPrincipal, 'peer_03', dshSession, '仍排着的原文不能清', sixMinAgo);
+    three.state.queue.get(dshSession).push({ at: sixMinAgo, request_id: unlistedId });
+    const rdKept = await srv.call('GET', `/api/node-sessions/messages?node=peer_03&session=${encodeURIComponent(dshSession)}`, owner);
+    assert.equal(rdKept.status, 200);
+    assert.equal(rdKept.json.queued.find((q) => q.said === unlistedId)?.text, '仍排着的原文不能清');
+    assert.equal(srv.db.prepare('SELECT text FROM session_owner_says WHERE request_id = ?').get(unlistedId).text, '仍排着的原文不能清');
+  });
+
   console.log(`\nsession-recall-test: ${count} passed / 0 failed`);
 } finally {
   await close();
-  for (const n of [one, two]) { n.server.close(); n.server.closeAllConnections(); }
+  for (const n of [one, two, three]) { n.server.close(); n.server.closeAllConnections(); }
 }

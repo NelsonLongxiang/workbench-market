@@ -86,18 +86,37 @@ function older({ from, to, entries }: JsonObject, before = Infinity): JsonObject
   return { events, ...(from > 0 ? { next: from } : {}) };
 }
 
-/** 还在排队、还没被会话读到的几句（A2A-NET 0.8.44 起）：只留 said（发那句时的 request_id）、at 与可选的 lost（没送进去的原因代号），照读取次序去重 */
-const SAID_ID = /^[A-Za-z0-9._:-]{1,64}$/, LOST_WHY = /^[a-z0-9_-]{1,40}$/i;
-function queuedOf(raw: unknown): JsonObject[] | undefined {
+/** 还在排队、还没被会话读到的几句：0.8.44 起用 said，0.8.42/0.8.43 用 request_id（同一个号）；两样都没有的是窗内手打或别人说的话，照次序保留 */
+const SAID_ID = /^[A-Za-z0-9._:-]{1,64}$/, LOST_WHY = /^[a-z0-9_-]{1,40}$/i, QUEUED_BY = new Set<unknown>(['window', 'other']);
+function queuedOf(raw: unknown, chars: number): JsonObject[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const seen = new Set<string>(), out: JsonObject[] = [];
   for (const item of raw.slice(0, MAX_EVENTS)) {
-    if (!object(item) || typeof item.said !== 'string' || !SAID_ID.test(item.said) || seen.has(item.said)) continue;
-    seen.add(item.said);
+    if (!object(item)) continue;
+    const rawId = item.said !== undefined ? item.said : item.request_id;
+    let said: string | undefined;
+    if (rawId !== undefined) {
+      if (typeof rawId !== 'string' || !SAID_ID.test(rawId)) continue;
+      if (seen.has(rawId)) continue;
+      seen.add(rawId);
+      said = rawId;
+    }
     const at = typeof item.at === 'number' && Number.isFinite(item.at) && item.at > 0 ? item.at
       : typeof item.at === 'string' && Number.isFinite(Date.parse(item.at)) && Date.parse(item.at) > 0 ? Date.parse(item.at) : undefined;
     const lost = typeof item.lost === 'string' && LOST_WHY.test(item.lost) ? item.lost : undefined;
-    out.push({ said: item.said, ...(at !== undefined ? { at } : {}), ...(lost ? { lost } : {}) });
+    const by = QUEUED_BY.has(item.by) ? item.by as string : undefined;
+    const rawText = typeof item.text === 'string' && item.text.length > 0 ? item.text : undefined;
+    const text = rawText !== undefined ? rawText.slice(0, chars) : undefined;
+    const cut = rawText !== undefined && (item.cut === true || rawText.length > chars);
+    if (said === undefined && text === undefined && at === undefined) continue;
+    out.push({
+      ...(said !== undefined ? { said } : {}),
+      ...(at !== undefined ? { at } : {}),
+      ...(lost ? { lost } : {}),
+      ...(text !== undefined ? { text } : {}),
+      ...(cut ? { cut: true } : {}),
+      ...(by ? { by } : {}),
+    });
   }
   return out;
 }
@@ -136,6 +155,6 @@ export function sessionPage(answer: JsonObject, { before, chars = 500, skip }: P
   if (next !== undefined && (!place(next) || next > (first ?? (before ?? Infinity) - 1))) return refused;
   // anew：手上那一件节点的记录里没有了，记录是重新开始的，手上的都不作数。now：读这一页的时候它在做什么、用的哪个模型、想多深（0.8.30 起，只有最新一页有，各家都写）
   const doing = steps && object(answer.now) ? answer.now : {}, state = label(doing.state, 40), why = label(doing.why, 40), model = label(doing.model, 200), effort = label(doing.effort, 40);
-  const queued = steps ? queuedOf(answer.queued) : undefined;
+  const queued = steps ? queuedOf(answer.queued, chars) : undefined;
   return { ok: true, events, ...(next === undefined ? {} : { next }), ...(answer.anew === true ? { anew: true } : {}), ...(state ? { now: { state, ...(why ? { why } : {}), ...(model ? { model, ...(effort ? { effort } : {}) } : {}) } } : {}), ...(queued !== undefined ? { queued } : {}) };
 }

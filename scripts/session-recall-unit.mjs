@@ -11,14 +11,19 @@ import { createSeatSessions } from '../web/src/cordis-shell/seat-conversation/se
 let passed = 0;
 const test = async (name, fn) => { await fn(); passed++; console.log('  ✓', name); };
 
-await test('sessionPage：仅在 steps=true 时解析 queued（按顺序去重、保留 at 与 lost、跳过无 said 的旧格式）', () => {
+await test('sessionPage：仅在 steps=true 时解析 queued（认 said 与 0.8.42 request_id，留无 said 行与 text，去重并跳过非法编号）', () => {
   const answer = {
     events: [],
     queued: [
       { said: 'req-1', at: 1_790_000_001_000 },
       { said: 'req-1', at: 1_790_000_002_000 }, // 重复去重
-      { text: '旧格式无 said', at: 1_790_000_003_000 }, // 跳过
+      { text: '0.8.42 老宿主排队一句', at: 1_790_000_002_500, request_id: 'req-0842' }, // 0.8.42 格式
+      { said: 'req-0842', at: 1_790_000_002_600 }, // 与 request_id 同号去重
+      { text: '窗内手打无编号', at: 1_790_000_003_000 }, // 无 said 也无 request_id
+      { at: 1_790_000_003_100 }, // 无 said 无 text（默认窗内打的）
+      { at: 1_790_000_003_200, by: 'other' }, // 别人说的无 said
       { said: 'bad id with spaces', at: 1_790_000_004_000 }, // 非法跳过
+      { request_id: 'bad id with spaces', text: '坏编号', at: 1_790_000_004_100 }, // 非法跳过
       { said: 'req-2', at: '2026-12-29T07:00:00Z', lost: 'busy' },
       { said: 'req-3', at: 1_790_000_005_000, lost: 'unsure' },
     ],
@@ -27,6 +32,10 @@ await test('sessionPage：仅在 steps=true 时解析 queued（按顺序去重�
   assert.equal(ownerPage.ok, true);
   assert.deepEqual(ownerPage.queued, [
     { said: 'req-1', at: 1_790_000_001_000 },
+    { said: 'req-0842', at: 1_790_000_002_500, text: '0.8.42 老宿主排队一句' },
+    { at: 1_790_000_003_000, text: '窗内手打无编号' },
+    { at: 1_790_000_003_100 },
+    { at: 1_790_000_003_200, by: 'other' },
     { said: 'req-2', at: Date.parse('2026-12-29T07:00:00Z'), lost: 'busy' },
     { said: 'req-3', at: 1_790_000_005_000, lost: 'unsure' },
   ]);
@@ -35,21 +44,27 @@ await test('sessionPage：仅在 steps=true 时解析 queued（按顺序去重�
   assert.equal('queued' in seatPage, false);
 });
 
-await test('pageOf：保留 queued 里的 said / at / lost / text / mine', () => {
+await test('pageOf：保留 queued 里的 said/request_id、无 said 行、at / lost / text / cut / mine / by', () => {
   const parsed = pageOf({
     events: [],
     queued: [
       { said: 'r1', at: 123, text: '第一句', mine: true },
+      { request_id: 'r-old', at: 1235, text: '老格式带 request_id', mine: true },
       { said: 'r2', at: 124, lost: 'draft', text: '第二句', mine: true },
       { said: 'r3', at: 125 },
+      { at: 126, text: '窗内手打' },
+      { at: 127, by: 'other' },
       { bad: true },
     ],
   });
   assert.equal(parsed.ok, true);
   assert.deepEqual(parsed.data.queued, [
     { said: 'r1', at: 123, text: '第一句', mine: true },
+    { said: 'r-old', at: 1235, text: '老格式带 request_id', mine: true },
     { said: 'r2', at: 124, lost: 'draft', text: '第二句', mine: true },
     { said: 'r3', at: 125 },
+    { at: 126, text: '窗内手打' },
+    { at: 127, by: 'other' },
   ]);
 });
 
@@ -280,6 +295,80 @@ await test('FIRST-182：本人排着但原话缺失时不丢项，照样可撤�
   assert.equal(snapAfter.recallNotice?.text, '撤回了。');
   assert.equal(snapAfter.recallNotice?.restoreText, undefined, '没有原话时撤回后不给「放回输入框」');
   svc.dispose();
+});
+
+await test('FIRST-192/195：无 said 行与非本人 said 行照次序列出、计入总数、不露他人原话、不可撤回；0.8.42 老宿主连读三次原文仍在', async () => {
+  // 1) 三种混排：窗内有字 + 窗内无字 + 别人无 said + 别人有 said + 本人有 said
+  const svcMix = createSeatSessions({
+    sessionId: 'seat-192-mix',
+    scope: {},
+    canRecall: true,
+    datasource: {
+      readPage: async () => ({
+        events: [{ type: 'user/message', seq: 1, content: [{ type: 'text', text: '开头' }] }],
+        queued: [
+          { at: 1_790_000_001_000, text: '窗口里直接打的' },
+          { at: 1_790_000_002_000 },
+          { at: 1_790_000_003_000, by: 'other' },
+          { said: 'other-said-9', at: 1_790_000_004_000, text: '他人原话绝不展示' },
+          { said: 'own-said-1', at: 1_790_000_005_000, text: '本人排在后面', mine: true },
+        ],
+      }),
+      send: async () => ({ ok: true, data: 'ok' }),
+      stop: async () => ({ ok: true, data: 'ok' }),
+      recall: async () => ({ ok: true, recalled: true }),
+    },
+  });
+  await svcMix.refresh(true);
+  await new Promise((r) => setTimeout(r, 25));
+  const mix = svcMix.binding.session.getSnapshot().queuedItems;
+  assert.equal(mix.length, 5, '三种混排必须全部数进队列，实得 ' + mix.length);
+  assert.deepEqual(
+    mix.map((x) => ({ requestId: x.requestId, text: x.text, kind: x.kind, mine: x.mine })),
+    [
+      { requestId: undefined, text: '窗口里直接打的', kind: 'window', mine: false },
+      { requestId: undefined, text: '', kind: 'window', mine: false },
+      { requestId: undefined, text: '', kind: 'other', mine: false },
+      { requestId: 'other-said-9', text: '', kind: 'other', mine: false },
+      { requestId: 'own-said-1', text: '本人排在后面', kind: 'owner', mine: true },
+    ],
+  );
+  svcMix.dispose();
+
+  // 2) 0.8.42 老宿主：无 canRecall，queued 只有 text/at/request_id，发出后连读三次都在且原文不丢
+  let sentId = '';
+  const svc0842 = createSeatSessions({
+    sessionId: 'seat-195-0842',
+    scope: {},
+    canRecall: false,
+    datasource: {
+      readPage: async () => {
+        const parsed = pageOf({
+          events: [{ type: 'user/message', seq: 1, content: [{ type: 'text', text: '开头' }] }],
+          queued: sentId ? [{ text: '0.8.42实样排一句', at: 1_790_000_010_000, request_id: sentId, mine: true }] : [],
+        });
+        assert.equal(parsed.ok, true);
+        return parsed.data;
+      },
+      send: async (_text, _how, _sig, _hand, _asks, rid) => {
+        sentId = rid;
+        return { ok: true, data: '已加入队列。', queued: true, requestId: rid };
+      },
+      stop: async () => ({ ok: true, data: 'ok' }),
+    },
+  });
+  await svc0842.refresh(true);
+  await svc0842.binding.session.prompt([{ type: 'text', text: '0.8.42实样排一句' }], 'queue');
+  for (let i = 0; i < 3; i++) {
+    await svc0842.refresh(true);
+    await new Promise((r) => setTimeout(r, 25));
+    const snap = svc0842.binding.session.getSnapshot();
+    assert.equal(snap.canRecall, false);
+    assert.equal(snap.queuedItems.length, 1, `0.8.42 第 ${i + 1} 次读页后排队句不应消失`);
+    assert.equal(snap.queuedItems[0].text, '0.8.42实样排一句');
+    assert.equal(snap.queuedItems[0].mine, true);
+  }
+  svc0842.dispose();
 });
 
 console.log(`session-recall-unit: ${passed} passed / 0 failed`);

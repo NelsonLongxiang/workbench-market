@@ -6,8 +6,8 @@ export interface ByHand { own: true; time_zone: string }
 /** 一句话带着的：是不是本人亲手发的；draft：照哪份智能体替他拟的草稿发的（只有「会话」页有） */
 export type SaidWith = Partial<ByHand> & { draft?: string };
 export type SeatAction = ({ action: 'steer' | 'queue'; text: string; requestId?: string } & SaidWith) | { action: 'stop' };
-/** 节点报上来的还在排着（或没送进去）的一句：said 是说那句时的 request_id；text 与 mine 由市场服务端按本人发话库补全 */
-export interface QueuedMessage { said: string; at?: number; lost?: string; text?: string; mine?: boolean }
+/** 节点报上来的还在排着（或没送进去）的一句：said（或老宿主的 request_id）是说那句时的编号；没有编号的是窗内手打或别人说的话；text 与 mine 由节点或市场服务端补全 */
+export interface QueuedMessage { said?: string; at?: number; lost?: string; text?: string; cut?: boolean; mine?: boolean; by?: 'window' | 'other' }
 /** 撤回排着的话的应答 */
 export type RecallResult =
   | { ok: true; recalled: true; replayed?: boolean }
@@ -139,13 +139,24 @@ export function pageQuery(target: Record<string, string>, { before, after, limit
 export function pageOf({ events, next, anew, now, voice, queued }: Record<string, unknown>): SessionResult<SessionPage> {
   const listed = Array.isArray(queued) ? queued.flatMap((x) => {
     const r = record(x);
-    if (!r || typeof r.said !== 'string' || !r.said) return [];
+    if (!r) return [];
+    const said = typeof r.said === 'string' && r.said
+      ? r.said
+      : typeof r.request_id === 'string' && r.request_id
+        ? r.request_id
+        : undefined;
+    const at = typeof r.at === 'number' && Number.isFinite(r.at) ? r.at : undefined;
+    const text = typeof r.text === 'string' ? r.text : undefined;
+    if (said === undefined && text === undefined && at === undefined) return [];
+    const by: 'window' | 'other' | undefined = r.by === 'window' || r.by === 'other' ? r.by : undefined;
     return [{
-      said: r.said,
-      ...(typeof r.at === 'number' && Number.isFinite(r.at) ? { at: r.at } : {}),
+      ...(said !== undefined ? { said } : {}),
+      ...(at !== undefined ? { at } : {}),
       ...(typeof r.lost === 'string' && r.lost ? { lost: r.lost } : {}),
-      ...(typeof r.text === 'string' ? { text: r.text } : {}),
+      ...(text !== undefined ? { text } : {}),
+      ...(r.cut === true ? { cut: true } : {}),
       ...(r.mine === true ? { mine: true } : {}),
+      ...(by !== undefined ? { by } : {}),
     }];
   }) : undefined;
   return Array.isArray(events) ? { ok: true, data: { events, ...(typeof next === 'number' ? { next } : {}), ...(anew === true ? { anew } : {}), ...(now ? { now: now as Doing } : {}), ...(typeof voice === 'boolean' ? { voice } : {}), ...(listed !== undefined ? { queued: listed } : {}) } }
