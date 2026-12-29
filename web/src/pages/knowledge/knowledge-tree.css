@@ -754,3 +754,27 @@
 .wm-kt-front-motion-text {
   text-align: right;
 }
+
+.wm-kt-guide-prompt {
+  margin: 0;
+  padding: var(--wm-space-3);
+  border-radius: var(--wm-radius-md);
+  border: 1px solid var(--wm-color-border);
+  background: var(--wm-color-page);
+  color: var(--wm-color-text);
+  font-family: inherit;
+  font-size: var(--wm-font-size-body);
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.wm-kt-guide-footer {
+  margin-top: var(--wm-space-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wm-space-2);
+  flex-wrap: wrap;
+}

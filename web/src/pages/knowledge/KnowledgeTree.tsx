@@ -11,11 +11,13 @@ import {
 } from 'antd';
 import type { InputRef } from 'antd';
 import {
-  ApartmentOutlined, BranchesOutlined, CompassOutlined, DownOutlined, EditOutlined, HistoryOutlined, LockOutlined, MoreOutlined, PlusOutlined, QuestionCircleOutlined, ReloadOutlined, RightOutlined, RollbackOutlined, SearchOutlined, StarFilled, UndoOutlined, UnlockOutlined, UnorderedListOutlined,
+  ApartmentOutlined, BranchesOutlined, CheckOutlined, CompassOutlined, CopyOutlined, DownOutlined, EditOutlined, HistoryOutlined, LockOutlined, MoreOutlined, PlusOutlined, QuestionCircleOutlined, ReadOutlined, ReloadOutlined, RightOutlined, RobotOutlined, RollbackOutlined, SearchOutlined, StarFilled, UndoOutlined, UnlockOutlined, UnorderedListOutlined,
 } from '@ant-design/icons';
 import WmPage from '../../components/WmPage';
 import RelTime from '../../components/RelTime';
-import { attentionChanged } from '../../api';
+import { attentionChanged, getMarketSkillFile } from '../../api';
+import { skillHref } from '../../market-view';
+import { buildAgentGuidePrompt, copyTextWithFallback } from './agent-guide';
 import {
   fmtBig, knowledgeTreeApi,
   type BranchPreview, type DomainTreeNode, type EnrichedBranchProposal, type GrowthEvent, type KnowledgeEntry, type KnowledgeRevision, type KnowledgeRingsResponse, type KnowledgeTreeResponse, type KnowledgeTreeStateResponse, type MetaDomain,
@@ -47,6 +49,34 @@ export default function KnowledgeTree() {
   const [depthFilter, setDepthFilter] = useState<number | undefined>(undefined);
   const [metaFilter, setMetaFilter] = useState<string | undefined>(undefined);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideCopied, setGuideCopied] = useState(false);
+  const [guideSkillUrl, setGuideSkillUrl] = useState('/market/skill/wm-knowledge-tree');
+
+  const agentGuidePrompt = useMemo(
+    () => buildAgentGuidePrompt(typeof window !== 'undefined' ? window.location.origin : ''),
+    [guideOpen],
+  );
+
+  useEffect(() => {
+    if (!guideOpen) return;
+    let live = true;
+    void getMarketSkillFile('wm-knowledge-tree', 'SKILL.md').then((r) => {
+      const slug = r.status === 200 ? (r.body as { slug?: unknown } | null)?.slug : null;
+      if (live && typeof slug === 'string' && slug) setGuideSkillUrl(skillHref(slug));
+    }).catch(() => undefined);
+    return () => { live = false; };
+  }, [guideOpen]);
+
+  const handleCopyAgentGuide = async () => {
+    const ok = await copyTextWithFallback(agentGuidePrompt);
+    if (ok) {
+      setGuideCopied(true);
+      message.success('已复制，贴给任意会话就行');
+    } else {
+      message.error('未能自动复制，请手动全选下方提示词复制');
+    }
+  };
 
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -710,6 +740,17 @@ export default function KnowledgeTree() {
               待审分叉 ({pendingProposals.length})
             </Button>
           )}
+          <Button
+            size="small"
+            icon={<RobotOutlined />}
+            data-testid="kt-guide-agent-btn"
+            onClick={() => {
+              setGuideCopied(false);
+              setGuideOpen(true);
+            }}
+          >
+            教智能体用
+          </Button>
           <Button size="small" icon={<QuestionCircleOutlined />} onClick={() => setRulesOpen(true)}>玩法</Button>
           <Button size="small" icon={<ReloadOutlined />} onClick={() => void loadAll()}>刷新</Button>
           {canContribute && (
@@ -1672,6 +1713,42 @@ export default function KnowledgeTree() {
               )}
             />
           )}
+        </div>
+      </Modal>
+
+      {/* 教智能体用弹窗（可复制引导提示词 + 看技能全文） */}
+      <Modal
+        open={guideOpen}
+        title="教智能体用知识树"
+        footer={null}
+        width={620}
+        onCancel={() => setGuideOpen(false)}
+      >
+        <div data-testid="kt-guide-agent-modal">
+          <Typography.Paragraph type="secondary" className="wm-mb-2">
+            把下面这段话直接贴给任意连上本市场的智能体会话，它会先读技能、看树上现有的枝，再试查一次。
+          </Typography.Paragraph>
+          <pre className="wm-kt-guide-prompt" data-testid="kt-guide-prompt-text">{agentGuidePrompt}</pre>
+          <div className="wm-kt-guide-footer">
+            <Button
+              type="primary"
+              icon={guideCopied ? <CheckOutlined /> : <CopyOutlined />}
+              data-testid="kt-guide-copy-btn"
+              onClick={() => void handleCopyAgentGuide()}
+            >
+              {guideCopied ? '已复制，贴给任意会话就行' : '复制'}
+            </Button>
+            <Button
+              type="link"
+              icon={<ReadOutlined />}
+              href={guideSkillUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="kt-guide-skill-link"
+            >
+              看技能全文
+            </Button>
+          </div>
         </div>
       </Modal>
 

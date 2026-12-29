@@ -494,6 +494,8 @@ jobs:
         run: node --disable-warning=ExperimentalWarning scripts/bench-restore-target-test.mjs
       - name: 技能 wm-capability-access 里的例子都是真的（隔离实例上逐个调用·点名的字段和常量对得上）
         run: node scripts/skill-capability-access-examples-test.mjs
+      - name: 技能 wm-knowledge-tree 里的例子和免申请读技能都是真的（隔离实例逐个实测·409/锁定/同名/待审）
+        run: node scripts/skill-knowledge-tree-examples-test.mjs
       - name: 台库分道（同一个台固定一道·不同道互不排队·大写入全局一次一件且做完换线程·一道终止不碍别的道·排队上限按各道合计）
         run: node scripts/bench-store-lanes-test.mjs
       - name: 台库文件走内存映射（真的映射上了·别的进程把文件撑大、压小以后读出来还是对的，进程不倒）
