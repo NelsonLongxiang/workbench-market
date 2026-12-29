@@ -257,9 +257,13 @@ export function createSeatSessions<Scope>(options: {
     }
     return page;
   }
+  /** 老节点（既没报过 queued、行上也没有 recall/cannot.recall）维持原样走上游 QueueDock，文字和次序与线上完全一致 */
+  const useMarketQueue = (): boolean => serverQueued !== null || snapshot.getSnapshot().canRecall || !!snapshot.getSnapshot().cannotRecall;
   /** 停下以后，排着的它先不看，等人再说一句才按先后接着看：DSH 和从网页上开的都是这样。在这里按停的马上就算，清单还是停以前读的也算；
    *  别处停的，过 10 秒还这样才算：两轮之间也会空一下。在等他批、等他选的不算停 */
-  const activeQueuedCount = (): number => buildQueuedItems().filter((x) => !x.lost).length;
+  const activeQueuedCount = (): number => useMarketQueue()
+    ? buildQueuedItems().filter((x) => !x.lost).length
+    : [...waiting.values()].filter((x) => x.known && !x.missed && x.placement === 'queued').length;
   const parkedNow = (): number => {
     const still = !standing || standing.stopped || standing.asked < halted;
     return still && (halted || (heldUp && Date.now() - heldUp >= 10_000)) ? activeQueuedCount() : 0;
@@ -320,8 +324,9 @@ export function createSeatSessions<Scope>(options: {
     claim((words, text) => words.includes(text.slice(0, HEAD)));
     if (waiting.size < before) keep();
   };
-  /** 生成给 QueueLine 画的排队清单：节点给过 queued 时按节点次序（含跨电脑恢复与 lost），否则沿用本地 waiting */
+  /** 生成给 QueueLine 画的排队清单：节点给过 queued 或具备 recall/cannot.recall 时走市场自己的 QueueLine；老节点返回空数组，沿用上游 QueueDock */
   const buildQueuedItems = (): QueuedItem[] => {
+    if (!useMarketQueue()) return [];
     if (serverQueued !== null) {
       const items: QueuedItem[] = [];
       const seen = new Set<string>();
@@ -344,9 +349,12 @@ export function createSeatSessions<Scope>(options: {
       .filter((said) => said.placement === 'queued' && said.known && !said.missed)
       .map((said) => ({ requestId: said.id, text: said.text, time: said.time, mine: true, serverBacked: false }));
   };
-  /** 列出来的就是还没看到的那几句。看到了的晚一帧撤：等真的那一条先画出来，中间不空一下。queued 走市场自己的 QueueLine，不放进上游 QueueDock */
+  /** 列出来的就是还没看到的那几句。看到了的晚一帧撤：等真的那一条先画出来，中间不空一下。启用 QueueLine 时 queued 不重复放进上游 QueueDock */
   const retire = () => {
-    const listed = () => [...waiting.values()].filter((said) => said.known && !said.missed && said.placement !== 'queued');
+    const listed = () => {
+      const mq = useMarketQueue();
+      return [...waiting.values()].filter((said) => said.known && !said.missed && (!mq || said.placement !== 'queued'));
+    };
     const queued = buildQueuedItems();
     const missed = () => [...waiting.values()].filter((said) => said.missed).map(({ text }) => text).join('\n') || null;
     const { pendingSubmissions: was, queuedItems: wasQ, missed: told } = snapshot.getSnapshot();
@@ -588,9 +596,9 @@ export function createSeatSessions<Scope>(options: {
       // 发的工夫里定时重读可能已经读到它了：那就不用再写一条
       settle();
       keep();
-      const waits = waiting.has(wireId);
+      const waits = waiting.has(wireId), mq = useMarketQueue();
       patch({
-        ...(waits && finalPlacement !== 'queued' ? { pendingSubmissions: [...snapshot.getSnapshot().pendingSubmissions, asSent(mine)] } : {}),
+        ...(waits && (!mq || finalPlacement !== 'queued') ? { pendingSubmissions: [...snapshot.getSnapshot().pendingSubmissions, asSent(mine)] } : {}),
         queuedItems: buildQueuedItems(),
         missed: null, empty: false, parked: 0, recallNotice: null,
         // 目标怎么样了先写。排在那台队里的那一条自己写着「排着」；打进窗口的，几时看得到只有那台说得清，照写
@@ -730,7 +738,10 @@ export function createSeatSessions<Scope>(options: {
     setRecall(can: boolean, cannot?: string): void {
       if (disposed) return;
       const cur = snapshot.getSnapshot(), nextCannot = can ? null : cannot ?? null;
-      if (cur.canRecall !== can || cur.cannotRecall !== nextCannot) patch({ canRecall: can, cannotRecall: nextCannot });
+      if (cur.canRecall !== can || cur.cannotRecall !== nextCannot) {
+        patch({ canRecall: can, cannotRecall: nextCannot });
+        retire();
+      }
     },
     /** 不等他去那台电脑上点「允许」了：那句不送，字留着 */
     giveUp: (): void => giveUp?.(),
