@@ -19,7 +19,7 @@ import { createSeatConversationDataSource, type ConversationDataSource } from '.
 import { constant, freshContext, given, plugin, putIcons, wording } from './dsh-plugins.ts';
 import { loadDshUiRenderer } from './dsh-ui-renderer-loader.ts';
 import './dsh-theme.css';
-import { AnswerText, copyPath, DraftLine, FileOpenContext, FoundText, Left, LongText, ModelAfter, ModelLine, SayLine, TaskAnswer, Untimed, Who, type FileWritten, type ModelSeat } from './seat-conversation/ChatParts.tsx';
+import { AnswerText, copyPath, DraftLine, FILE_OFF_HINT, FileNoticeContext, FileNoticeToast, FileOpenContext, FoundText, Left, LongText, ModelAfter, ModelLine, SayLine, TaskAnswer, Untimed, Who, type FileNotice, type FileWritten, type ModelSeat } from './seat-conversation/ChatParts.tsx';
 import { ChoiceLine, type Choose } from './seat-conversation/ChoiceCard.tsx';
 import type { Desk } from './seat-conversation/drafts.ts';
 import { fromHere, LEFT_ROW, QUIET_ROW, seqOfRow } from './seat-conversation/events.ts';
@@ -157,6 +157,15 @@ export async function mountConversation(container: HTMLElement, { id, name, data
   const sendMode = () => (standing ? undefined : enter.getSnapshot().value.busyEnter);
   /** 点了一个文件：写在第几条里，看点的那一行 */
   const canFiles = store(!!files && !!onFile);
+  const fileNotice = store<FileNotice | null>(null);
+  let noticeSeq = 0;
+  const showFileNotice = (words: string, path: string, anchor: Element | null) => {
+    const target = anchor?.isConnected ? (anchor.closest('button') ?? anchor) : null;
+    const r = target?.getBoundingClientRect() ?? null;
+    const rect = r && (r.width || r.height) ? { left: r.left, top: r.top, bottom: r.bottom, width: r.width } : null;
+    fileNotice.set({ words, path, rect, seq: ++noticeSeq });
+  };
+  const clearFileNotice = () => fileNotice.set(null);
   let clicked: Element | null = null;
   const still = stayPut(container, () => clicked);
   const rowId = (row?: HTMLElement | null) => { const key = row?.dataset.chatNodeKey ?? ''; return key.slice(key.indexOf(':') + 1 + parseInt(key, 10)); };
@@ -168,8 +177,13 @@ export async function mountConversation(container: HTMLElement, { id, name, data
   const openFile = (address: string, line?: number) => {
     // 地址是 dsh-resource://file/session/<会话>/<路径>，每一段都编过码
     const path = decodeURIComponent(address.split('/').slice(5).join('/')), words = path + (line ? `:${line}` : ''), handed = seat?.handed(path);
-    if (canFiles.getSnapshot()) tell({ path, line, ...(handed && { ...handed, said: true }) }, clicked);
-    else void copyPath(words).then((said) => seat?.note(said + words));
+    const anchor = clicked;
+    if (canFiles.getSnapshot()) tell({ path, line, ...(handed && { ...handed, said: true }) }, anchor);
+    else void copyPath(words).then((said) => {
+      if (disposed) return;
+      seat?.note(said + words);
+      showFileNotice(said, words, anchor);
+    });
   };
   let unmount: (() => void) | null = null;
   let disposed = false;
@@ -253,11 +267,33 @@ export async function mountConversation(container: HTMLElement, { id, name, data
           hooks: { workspaces: constant({ phase: 'ready', items: [{ workspaceId: 'wm-seat', title: name, cwd: '', sessionIds: [id] }] }) },
           keyedHooks: { workspaceAccess: () => constant(undefined) },
         });
-        /** 只声明 `main`，把对话面板放进去；写着的文件点得开点不开，下面每一段正文都问它 */
+        /** 只声明 `main`，把对话面板放进去；写着的文件点得开点不开，下面每一段正文和工具步骤都问它 */
         const Frame = ({ renderSlot }: { renderSlot: (name: string, p: object, o: { entryKey: string }) => React.ReactNode }) => {
           const can = React.useSyncExternalStore(canFiles.subscribe, canFiles.getSnapshot);
+          const notice = React.useSyncExternalStore(fileNotice.subscribe, fileNotice.getSnapshot);
+          const frameRef = React.useRef<HTMLDivElement>(null);
+          React.useEffect(() => {
+            const rootEl = frameRef.current;
+            if (!rootEl) return;
+            const syncTitles = () => {
+              for (const btn of rootEl.querySelectorAll('button[class*=fileLink]')) {
+                if (!can) {
+                  if (btn.getAttribute('title') !== FILE_OFF_HINT) btn.setAttribute('title', FILE_OFF_HINT);
+                } else if (btn.getAttribute('title') === FILE_OFF_HINT) {
+                  btn.removeAttribute('title');
+                }
+              }
+            };
+            syncTitles();
+            const obs = new MutationObserver(syncTitles);
+            obs.observe(rootEl, { childList: true, subtree: true });
+            return () => obs.disconnect();
+          }, [can]);
           return React.createElement(FileOpenContext.Provider, { value: can ? tell : undefined },
-            React.createElement('div', { 'data-testid': 'seat-conversation-frame' }, renderSlot('main', {}, { entryKey: 'conversation' })));
+            React.createElement(FileNoticeContext.Provider, { value: showFileNotice },
+              React.createElement('div', { ref: frameRef, 'data-testid': 'seat-conversation-frame', 'data-files-off': can ? undefined : '1' },
+                renderSlot('main', {}, { entryKey: 'conversation' }),
+                React.createElement(FileNoticeToast, { notice, onClose: clearFileNotice }))));
         };
         ctx.slots.register({ name: 'root', children: { main: { kind: 'keyed', scope: 'root' } } }, Frame);
         /** 上游留好的插口；同一个口登记了两份，priority 小的那份画出来 */
@@ -334,7 +370,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     setStanding: (now) => seat!.setStanding(now),
     setChoice: (choice) => seat!.setChoice(choice),
     setModel,
-    setFiles: (can) => canFiles.set(can && !!onFile),
+    setFiles: (can) => { canFiles.set(can && !!onFile); if (can && onFile) clearFileNotice(); },
     hold: still.hold,
     setUnsent: (why) => seat!.fail(why),
     state: seat!.binding.session,
