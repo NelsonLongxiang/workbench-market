@@ -686,46 +686,46 @@ export function createSeatSessions<Scope>(options: {
         }
         options.onRecalled?.();
       };
-      try {
-        const res = await datasource.recall(said, abort.signal, hand, asks);
-        if (disposed) return;
+      const applyDefinitive = (res: Awaited<ReturnType<NonNullable<typeof datasource.recall>>>): boolean => {
         if (res.ok && res.recalled) {
           doneRecalled();
           void refresh(true);
-          return;
+          return true;
         }
         if (res.ok && !res.recalled) {
           if (res.why === 'read') patch({ recallNotice: { text: '它已经读到了，撤不回。', tone: 'warn' } });
           else patch({ recallNotice: { text: '这句已经不在排着了。', tone: 'warn' } });
           void refresh(true);
-          return;
+          return true;
         }
-        if (res.noRecall) {
+        if (!res.ok && res.noRecall) {
           patch({ canRecall: false, cannotRecall: res.text, recallNotice: { text: res.text, tone: 'warn' } });
           options.onRecalled?.();
-          return;
+          return true;
         }
+        return false;
+      };
+      const recallReqId = anyId();
+      try {
+        let res = await datasource.recall(said, abort.signal, hand, asks, recallReqId);
+        if (disposed) return;
+        if (applyDefinitive(res) || res.ok) return;
         if (res.unsure) {
-          // 断线/503/504：绝不先当成撤回了，写明「没问到，不知道撤没撤」并重读一遍 queued 再下结论
-          patch({ recallNotice: { text: '没问到，不知道撤没撤，正在重新核对…', tone: 'warn' } });
-          await refresh(true);
+          // 断线/503/504：用同一个 request_id 再问一次节点拿准话（节点认得会回 replayed）；
+          // 仍无准话绝不猜「撤回了」或按前缀猜「已经读到了」，写明没问到并保留原文与「放回输入框」。
+          patch({ recallNotice: { text: '没问到，不知道撤没撤，正在用同一个编号再问一次…', tone: 'warn' } });
+          res = await datasource.recall(said, abort.signal, hand, asks, recallReqId);
           if (disposed) return;
-          if (snapshot.getSnapshot().readError !== null || serverQueued === null) {
-            patch({ recallNotice: { text: '没问到，不知道撤没撤。', tone: 'warn' } });
-            return;
-          }
-          const stillQueued = serverQueued.some((q) => q.said === said);
-          if (stillQueued) {
-            patch({ recallNotice: { text: '没问到，不知道撤没撤。重新核对后这句还在排着，可以再点撤回。', tone: 'warn' } });
-            return;
-          }
-          const mine = flat(item.text);
-          const inTranscript = held.some((e) => e.type === 'user/message' && !e.from?.startsWith('goal') && flat(saidIn(e)?.text ?? wordsIn(e)).includes(mine.slice(0, HEAD)));
-          if (inTranscript) {
-            patch({ recallNotice: { text: '它已经读到了，撤不回。', tone: 'warn' } });
-          } else {
-            doneRecalled();
-          }
+          if (applyDefinitive(res) || res.ok) return;
+          void refresh(true);
+          if (res.unavailable) withdraw();
+          patch({
+            recallNotice: {
+              text: res.unsure ? '没问到，不知道撤没撤。' : res.text,
+              tone: 'warn',
+              ...(item.text ? { restoreText: item.text } : {}),
+            },
+          });
           return;
         }
         if (res.unavailable) withdraw();

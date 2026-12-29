@@ -218,8 +218,8 @@ export function sessionChannel(node: string, session: string, web = false): Sess
       if (!sent.ok) return sent;
       return { ...sent, ...(action.action !== 'stop' && action.requestId ? { requestId: id } : {}), ...(sent.queued ? { data: whenSeen(r.body.until, session.split(':')[0], web) } : {}) };
     },
-    async recall(targetSaid: string, signal: AbortSignal, hand?: SaidWith, waits?: Waits): Promise<RecallResult> {
-      const id = requestId();
+    async recall(targetSaid: string, signal: AbortSignal, hand?: SaidWith, waits?: Waits, reqId?: string): Promise<RecallResult> {
+      const id = reqId ?? requestId();
       const { r, asked } = await insist(() => call(MESSAGES, signal, { node, session, action: 'recall', said: targetSaid, request_id: id, ...hand }), signal, waits, () => false);
       if (asked && r.body?.code === 'browser-asks') return { ok: false, text: `${unasked(waits!)}没有撤回。`, unavailable: false };
       const code = codeOf(r.body);

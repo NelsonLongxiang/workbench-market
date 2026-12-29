@@ -17,8 +17,8 @@ export interface ConversationDataSource {
   readonly send: (text: string, mode: 'steer' | 'queue', signal: AbortSignal, hand?: SaidWith, waits?: Waits, requestId?: string) => Promise<SessionResult<string>>;
   /** 停当前轮 */
   readonly stop: (signal: AbortSignal) => Promise<SessionResult<string>>;
-  /** 撤回排着（或没送进去）的那一句；said 是发那句时的 request_id */
-  readonly recall?: (said: string, signal: AbortSignal, hand?: SaidWith, waits?: Waits) => Promise<RecallResult>;
+  /** 撤回排着（或没送进去）的那一句；said 是发那句时的 request_id，requestId 用于 503/断线时同号重试 */
+  readonly recall?: (said: string, signal: AbortSignal, hand?: SaidWith, waits?: Waits, requestId?: string) => Promise<RecallResult>;
 }
 
 /** 一个会话的读一页和办一件事，收成数据源 */
@@ -26,7 +26,7 @@ export interface SessionChannel {
   readonly read: (ask: PageAsk, signal: AbortSignal) => Promise<SessionResult<SessionPage>>;
   /** last：这一页要关了，照样送出去 */
   readonly act: (action: SeatAction, signal: AbortSignal, waits?: Waits, last?: boolean) => Promise<SessionResult<string>>;
-  readonly recall?: (said: string, signal: AbortSignal, hand?: SaidWith, waits?: Waits) => Promise<RecallResult>;
+  readonly recall?: (said: string, signal: AbortSignal, hand?: SaidWith, waits?: Waits, requestId?: string) => Promise<RecallResult>;
 }
 
 export const createSeatConversationDataSource = (target: SeatTarget): ConversationDataSource => conversationDataSource({
@@ -42,6 +42,6 @@ export function conversationDataSource(channel: SessionChannel): ConversationDat
     },
     send: (text, mode, signal, hand, waits, requestId) => channel.act({ action: mode, text, ...(requestId ? { requestId } : {}), ...hand }, signal, waits),
     stop: (signal) => channel.act({ action: 'stop' }, signal),
-    ...(channel.recall ? { recall: (said, signal, hand, waits) => channel.recall!(said, signal, hand, waits) } : {}),
+    ...(channel.recall ? { recall: (said, signal, hand, waits, requestId) => channel.recall!(said, signal, hand, waits, requestId) } : {}),
   };
 }

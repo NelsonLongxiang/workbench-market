@@ -6,6 +6,7 @@ import { sessionPage } from '../server/src/services/session-page.ts';
 import { pageOf } from '../web/src/seat-session.ts';
 import { lostMessageText, noRecallText } from '../web/src/sessions-view.ts';
 import { sessionChannel } from '../web/src/node-session.ts';
+import { createSeatSessions } from '../web/src/cordis-shell/seat-conversation/sessions.ts';
 
 let passed = 0;
 const test = async (name, fn) => { await fn(); passed++; console.log('  ✓', name); };
@@ -123,9 +124,121 @@ await test('sessionChannel.recall：各应答映射准确（recalled / read / go
     assert.equal(rDrop.ok, false);
     assert.equal(rDrop.unsure, true);
     assert.ok(rDrop.text.includes('没问到，不知道撤没撤'));
+
+    // 同号重试：传入 reqId 时原样发给节点
+    const retryIds = [];
+    globalThis.fetch = async (_url, init) => {
+      const b = JSON.parse(String(init.body));
+      retryIds.push(b.request_id);
+      return Response.json({ ok: true, id: b.session, said: b.said, recalled: true, replayed: true });
+    };
+    const rSame = await ch.recall('orig-7', ac.signal, { own: true }, undefined, 'fixed-recall-id-1');
+    assert.deepEqual(rSame, { ok: true, recalled: true, replayed: true });
+    assert.deepEqual(retryIds, ['fixed-recall-id-1']);
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+await test('FIRST-179：unsure 时用同一个 request_id 再问一次；重读不在 queued 且记录未出时绝不谎称撤回了，保留原文与放回输入框', async () => {
+  const recallIds = [];
+  let pageReply = {
+    events: [{ type: 'user/message', seq: 1, content: [{ type: 'text', text: '开头' }] }],
+    queued: [{ said: 'q-unsure-1', at: 1_790_000_000_000, text: '绝不能谎称撤回了的密文', mine: true }],
+  };
+  const svc = createSeatSessions({
+    sessionId: 'seat-u1',
+    scope: {},
+    canRecall: true,
+    datasource: {
+      readPage: async () => pageReply,
+      send: async () => ({ ok: true, data: 'ok' }),
+      stop: async () => ({ ok: true, data: 'ok' }),
+      recall: async (_said, _sig, _hand, _waits, reqId) => {
+        recallIds.push(reqId);
+        // 模拟节点此刻已从 queued 拿走但记录还没写出来，两次都 503 unsure
+        pageReply = { events: [{ type: 'user/message', seq: 1, content: [{ type: 'text', text: '开头' }] }], queued: [] };
+        return { ok: false, unsure: true, code: 'recall-unconfirmed', text: '没问到，不知道撤没撤', unavailable: false };
+      },
+    },
+  });
+
+  await svc.refresh(true);
+  await new Promise((r) => setTimeout(r, 25));
+  let draft = '';
+  await svc.recall('q-unsure-1', () => draft, (t) => { draft = t; });
+  assert.equal(recallIds.length, 2, 'unsure 时应使用同一个 request_id 再问一次');
+  assert.equal(recallIds[0], recallIds[1], '两次请求的 request_id 必须完全一致');
+  const snap = svc.binding.session.getSnapshot();
+  assert.ok(snap.recallNotice?.text.includes('没问到，不知道撤没撤'), `应写明没问到，实得：${snap.recallNotice?.text}`);
+  assert.equal(snap.recallNotice?.text.includes('撤回了'), false, '绝不能猜成「撤回了」');
+  assert.equal(snap.recallNotice?.restoreText, '绝不能谎称撤回了的密文', '应保留原文与「放回输入框」');
+  assert.equal(draft, '', '不确定时不能擅自写回输入框');
+  svc.dispose();
+});
+
+await test('FIRST-179：以前说过一模一样的「继续」时，unsure 绝不按前缀误判成已经读到了；同号重试拿到 replayed 才下结论', async () => {
+  // 1) 同号重试拿到 replayed recalled:true -> 准确判「撤回了」，不被更早的「继续」误导
+  const ids1 = [];
+  const svc1 = createSeatSessions({
+    sessionId: 'seat-u2',
+    scope: {},
+    canRecall: true,
+    datasource: {
+      readPage: async () => ({
+        events: [{ type: 'user/message', seq: 1, content: [{ type: 'text', text: '继续' }] }],
+        queued: ids1.length < 2 ? [{ said: 'q-same-1', at: 1_790_000_000_000, text: '继续', mine: true }] : [],
+      }),
+      send: async () => ({ ok: true, data: 'ok' }),
+      stop: async () => ({ ok: true, data: 'ok' }),
+      recall: async (_said, _sig, _hand, _waits, reqId) => {
+        ids1.push(reqId);
+        if (ids1.length === 1) return { ok: false, unsure: true, code: 'machine-silent', text: '没问到，不知道撤没撤', unavailable: false };
+        return { ok: true, recalled: true, replayed: true };
+      },
+    },
+  });
+  await svc1.refresh(true);
+  await new Promise((r) => setTimeout(r, 25));
+  let draft1 = '';
+  await svc1.recall('q-same-1', () => draft1, (t) => { draft1 = t; });
+  assert.equal(ids1.length, 2);
+  assert.equal(ids1[0], ids1[1]);
+  assert.equal(draft1, '继续');
+  assert.ok(svc1.binding.session.getSnapshot().recallNotice?.text.includes('撤回了'));
+  svc1.dispose();
+
+  // 2) 两次都 unsure 且历史里有过「继续」-> 保持「没问到，不知道撤没撤」+ 放回输入框，绝不误报「已经读到了」
+  const ids2 = [];
+  let firstRead = true;
+  const svc2b = createSeatSessions({
+    sessionId: 'seat-u3b',
+    scope: {},
+    canRecall: true,
+    datasource: {
+      readPage: async () => {
+        const q = firstRead ? [{ said: 'q-same-2', at: 1_790_000_000_000, text: '继续', mine: true }] : [];
+        firstRead = false;
+        return { events: [{ type: 'user/message', seq: 1, content: [{ type: 'text', text: '继续' }] }], queued: q };
+      },
+      send: async () => ({ ok: true, data: 'ok' }),
+      stop: async () => ({ ok: true, data: 'ok' }),
+      recall: async (_said, _sig, _hand, _waits, reqId) => {
+        ids2.push(reqId);
+        return { ok: false, unsure: true, code: 'recall-unconfirmed', text: '没问到，不知道撤没撤', unavailable: false };
+      },
+    },
+  });
+  await svc2b.refresh(true);
+  await new Promise((r) => setTimeout(r, 25));
+  await svc2b.recall('q-same-2', () => '', () => {});
+  assert.equal(ids2.length, 2);
+  assert.equal(ids2[0], ids2[1]);
+  const notice2 = svc2b.binding.session.getSnapshot().recallNotice;
+  assert.ok(notice2?.text.includes('没问到，不知道撤没撤'), `实得：${notice2?.text}`);
+  assert.equal(notice2?.text.includes('已经读到了'), false, '绝不能因历史说过「继续」而误判已读');
+  assert.equal(notice2?.restoreText, '继续');
+  svc2b.dispose();
 });
 
 console.log(`session-recall-unit: ${passed} passed / 0 failed`);

@@ -329,8 +329,24 @@ export class NodeSessionService extends NodeDelegateService {
   /** 记下属主本人从市场发往会话的一句（仅本人页面发话；智能体与外部窗不入此表） */
   private recordOwnerSay(requestId: string, principal: string, node: string, session: string, text: string, now = Date.now()): void {
     this.sweepOwnerSays(now);
-    db.prepare('INSERT OR IGNORE INTO session_owner_says (request_id, principal, node, session, text, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    db.prepare('INSERT INTO session_owner_says (request_id, principal, node, session, text, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (request_id) DO NOTHING')
       .run(requestId, principal, node, session, text, now);
+  }
+  /** 保留归属核对所需的编号与主体，立即抹掉原文（插进当前轮、撤回成功或超过 5 分钟已不在排着时调用） */
+  private clearOwnerSayText(requestId: string, principal: string): void {
+    db.prepare("UPDATE session_owner_says SET text = '' WHERE request_id = ? AND principal = ?").run(requestId, principal);
+  }
+  /** 读会话页发现某句已不在 queued 且发出超过 5 分钟，清除原文；仍排着和带 lost 的保留原文至多 7 天 */
+  private pruneNonQueuedOwnerSayTexts(principal: string, node: string, session: string, queuedIds: readonly string[], now = Date.now()): void {
+    const cutoff = now - 5 * 60 * 1000;
+    if (queuedIds.length === 0) {
+      db.prepare("UPDATE session_owner_says SET text = '' WHERE principal = ? AND node = ? AND session = ? AND text != '' AND created_at < ?")
+        .run(principal, node, session, cutoff);
+      return;
+    }
+    const placeholders = queuedIds.map(() => '?').join(', ');
+    db.prepare(`UPDATE session_owner_says SET text = '' WHERE principal = ? AND node = ? AND session = ? AND text != '' AND created_at < ? AND request_id NOT IN (${placeholders})`)
+      .run(principal, node, session, cutoff, ...queuedIds);
   }
   private forgetOwnerSay(requestId: string, principal: string): void {
     db.prepare('DELETE FROM session_owner_says WHERE request_id = ? AND principal = ?').run(requestId, principal);
@@ -383,12 +399,17 @@ export class NodeSessionService extends NodeDelegateService {
       const result = await (typed ? this.typeInto(client, session, typed.kind, typed.text, typed.requestId, node.secret) : actOnSession(client, session, op, node.secret, node.still));
       if (trackOwn && ((!result.ok && result.status >= 400 && result.status < 500) || (result.ok && result.delivered === 'command'))) {
         this.forgetOwnerSay(op.requestId, principal);
+      } else if (trackOwn && result.ok && result.delivered === 'steered') {
+        // 插进当前轮的消息立刻抹掉原文，只保留编号与主体供归属核对
+        this.clearOwnerSayText(op.requestId, principal);
       }
       if (result.ok && op.kind === 'read' && isHuman && Array.isArray(result.queued)) {
+        const queuedIds = (result.queued as JsonObject[]).map((item) => String(item.said ?? '')).filter(Boolean);
+        this.pruneNonQueuedOwnerSayTexts(principal, peerId, session, queuedIds);
         result.queued = (result.queued as JsonObject[]).map((item) => {
           const mine = this.findOwnerSay(String(item.said), principal, peerId, session);
           return mine && mine.recalled_at === null
-            ? { ...item, ...(item.at === undefined ? { at: mine.created_at } : {}), text: mine.text, mine: true }
+            ? { ...item, ...(item.at === undefined ? { at: mine.created_at } : {}), ...(mine.text ? { text: mine.text } : {}), mine: true }
             : item;
         });
       }
@@ -423,10 +444,11 @@ export class NodeSessionService extends NodeDelegateService {
       return finish(outcome, got);
     }
     if (got.recalled === true) {
-      db.prepare('UPDATE session_owner_says SET recalled_at = ? WHERE request_id = ? AND principal = ?').run(Date.now(), said, principal);
+      db.prepare("UPDATE session_owner_says SET recalled_at = ?, text = '' WHERE request_id = ? AND principal = ?").run(Date.now(), said, principal);
       return finish('recalled', { ok: true, id: session, said, recalled: true, ...(got.replayed === true ? { replayed: true } : {}) });
     }
     if (got.recalled === false && (got.why === 'read' || got.why === 'gone')) {
+      this.clearOwnerSayText(said, principal);
       return finish(got.why, { ok: true, id: session, said, recalled: false, why: got.why });
     }
     return finish('error', fail(502, 'node_session_node_response', '节点没说清撤回结果'));

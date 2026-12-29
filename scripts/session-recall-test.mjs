@@ -55,10 +55,13 @@ function makeNode(name, old = false) {
       await state.during?.();
       if (body.mode === 'trigger') return [409, { ok: false, code: 'busy', error: 'busy' }];
       if (body.speaker && by !== 1) return [403, { ok: false, code: 'owner-voice-required', error: 'refused' }];
-      const list = state.queue.get(body.id) ?? [];
-      list.push({ said: body.request_id, at: Date.now() });
-      state.queue.set(body.id, list);
-      return [200, { ok: true, id: body.id, ...(body.speaker ? { speaker: body.speaker } : {}), delivered: 'queued', until: 'turn', request_id: body.request_id }];
+      const delivered = body.mode === 'steer' ? 'steered' : 'queued';
+      if (delivered === 'queued') {
+        const list = state.queue.get(body.id) ?? [];
+        list.push({ said: body.request_id, at: Date.now() });
+        state.queue.set(body.id, list);
+      }
+      return [200, { ok: true, id: body.id, ...(body.speaker ? { speaker: body.speaker } : {}), delivered, ...(delivered === 'queued' ? { until: 'turn' } : {}), request_id: body.request_id }];
     },
     '/__dsh_a2a/user/session/recall': async ({ body, by }) => {
       await state.during?.();
@@ -313,6 +316,45 @@ try {
       assert.equal(JSON.stringify(r).includes(SECRET_LINE), false, '正文绝不能进留痕');
     }
     assert.equal(String(srv.log ?? '').includes(SECRET_LINE), false, '正文绝不能进服务日志');
+  });
+
+  await check('FIRST-179 正文最小留存：steered/撤回成功立即删正文，读页超过 5 分钟不在 queued 也删正文，仍排着/带 lost 的留原文且归属记录不丢', async () => {
+    // 1. 撤回成功的消息原文已清空，归属行仍在
+    const recRow = srv.db.prepare('SELECT request_id, principal, text, recalled_at FROM session_owner_says WHERE request_id = ?').get('req-own-1');
+    assert.ok(recRow && recRow.recalled_at !== null, '撤回后的归属行应保留');
+    assert.equal(recRow.text, '', '撤回成功后应立即清空正文');
+    const ownerPrincipal = recRow.principal;
+
+    // 2. 插进当前轮（steered）的消息发送完成即清空正文，保留归属编号与主体
+    const steerSecret = 'STEER_TEMP_AUTH_CODE_9981';
+    const steerRes = await srv.call('POST', '/api/node-sessions/messages', {
+      ...owner,
+      body: { node: 'peer_01', session: dshSession, action: 'steer', text: steerSecret, request_id: 'say-steer-clean', own: true },
+    });
+    assert.equal(steerRes.status, 200);
+    assert.equal(steerRes.json.delivered, 'steered');
+    const steerRow = srv.db.prepare('SELECT request_id, principal, text FROM session_owner_says WHERE request_id = ?').get('say-steer-clean');
+    assert.ok(steerRow && steerRow.principal === ownerPrincipal, 'steered 归属行应保留');
+    assert.equal(steerRow.text, '', 'steered 送达后应立即清空正文');
+
+    // 3. 读会话页时：不在 queued 且发出超 5 分钟的清空正文；仍在 queued（含 lost）的保留正文
+    const oldNonQueued = 'say-old-gone-6m';
+    const stillLost = 'say-still-lost-6m';
+    const sixMinAgo = Date.now() - 6 * 60 * 1000;
+    srv.db.prepare('INSERT INTO session_owner_says (request_id, principal, node, session, text, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (request_id) DO NOTHING')
+      .run(oldNonQueued, ownerPrincipal, 'peer_01', dshSession, 'OLD_SECRET_MUST_CLEAR', sixMinAgo);
+    srv.db.prepare('INSERT INTO session_owner_says (request_id, principal, node, session, text, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (request_id) DO NOTHING')
+      .run(stillLost, ownerPrincipal, 'peer_01', dshSession, 'LOST_SECRET_MUST_STAY', sixMinAgo);
+    one.state.queue.set(dshSession, [{ said: stillLost, at: sixMinAgo, lost: 'busy' }]);
+
+    const rd = await srv.call('GET', `/api/node-sessions/messages?node=peer_01&session=${encodeURIComponent(dshSession)}`, owner);
+    assert.equal(rd.status, 200);
+    assert.equal(rd.json.queued.find((q) => q.said === stillLost)?.text, 'LOST_SECRET_MUST_STAY');
+    const cleared = srv.db.prepare('SELECT text, principal FROM session_owner_says WHERE request_id = ?').get(oldNonQueued);
+    assert.equal(cleared.text, '', '超过 5 分钟且已不在 queued 的正文必须清除');
+    assert.equal(cleared.principal, ownerPrincipal, '归属主体仍保留');
+    const kept = srv.db.prepare('SELECT text FROM session_owner_says WHERE request_id = ?').get(stillLost);
+    assert.equal(kept.text, 'LOST_SECRET_MUST_STAY', '带 lost 的条目在 7 天内保留原文');
   });
 
   console.log(`\nsession-recall-test: ${count} passed / 0 failed`);

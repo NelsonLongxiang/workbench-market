@@ -167,12 +167,12 @@ def walk(p):
     # —— 4) 已读到（read）、断线/503 重核不先删、做不到（no-server / 老节点） ——
     report(pg, CODEX_ID, state='working', can=['read', 'say', 'steer', 'queue', 'stop', 'recall'])
     until(pg, lambda: q_texts(pg) == [C])
-    # 503 recall-unconfirmed -> 写「没问到，不知道撤没撤」，重读后 C 仍在排着，绝不先当撤回了
-    ctl(recalls=[[503, {'code': 'recall-unconfirmed'}]])
+    # 503 recall-unconfirmed -> 用同一个 request_id 重试一次仍 503 -> 写「没问到，不知道撤没撤」+ 留着原文与「放回输入框」，绝不先当撤回了
+    ctl(recalls=[[503, {'code': 'recall-unconfirmed'}], [503, {'code': 'recall-unconfirmed'}]])
     rec_btns(pg).first.click()
-    check('503/断线时写「没问到，不知道撤没撤」，重读后这句仍留着不先当撤回',
-          until(pg, lambda: any('没问到，不知道撤没撤' in t for t in rec_status(pg)) and q_texts(pg) == [C]),
-          [rec_status(pg), q_texts(pg)])
+    check('503/断线时写「没问到，不知道撤没撤」，重读后这句仍留着不先当撤回且给放回输入框',
+          until(pg, lambda: any('没问到，不知道撤没撤' in t for t in rec_status(pg)) and q_texts(pg) == [C] and T(pg, 'seat-conversation-recall-restore').count() == 1),
+          [rec_status(pg), q_texts(pg), T(pg, 'seat-conversation-recall-restore').count()])
 
     # 已经读到了（why: read）-> 留着并写「它已经读到了，撤不回」
     ctl(recalls=[[200, {'recalled': False, 'why': 'read'}]])
