@@ -43,6 +43,8 @@
   "session_list  read",
   "session_read  read",
   "session_say  write",
+  "session_watch_list  read",
+  "session_watch_note  write",
   "skill_download  read",
   "skill_file_put  admin",
   "skill_install_plan  read",

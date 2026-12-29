@@ -129,39 +129,21 @@ def walk(p):
     toggle.wait_for(timeout=10_000)
     pg.get_by_test_id('sessions-many').wait_for(timeout=10_000)
 
-    # 2) 顶栏红/橙数字检查 + 1366 宽五种状态全满单排检查（含预演「N 个在帮你盯」同屏）
+    # 2) 顶栏红/橙数字检查 + 真实开启 #1803 「帮我盯」，验证 1366 宽五种状态 + 「1 个在帮你盯」 + 「机器」严格保持一排
     check('1366 顶栏机器按钮显示红 1 橙 1',
           pg.get_by_test_id('machines-badge-red').inner_text().strip() == '1'
           and pg.get_by_test_id('machines-badge-orange').inner_text().strip() == '1')
-    topbar_rows = pg.evaluate("""() => {
-      const top = document.querySelector('.wm-ss > .wm-top');
-      const items = [...top.querySelectorAll('.wm-top-title, .wm-ss-many > button, .wm-top-actions > *')];
-      const ys = items.map(el => Math.round(el.getBoundingClientRect().top));
-      const spread = Math.max(...ys) - Math.min(...ys);
-      return { pills: top.querySelectorAll('.wm-ss-many > button').length, height: Math.round(top.getBoundingClientRect().height), spread, texts: items.map(e => e.textContent?.trim()) };
-    }""")
-    check('1366 顶栏 5 种状态全齐且严格保持一排',
-          topbar_rows['pills'] >= 5 and topbar_rows['spread'] <= 12 and topbar_rows['height'] <= 60,
-          topbar_rows)
-    # 预演 #1803 「3 个在帮你盯」小卡并存时，1366 顶栏仍严格保持一排并截图
+    pg.get_by_test_id('session-watch').click()
+    pg.locator('.wm-ss-watch-chip').wait_for(timeout=10_000)
     topbar_with_watch = pg.evaluate("""() => {
       const many = document.querySelector('.wm-ss-many');
-      const chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = 'wm-state wm-ss-watch-chip';
-      chip.style.borderColor = 'var(--wm-color-primary)';
-      chip.style.background = 'var(--wm-color-primary-subtle)';
-      chip.style.color = 'var(--wm-color-primary)';
-      chip.innerHTML = '<b>3</b> 个在帮你盯';
-      many.appendChild(chip);
       const top = document.querySelector('.wm-ss > .wm-top');
       const items = [...top.querySelectorAll('.wm-top-title, .wm-ss-many > button, .wm-top-actions > *')];
       const ys = items.map(el => Math.round(el.getBoundingClientRect().top));
       return { pills: many.querySelectorAll('button').length, height: Math.round(top.getBoundingClientRect().height), spread: Math.max(...ys) - Math.min(...ys), overflow: document.documentElement.scrollWidth > window.innerWidth, texts: items.map(e => e.textContent?.trim()) };
     }""")
     shot(pg, 'machine-panel-1366-topbar-full.png')
-    pg.evaluate("document.querySelector('.wm-ss-watch-chip')?.remove()")
-    check('1366 顶栏 5 种状态 + 「3 个在帮你盯」 + 「机器」仍保持一排无溢出',
+    check('1366 顶栏 5 种状态 + 真实「1 个在帮你盯」 + 「机器」严格保持一排无溢出',
           topbar_with_watch['pills'] >= 6 and topbar_with_watch['spread'] <= 12 and topbar_with_watch['height'] <= 60 and not topbar_with_watch['overflow'],
           topbar_with_watch)
 

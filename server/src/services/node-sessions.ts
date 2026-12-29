@@ -23,6 +23,7 @@ import type { SessionFilesService } from './session-files.ts';
 import { goalByHand, type Browser, type OwnerVoiceService } from './owner-voice.ts';
 import type { GrantService } from './grant.ts';
 import type { PrincipalService } from './principal.ts';
+import type { SessionWatchService } from './session-watches.ts';
 import { acceptsIndexedText, indexedReport } from '../session-sources.ts';
 import { besidesTask } from '../task-lines.ts';
 import { machineStatsOf, readMachineStatsHistory, recordMachineStats, sessionMemoryOf } from './machine-stats.ts';
@@ -361,8 +362,15 @@ export class NodeSessionService extends NodeDelegateService {
       if (withStats) {
         try { recordMachineStats(machineStats); } catch { /* 采样入库失败不影响会话清单返回 */ }
       }
+      const watches = (this.ctx.get('sessionWatches') as SessionWatchService).activeForNode(peerId);
+      const rowsWithWatch = watches.size
+        ? sessions.map((row) => {
+            const watch = watches.get(String(row.id));
+            return watch ? { ...row, watch } : row;
+          })
+        : sessions;
       return {
-        ok: true, sessions, truncated: listed.truncated === true || rows.length > MAX_ROWS,
+        ok: true, sessions: rowsWithWatch, truncated: listed.truncated === true || rows.length > MAX_ROWS,
         machine: machineOf(machine), ...(machineStats.length ? { machine_stats: machineStats } : {}), ...(Array.isArray(clicks) ? { clicks: clicksOf(clicks) } : {}), ...(unjoined.length ? { outside: unjoined } : {}), ...(reached(version, DIRECT) ? { direct: true } : {}),
       };
     };

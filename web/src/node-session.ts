@@ -5,11 +5,11 @@ import { settles } from './owner-asks.ts';
 import { actionResult, call, notWoken, ownProblem, pageOf, pageQuery, requestId, type PageAsk, type RecallResult, type SaidWith, type SessionEvent, type SessionPage, type SessionProblem, type SessionResult } from './seat-session.ts';
 import type { MachineHistoryPoint, MachineStat } from './machine-panel-view.ts';
 import type { SessionChannel, Waits } from './cordis-shell/conversation-datasource.ts';
-import { noRecallText, noStopText, tailOf, wordsIn, type NodeList, type NodeRow, type SessionRow, type Tail } from './sessions-view.ts';
+import { noRecallText, noStopText, tailOf, wordsIn, type NodeList, type NodeRow, type SessionRow, type SessionWatch, type Tail } from './sessions-view.ts';
 import type { Placed } from './todo-view.ts';
 import { indexedReport } from '../../server/src/session-sources.ts';
 
-const LIST = '/api/node-sessions', MACHINES = '/api/node-sessions/machines', MESSAGES = '/api/node-sessions/messages', DRAFTS = '/api/node-sessions/drafts';
+const LIST = '/api/node-sessions', MACHINES = '/api/node-sessions/machines', MESSAGES = '/api/node-sessions/messages', DRAFTS = '/api/node-sessions/drafts', WATCH = '/api/node-sessions/watch';
 
 /** 节点不接、读不出来的几种，按它给的代号说清楚 */
 const REFUSED: Record<string, string> = {
@@ -264,4 +264,11 @@ export async function decideDraft(id: string, action: 'drop' | 'back'): Promise<
 export async function pickAnswer(id: string, answer: number, hand: object, last = false): Promise<SessionResult<'sent' | 'kept'>> {
   const r = await call(DRAFTS, new AbortController().signal, { id, action: 'pick', answer, request_id: requestId(), ...hand }, last);
   return r.status === 200 && r.body?.ok === true ? { ok: true, data: r.body.delivered === 'kept' ? 'kept' : 'sent' } : notWoken({ action: 'steer' }, r.body, true) ?? problem(r.status, r.body, 'say');
+}
+
+/** 属主本人开关「帮我盯」：点一下立即生效，不弹确认框 */
+export async function setSessionWatch(node: string, session: string, enabled: boolean, hand: object): Promise<SessionResult<SessionWatch | null>> {
+  const r = await call(WATCH, new AbortController().signal, { node, session, enabled, ...hand });
+  if (r.status === 200 && r.body?.ok === true) return { ok: true, data: (r.body.watch as SessionWatch | null) ?? null };
+  return r.status === 0 ? { ok: false, text: '连不上市场，这一下没办成，再点一次。', unavailable: false } : problem(r.status, r.body, 'say');
 }

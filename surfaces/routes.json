@@ -282,6 +282,7 @@
       "GET /api/node-sessions/model  <- <anonymous>",
       "POST /api/node-sessions/model  <- <anonymous>",
       "POST /api/node-sessions/rename  <- <anonymous>",
+      "POST /api/node-sessions/watch  <- <anonymous>",
       "GET /api/node-sessions/files  <- <anonymous>",
       "GET /api/node-sessions/file  <- <anonymous>",
       "POST /api/node-sessions/pair  <- <anonymous>",

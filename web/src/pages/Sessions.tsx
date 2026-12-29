@@ -42,7 +42,7 @@ import { createDesk, keptIn } from '../cordis-shell/seat-conversation/drafts';
 import { nameOf, type Choice } from '../choice-view';
 import { DONE } from '../closing-view';
 import { buildMachineCards, type MachineHistoryPoint, type MachineStat } from '../machine-panel-view';
-import { decideDraft, getMachinesHistory, sessionChannel } from '../node-session';
+import { decideDraft, getMachinesHistory, sessionChannel, setSessionWatch } from '../node-session';
 import { askFor, opening as handsAsked, toOpen, type Use } from '../open-hands';
 import { noteSaid } from '../owner-asks';
 import { AS_PEER, byHand, newerIn, type Doing, type SessionEvent, type SessionResult } from '../seat-session';
@@ -50,7 +50,7 @@ import { changeModel, readModels } from '../session-model';
 import { cleanRenameInput, RENAME_NAME_MAX, renameSession } from '../session-rename';
 import { OPENERS, pathParts } from '../session-open';
 import { addPhrase, answeredBy, badgeOf, beside, choosing, countText, elsewhere, ENDLESS, far, firstUp, fromWeb, goalLine, harnessText, inPlace, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, movedAt, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteStopped, offerText, outsideRows, partOf, parts, pauseFirst, PHRASES, phrasesFor, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
-  pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toneOf, unread, withPin, withSeen, wordsFor, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type TaskSaid } from '../sessions-view';
+  pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toneOf, unread, WATCH_NO_NUDGE, watchCanNudge, watchLine, withPin, withSeen, wordsFor, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type SessionWatch, type TaskSaid } from '../sessions-view';
 import { letAskGo } from '../todo-send';
 import type { Todo } from '../todo-view';
 import { doneWithUndo } from '../undo-message';
@@ -78,7 +78,7 @@ export default function Sessions() {
   const here = id ? { node, s: id, ...(machine ? { machine } : {}) } : undefined;
   const pickOf = (all: Row[]) => (opening ? undefined : pickedSession(all, node, id, machine));
   const [live, setLive] = useState<Live>();
-  const { lists, problem, rows: listed, drafts, todos, me, marks, change, reading, looking, asking, clear, note, noteChoice, again, renamed, nodesAgain, draftsAgain } = useSessions(true, pickOf, live);
+  const { lists, problem, rows: listed, drafts, todos, me, marks, change, reading, looking, asking, clear, note, noteChoice, again, renamed, watched, nodesAgain, draftsAgain } = useSessions(true, pickOf, live);
   const found = pickOf(listed);
   /** 清单这一次没读到它（节点一时没应答）不关窗口 */
   const last = useRef<Row | undefined>(undefined);
@@ -179,11 +179,18 @@ export default function Sessions() {
     (list.current?.querySelector(`[data-testid=sessions-${part}]`) ?? list.current?.querySelector(`:is([data-part=${part}], [data-state=${part}])`))?.scrollIntoView({ block: 'start' });
   };
   const many = clear ? tally(rows, look) : [];
+  const watchCount = clear ? rows.filter((r) => !!r.watch?.enabled).length : 0;
+  useEffect(() => {
+    if (sift.watched && clear && watchCount === 0) setSift((s) => (s.watched ? { ...s, watched: undefined } : s));
+  }, [sift.watched, clear, watchCount]);
   const sources = [...new Set([...rows.map((r) => r.harness), ...(sift.source ? [sift.source] : [])])].sort();
   /** 开好了，清单里还没有它，或者头一秒还读不了 */
   const arriving = chase?.opened === id && !!id && !row?.can.includes('read');
 
-  return <WmPage className="wm-ss" subTitle={many.length > 0 ? <span className="wm-ss-many" data-testid="sessions-many">{many.map((x) => <button key={x.part} type="button" className="wm-state" data-tone={x.tone} onClick={() => show(x.part)}><b>{x.n}</b> {x.text}</button>)}</span>
+  return <WmPage className="wm-ss" subTitle={many.length > 0 || watchCount > 0 ? <span className="wm-ss-many" data-testid="sessions-many">
+    {many.map((x) => <button key={x.part} type="button" className="wm-state" data-tone={x.tone} onClick={() => show(x.part)}><b>{x.n}</b> {x.text}</button>)}
+    {watchCount > 0 && <button type="button" className="wm-ss-watch-chip" aria-pressed={!!sift.watched} onClick={() => setSift((s) => ({ ...s, watched: s.watched ? undefined : true }))} data-testid="sessions-filter-watch"><b>{watchCount}</b> 个在帮你盯</button>}
+  </span>
     : rows.length && clear ? `${rows.length} 个会话都空着` : '各台机器上的会话：看它最近做了什么，直接说一句。'}
     extra={lists && !problem?.unavailable && <>
       {(sources.some((s) => s !== 'dsh') || sift.source) && <Select allowClear placeholder="全部来源" aria-label="会话来源"
@@ -203,7 +210,7 @@ export default function Sessions() {
           : row ? <Window key={row.key} row={row} host={host} onOpenHands={openHands} hold={hold} onFile={openFile} onHostAgain={nodesAgain} badge={badgeOf(row, { ...look, open: { ...open.current, stay: false } })} asks={(todos ?? []).filter((t) => t.kind === 'entry' && t.entry.session === row.id) as AskHim[]} pinned={marks.pins.includes(row.key)} onPin={(on) => change((m) => withPin(m, row.key, on))} onRead={onRead} onLetGo={() => dismiss(row)} change={change} onPut={(words, was) => setReady({ id: row.id, words, was })}
           drafts={drafts} onDrafted={draftsAgain} words={ready?.id === row.id ? ready.words : undefined} was={ready?.id === row.id ? ready.was : undefined} why={ready?.id === row.id ? ready.why : undefined} onPlaced={() => setReady(null)} onOpened={land} onTaken={() => { again(row.node); setChase({ node: row.node, till: Date.now() + 10_000 }); }} fold={marks.fold} onFold={(fold) => change((m) => ({ ...m, fold }))}
           onStopped={() => change((m) => withSeen(m, noteStopped(row.key, Math.max(Date.now(), row.at ?? 0))))} onSaid={(r, text) => change((m) => withSeen(m, noteSaid(r, text)))} onChoice={noteChoice} onTold={(at) => change((m) => withSeen(m, letGo(row.key, at)))}
-          me={me} asleep={stillAsleep(row, marks)} onAsleep={() => change((m) => withSeen(m, noteAsleep(row.key, Date.now())))} onActed={() => again(row.node)} onRenamed={(name) => { renamed(row.node, row.id, name); void again(row.node); }} />
+          me={me} asleep={stillAsleep(row, marks)} onAsleep={() => change((m) => withSeen(m, noteAsleep(row.key, Date.now())))} onActed={() => again(row.node)} onRenamed={(name) => { renamed(row.node, row.id, name); void again(row.node); }} onWatched={(w) => { watched(row.node, row.id, w); void again(row.node); }} />
           : reading || looking || !clear ? <Skeleton active className="wm-ss-pad" />
             : <p className="wm-ss-pad wm-ss-quiet">{id && id === fresh ? '开好了，那台还没把它报上来。过一会儿它会出现在左边，这里也会自己打开。'
               : id ? '清单里没有这个会话了，可能已经归档。'
@@ -217,8 +224,8 @@ export default function Sessions() {
   </WmPage>;
 }
 
-/** 机器、客户端和搜索词可以一起筛。 */
-interface Sift { where?: string; source?: string; find: string }
+/** 机器、客户端、「在帮我盯」和搜索词可以一起筛。 */
+interface Sift { where?: string; source?: string; watched?: boolean; find: string }
 const ALL: Sift = { find: '' };
 function List({ lists, rows, look, sift, onSift, reading, clear, picked, onPick, onAllSeen, undone, onUndo }: {
   lists: NodeList[] | null; rows: Row[]; look: Look; sift: Sift; onSift: (sift: Sift) => void; reading: boolean; clear: boolean; picked?: string;
@@ -227,20 +234,20 @@ function List({ lists, rows, look, sift, onSift, reading, clear, picked, onPick,
   /** 「都看过了」；undone：刚才点了什么，还能撤回 */
   onAllSeen: (group: Row[]) => void; undone?: string; onUndo: () => void;
 }) {
-  const { where, source, find } = sift;
-  const filtered = !!(find.trim() || where || source);
+  const { where, source, watched, find } = sift;
+  const filtered = !!(find.trim() || where || source || watched);
   const machines = [...new Map(rows.map((r) => [r.where, r.place]))].sort(([a], [b]) => a.localeCompare(b, 'zh', { numeric: true })), places = placesOf(lists ?? []);
   const site = where && (!source || source === 'dsh') && rows.find((r) => r.where === where && r.site)?.site;
-  const visible = rows.filter((r) => (!where || r.where === where) && (!source || r.harness === source));
+  const visible = rows.filter((r) => (!where || r.where === where) && (!source || r.harness === source) && (!watched || !!r.watch?.enabled));
   const groups = clear ? parts(visible, { ...look, find }) : [];
-  const top = groups.filter((g) => g.part === 'pinned' || g.part === 'waiting'), outside = clear && (!source || source === 'dsh') ? outsideRows(lists ?? [], where, find) : [];
+  const top = groups.filter((g) => g.part === 'pinned' || g.part === 'waiting'), outside = clear && !watched && (!source || source === 'dsh') ? outsideRows(lists ?? [], where, find) : [];
   const group = ({ part, title, rows: mine }: typeof groups[number]) => {
     const name = <h2>{title}<span className="wm-sec-n">{mine.length}</span></h2>;
     const list = <ul>{mine.map((r) => {
       const badge = badgeOf(r, look), [need] = needsOf(r), task = need?.kind === 'asks' && !need.past && r.can.includes('say') ? r.asks?.task : undefined, done = need ? undefined : r.handled?.at(-1);
       return <li key={r.key} className="wm-state wm-state-card" data-tone={badge.tone} data-quiet={badge.quiet} data-part={partOf(r, look)} data-state={badge.state}>
         <button type="button" className="wm-ss-row" aria-current={r.key === picked} data-testid="session-row" onClick={() => onPick(r)}>
-          <SessionOrigin row={r} heading={<span className="wm-ss-name"><b title={r.name}>{r.name}</b><Sign {...badge} />{ago(done?.at ?? movedAt(r))}</span>}>{about(r)}</SessionOrigin>
+          <SessionOrigin row={r} heading={<span className="wm-ss-name"><b title={r.name}>{r.name}</b>{r.watch?.enabled && <span className="wm-ss-watch-tag" data-testid="session-row-watch">盯着</span>}<Sign {...badge} />{ago(done?.at ?? movedAt(r))}</span>}>{about(r)}</SessionOrigin>
           {need ? <span className="wm-ss-ask"><Count text={countText(r)} />{need.ask}{need.about && <i>{need.about}</i>}</span> : done ? <span className="wm-ss-said" data-testid="session-row-answered"><b>{answeredBy(done)}</b><i>问的是：{plain(done.ask)}</i></span> : r.said && <span className="wm-ss-said">{plain(r.said.text)}</span>}
         </button>
         {/* 只放进输入框，由他点「发出」 */}
@@ -277,7 +284,7 @@ function List({ lists, rows, look, sift, onSift, reading, clear, picked, onPick,
           <div className="wm-ss-row"><SessionOrigin row={{ ...s, harness: 'dsh' }} heading={<span className="wm-ss-name"><b title={s.name}>{s.name}</b></span>}>{s.where} · {goalLine(s.goal)}</SessionOrigin></div>
           <Button size="small" {...siteOf(s)} target="_blank" rel="noopener noreferrer">在 DSH 打开</Button>
         </li>)}</ul></details>}
-      {!reading && clear && !groups.length && !outside.length && <p className="wm-ss-quiet">{filtered ? '没有找到，换个条件再看。' : lists?.length ? '这些机器上没有会话。' : '还没有登记节点。'}</p>}
+      {!reading && clear && !groups.length && !outside.length && <p className="wm-ss-quiet">{watched && !find.trim() && !where && !source ? '没有正在「帮我盯」的会话。' : filtered ? '没有找到，换个条件再看。' : lists?.length ? '这些机器上没有会话。' : '还没有登记节点。'}</p>}
       {clear && lists?.filter((l) => l.problem).map((l) => <p key={l.node.id} className="wm-ss-quiet" title={places.get(l.node.id)!.place} data-testid="session-node-problem">{places.get(l.node.id)!.where}：{l.problem}{l.sessions ? '上面是上次读到的。' : ''}</p>)}
       {lists?.some((l) => l.truncated) && <p className="wm-ss-quiet">有的机器会话太多，只列了最近的。</p>}
     </div>
@@ -285,7 +292,7 @@ function List({ lists, rows, look, sift, onSift, reading, clear, picked, onPick,
 }
 
 /** onOpened：把关掉的接上了；onTaken：批了一步，清单勤着读几遍；why：放进输入框的那句为什么没说成。me：是谁在看；onActed：对它说了、停了；onStopped：停成了。自己停的，没答完也不放进「等你」；onChoice：窗口里看到它停下来让他选、有人选了、过了时间；onTold：说成了一句，那以前让他选的就算回过了；onAsleep：话没送到，没叫醒它，asleep：那以后它还没动过；onDrafted：一份草稿发了、不用了；onLetGo：没答完的、它在等回话的不用管了；onSaid：说成了一句，它问过的几件哪几件算答过了；words：点的、要放进输入框的一句，was 是它要换掉的那句，放好了说一声（onPlaced）；fold：「当前任务」收没收起，没点过的看窗口高矮；host：它所在的节点，给了市场哪几样委托；onOpenHands：要开通哪一样；onHostAgain：那台没让换，给没给委托再读一遍；onFile：点了它写着的一个文件；hold：窗口好了，把「眼前那一句留在原处」放在这里 */
-interface Acts { me: string; host?: NodeRow; onOpenHands: (what: Use) => void; onFile: (r: Row, file: FileAsked) => void; hold: MutableRefObject<() => void>; onHostAgain: () => void; onOpened: (to: Landing) => void; onTaken: () => void; why?: string; onRead: OnRead; onActed: () => void; onRenamed: (name: string) => void; onStopped: () => void; onChoice: (r: Row, choice: Choice | null) => void; onTold: (at: number) => void; onSaid: (r: Row, text: string) => void; asleep: boolean; onAsleep: () => void; drafts: Drafts | null; onDrafted: () => void; words?: string; was?: string; onPlaced: () => void; fold?: boolean; onFold: (fold: boolean) => void }
+interface Acts { me: string; host?: NodeRow; onOpenHands: (what: Use) => void; onFile: (r: Row, file: FileAsked) => void; hold: MutableRefObject<() => void>; onHostAgain: () => void; onOpened: (to: Landing) => void; onTaken: () => void; why?: string; onRead: OnRead; onActed: () => void; onRenamed: (name: string) => void; onWatched: (watch: SessionWatch | null) => void; onStopped: () => void; onChoice: (r: Row, choice: Choice | null) => void; onTold: (at: number) => void; onSaid: (r: Row, text: string) => void; asleep: boolean; onAsleep: () => void; drafts: Drafts | null; onDrafted: () => void; words?: string; was?: string; onPlaced: () => void; fold?: boolean; onFold: (fold: boolean) => void }
 /** 去那台的 DSH：平常就是一个链接。刚才从这里没叫醒它的（asleep）先问一句，开不开由他定。first：开之前先办的，没办成就不开 */
 function ToDsh({ row, asleep, first, children, ...button }: { row: Row; asleep?: boolean; first?: () => Promise<boolean>; children: ReactNode; size?: 'small'; 'data-testid'?: string }) {
   const to = siteOf(row), go = () => window.open(to.href, '_blank', 'noopener,noreferrer');
@@ -307,6 +314,16 @@ interface Marked { change: (to: (m: Marks) => Marks) => void; onPut: (words: str
 function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPut, ...acts }: Acts & Marked & { row: Row; badge: Badge; asks: readonly AskHim[]; pinned: boolean; onPin: (on: boolean) => void; onLetGo: () => void }) {
   const { message } = App.useApp();
   const [stop, setStop] = useState<(() => void) | null>(null), [halting, setHalting] = useState(false), [shut, setShut] = useState(false), laid = useRef<readonly string[]>([]);
+  const [watchBusy, setWatchBusy] = useState(false);
+  const isWatched = !!row.watch?.enabled, canNudge = watchCanNudge(row), watchInfo = row.watch?.enabled ? watchLine(row.watch, canNudge) : null;
+  const toggleWatch = async () => {
+    if (watchBusy) return;
+    setWatchBusy(true);
+    const r = await setSessionWatch(row.node, row.id, !isWatched, byHand(true));
+    setWatchBusy(false);
+    if (r.ok) acts.onWatched(r.data);
+    else void message.warning(r.text, 6);
+  };
   const [renaming, setRenaming] = useState<'edit' | 'saving' | null>(null), [draftName, setDraftName] = useState(''), [renameErr, setRenameErr] = useState<string | null>(null), [renameConfirm, setRenameConfirm] = useState<string | null>(null);
   const renameBox = useRef<InputRef>(null), renameAbort = useRef<AbortController | null>(null);
   useEffect(() => () => { renameAbort.current?.abort(); }, []);
@@ -398,6 +415,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
       >{about(row, true)}</SessionOrigin>
       {count && strip.length > 0 ? <button type="button" className="wm-state wm-ss-n" data-tone={toneOf('waiting')} aria-expanded={!shut} title={shut ? '看是哪几件' : '先收起来'} onClick={() => setShut(!shut)} data-testid="session-n">{count}<DownOutlined rotate={shut ? 0 : 180} /></button> : <Count text={count} />}
       <div className="wm-ss-acts">
+        <Button size="small" type={isWatched ? 'primary' : 'default'} loading={watchBusy} aria-pressed={isWatched} title={!canNudge ? WATCH_NO_NUDGE : undefined} onClick={() => { void toggleWatch(); }} data-testid="session-watch">{isWatched ? '在帮你盯' : '帮我盯'}</Button>
         <Button size="small" onClick={() => onPin(!pinned)} data-testid="session-pin">{pinned ? '不再钉住' : '钉在最上面'}</Button>
         {row.url ? <Button size="small" href={row.url} target="_blank" rel="noopener noreferrer">去它自己的界面</Button>
           : row.site && <ToDsh size="small" row={row} asleep={acts.asleep}>在 DSH 打开</ToDsh>}
@@ -407,6 +425,10 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
       </div>
       {renameConfirm && <div className="wm-ss-rename-note wm-ss-quiet" role="status" data-testid="session-rename-confirm">去那台电脑点「允许」（短码 {renameConfirm}）</div>}
       {renameErr && <div className="wm-ss-rename-err" role="alert" data-testid="session-rename-error">{renameErr}</div>}
+      {watchInfo && <div className="wm-ss-watch-line" data-stale={watchInfo.stale ? 'true' : undefined} data-testid="session-watch-line">
+        <span className="wm-ss-watch-status" title={watchInfo.title} data-testid="session-watch-status">{watchInfo.text}</span>
+        {watchInfo.hint && <span className="wm-ss-watch-hint" data-testid="session-watch-hint">{watchInfo.hint}</span>}
+      </div>}
     </header>
     {strip.length > 0 && <div className="wm-state wm-ss-todo" data-tone={toneOf('waiting')} hidden={shut} data-testid="session-todo">{strip.map(card)}
       {!!row.older?.length && <details data-testid="session-older"><summary>更早问过、还没答的 {row.older.length} 件</summary>{row.older.map((a) => owed(needOfAsk(a, { past: true })))}</details>}</div>}

@@ -266,6 +266,7 @@
       "GET /api/node-sessions/model  -> node-session.model-look  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/model  -> node-session.model  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/rename  -> node-session.rename  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "POST /api/node-sessions/watch  -> node-session.watch  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/files  -> node-session.file-list  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/file  -> node-session.file-read  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/pair  -> node-session.pair  admin  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
@@ -472,6 +473,8 @@
     "session_list  read",
     "session_read  read",
     "session_say  write",
+    "session_watch_list  read",
+    "session_watch_note  write",
     "skill_download  read",
     "skill_file_put  admin",
     "skill_install_plan  read",
@@ -871,6 +874,13 @@
         "why": "各节点上有哪些会话只给属主看：会话里是各处的业务内容，管理层、系统管理员也看不到；管理口令、本机命令行都不是属主本人"
       },
       {
+        "action": "node-session.machines",
+        "only": [
+          "owner"
+        ],
+        "why": "各台机器的 CPU、内存与 DSH 服务水位和会话清单属同一属主面，只给属主本人看"
+      },
+      {
         "action": "node-session.read",
         "only": [
           "owner"
@@ -960,6 +970,13 @@
           "owner"
         ],
         "why": "改会话名字只有属主本人能做：改了同步到那台电脑上的对应程序，节点上写的是他本人改的"
+      },
+      {
+        "action": "node-session.watch",
+        "only": [
+          "owner"
+        ],
+        "why": "开关会话「帮我盯」只有属主本人能做，智能体只能读名单、写看过记录"
       },
       {
         "action": "node-session.file-list",

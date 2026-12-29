@@ -2574,7 +2574,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "18458", "etag": "W/\"481a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "19003", "etag": "W/\"4a3b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "gateway": "on",
               "session": "replay-none",
@@ -2683,6 +2683,8 @@
                 { "name": "session_list", "description": "看各节点上有哪些会话：在干活还是停着、在等什么、最后说了什么。", "category": "read", "granted": false },
                 { "name": "session_read", "description": "读一个会话最近说了什么，从旧到新，一页一页往前翻。", "category": "read", "granted": false },
                 { "name": "session_say", "description": "用你自己的名字对一个会话说一句，睡着的会叫醒。", "category": "write", "granted": false },
+                { "name": "session_watch_list", "description": "看属主打开了「帮我盯」的会话名单：节点、会话全号、谁开的、几点开的、最近一次谁看的、几点、做了什么、下次几点看、最后一次谁替他说的话和几点。", "category": "read", "granted": false },
+                { "name": "session_watch_note", "description": "给一个正在「帮我盯」的会话写「看过」记录：谁看的自动记为当前登记名，写明做了什么（120 字以内）与可选的下次巡看时刻；", "category": "write", "granted": false },
                 { "name": "knowledge_tree_search", "description": "碰到团队里的名词、业务说法拿不准时，先查这里：按关键词搜知识树的领域名、名词和解释。", "category": "read", "granted": true, "always_allowed": true },
                 { "name": "knowledge_tree_get", "description": "碰到团队里的名词、业务说法拿不准时，先查这里：看知识树总览或按领域编号读全部名词和完整解释（含每条的 version 与 locked）。", "category": "read", "granted": true, "always_allowed": true },
                 { "name": "knowledge_tree_write", "description": "往知识树新写词条、修改已有词条或修改领域名。", "category": "write", "granted": true, "always_allowed": true },
@@ -3954,7 +3956,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "90955", "etag": "W/\"1634b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "94488", "etag": "W/\"17118-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "openapi": "3.1.0",
               "info": { "title": "workbench-market MCP tools (REST)", "version": "0.1.0", "description": "与 /mcp 同一批工具、同一个会话令牌（Authorization: Bearer <会话令牌>）。含两部分：文件与资源接口（大文件原始字节上传、二进制下载支持 Range/ETag、列文件/读台数据/读 SOP run，授权映射到对应工具）与工具映射（每个工具一个 POST /api/mcp-rest/tools/{name}）。只列当前会话可调用的；缺权限时调 access_info 查看目录、用 access_request 申请。" },
@@ -5495,6 +5497,63 @@
                               "session": { "type": "string", "description": "会话编号，写全：session_list 里的 id（会话页地址里 s= 后面的）" },
                               "text": { "type": "string", "description": "要说的话，4000 字以内。先写清做完是什么样、下一步做什么" },
                               "how": { "type": "string", "enum": ["queue", "steer"], "description": "它正在干活时怎么送：queue 排到这一轮后面（不写就是它），steer 现在插进去" }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "responses": {
+                      "200": { "description": "工具结果（本地工具为业务对象 JSON；上游工具为其 MCP 结果 {content}）", "content": { "application/json": { "schema": {} } } },
+                      "400": { "$ref": "#/components/responses/BadRequest" },
+                      "401": { "$ref": "#/components/responses/Unauthorized" },
+                      "403": { "$ref": "#/components/responses/Forbidden" },
+                      "404": { "$ref": "#/components/responses/NotFound" }
+                    }
+                  }
+                },
+                "/api/mcp-rest/tools/session_watch_list": {
+                  "post": {
+                    "tags": ["tools"],
+                    "operationId": "session_watch_list",
+                    "summary": "看属主打开了「帮我盯」的会话名单：节点、会话全号、谁开的、几点开的、最近一次谁看的、几点、做了什么、下次几点看、最后一次谁替他说的话和几点。节点暂不可达、超过三天没动的也在名单里。只能读，不能替属主开关。",
+                    "description": "看属主打开了「帮我盯」的会话名单：节点、会话全号、谁开的、几点开的、最近一次谁看的、几点、做了什么、下次几点看、最后一次谁替他说的话和几点。节点暂不可达、超过三天没动的也在名单里。只能读，不能替属主开关。",
+                    "x-category": "read",
+                    "x-granted": true,
+                    "requestBody": {
+                      "required": false,
+                      "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "properties": { "node": { "type": "string", "description": "哪个节点：session_list 里的 node（会话页地址里 node= 后面的），或者它的主机:端口" } } } } }
+                    },
+                    "responses": {
+                      "200": { "description": "工具结果（本地工具为业务对象 JSON；上游工具为其 MCP 结果 {content}）", "content": { "application/json": { "schema": {} } } },
+                      "400": { "$ref": "#/components/responses/BadRequest" },
+                      "401": { "$ref": "#/components/responses/Unauthorized" },
+                      "403": { "$ref": "#/components/responses/Forbidden" },
+                      "404": { "$ref": "#/components/responses/NotFound" }
+                    }
+                  }
+                },
+                "/api/mcp-rest/tools/session_watch_note": {
+                  "post": {
+                    "tags": ["tools"],
+                    "operationId": "session_watch_note",
+                    "summary": "给一个正在「帮我盯」的会话写「看过」记录：谁看的自动记为当前登记名，写明做了什么（120 字以内）与可选的下次巡看时刻；带 said: true 时一并记下最后一次谁替他说的话和几点（由服务端按当前登记名与当前时间写入）。只能写属主已打开「",
+                    "description": "给一个正在「帮我盯」的会话写「看过」记录：谁看的自动记为当前登记名，写明做了什么（120 字以内）与可选的下次巡看时刻；带 said: true 时一并记下最后一次谁替他说的话和几点（由服务端按当前登记名与当前时间写入）。只能写属主已打开「帮我盯」的会话，关掉后写入会被拒，也不能替属主开关。",
+                    "x-category": "write",
+                    "x-granted": true,
+                    "requestBody": {
+                      "required": false,
+                      "content": {
+                        "application/json": {
+                          "schema": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["node", "session", "action"],
+                            "properties": {
+                              "node": { "type": "string", "description": "哪个节点：session_list 里的 node（会话页地址里 node= 后面的），或者它的主机:端口" },
+                              "session": { "type": "string", "description": "会话编号，写全：session_list 里的 id（会话页地址里 s= 后面的）" },
+                              "action": { "type": "string", "description": "做了什么，1 到 120 字（单行）" },
+                              "next_check_at": { "type": "string", "description": "下次几点看（可选，带时区的 ISO 时间字符串）" },
+                              "said": { "type": "boolean", "description": "是否记录本次替属主对会话说了话（可选，true 时由服务端记当前登记名与时间）" }
                             }
                           }
                         }
