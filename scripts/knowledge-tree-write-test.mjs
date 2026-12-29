@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict';
 import { rmSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { spawn } from './owned-script-fixture.mjs';
 import { freePort } from './lib/free-port.mjs';
@@ -19,6 +20,249 @@ const OUT = join(ROOT, 'tmp', 'knowledge-tree-write-test');
 const PRELOAD = join(ROOT, 'scripts', 'identity-fake-preload.mjs');
 const ADMIN_TOKEN = 'kt-write-test-admin-token-0123456789abcdef';
 const REMOTE = { 'x-forwarded-for': '192.0.2.88' };
+
+if (process.argv.includes('--service-recovery')) {
+  const { svc } = await import('../server/src/context.ts');
+  const { benchStore, closeBenchStores } = await import('../server/src/services/bench-store.ts');
+  const { KNOWLEDGE_TREE_BENCH, MCP_WRITE_OPS_RETENTION_MS } = await import('../server/src/services/knowledge-tree.ts');
+  const ktree = svc('knowledgeTree');
+  const adminActor = { by: 'admin-token', name: '管理员' };
+  const botActor = { by: 'mcp:session:42', name: '小恢复（智能体）' };
+  const otherActor = { by: 'mcp:session:99', name: '别人（智能体）' };
+
+  try {
+    // 1. approveProposal 三个 failAfter 断点（domain / knowledge / growth）逐一中断再恢复：零重复且最终标 approved
+    const rootRes = await ktree.createBranch(
+      { parent_id: 0, name: '恢复根域', meta_domain_id: 'meta-evidence', initial_knowledge: [{ term: '根词', definition: '根解释' }] },
+      adminActor,
+    );
+    assert.equal(rootRes.ok, true);
+    let parentId = rootRes.domain.id;
+
+    for (const point of ['domain', 'knowledge', 'growth']) {
+      const propName = `断点恢复枝-${point}`;
+      const propRes = await ktree.proposeBranch(
+        {
+          parent_id: parentId,
+          name: propName,
+          meta_domain_id: 'meta-evidence',
+          initial_knowledge: [
+            { term: `恢复词A-${point}`, definition: `断点 ${point} 第一条解释` },
+            { term: `恢复词B-${point}`, definition: `断点 ${point} 第二条解释` },
+          ],
+          why: `测试 approveProposal 在 ${point} 断点后恢复`,
+          request_id: `req-recover-${point}`,
+        },
+        botActor,
+      );
+      assert.equal(propRes.ok, true, `propose ${point} failed: ${JSON.stringify(propRes)}`);
+      const propId = propRes.proposal.id;
+
+      let crashed = false;
+      try {
+        await ktree.approveProposal(propId, adminActor, true, Date.now(), { failAfter: point });
+      } catch (e) {
+        crashed = String(e?.message || e).includes(`SIMULATED_CRASH_AFTER_${point.toUpperCase()}`);
+      }
+      assert.equal(crashed, true, `approveProposal failAfter=${point} 必须抛模拟中断`);
+
+      // 中断后申请仍是 pending
+      const midProp = await ktree.getProposal(propId);
+      assert.equal(midProp.ok, true);
+      assert.equal(midProp.proposal.status, 'pending', `断点 ${point} 中断后 proposal 仍为 pending`);
+
+      // 再次同意：认得出是这条申请自己长的，续写补齐、不长第二根、补标 approved
+      const recovered = await ktree.approveProposal(propId, adminActor, true, Date.now());
+      assert.equal(recovered.ok, true, `断点 ${point} 恢复同意失败: ${JSON.stringify(recovered)}`);
+      assert.equal(recovered.proposal.status, 'approved');
+      assert.equal(recovered.proposal.created_domain_id, recovered.domain.id);
+      const tree = await ktree.getTree();
+      const sameName = tree.domains.filter((d) => d.parent_id === parentId && d.name === propName);
+      assert.equal(sameName.length, 1, `断点 ${point} 恢复后绝不能长出第二根`);
+      assert.equal(sameName[0].knowledge.length, 2, `断点 ${point} 恢复后 2 条初始词条须完整且无重复`);
+      const rings = await ktree.getRings();
+      const depthEvents = rings.events.filter((e) => e.event_type === 'breakthrough' && e.depth === recovered.domain.depth);
+      assert.equal(depthEvents.length, 1, `断点 ${point} 恢复后破层年轮事件恰 1 条，无重复`);
+
+      // 下一断点挂在这根刚长出的枝下，确保每次都触发破层（验证 growth 断点真实写入年轮后断开再续写）
+      parentId = recovered.domain.id;
+    }
+
+    // 别人或不同 request_id 已长出同名枝时，pending 申请同意仍必须拒 409 domain_duplicate
+    const otherProp = await ktree.proposeBranch(
+      {
+        parent_id: rootRes.domain.id,
+        name: '他人占名枝',
+        meta_domain_id: 'meta-evidence',
+        initial_knowledge: [{ term: '占名词', definition: '解释' }],
+        why: '测试他人同名冲突',
+        request_id: 'req-other-conflict',
+      },
+      botActor,
+    );
+    assert.equal(otherProp.ok, true);
+    const otherDirect = await ktree.createBranch(
+      {
+        parent_id: rootRes.domain.id,
+        name: '他人占名枝',
+        meta_domain_id: 'meta-evidence',
+        initial_knowledge: [{ term: '别人词', definition: '别人先种了' }],
+        request_id: 'req-different',
+      },
+      otherActor,
+    );
+    assert.equal(otherDirect.ok, true);
+    const dupApprove = await ktree.approveProposal(otherProp.proposal.id, adminActor, true, Date.now());
+    assert.equal(dupApprove.ok, false);
+    assert.equal(dupApprove.http, 409);
+    assert.equal(dupApprove.code, 'domain_duplicate');
+
+    // 2. mcp_write_ops：7 天过期清理 + result_json 不存全文 + 重发按编号现读
+    const t0 = 1_700_000_000_000;
+    const secretDefSentinel = 'UNIQUE_FULL_DEFINITION_SHOULD_NOT_BE_STORED_IN_WRITE_OPS';
+    const wOld = await ktree.addKnowledge(
+      {
+        domain_id: rootRes.domain.id,
+        term: '七天前词条',
+        definition: secretDefSentinel,
+        why: '测试 7 天清理',
+        request_id: 'req-old-7d',
+      },
+      botActor,
+      t0,
+      { enforceRateLimit: true, requireWhy: true, requireRequestId: true },
+    );
+    assert.equal(wOld.ok, true);
+
+    const s = await benchStore(KNOWLEDGE_TREE_BENCH);
+    const opsBefore = await s.query({ dataset: 'mcp_write_ops', limit: 100 });
+    const oldOpRow = opsBefore.rows.find((r) => r.request_id === 'req-old-7d');
+    assert.ok(oldOpRow, '刚写入的 mcp_write_ops 记录应存在');
+    assert.equal(String(oldOpRow.result_json).includes(secretDefSentinel), false, 'result_json 不应存词条全文');
+    assert.equal(String(oldOpRow.result_json).includes('七天前词条'), false, 'result_json 不应存名词全文');
+
+    // 在 7 天内修改该词条后，拿原 request_id 重发 addKnowledge → 按编号现读到最新内容（v2），证明确实现读而非吃旧快照
+    const t1 = t0 + 60_000;
+    const upd = await ktree.updateKnowledge(
+      {
+        id: wOld.entry.id,
+        version: 1,
+        definition: '现读验证第二版解释',
+        why: '测试重发按编号现读',
+        request_id: 'req-upd-live-read',
+      },
+      botActor,
+      t1,
+      { enforceRateLimit: true, requireRequestId: true },
+    );
+    assert.equal(upd.ok, true);
+    const opsAfterUpd = await s.query({ dataset: 'mcp_write_ops', limit: 100 });
+    const updOpRow = opsAfterUpd.rows.find((r) => r.request_id === 'req-upd-live-read');
+    assert.ok(updOpRow);
+    assert.equal(String(updOpRow.result_json).includes('现读验证第二版解释'), false, 'updateKnowledge 的 result_json 不应存全文');
+
+    const replayCreate = await ktree.addKnowledge(
+      {
+        domain_id: rootRes.domain.id,
+        term: '七天前词条',
+        definition: secretDefSentinel,
+        why: '测试重发按编号现读',
+        request_id: 'req-old-7d',
+      },
+      botActor,
+      t1 + 1000,
+      { enforceRateLimit: true, requireWhy: true, requireRequestId: true },
+    );
+    assert.equal(replayCreate.ok, true);
+    assert.equal(replayCreate.replayed, true);
+    assert.equal(replayCreate.entry.id, wOld.entry.id);
+    assert.equal(replayCreate.entry.version, 2, '重发应按编号现读到当前 v2');
+    assert.equal(replayCreate.entry.definition, '现读验证第二版解释');
+
+    // 8 天后发生一次写入 → 顺手清掉 > 7 天的 mcp_write_ops 旧记录
+    const t8d = t0 + MCP_WRITE_OPS_RETENTION_MS + 86_400_000;
+    const wNew = await ktree.addKnowledge(
+      {
+        domain_id: rootRes.domain.id,
+        term: '八天后词条',
+        definition: '触发清理超过 7 天的写台账',
+        why: '测试顺手清理',
+        request_id: 'req-new-8d',
+      },
+      botActor,
+      t8d,
+      { enforceRateLimit: true, requireWhy: true, requireRequestId: true },
+    );
+    assert.equal(wNew.ok, true);
+    const opsAfterPrune = await s.query({ dataset: 'mcp_write_ops', limit: 100 });
+    assert.equal(opsAfterPrune.rows.some((r) => r.request_id === 'req-old-7d'), false, '超过 7 天的旧写入记录须被清理');
+    assert.equal(opsAfterPrune.rows.some((r) => r.request_id === 'req-upd-live-read'), false, '超过 7 天的旧更新记录须被清理');
+    assert.equal(opsAfterPrune.rows.some((r) => r.request_id === 'req-new-8d'), true, '7 天内的新记录须保留');
+
+    // 3. 中断遗留的孤儿留底（to_version > 当前版本）：listRevisions 不显示、getTree.revision_count 不计、revertRevision 拒 404
+    const orphanEntryRevRes = await s.append('knowledge_revisions', [{
+      target_kind: 'knowledge',
+      target_id: wOld.entry.id,
+      domain_id: rootRes.domain.id,
+      from_version: 2,
+      to_version: 3, // 当前实际 version=2，模拟写留底后更新行前断开
+      before_term: '七天前词条',
+      before_definition: '现读验证第二版解释',
+      after_term: '孤儿未提交名词',
+      after_definition: '孤儿未提交解释',
+      why: '模拟中断孤儿留底',
+      actor_by: botActor.by,
+      actor_name: botActor.name,
+      created_at: t8d,
+      request_id: 'req-orphan-k',
+      reverted_from_revision_id: 0,
+    }], { actor: 'test', at: t8d, idemKey: 'test-orphan-k', note: '注入孤儿词条留底' });
+    const orphanEntryRevId = orphanEntryRevRes.ids[0];
+
+    const orphanDomRevRes = await s.append('knowledge_revisions', [{
+      target_kind: 'domain',
+      target_id: rootRes.domain.id,
+      domain_id: rootRes.domain.id,
+      from_version: 1,
+      to_version: 2, // 领域当前实际 version=1
+      before_term: '恢复根域',
+      before_definition: '',
+      after_term: '孤儿未提交域名',
+      after_definition: '',
+      why: '模拟领域中断孤儿留底',
+      actor_by: botActor.by,
+      actor_name: botActor.name,
+      created_at: t8d,
+      request_id: 'req-orphan-d',
+      reverted_from_revision_id: 0,
+    }], { actor: 'test', at: t8d, idemKey: 'test-orphan-d', note: '注入孤儿领域留底' });
+    const orphanDomRevId = orphanDomRevRes.ids[0];
+
+    const entryRevs = await ktree.listRevisions('knowledge', wOld.entry.id);
+    assert.equal(entryRevs.length, 1, `词条留底只应显示 1 条（to_version <= 2），实际 ${entryRevs.length}`);
+    assert.equal(entryRevs.some((r) => r.id === orphanEntryRevId), false, '孤儿词条留底不应显示');
+
+    const domRevs = await ktree.listRevisions('domain', rootRes.domain.id);
+    assert.equal(domRevs.length, 0, `领域留底应过滤孤儿行（0 条），实际 ${domRevs.length}`);
+
+    const treeCheck = await ktree.getTree();
+    const rootNode = treeCheck.domains.find((d) => d.id === rootRes.domain.id);
+    assert.equal(rootNode.revision_count, 0, 'getTree 领域 revision_count 不计孤儿留底');
+    const oldEntryNode = rootNode.knowledge.find((k) => k.id === wOld.entry.id);
+    assert.equal(oldEntryNode.revision_count, 1, 'getTree 词条 revision_count 不计孤儿留底');
+
+    const revOrphanK = await ktree.revertRevision(orphanEntryRevId, adminActor, true, '不应退回孤儿留底', t8d);
+    assert.equal(revOrphanK.ok, false);
+    assert.equal(revOrphanK.http, 404);
+    const revOrphanD = await ktree.revertRevision(orphanDomRevId, adminActor, true, '不应退回孤儿领域留底', t8d);
+    assert.equal(revOrphanD.ok, false);
+    assert.equal(revOrphanD.http, 404);
+  } finally {
+    await closeBenchStores();
+  }
+  console.log('SERVICE_RECOVERY_OK');
+  process.exit(0);
+}
 
 let pass = 0;
 let fail = 0;
@@ -356,6 +600,77 @@ async function main() {
       // 解锁主域后立刻恢复可写
       assert.equal((await c.admin('POST', `/api/knowledge-tree/domains/${rootId}/lock`, { locked: false })).status, 200);
       assert.equal((await c.admin('POST', `/api/knowledge-tree/knowledge/${entry1Id}/lock`, { locked: false })).status, 200);
+
+      // 补测变异防线 1：锁着的枝不能撤（withdrawDomain 枝锁）+ 枝里有锁着词条时不能连枝撤（点名哪几条，解锁后可撤）
+      const leafRes = await c.admin('POST', '/api/knowledge-tree/branches', {
+        parent_id: rootId,
+        name: '锁撤测试叶枝',
+        meta_domain_id: 'meta-evidence',
+        initial_knowledge: [
+          { term: '受保护词条甲', definition: '被锁后不可随枝一起撤回。' },
+          { term: '普通词条乙', definition: '未锁词条。' },
+        ],
+      });
+      assert.equal(leafRes.status, 201, leafRes.raw);
+      const leafId = leafRes.json.domain.id;
+      const leafEntryId = leafRes.json.knowledge.find((k) => k.term === '受保护词条甲').id;
+
+      // 1a. 锁住枝本身 → 管理员也不可撤（409 domain_locked）
+      assert.equal((await c.admin('POST', `/api/knowledge-tree/domains/${leafId}/lock`, { locked: true })).status, 200);
+      const wdLockedBranch = await c.admin('POST', `/api/knowledge-tree/domains/${leafId}/withdraw`, {});
+      ok('[M-branch-withdraw-lock] 锁着的枝不能撤回（409 domain_locked）',
+        wdLockedBranch.status === 409 && wdLockedBranch.json?.error === 'domain_locked',
+        `${wdLockedBranch.status}:${wdLockedBranch.raw.slice(0, 160)}`);
+      assert.equal((await c.admin('POST', `/api/knowledge-tree/domains/${leafId}/lock`, { locked: false })).status, 200);
+
+      // 1b. 枝没锁，但里面有锁住的词条 → 拒绝撤枝并点名锁住的词条；解锁该词条后可撤
+      assert.equal((await c.admin('POST', `/api/knowledge-tree/knowledge/${leafEntryId}/lock`, { locked: true })).status, 200);
+      const wdHasLockedEntry = await c.admin('POST', `/api/knowledge-tree/domains/${leafId}/withdraw`, {});
+      ok('[Review-1] 枝内有锁住词条时拒绝撤回（409 domain_has_locked_knowledge）并点名锁住的词条',
+        wdHasLockedEntry.status === 409 && wdHasLockedEntry.json?.error === 'domain_has_locked_knowledge'
+        && String(wdHasLockedEntry.json?.message || '').includes('受保护词条甲'),
+        `${wdHasLockedEntry.status}:${wdHasLockedEntry.raw.slice(0, 200)}`);
+      assert.equal((await c.admin('POST', `/api/knowledge-tree/knowledge/${leafEntryId}/lock`, { locked: false })).status, 200);
+      const wdLeafAfterUnlock = await c.admin('POST', `/api/knowledge-tree/domains/${leafId}/withdraw`, {});
+      ok('[Review-1] 解锁枝内词条后撤回该枝成功（200）', wdLeafAfterUnlock.status === 200, `${wdLeafAfterUnlock.status}`);
+
+      // 补测变异防线 2：锁着的词条不能退回旧版（revertRevision 词条锁 + 所属枝锁 + 领域改名退回及锁拦）
+      const revTargetEdit = await c.restCall(s1.token, 'knowledge_tree_write', {
+        knowledge_id: entry1Id, version: 1, definition: '为测锁退回修改的第二版。', why: '制造一条可退回留底', request_id: 'req-rev-lock-prep',
+      });
+      assert.equal(revTargetEdit.status, 200, revTargetEdit.raw);
+      const entry1RevId = revTargetEdit.json.revision_id;
+
+      // 2a. 锁词条本身 → 退回拒 409 entry_locked
+      assert.equal((await c.admin('POST', `/api/knowledge-tree/knowledge/${entry1Id}/lock`, { locked: true })).status, 200);
+      const revLockedEntry = await c.admin('POST', `/api/knowledge-tree/revisions/${entry1RevId}/revert`, {});
+      ok('[M-revert-entry-lock] 锁着的词条不能退回旧版（409 entry_locked）',
+        revLockedEntry.status === 409 && revLockedEntry.json?.error === 'entry_locked',
+        `${revLockedEntry.status}:${revLockedEntry.raw.slice(0, 160)}`);
+      assert.equal((await c.admin('POST', `/api/knowledge-tree/knowledge/${entry1Id}/lock`, { locked: false })).status, 200);
+
+      // 2b. 词条未锁但所属领域锁住 → 退回词条拒 409 domain_locked
+      assert.equal((await c.admin('POST', `/api/knowledge-tree/domains/${rootId}/lock`, { locked: true })).status, 200);
+      const revUnderLockedDom = await c.admin('POST', `/api/knowledge-tree/revisions/${entry1RevId}/revert`, {});
+      ok('[M-revert-domain-lock] 所属领域锁定时词条不能退回旧版（409 domain_locked）',
+        revUnderLockedDom.status === 409 && revUnderLockedDom.json?.error === 'domain_locked',
+        `${revUnderLockedDom.status}:${revUnderLockedDom.raw.slice(0, 160)}`);
+      assert.equal((await c.admin('POST', `/api/knowledge-tree/domains/${rootId}/lock`, { locked: false })).status, 200);
+
+      // 2c. 改领域名留底：领域锁定时退回拒 409 domain_locked；解锁后退回恢复旧名并升版本号、留底不删
+      const childDomRevs = (await c.asAlpha('GET', `/api/knowledge-tree/revisions?kind=domain&target_id=${childId}`)).json.revisions;
+      assert.ok(childDomRevs.length >= 1, '子域应有改名留底');
+      const childDomRevId = childDomRevs[0].id;
+      assert.equal((await c.admin('POST', `/api/knowledge-tree/domains/${childId}/lock`, { locked: true })).status, 200);
+      const revLockedDomName = await c.admin('POST', `/api/knowledge-tree/revisions/${childDomRevId}/revert`, {});
+      assert.equal((await c.admin('POST', `/api/knowledge-tree/domains/${childId}/lock`, { locked: false })).status, 200);
+      const revDomNameOk = await c.admin('POST', `/api/knowledge-tree/revisions/${childDomRevId}/revert`, {});
+      const childDomRevsAfter = (await c.asAlpha('GET', `/api/knowledge-tree/revisions?kind=domain&target_id=${childId}`)).json.revisions;
+      ok('[M-revert-domain-rename] 锁着的领域不能退回改名（409 domain_locked），解锁后退回恢复旧名并保留全部留底',
+        revLockedDomName.status === 409 && revLockedDomName.json?.error === 'domain_locked'
+        && revDomNameOk.status === 200 && revDomNameOk.json?.domain?.name === '风控子域'
+        && revDomNameOk.json?.domain?.version === 3 && childDomRevsAfter.length === childDomRevs.length + 1,
+        `locked=${revLockedDomName.status}/${revLockedDomName.json?.error},ok=${revDomNameOk.status}/${revDomNameOk.json?.domain?.name}/v${revDomNameOk.json?.domain?.version}`);
     }
 
     console.log('三、分叉审批防线：不绕过、不进年轮/搜索、非管理员不能批、双批只长一根、批前重核父域、待审≤5、进「关注」（M4/M5/M6/M7/M8/M17）');
@@ -432,17 +747,19 @@ async function main() {
         approveWhileLocked.status === 409 && approveWhileLocked.json.error === 'domain_locked', `${approveWhileLocked.status}:${approveWhileLocked.raw.slice(0, 140)}`);
       assert.equal((await c.admin('POST', `/api/knowledge-tree/domains/${rootId}/lock`, { locked: false })).status, 200);
 
-      // M7: 并发同意两次只长一根（1 个 200，1 个 409）
+      // M7: 并发同意两次只长一根（1 个 200，1 个 409 proposal_already_decided）
       const [ap1, ap2] = await Promise.all([
         c.admin('POST', `/api/knowledge-tree/proposals/${propId}/approve`, {}),
         c.admin('POST', `/api/knowledge-tree/proposals/${propId}/approve`, {}),
       ]);
+      const loser = ap1.status === 409 ? ap1 : ap2;
       const statuses = [ap1.status, ap2.status].sort();
       const afterApproveTree = (await c.asAlpha('GET', '/api/knowledge-tree/tree')).json;
       const grown = afterApproveTree.domains.filter((d) => d.name === '审批新枝');
-      ok('[M7] 同一待审分叉并发同意两次只长出一根（200 + 409），署名记提议智能体',
-        statuses[0] === 200 && statuses[1] === 409 && grown.length === 1 && grown[0].created_by_name === '小风控（智能体）',
-        `statuses=${statuses},grown=${grown.length},by=${grown[0]?.created_by_name}`);
+      ok('[M7] 同一待审分叉并发同意两次只长出一根（200 + 409 proposal_already_decided），署名记提议智能体',
+        statuses[0] === 200 && statuses[1] === 409 && loser.json?.error === 'proposal_already_decided'
+        && grown.length === 1 && grown[0].created_by_name === '小风控（智能体）',
+        `statuses=${statuses},loser=${loser.json?.error},grown=${grown.length},by=${grown[0]?.created_by_name}`);
 
       // MCP 按 proposal_id 查结果 → approved + domain_id
       const qApproved = await c.restCall(s1.token, 'knowledge_tree_propose_branch', { proposal_id: propId });
@@ -464,10 +781,13 @@ async function main() {
       // 退回这条待审（不同意必须写原因）
       const rejEmpty = await c.admin('POST', `/api/knowledge-tree/proposals/${propUnderTmp}/reject`, { reason: '' });
       const rejOk = await c.admin('POST', `/api/knowledge-tree/proposals/${propUnderTmp}/reject`, { reason: '父领域已撤回，改挂其他域' });
+      const approveAfterReject = await c.admin('POST', `/api/knowledge-tree/proposals/${propUnderTmp}/approve`, {});
       const qRej = await c.restCall(s1.token, 'knowledge_tree_propose_branch', { proposal_id: propUnderTmp });
-      ok('不同意缺原因拒 400；退回后 MCP 查 proposal_id 返回 rejected 与原因',
-        rejEmpty.status === 400 && rejOk.status === 200 && qRej.json.status === 'rejected' && qRej.json.reject_reason.includes('父领域已撤回'),
-        `${rejEmpty.status},${rejOk.status},${qRej.raw.slice(0, 180)}`);
+      ok('不同意缺原因拒 400；退回后 MCP 查 proposal_id 返回 rejected 与原因，再同意拒 409 proposal_already_decided',
+        rejEmpty.status === 400 && rejOk.status === 200
+        && approveAfterReject.status === 409 && approveAfterReject.json?.error === 'proposal_already_decided'
+        && qRej.json.status === 'rejected' && qRej.json.reject_reason.includes('父领域已撤回'),
+        `${rejEmpty.status},${rejOk.status},reApprove=${approveAfterReject.status}/${approveAfterReject.json?.error},${qRej.raw.slice(0, 180)}`);
 
       // M17: 每会话最多 5 个待审，第 6 个被拒 429
       const sLimit = (await c.admin('POST', '/api/mcp/sessions', { name: 'kt-limit-bot', display_name: '待审限额会话' })).json;
@@ -530,6 +850,40 @@ async function main() {
         && secWhy.status === 400 && (secWhy.json.code === 'secret_content_rejected' || secWhy.json.error === 'secret_content_rejected') && secWhy.json.field === 'why' && !secWhy.raw.includes('MySuperSecret999')
         && secWeb.status === 400 && secWeb.json.error === 'secret_content_rejected' && !secWeb.raw.includes('BEGIN RSA PRIVATE KEY'),
         `${secMcp.status}/${secMcp.json?.code || secMcp.json?.error}/${secMcp.json?.field},${secWhy.status}/${secWhy.json?.code || secWhy.json?.error}/${secWhy.json?.field},${secWeb.status}`);
+
+      // 补测变异防线 3：改已有词条（MCP 与网页）以及改领域名时写进口令样内容同样拒 400 且不回显密钥
+      const secEditMcp = await c.restCall(s1.token, 'knowledge_tree_write', {
+        knowledge_id: entry2Id,
+        version: 1,
+        definition: `改词条时混入 ${secretVal} 必须被拒`,
+        why: '测改词条口令拦截',
+        request_id: 'req-sec-edit-1',
+      });
+      const secEditTerm = await c.restCall(s1.token, 'knowledge_tree_write', {
+        knowledge_id: entry2Id,
+        version: 1,
+        term: ['token', 'ghp_1234567890abcdefghijklmnopqrstuv'].join('='),
+        why: '测改名词口令拦截',
+        request_id: 'req-sec-edit-term',
+      });
+      const secEditWeb = await c.asAlpha('PATCH', `/api/knowledge-tree/knowledge/${entry2Id}`, {
+        version: 1,
+        definition: `网页改词条混入 ${secretVal}`,
+        why: '测网页改词条口令拦截',
+      });
+      const secRenameDom = await c.restCall(s1.token, 'knowledge_tree_write', {
+        domain_id: childId,
+        version: 3,
+        name: ['api_key', 'sk_live_abcdefgh1234567890'].join('='),
+        why: '测改领域名口令拦截',
+        request_id: 'req-sec-rename-1',
+      });
+      ok('[M16-edit] 改已有词条（MCP/网页）与改领域名含口令样内容均拒 400 secret_content_rejected 且不回显密钥',
+        secEditMcp.status === 400 && (secEditMcp.json?.code === 'secret_content_rejected' || secEditMcp.json?.error === 'secret_content_rejected') && secEditMcp.json?.field === 'definition' && !secEditMcp.raw.includes(secretVal)
+        && secEditTerm.status === 400 && (secEditTerm.json?.code === 'secret_content_rejected' || secEditTerm.json?.error === 'secret_content_rejected') && secEditTerm.json?.field === 'term' && !secEditTerm.raw.includes('ghp_1234567890')
+        && secEditWeb.status === 400 && secEditWeb.json?.error === 'secret_content_rejected' && !secEditWeb.raw.includes(secretVal)
+        && secRenameDom.status === 400 && (secRenameDom.json?.code === 'secret_content_rejected' || secRenameDom.json?.error === 'secret_content_rejected') && !secRenameDom.raw.includes('sk_live_abcdefgh'),
+        `mcpDef=${secEditMcp.status}/${secEditMcp.json?.code || secEditMcp.json?.error},mcpTerm=${secEditTerm.status},web=${secEditWeb.status},rn=${secRenameDom.status}`);
 
       // M15: 单会话每小时最多 60 次写，第 61 次 429
       const sRate = (await c.admin('POST', '/api/mcp/sessions', { name: 'kt-rate-bot', display_name: '限流压测会话' })).json;
@@ -643,9 +997,122 @@ async function main() {
       ok('[M14] 无写权限责任人拒 403；停用责任人后立刻 401',
         gWrite.status === 403 && gProp.status === 403 && mWrite.status === 200 && mDisabled.status === 401,
         `guest=${gWrite.status}/${gProp.status},mem=${mWrite.status},disabled=${mDisabled.status}`);
+
+      // 补测变异防线 4 & 5：能读不能写（仅 knowledge-tree.read）的责任人 → MCP 读通、写 403、提分叉 403；
+      // 另配「只写词不提分叉」与「只提分叉不写词」两类细粒度角色，且测 POST /branches 对两种人回不同错误码
+      const makeCustomRole = async (id, name, actions) => {
+        const cp = await c.admin('POST', '/api/roles/guest/copy', { id, name });
+        assert.ok(cp.status === 200 || cp.status === 201, `复制角色 ${id} 失败: ${cp.status} ${cp.raw}`);
+        const put = await c.admin('PUT', `/api/roles/${id}`, { permissions: [{ actions }] });
+        assert.equal(put.status, 200, `配置角色 ${id} 失败: ${put.status} ${put.raw}`);
+        const app = await c.admin('POST', `/api/roles/${id}/approve`, {});
+        assert.ok(app.status === 200 || (app.status === 409 && app.json?.error === 'nothing_pending'), `批准角色 ${id} 失败: ${app.status} ${app.raw}`);
+      };
+      await makeCustomRole('ktree-ro-only', '合成·知识树仅读', ['knowledge-tree.read']);
+      await makeCustomRole('ktree-kw-only', '合成·知识树仅写词', ['knowledge-tree.read', 'knowledge-tree.knowledge-write']);
+      await makeCustomRole('ktree-br-only', '合成·知识树仅提分叉', ['knowledge-tree.read', 'knowledge-tree.branch-create']);
+
+      const sRo = (await c.admin('POST', '/api/mcp/sessions', { name: 'kt-ro-bot', display_name: '仅读智能体' })).json;
+      const sKw = (await c.admin('POST', '/api/mcp/sessions', { name: 'kt-kw-bot', display_name: '仅写词智能体' })).json;
+      const sBr = (await c.admin('POST', '/api/mcp/sessions', { name: 'kt-br-bot', display_name: '仅提分叉智能体' })).json;
+
+      // 先让 beta 登一次触发 migrateOnSight，再收回其默认 member 授予并只授 ktree-ro-only，对比 alpha（能提不能直长）在 POST /branches 的返回码
+      assert.equal((await c.asBeta('GET', '/api/knowledge-tree/state')).status, 200);
+      const db2 = new DatabaseSync(join(OUT, 'main', 'workbench-market.db'), { timeout: 5000 });
+      const now2 = Date.now();
+      const setupPrincipalRole = (pid, dname, roleId, sessId) => {
+        db2.prepare(`INSERT INTO principals (id, id_key, kind, display_name, status, owner) VALUES (?, ?, 'person', ?, 'active', '')`).run(pid, pid, dname);
+        const gMig = db2.prepare(`INSERT INTO grants (principal_id, role, scope, expires_at, reason, status, created_by, created_at, updated_at, source) VALUES (?, 'member', '*', NULL, 'test', 'draft', 'admin', ?, ?, 'migration') RETURNING id`).get(pid, now2, now2);
+        db2.prepare(`UPDATE grants SET status = 'pending', updated_at = ? WHERE id = ?`).run(now2, gMig.id);
+        db2.prepare(`UPDATE grants SET status = 'active', approved_by = 'admin', updated_at = ? WHERE id = ?`).run(now2, gMig.id);
+        db2.prepare(`UPDATE grants SET status = 'revoked', updated_at = ? WHERE id = ?`).run(now2, gMig.id);
+        const g = db2.prepare(`INSERT INTO grants (principal_id, role, scope, expires_at, reason, status, created_by, created_at, updated_at, source) VALUES (?, ?, '*', NULL, 'test', 'draft', 'admin', ?, ?, 'manual') RETURNING id`).get(pid, roleId, now2, now2);
+        db2.prepare(`UPDATE grants SET status = 'pending', updated_at = ? WHERE id = ?`).run(now2, g.id);
+        db2.prepare(`UPDATE grants SET status = 'active', approved_by = 'admin', updated_at = ? WHERE id = ?`).run(now2, g.id);
+        if (sessId) db2.prepare('UPDATE mcp_sessions SET is_system = 0, responsible_principal = ? WHERE id = ?').run(pid, sessId);
+      };
+      setupPrincipalRole('user:kt-ro', '仅读责任人', 'ktree-ro-only', sRo.id);
+      setupPrincipalRole('user:kt-kw', '仅写词责任人', 'ktree-kw-only', sKw.id);
+      setupPrincipalRole('user:kt-br', '仅提分叉责任人', 'ktree-br-only', sBr.id);
+      // 让 beta 成为「连提分叉都不能的仅读用户」，对比 alpha（能提分叉但不能直接长）在 POST /branches 的返回码
+      db2.prepare(`UPDATE grants SET status = 'revoked', updated_at = ? WHERE principal_id = 'user:beta'`).run(now2);
+      const gBeta = db2.prepare(`INSERT INTO grants (principal_id, role, scope, expires_at, reason, status, created_by, created_at, updated_at, source) VALUES ('user:beta', 'ktree-ro-only', '*', NULL, 'test', 'draft', 'admin', ?, ?, 'manual') RETURNING id`).get(now2, now2);
+      db2.prepare(`UPDATE grants SET status = 'pending', updated_at = ? WHERE id = ?`).run(now2, gBeta.id);
+      db2.prepare(`UPDATE grants SET status = 'active', approved_by = 'admin', updated_at = ? WHERE id = ?`).run(now2, gBeta.id);
+      db2.close();
+
+      // 仅读责任人：读（get/search）照常 200，写 403，提分叉 403
+      const roGet = await c.mcpCall(sRo.token, 'knowledge_tree_get', { domain_id: rootId });
+      const roSearch = await c.mcpCall(sRo.token, 'knowledge_tree_search', { query: '熔断阈值' });
+      const roWrite = await c.restCall(sRo.token, 'knowledge_tree_write', {
+        domain_id: rootId, term: '仅读试图写', definition: '应 403', why: '测仅读拒写', request_id: 'req-ro-w1',
+      });
+      const roProp = await c.restCall(sRo.token, 'knowledge_tree_propose_branch', {
+        parent_id: rootId, name: '仅读试图提分叉', meta_domain_id: 'meta-evidence',
+        initial_knowledge: [{ term: 'a', definition: 'b' }], why: '测仅读拒提分叉', request_id: 'req-ro-p1',
+      });
+      ok('[M-mcp-action-split-ro] 能读不能写的责任人：MCP 读（get/search）200，写与提分叉均 403',
+        !roGet.isError && roGet.payload?.id === rootId && !roSearch.isError && roSearch.payload?.total >= 1
+        && roWrite.status === 403 && roProp.status === 403,
+        `get=${!roGet.isError},search=${!roSearch.isError},write=${roWrite.status},prop=${roProp.status}`);
+
+      // 细粒度拆分：仅写词能写不能提分叉；仅提分叉能提分叉不能写词
+      const kwWrite = await c.restCall(sKw.token, 'knowledge_tree_write', {
+        domain_id: rootId, term: '仅写词验证词', definition: '只含 knowledge-write 权限可写词。', why: '测细粒度写词', request_id: 'req-kw-w1',
+      });
+      const kwProp = await c.restCall(sKw.token, 'knowledge_tree_propose_branch', {
+        parent_id: rootId, name: '仅写词提分叉', meta_domain_id: 'meta-evidence',
+        initial_knowledge: [{ term: 'a', definition: 'b' }], why: '测细粒度拒提分叉', request_id: 'req-kw-p1',
+      });
+      const brWrite = await c.restCall(sBr.token, 'knowledge_tree_write', {
+        domain_id: rootId, term: '仅提分叉写词', definition: '无 knowledge-write 应 403', why: '测细粒度拒写词', request_id: 'req-br-w1',
+      });
+      const brProp = await c.restCall(sBr.token, 'knowledge_tree_propose_branch', {
+        parent_id: rootId, name: '仅提分叉验证枝', meta_domain_id: 'meta-evidence',
+        initial_knowledge: [{ term: 'a', definition: 'b' }], why: '测细粒度提分叉', request_id: 'req-br-p1',
+      });
+      ok('[M-mcp-action-split-fine] MCP 写严格判 knowledge-write、提分叉严格判 branch-create（互不串权）',
+        kwWrite.status === 200 && kwProp.status === 403 && brWrite.status === 403 && brProp.status === 200,
+        `kw=${kwWrite.status}/${kwProp.status},br=${brWrite.status}/${brProp.status}`);
+
+      // POST /branches 两种拒绝码实测：能提不能直长（alpha）回 branch_approval_required；连提分叉都不能（beta 仅读）回 knowledge_tree_forbidden
+      const alphaDirect = await c.asAlpha('POST', '/api/knowledge-tree/branches', {
+        parent_id: rootId, name: '能提不能直长', meta_domain_id: 'meta-evidence', initial_knowledge: [{ term: 'x', definition: 'y' }],
+      });
+      const betaDirect = await c.asBeta('POST', '/api/knowledge-tree/branches', {
+        parent_id: rootId, name: '连提都不能', meta_domain_id: 'meta-evidence', initial_knowledge: [{ term: 'x', definition: 'y' }],
+      });
+      ok('[Review-branches-403] POST /branches：能提分叉的成员回 branch_approval_required，不能提分叉的仅读用户回 knowledge_tree_forbidden',
+        alphaDirect.status === 403 && alphaDirect.json?.error === 'branch_approval_required'
+        && betaDirect.status === 403 && betaDirect.json?.error === 'knowledge_tree_forbidden',
+        `alpha=${alphaDirect.status}/${alphaDirect.json?.error},beta=${betaDirect.status}/${betaDirect.json?.error}`);
     }
   } finally {
     await srv.stop();
+  }
+
+  // 七、服务级恢复与清理：approveProposal 三断点恢复 + mcp_write_ops 7 天清理与按编号现读 + 孤儿留底过滤
+  console.log('七、服务级恢复与清理：approveProposal 三断点续写、mcp_write_ops 7 天清理/不存全文/现读、孤儿留底过滤');
+  {
+    const recDir = join(OUT, 'service-recovery');
+    mkdirSync(recDir, { recursive: true });
+    const recPort = await freePort();
+    const child = spawn(
+      process.execPath,
+      [fileURLToPath(import.meta.url), '--service-recovery'],
+      {
+        cwd: ROOT,
+        env: { ...process.env, NODE_ENV: 'test', PORT: String(recPort), DATA_DIR: recDir, WM_DATA_DIR: recDir },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
+    let out = '';
+    child.stdout?.on('data', (d) => { out += String(d); });
+    child.stderr?.on('data', (d) => { out += String(d); });
+    const rc = await new Promise((resolve) => child.once('exit', resolve));
+    ok('[Review-2/3/4] approveProposal 三断点恢复 + mcp_write_ops 7 天清理/不存全文/按编号现读 + 孤儿留底过滤全部通过',
+      rc === 0 && out.includes('SERVICE_RECOVERY_OK'),
+      `rc=${rc} ${out.slice(-500)}`);
   }
 
   // 网关关闭（MCP_GATEWAY=off）：匿名无会话调用写工具一样 403 拒

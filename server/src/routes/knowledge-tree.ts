@@ -109,7 +109,7 @@ export function registerKnowledgeTreeRoutes(app: HttpService, deps: KnowledgeTre
     res: express.Response,
     action: 'knowledge-tree.read' | 'knowledge-tree.branch-create' | 'knowledge-tree.knowledge-write' | 'knowledge-tree.meta-manage',
     kind: 'read' | 'write' | 'admin',
-    denied?: { error: string; message: string },
+    denied?: { error: string; message: string } | ((actor: JudgedActor) => { error: string; message: string }),
   ): Promise<{ actor: JudgedActor; display: KnowledgeTreeActor } | null> {
     res.set('Cache-Control', 'private, no-store');
     res.vary('Cookie');
@@ -133,7 +133,7 @@ export function registerKnowledgeTreeRoutes(app: HttpService, deps: KnowledgeTre
     }
     if (!allowed) {
       if (denied) {
-        res.status(403).json(denied);
+        res.status(403).json(typeof denied === 'function' ? denied(actor) : denied);
       } else if (kind === 'admin') {
         res.status(403).json({ error: 'knowledge_tree_meta_admin_only', message: '该操作仅限管理员执行' });
       } else {
@@ -202,12 +202,13 @@ export function registerKnowledgeTreeRoutes(app: HttpService, deps: KnowledgeTre
     res.json(out.preview);
   }));
 
-  // 规则：新增分叉除管理员外都要审批；非管理员直调 /branches 拒 403，须走 /proposals 提交待审
+  // 规则：新增分叉除管理员外都要审批；连「提分叉」都没有的人回 knowledge_tree_forbidden，能提但不能直接长的人回 branch_approval_required
   app.post('/api/knowledge-tree/branches', { action: 'knowledge-tree.meta-manage', kind: 'admin', unauthenticated: 401 }, wrap(async (req, res) => {
-    const c = await decide(req, res, 'knowledge-tree.meta-manage', 'admin', {
-      error: 'branch_approval_required',
-      message: '新增分叉需要管理员审批确认，请使用「提交分叉」提交待审',
-    });
+    const c = await decide(req, res, 'knowledge-tree.meta-manage', 'admin', (actor) =>
+      may(actor, 'knowledge-tree.branch-create', 'write')
+        ? { error: 'branch_approval_required', message: '新增分叉需要管理员审批确认，请使用「提交分叉」提交待审' }
+        : { error: 'knowledge_tree_forbidden', message: '当前账号没有执行该操作的权限' },
+    );
     if (!c) return;
     const b = bodyOf(req);
     const out = await ktree().createBranch(b, c.display, Date.now());
