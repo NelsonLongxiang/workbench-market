@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
-import { asUtf8, boxed, linesOf, pagesOf, spread, textPage, wantsOf, wordsOf } from '../web/src/file-view.ts';
+import { asUtf8, boxed, linesOf, pagesOf, PREVIEW_SANDBOX, spread, textPage, wantsOf, wordsOf } from '../web/src/file-view.ts';
 import { besideFile, elsewhere, fileIn, filesIn, fullerIn, mayNameFiles, pictureFile, splitPath } from '../web/src/file-words.ts';
 import { atMost, fetchFile, lookAt, MOST, openFile, refusalOf } from '../web/src/session-file.ts';
 
@@ -126,20 +126,34 @@ await test('再大、再怪的 JSON，头一页也很快：要到哪一行才排
   for (const words of ['[' + '{"a":"b"},'.repeat(2_000_000) + '1]', '['.repeat(20_000_000), '{"a":'.repeat(4_000_000), `"${'\\\\'.repeat(10_000_000)}`, `{"图":"${'A'.repeat(20_000_000)}"}`, ' '.repeat(20_000_000) + '1', '1,'.repeat(10_000_000)]) { const p = pagesOf('a.json', words); assert.equal(p.loose, true); assert.ok(p.from(1).text.length < 1_000_000); }
   assert.ok(performance.now() - begun < 4_000, `${Math.round(performance.now() - begun)} 毫秒`);
 });
-await test('网页关在框里：两层都写着规矩，写在它自己的脚本前面；它写什么都跑不出那一层', () => {
-  const evil = '<!doctype html><meta charset="utf-8"><script>1</script><p title="&quot;">"></iframe><script>parent.x=1</script>&amp;', page = boxed(evil), at = page.indexOf('srcdoc="') + 8, end = page.indexOf('"', at);
+await test('网页关在框里：两层都写着放开 https/http 的规矩，沙盒不含 allow-same-origin 与顶层跳转；链接拦截脚本插在页面脚本前面', () => {
+  const evil = '<!doctype html><meta charset="utf-8"><script>1</script><p title="&quot;">"></iframe><script>parent.x=1</script>&amp;', page = boxed(evil, { token: 'tok-1', protocol: 'https:' }), at = page.indexOf('srcdoc="') + 8, end = page.indexOf('"', at);
   const inner = page.slice(at, end).replaceAll('&quot;', '"').replaceAll('&amp;', '&'), rule = (html) => /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(html);
-  assert.equal(page.slice(end), '"></iframe>'); assert.match(page.slice(0, at), /<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="$/); assert.equal((page.match(/<iframe /g) ?? []).length, 1);
-  assert.equal(inner, evil.replace('<script>1', `${rule(inner)[0]}<script>1`)); assert.equal(rule(page)[1], rule(inner)[1]); assert.ok(page.indexOf(rule(page)[0]) < page.indexOf('<iframe'));
+  assert.equal(page.slice(end), '"></iframe>');
+  assert.match(page.slice(0, at), new RegExp(`<iframe sandbox="${PREVIEW_SANDBOX}" referrerpolicy="no-referrer" srcdoc="$`));
+  assert.equal((page.match(/<iframe /g) ?? []).length, 1);
+  assert.ok(!PREVIEW_SANDBOX.includes('allow-same-origin'), '绝不能带 allow-same-origin');
+  assert.ok(!PREVIEW_SANDBOX.includes('allow-top-navigation'), '绝不能带顶层跳转');
+  for (const tok of ['allow-scripts', 'allow-popups', 'allow-popups-to-escape-sandbox', 'allow-forms', 'allow-modals', 'allow-downloads']) {
+    assert.ok(PREVIEW_SANDBOX.includes(tok), `沙盒应含 ${tok}`);
+  }
+  assert.ok(inner.indexOf(rule(inner)[0]) < inner.indexOf('<script>1'), 'CSP 须写在页面脚本之前');
+  assert.ok(inner.indexOf('wm-preview-file') > inner.indexOf(rule(inner)[0]) && inner.indexOf('wm-preview-file') < inner.indexOf('<script>1'), '链接拦截脚本须在 CSP 之后、页面脚本之前');
+  assert.equal(rule(page)[1], rule(inner)[1]); assert.ok(page.indexOf(rule(page)[0]) < page.indexOf('<iframe'));
   const rules = Object.fromEntries(rule(inner)[1].split('; ').map((r) => [r.split(' ')[0], r.split(' ').slice(1).join(' ')]));
-  for (const what of ['default-src', 'frame-src', 'worker-src', 'object-src', 'form-action', 'base-uri']) assert.equal(rules[what], "'none'", what);
-  assert.equal(rules.webrtc, "'block'"); assert.deepEqual([...new Set(Object.values(rules).join(' ').split(' '))].sort(), ["'block'", "'none'", "'unsafe-eval'", "'unsafe-inline'", 'blob:', 'data:'], '没有一样能连到外面');
+  for (const what of ['script-src', 'style-src', 'img-src', 'font-src', 'media-src', 'connect-src', 'frame-src', 'form-action']) {
+    assert.ok(rules[what].includes('https:') && rules[what].includes('http:'), `${what} 须放开 https: 与 http:`);
+  }
+  for (const what of ['default-src', 'worker-src', 'object-src', 'base-uri']) assert.equal(rules[what], "'none'", what);
+  assert.equal(rules.webrtc, "'block'");
   assert.match(boxed('<p>没写开头的'), /srcdoc="&lt;|srcdoc="<!doctype html><meta charset=&quot;utf-8&quot;><meta http-equiv=/);
 });
-await test('网页带不全的：要从哪几家取、旁边放着几张图；光是点得过去的链接不算', () => {
-  assert.deepEqual(wantsOf('<img src="https://img.synthetic.invalid/a.png"><IMG src=\'图/a.png\'><img src=图/a.png><img src="data:image/png;base64,AA"><script src="//cdn.synthetic.invalid/x.js"></script><link rel="stylesheet" href="https://CSS.synthetic.invalid/a.css"><link rel="canonical" href="https://no.synthetic.invalid/"><a href="https://no.synthetic.invalid/a">x</a><video poster="https://v.synthetic.invalid/p.png"></video><style>@import "https://i.synthetic.invalid/i.css"; a{background:url(https://bg.synthetic.invalid/b.png)}</style>'),
-    { sites: ['img.synthetic.invalid', 'cdn.synthetic.invalid', 'css.synthetic.invalid', 'v.synthetic.invalid', 'i.synthetic.invalid', 'bg.synthetic.invalid'], pictures: 1 });
-  assert.deepEqual(wantsOf('<h1>都带着</h1><script>fetch("https://no.synthetic.invalid")</script>'), { sites: [], pictures: 0 });
+await test('网页提示：检测 http:// 子资源与旁边未带进来的图；纯 https 资源与普通 http 链接不算混合内容', () => {
+  assert.deepEqual(wantsOf('<img src="https://img.synthetic.invalid/a.png"><IMG src=\'图/a.png\'><img src=图/a.png><img src="data:image/png;base64,AA"><script src="//cdn.synthetic.invalid/x.js"></script><link rel="stylesheet" href="https://CSS.synthetic.invalid/a.css"><a href="http://link.synthetic.invalid/a">x</a>'),
+    { http: false, pictures: 1 });
+  assert.deepEqual(wantsOf('<img src="http://plain.synthetic.invalid/a.png">'), { http: true, pictures: 0 });
+  assert.deepEqual(wantsOf('<style>@import "http://plain.synthetic.invalid/i.css";</style>'), { http: true, pictures: 0 });
+  assert.deepEqual(wantsOf('<h1>都带着</h1><script>fetch("https://no.synthetic.invalid")</script>'), { http: false, pictures: 0 });
 });
 
 console.log('三、问那台、取、没给怎么说');
@@ -221,7 +235,7 @@ await test('没取到的：写着为什么，带着它要找的那几样；不�
 await test('网页：外面要的、旁边的图说一声；旁边的样式、脚本接在它找到的地方后面取，一样没取到的空着给，不连累整张', async () => {
   const { all, hears } = heard(), PAGE = { ...FILE, path: S`交付\报告.html` }, at = { ...FOUND, full: S`D:\合成\交付\报告.html` }, f = openFile(PAGE, at, hears);
   start(node({ [PAGE.path]: '<img src="图.png"><script src="https://cdn.synthetic.invalid/x.js"></script>', [S`D:\合成\交付\样式\a.css`]: 'b{}', [S`D:\合成\交付\bin.js`]: `a${NUL}`, [S`D:\合成\交付\大.js`]: sent(['a'], 5 * 1024 * 1024) }));
-  await f.readBytes('s', 'x', {}, live()); assert.deepEqual(all.wants, [{ sites: ['cdn.synthetic.invalid'], pictures: 1 }]);
+  await f.readBytes('s', 'x', {}, live()); assert.deepEqual(all.wants, [{ http: false, pictures: 1 }]);
   const beside = async (path) => { const r = await f.readBytes('s', path, { baseFile: '交付/报告.html' }, live()); return [r.ok, r.value.absolutePath, new TextDecoder().decode(r.value.data)]; };
   assert.deepEqual([await beside('样式/a.css'), await beside('没有.js'), await beside('bin.js'), await beside('大.js')], [[true, S`D:\合成\交付\样式\a.css`, 'b{}'], [true, S`D:\合成\交付\没有.js`, ''], [true, S`D:\合成\交付\bin.js`, ''], [true, S`D:\合成\交付\大.js`, '']]);
   assert.deepEqual(all.missed, ['没有.js', 'bin.js', '大.js']); assert.ok(asked().every(([, q]) => q.at === '107' && q.session === FILE.session));
