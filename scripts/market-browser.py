@@ -75,14 +75,13 @@ with sync_playwright() as p:
     check('1440 宽：一行三张、等宽', len(set(tops)) == 1 and max(widths) - min(widths) <= 1 and len(tops) == 3, (tops, widths))
     check('没有质量评级（没有来源）', pg.locator('text=质量评级').count() == 0)
     hrefs = pg.evaluate("[...document.querySelectorAll('[data-testid=mkt-card]')].map(e=>e.getAttribute('href'))")
-    check('工作台卡片去 /use/<id>，流程卡片去 /sops/<slug>', all(f'/use/{w["id"]}' in hrefs for w in wbs) and all(f'/sops/{s["slug"]}' in hrefs for s in sops), hrefs)
+    check('工作台卡片去 /use/<id>，流程卡片直达步骤定义', all(f'/use/{w["id"]}' in hrefs for w in wbs) and all(f'/sops/{s["slug"]}?tab=definition' in hrefs for s in sops), hrefs)
     check('没有管理员：不露「管理」', pg.locator('[data-testid=mkt-manage]').count() == 0)
     heads = pg.evaluate("[...document.querySelectorAll('[data-testid=mkt-section]')].map(e=>[e.querySelector('h3').innerText,e.querySelector('.wm-sec-n').innerText,new Set([...e.querySelectorAll('[data-testid=mkt-card]')].map(c=>c.dataset.kind)).size])")
     check('「全部」里一类一段：标题写类别和一共几个，段里只有这一类，卡片上不挂标签', heads == [[k, str(n), 1] for k, n in (('工作台', len(wbs)), ('流程', len(sops)), ('技能', len(skills))) if n] and pg.locator('[data-testid=mkt-card] .wm-mkt-tag').count() == 0, heads)
     details = pg.evaluate("[...document.querySelectorAll('.wm-mkt-cell')].map(c=>[c.querySelector('[data-testid=mkt-card]').dataset.kind, c.querySelector('[data-testid=mkt-detail]')?.getAttribute('href')||''])")
     check('工作台卡片右上角有「详情」入口去 /market/wb/<id>，流程卡片没有；卡片本身照旧去打开', sorted(h for k, h in details if k == '工作台') == sorted(f'/market/wb/{w["id"]}' for w in wbs) and all(h == '' for k, h in details if k != '工作台'), details)
-    runs = pg.evaluate("[...document.querySelectorAll('.wm-mkt-cell')].map(c=>{const a=c.querySelector('[data-testid=mkt-run]');return [c.querySelector('[data-testid=mkt-card]').dataset.kind, a&&[a.getAttribute('href'),a.target,a.innerText]]})")
-    check('流程卡片上有「执行」：直接开执行页 /sop/<slug>/，开在新窗口；别的种类没有', sorted(r for k, r in runs if k == '流程') == sorted([f'/sop/{s["slug"]}/', '_blank', '执行'] for s in sops) and all(r is None for k, r in runs if k != '流程'), runs)
+    check('「全部」里有上架流程，但不提供执行按钮或 Runner 地址', len(sops) > 0 and not pg.locator('[data-testid=mkt-run], a[href^="/sop/"]').count())
     descs = pg.evaluate("[...document.querySelectorAll('[data-testid=mkt-card]')].map(e=>e.querySelector('.wm-mkt-desc')?.innerText.trim()||'')")
     missing_descs = pg.locator('.wm-mkt-desc-none').all_inner_texts()
     # #1288：缺说明的提示分两种——工作台卡标黄并点名四件事（文案以「待补说明」开头），流程/技能/连接器保持中性占位「待补说明」
@@ -103,6 +102,10 @@ with sync_playwright() as p:
     kinds = set(pg.evaluate("[...document.querySelectorAll('[data-testid=mkt-card]')].map(e=>e.dataset.kind)"))
     check('切到「流程」：地址带 ?k=流程，只剩流程', '?k=' in pg.url and kinds == {'流程'} and pg.locator('[data-testid=mkt-card]').count() == len(sops), (pg.url, kinds))
     pg.reload(); pg.wait_for_selector('[data-testid=mkt-card]')
+    check('没有业务图时直接列出工作流程，保留步骤入口且不显示执行按钮',
+          pg.get_by_test_id('flow-view-work').get_attribute('aria-pressed') == 'true'
+          and pg.get_by_test_id('mkt-process').count() == len(sops)
+          and not pg.locator('[data-testid=mkt-run], a[href^="/sop/"]').count())
     check('刷新后停在「流程」', pg.locator('.wm-mkt-tab.on').inner_text().strip() == '流程')
     if not skills:
         pg.locator('[data-testid="mkt-tab-技能"]').click()

@@ -1,0 +1,80 @@
+/* 两种视角复用同一行，左侧是当前目录项，右侧是另一层的独立入口。 */
+.wm-dir { container-type: inline-size; min-width: 0; color: var(--wm-color-text); }
+.wm-dir-business { --flow-color: var(--wm-color-primary); --flow-bg: var(--wm-color-primary-subtle); }
+.wm-dir-work { --flow-color: var(--wm-color-info); --flow-bg: var(--wm-color-info-bg); }
+.wm-dir-toolbar, .wm-dir-switch, .wm-dir-options, .wm-dir-head, .wm-dir-foot, .wm-dir-loose {
+  display: flex; align-items: center; gap: var(--wm-space-3);
+}
+.wm-dir-toolbar, .wm-dir-options, .wm-dir-foot, .wm-dir-loose { flex-wrap: wrap; }
+.wm-dir-toolbar { justify-content: space-between; border-bottom: 1px solid var(--wm-color-border); margin-bottom: var(--wm-space-3); }
+.wm-dir-options { gap: var(--wm-space-2); }
+.wm-dir-switch { gap: var(--wm-space-5); }
+.wm-dir-switch button {
+  padding: var(--wm-space-2) 0; border: 0; border-bottom: 3px solid transparent; background: transparent;
+  color: var(--wm-color-text-secondary); font: inherit; cursor: pointer; min-height: 40px;
+}
+.wm-dir-switch button[aria-pressed=true] {
+  border-color: var(--flow-color); color: var(--flow-color); font-weight: var(--wm-font-weight-body-strong);
+}
+.wm-dir-switch button span {
+  display: inline-block; padding: 0 var(--wm-space-1); font-size: var(--wm-font-size-caption);
+  background: var(--wm-color-border); border-radius: var(--wm-radius-sm); min-width: 18px;
+}
+.wm-dir-switch button[aria-pressed=true] span { background: var(--flow-bg); }
+.wm-dir-switch button[aria-pressed=false] span { color: var(--wm-color-text); }
+.wm-dir-switch button:hover { color: var(--flow-color); }
+.wm-dir-switch button:focus-visible, .wm-dir-link:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: -3px; }
+.wm-dir-labels, .wm-dir-card {
+  display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  overflow-wrap: anywhere; font-size: var(--wm-font-size-body-sm);
+}
+.wm-dir-labels { margin: var(--wm-space-3) 0 var(--wm-space-2); color: var(--wm-color-text-secondary); }
+.wm-dir-labels span + span { padding-left: var(--wm-space-5); }
+.wm-dir-card {
+  overflow-wrap: anywhere;
+  margin-bottom: var(--wm-space-3); border: 1px solid var(--wm-color-border);
+  background: var(--wm-color-surface); border-radius: var(--wm-radius-lg); overflow: hidden;
+}
+.wm-dir-link { display: flex; flex-direction: column; justify-content: center; min-width: 0; color: var(--wm-color-text); }
+.wm-dir-link:hover, .wm-dir-link:focus-visible { background: var(--wm-color-row-hover); color: var(--flow-color); text-decoration: none; }
+.wm-dir-main { padding: var(--wm-space-4); gap: var(--wm-space-2); }
+.wm-dir-head { min-width: 0; }
+.wm-dir-icon {
+  display: grid; place-items: center; width: 36px; height: 36px; flex: none;
+  color: var(--flow-color); background: var(--flow-bg); border-radius: var(--wm-radius-md);
+  font-size: var(--wm-font-size-subtitle);
+}
+.wm-dir-copy { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.wm-dir-copy b { font-weight: var(--wm-font-weight-body-strong); font-size: var(--wm-font-size-body); }
+.wm-dir-main .wm-dir-copy b { font-size: var(--wm-font-size-subtitle); }
+.wm-dir-copy > span, .wm-dir-foot, .wm-dir-narrow {
+  font-size: var(--wm-font-size-caption); line-height: var(--wm-line-height-caption); color: var(--wm-color-text-secondary);
+}
+.wm-dir-copy > .wm-dir-hit, .wm-dir-foot strong { color: var(--flow-color); font-weight: var(--wm-font-weight-body-strong); }
+.wm-dir-goal, .wm-dir-plain, .wm-dir-loose { color: var(--wm-color-text-secondary); }
+.wm-dir-goal, .wm-dir-foot > span {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.wm-dir-foot { gap: var(--wm-space-2); }
+.wm-dir-foot > span { flex: 1; min-width: 0; }
+.wm-dir-foot strong { margin-left: auto; white-space: nowrap; }
+.wm-dir-related { position: relative; display: flex; flex-direction: column; justify-content: center; border-left: 1px solid var(--wm-color-border); }
+.wm-dir-joint {
+  border-radius: 50%; background: var(--wm-color-surface); border: 1px solid var(--wm-color-border);
+  width: 24px; height: 24px; display: grid; place-items: center; color: var(--wm-color-text-secondary);
+  position: absolute; left: 0; top: 50%; transform: translate(-50%, -50%); pointer-events: none;
+}
+.wm-dir-peer, .wm-dir-plain { flex: 1; min-height: 60px; padding: var(--wm-space-3) var(--wm-space-4) var(--wm-space-3) var(--wm-space-6); }
+.wm-dir-plain { display: flex; align-items: center; }
+.wm-dir-peer + .wm-dir-peer { border-top: 1px solid var(--wm-color-border); }
+.wm-dir-peer .wm-dir-icon { width: 30px; height: 30px; font-size: var(--wm-font-size-body); }
+.wm-dir-narrow { display: none; }
+.wm-dir-loose { font-size: var(--wm-font-size-body-sm); gap: var(--wm-space-1); }
+@container (max-width: 680px) {
+  .wm-dir-card { grid-template-columns: minmax(0, 1fr); }
+  .wm-dir-related { border-left: 0; border-top: 1px solid var(--wm-color-border); }
+  .wm-dir-peer, .wm-dir-plain { padding-left: var(--wm-space-4); }
+  .wm-dir-narrow { display: block; padding: var(--wm-space-2) var(--wm-space-4) 0; }
+  .wm-dir-labels, .wm-dir-joint { display: none; }
+  .wm-dir-options { row-gap: var(--wm-space-1); padding-bottom: var(--wm-space-2); }
+}

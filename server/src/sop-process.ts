@@ -18,10 +18,27 @@ export interface ProcessWork extends ProcessNode {
   business: string[];
 }
 
+/** 每份规程是一套工作流程，声明它在本版图中为哪些完整业务提供支撑。 */
+export interface BusinessListing {
+  key: string;
+  title: string;
+  area?: string;
+  goal?: string;
+  output?: string;
+  nodes: string[];
+  entry?: string;
+}
+
+export interface ProcessCatalog {
+  business: BusinessListing[];
+  work?: { owner?: string; output?: string; entry?: string };
+}
+
 export interface SopProcess {
   schema_version: 1;
   goal: string;
   note?: string;
+  catalog?: ProcessCatalog;
   business: ProcessNode[];
   work: ProcessWork[];
 }
@@ -71,11 +88,53 @@ export function processColumns<T extends ProcessNode>(nodes: T[], label: string)
   return columns;
 }
 
+function parseCatalog(value: unknown, business: Set<string>, work: ProcessWork[]): ProcessCatalog {
+  const raw = object(value, 'catalog', ['business', 'work']);
+  const list = raw.business;
+  if (!Array.isArray(list) || list.length < 1 || list.length > 48) invalid('目录应有 1 到 48 个业务流程');
+  const keys = new Set<string>();
+  const covered = new Set<string>();
+  const supported = new Set(work.flatMap(w => w.business));
+  const items = list.map((item, i) => {
+    const at = 'catalog.business[' + i + ']';
+    const obj = object(item, at, ['key', 'title', 'area', 'goal', 'output', 'nodes', 'entry']);
+    const id = key(obj.key, at + '.key');
+    if (keys.has(id)) invalid('目录有重复业务标识');
+    keys.add(id);
+    const nodes = obj.nodes === undefined && list.length === 1 ? [...business] : references(obj.nodes, at + '.nodes');
+    if (nodes.some(k => !business.has(k)) || !nodes.some(k => supported.has(k))) invalid(at + ' 需引用本版业务节点且有工作步骤支撑');
+    for (const k of nodes) covered.add(k);
+    const row: BusinessListing = { key: id, title: text(obj.title, at + '.title', 80), nodes };
+    if (obj.entry !== undefined) {
+      row.entry = key(obj.entry, at + '.entry');
+      if (!nodes.includes(row.entry)) invalid(at + ' 入口不在本流程内');
+    }
+    for (const field of ['area', 'goal', 'output'] as const) {
+      if (obj[field] !== undefined) row[field] = text(obj[field], at + '.' + field, field === 'area' ? 80 : 600);
+    }
+    return row;
+  });
+  if (covered.size !== business.size) invalid('目录需覆盖本版全部业务节点');
+  const catalog: ProcessCatalog = { business: items };
+  if (raw.work !== undefined) {
+    const obj = object(raw.work, 'catalog.work', ['owner', 'output', 'entry']);
+    const row: NonNullable<ProcessCatalog['work']> = {};
+    if (obj.owner !== undefined) row.owner = text(obj.owner, 'catalog.work.owner', 80);
+    if (obj.output !== undefined) row.output = text(obj.output, 'catalog.work.output');
+    if (obj.entry !== undefined) {
+      row.entry = key(obj.entry, 'catalog.work.entry');
+      if (!work.some(w => w.key === row.entry)) invalid('目录的工作入口需引用本版工作节点');
+    }
+    catalog.work = row;
+  }
+  return catalog;
+}
+
 export function parseSopProcess(source: string, steps: { key: string; title: string }[]): SopProcess {
   if (source.length > 128 * 1024) invalid('流程图超过 128 K 字符');
   let raw: unknown;
   try { raw = JSON.parse(source); } catch { invalid('JSON 格式不正确'); }
-  const doc = object(raw, '根节点', ['schema_version', 'goal', 'note', 'business', 'work']);
+  const doc = object(raw, '根节点', ['schema_version', 'goal', 'note', 'business', 'work', 'catalog']);
   if (doc.schema_version !== 1) invalid('schema_version 应为 1');
   const titles = new Map(steps.map(s => [s.key, s.title]));
   const optional = ['owner', 'method', 'pending', 'on_failure'] as const;
@@ -111,6 +170,7 @@ export function parseSopProcess(source: string, steps: { key: string; title: str
   return {
     schema_version: 1, business, work,
     goal: text(doc.goal, 'goal'),
+    ...(doc.catalog === undefined ? {} : { catalog: parseCatalog(doc.catalog, goals, work) }),
     ...(doc.note === undefined ? {} : { note: text(doc.note, 'note') }),
   };
 }

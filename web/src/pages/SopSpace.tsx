@@ -2,7 +2,7 @@
  *  标签记在 ?tab=，刷新和分享链接不丢。执行记录只用元数据列表接口；交付物逐个 run 取附件，读授权由服务端判，
  *  未授权的 run 只显示「需要读授权」——前端不藏、也不绕。 */
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, App, Button, Descriptions, Empty, Result, Select, Space, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { DownloadOutlined, PlayCircleOutlined } from '@ant-design/icons';
 import { ProTable } from '@ant-design/pro-components';
@@ -37,6 +37,7 @@ export default function SopSpace() {
   const { slug = '' } = useParams();
   const nav = useNavigate();
   const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
   const tab: TabKey = (TABS as readonly string[]).includes(params.get('tab') ?? '') ? (params.get('tab') as TabKey) : 'runs';
   const { message } = App.useApp();
   const [sop, setSop] = useState<SopApp | null | undefined>(undefined);
@@ -48,6 +49,10 @@ export default function SopSpace() {
   const [defErr, setDefErr] = useState('');
   const [attempt, setAttempt] = useState(0);
   const showProcess = tab === 'process';
+  const reading = showProcess || tab === 'definition';
+  const directory = new URLSearchParams(typeof state?.flowDirectory === 'string' ? state.flowDirectory : '');
+  directory.set('k', '流程');
+  const requestedVersion = params.get('v');
 
   useEffect(() => {
     let live = true;
@@ -58,9 +63,9 @@ export default function SopSpace() {
     return () => { live = false; };
   }, [slug, attempt]);
 
-  // 直接查图只需要清单和同版定义。离开流程图后才取执行相关的元数据。
+  // 查图和步骤只需要清单和同版定义。查看执行记录或交付物时才取执行相关的元数据。
   useEffect(() => {
-    if (showProcess) return;
+    if (reading) return;
     let live = true;
     setRuns([]);
     setRunsLoading(true);
@@ -68,7 +73,7 @@ export default function SopSpace() {
       .catch((e) => { if (live) message.error(`加载执行记录失败：${(e as Error).message}`); })
       .finally(() => { if (live) setRunsLoading(false); });
     return () => { live = false; };
-  }, [slug, message, showProcess]);
+  }, [slug, message, reading]);
 
   useEffect(() => {
     let live = true;
@@ -83,13 +88,13 @@ export default function SopSpace() {
   }, [slug, showProcess, attempt]);
 
   useEffect(() => {
-    if (showProcess) return;
+    if (reading) return;
     let live = true;
     setClosureEvents([]);
     api.getSopClosureEvents(slug).then(r => { if (live) setClosureEvents(r.closure_events ?? []); })
       .catch(() => { if (live) message.error('加载作废记录失败'); });
     return () => { live = false; };
-  }, [slug, message, showProcess]);
+  }, [slug, message, reading]);
 
   if (listError) return <WmPage trail={[{ title: slug }]}>
     <Result status="warning" title="未能读取流程清单" subTitle={listError}
@@ -106,18 +111,23 @@ export default function SopSpace() {
 
   const lastRun = runs[0];
   const runningCount = runs.filter((r) => r.status === 'running').length;
+  const versionChanged = requestedVersion !== null && requestedVersion !== String(sop.active_version);
+  function retryDefinition() {
+    if (versionChanged) setParams({ tab }, { replace: true, state });
+    setAttempt(i => i + 1);
+  }
   return (
     <WmPage
       title={sop.title}
       trail={[{ title: sop.title }]}
-      tags={<><SopStatusTag status={sop.status} />{showProcess && <Tag>第 {sop.active_version} 版</Tag>}</>}
+      tags={<><SopStatusTag status={sop.status} />{reading && <Tag>第 {sop.active_version} 版</Tag>}</>}
       subTitle={showProcess ? undefined : sop.description || undefined}
-      extra={(
+      extra={reading ? <Link className="wm-tap" to={{ pathname: '/market', search: directory.toString() }} replace>返回流程目录</Link> : (
         <Tooltip title={sop.status === 'published' ? '新窗口打开执行页' : SOP_STATUS[sop.status].hint}>
           <Button type="primary" icon={<PlayCircleOutlined />} href={`/sop/${sop.slug}/`} target="_blank" disabled={sop.status !== 'published'}>开始执行</Button>
         </Tooltip>
       )}
-      content={!showProcess && (
+      content={!reading && (
         <Descriptions size="small" column={{ xs: 1, sm: 2, lg: 4 }}>
           <Descriptions.Item label="编号"><Typography.Text className="wm-mono">{sop.code || def?.code || '-'}</Typography.Text></Descriptions.Item>
           <Descriptions.Item label="版本"><Typography.Text className="wm-mono">v{sop.active_version} / {sop.versions.length}</Typography.Text></Descriptions.Item>
@@ -128,10 +138,10 @@ export default function SopSpace() {
     >
       <Tabs
         activeKey={tab}
-        onChange={(k) => setParams(k === 'runs' ? {} : { tab: k }, { replace: true })}
+        onChange={(k) => setParams(k === 'runs' ? {} : { tab: k }, { replace: true, state })}
         destroyInactiveTabPane
         items={[
-          { key: 'runs', label: showProcess || runsLoading ? '执行记录' : `执行记录 ${runs.length}`, children: <>
+          { key: 'runs', label: reading || runsLoading ? '执行记录' : `执行记录 ${runs.length}`, children: <>
             {closureEvents.length > 0 && <section aria-label="作废记录" className="wm-mb-2">
               {closureEvents.map(event => <Typography.Paragraph key={event.batch + '/' + event.action}>
                 <RelTime value={event.at} /> · {event.action === 'close' ? '作废' : '撤销作废'} {event.run_id ? <Link to={`/sops/${slug}/runs/${event.run_id}`} className="wm-mono">#{event.run_id}</Link> : `${event.run_count} 条运行 · 批次 ${event.batch}`}{event.actor ? ` · ${runActorText(event.actor)}` : ''} · {event.reason}
@@ -142,9 +152,11 @@ export default function SopSpace() {
           { key: 'deliverables', label: '交付物', children: <Deliverables runs={runs} /> },
           ...(sop.has_process_map || showProcess ? [{
             key: 'process', label: '流程图',
-            children: <SopProcessMap sop={sop} definition={def} error={defErr} retry={() => setAttempt(i => i + 1)} />,
+            children: <SopProcessMap sop={sop} definition={def} error={versionChanged ? '流程版本已变化，请重新读取当前定义。' : defErr} retry={retryDefinition} />,
           }] : []),
-          { key: 'definition', label: '定义', children: <Definition sop={sop} def={def} defErr={defErr} /> },
+          { key: 'definition', label: '定义', children: versionChanged || (def && def.version !== sop.active_version)
+            ? <Alert type="warning" showIcon message="流程版本已变化，请重新读取当前定义。" action={<Button onClick={retryDefinition}>重新读取</Button>} />
+            : <Definition sop={sop} def={def} defErr={defErr} step={params.get('step')} /> },
         ]}
       />
     </WmPage>
@@ -251,7 +263,7 @@ function Deliverables({ runs }: { runs: SopRun[] }) {
   );
 }
 
-function Definition({ sop, def, defErr }: { sop: SopApp; def: SopDefinition | null; defErr: string }) {
+function Definition({ sop, def, defErr, step }: { sop: SopApp; def: SopDefinition | null; defErr: string; step: string | null }) {
   const versions = [...sop.versions].sort((a, b) => b.version - a.version);
   return (
     <Tabs
@@ -265,9 +277,11 @@ function Definition({ sop, def, defErr }: { sop: SopApp; def: SopDefinition | nu
               size="small"
               pagination={false}
               dataSource={def.steps.map((s, i) => ({ ...s, n: i + 1 }))}
+              onRow={row => row.key === step ? { className: 'ant-table-row-selected' } : {}}
               columns={[
                 { title: '#', dataIndex: 'n', width: 50, align: 'right' as const, render: (v: number) => <Typography.Text className="wm-num">{v}</Typography.Text> },
-                { title: '步骤', dataIndex: 'title' },
+                { title: '步骤', dataIndex: 'title', render: (title, row) => row.key === step
+                  ? <strong ref={el => el?.scrollIntoView({ block: 'nearest' })}><Tag color="blue">匹配步骤</Tag>{title}</strong> : title },
                 { title: 'key', dataIndex: 'key', width: 200, render: (v: string) => <Typography.Text className="wm-mono wm-caption">{v}</Typography.Text> },
               ]}
               title={() => <Typography.Text type="secondary" className="wm-caption">v{def.version}（当前生效版本）共 {def.steps.length} 步</Typography.Text>}

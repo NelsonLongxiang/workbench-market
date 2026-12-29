@@ -3,7 +3,7 @@
 单次记录不请求附件接口、详情与单次记录刷新不丢；控制面（管理员口令）：填写值按文本显示（不解释 HTML）、未填步骤标「未填写」、附件可下载。
 给智能体用：给谁从名册里选，不用手打、不另填口令；句柄不写在页面上；收回先确认。不是管理员的看到要谁来办，没有能点的。
 作废：只有管理员有按钮，原因必填，作废后内容还在、写明谁和为什么；没作废成留在窗里、原因不丢；「等你拍板」里的执行点得进记录页。"""
-import json, re, sys
+import json, os, re, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 sys.path.insert(0, str(Path(__file__).parent))
@@ -66,10 +66,28 @@ with sync_playwright() as p:
     for width, height in [(1366, 768), (1093, 614)]:
         pg.set_viewport_size({'width': width, 'height': height})
         pg.goto(M + '/market?k=流程')
-        cell = pg.locator('.wm-mkt-cell', has_text='机柜验收')
-        process = cell.get_by_test_id('mkt-process')
-        expect(process).to_have_text('流程图')
-        expect(pg.locator('.wm-mkt-cell', has_text='线缆盘点').get_by_test_id('mkt-process')).to_have_text('看步骤')
+        directory = pg.get_by_test_id('flow-directory')
+        cell = directory.locator('.wm-dir-card', has_text='机柜验收')
+        process = cell.get_by_test_id('mkt-card')
+        expect(process).to_contain_text('设备交付与接收')
+        expect(process).to_contain_text('交付凭据')
+        expect(cell.get_by_test_id('flow-peer')).to_contain_text('机柜验收')
+        expect(pg.get_by_test_id('flow-view-business')).to_have_attribute('aria-pressed', 'true')
+        check(f'{width} 业务目录按完整流程计数，展示支撑工作及未关联的工作数',
+              directory.get_by_test_id('mkt-card').count() == 1 and '1 项工作流程暂未关联业务' in directory.inner_text())
+        if os.environ.get('WM_SHOT'):
+            pg.screenshot(animations='disabled', path=os.environ['WM_SHOT'] + f'/catalog-{width}.png')
+        pg.get_by_test_id('flow-view-work').click()
+        expect(directory.get_by_test_id('mkt-card')).to_have_count(2)
+        expect(cell.get_by_test_id('flow-peer')).to_contain_text('设备交付与接收')
+        expect(directory.locator('.wm-dir-card', has_text='线缆盘点').get_by_test_id('mkt-process')).to_have_text('看步骤')
+        check(f'{width} 目录无横向溢出、无执行或私有记录，鼠标可以点到每个流程',
+              pg.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+              and not pg.locator('[data-testid=mkt-run], a[href^="/sop/"]').count() and not no_private(directory.inner_text())
+              and directory.locator('a').evaluate_all('els => els.length >= 3 && els.every(e => e.offsetWidth >= 32 && e.offsetHeight >= 32)'))
+        if os.environ.get('WM_SHOT'):
+            pg.screenshot(animations='disabled', path=os.environ['WM_SHOT'] + f'/work-{width}.png')
+        pg.get_by_test_id('flow-view-business').click()
         if width == 1366:
             check('查市场时不预取词条', not any('/knowledge-tree/tree' in u for u in reqs))
             pg.route(tree_url, lambda r: r.fulfill(status=503, json={'error': '暂时无法读取'}), times=1)
@@ -81,13 +99,18 @@ with sync_playwright() as p:
             check('说明按需重试，只显示知识树有效词条', '核对工作结果' in dialog.inner_text()
                   and '第 3 版' in dialog.inner_text() and '已撤回版本' not in dialog.inner_text() and '同名子领域' not in dialog.inner_text())
             escape_dialog(pg)
-        check(f'{width} 图和执行是两个独立链接', cell.get_by_test_id('mkt-run').get_attribute('href') == f'/sop/{SLUG}/'
-              and process.get_attribute('href') == f'/sops/{SLUG}?tab=process')
+        check(f'{width} 业务和工作入口分别定位本版节点', 'node=business.mount' in process.get_attribute('href')
+              and 'node=work.pos' in cell.get_by_test_id('flow-peer').get_attribute('href'))
         process.click()
         flow = pg.get_by_test_id('sop-process')
         flow.wait_for()
+        expect(flow.locator('.wm-proc-summary')).to_contain_text('设备交付与接收')
+        check(f'{width} 图上没有执行按钮，保留返回目录入口', not btn.count() and not pg.locator('a[href^="/sop/"]').count()
+              and pg.get_by_text('返回流程目录', exact=True).is_visible())
         node = lambda name: flow.locator(f'[data-flow-id="{name}"]')
-        node('business.mount').click()
+        expect(node('business.mount')).to_have_attribute('aria-pressed', 'true')
+        if os.environ.get('WM_SHOT'):
+            pg.screenshot(animations='disabled', path=os.environ['WM_SHOT'] + f'/diagram-{width}.png')
         check(f'{width} 并行分支共用序号，汇合后继续', 'B2a' in node('business.mount').inner_text()
               and 'B2b' in node('business.power').inner_text() and 'B3' in node('business.accept').inner_text())
         expect(flow.locator('[data-flow-link=peer]')).to_have_count(2)
@@ -126,8 +149,37 @@ with sync_playwright() as p:
         pg.go_back()
         process.wait_for()
         check('后退仍在市场流程分类', pg.locator('.wm-mkt-tab.on').inner_text().strip() == '流程')
-    check('看图和推演没有写入，不拉执行记录、附件或时间线', not writes
-          and not any(re.search(r'/sop/runs(?:\?|/\d+)|/sop/rack-check/|/sops/rack-check/timeline', u) for u in reqs))
+    box = pg.get_by_test_id('mkt-search')
+    pg.get_by_test_id('flow-view-work').click()
+    box.fill('扭矩复核')
+    expect(directory.get_by_test_id('mkt-card')).to_have_count(1)
+    expect(process).to_contain_text('匹配步骤')
+    process.click()
+    expect(node('work.torque')).to_have_attribute('aria-pressed', 'true')
+    expect(node('business.mount')).to_have_attribute('data-related', 'true')
+    pg.get_by_text('返回流程目录', exact=True).click()
+    expect(box).to_have_value('扭矩复核')
+    expect(pg.get_by_test_id('flow-view-work')).to_have_attribute('aria-pressed', 'true')
+    check('步骤搜索定位，返回保留关键词与视角', directory.get_by_test_id('mkt-card').count() == 1)
+    box.fill('交付凭据')
+    expect(directory.get_by_test_id('mkt-card')).to_have_count(1)
+    check('搜索业务交付物可以反查工作流程', '机柜验收' in directory.inner_text())
+    box.fill('通电自检')
+    expect(directory.get_by_test_id('flow-peer')).to_have_attribute('href', re.compile(r'node=business\.power&v=1'))
+    check('从步骤跳到关联业务时定位对应环节', '匹配步骤' in process.inner_text())
+    box.fill('')
+    pg.get_by_test_id('flow-view-business').click()
+    expect(process).to_contain_text('设备交付与接收')
+    check('看目录、图和推演没有写入，不拉执行记录、附件或时间线', not writes
+          and not any(re.search(r'/sop/runs(?:\?|/)|/sop/rack-check/|/sops/rack-check/timeline', u) for u in reqs))
+    pg.route(M + f'/api/sops/{SLUG}/definition?version=1&process=1',
+             lambda r: r.fulfill(status=503, json={'error': '临时不可用'}), times=1)
+    pg.goto(M + '/market?k=流程')
+    expect(directory).to_contain_text('1 项流程的定义或关联暂不可用')
+    expect(directory).to_contain_text('线缆盘点')
+    directory.get_by_role('button', name='重新读取').click()
+    expect(process).to_contain_text('设备交付与接收')
+    check('单项定义不可用时其余规程能读，重试恢复业务关联', '关联暂不可用' not in directory.inner_text())
     # 清单与定义分开返回，刷新期间任一边切版均不应展示上一版的图。
     definition_url = M + f'/api/sops/{SLUG}/definition?process=1'
     original = pg.request.get(definition_url).json()
@@ -144,9 +196,18 @@ with sync_playwright() as p:
     check('版本重试恢复，缺词条不影响流程图', node('business.mount').is_visible())
     pg.unroute(tree_url)
     pg.go_back()
-    pg.locator('.wm-mkt-cell', has_text='线缆盘点').get_by_test_id('mkt-process').click()
+    pg.get_by_test_id('flow-view-work').click()
+    box.fill('清点')
+    directory.locator('.wm-dir-card', has_text='线缆盘点').get_by_test_id('mkt-process').click()
     expect(pg.locator('.ant-tabs-tabpane-active .ant-table-row').first).to_contain_text('清点')
-    check('无图卡片的查阅入口直达步骤定义', 'tab=definition' in pg.url)
+    check('无图卡片直达匹配步骤，查定义无执行入口', 'tab=definition' in pg.url and 'step=count' in pg.url
+          and pg.get_by_text('匹配步骤', exact=True).is_visible() and not btn.count() and not pg.locator('a[href^="/sop/"]').count())
+    pg.goto(M + f'/sops/{SLUG}?tab=process&v=999&node=business.mount')
+    pg.get_by_text('流程版本已变化', exact=False).wait_for()
+    check('过期目录书签不在新版套用旧定位', not flow.count())
+    pg.get_by_role('button', name='重新读取').click()
+    flow.wait_for()
+    check('重新读取当前图会清除旧版本和节点', 'node=' not in pg.url and 'v=999' not in pg.url)
     pg.route(M + '/api/sops', lambda r: r.fulfill(status=503, json={'error': '暂时不可用'}), times=1)
     pg.goto(M + f'/sops/{SLUG}?tab=process')
     pg.get_by_text('未能读取流程清单').wait_for()
@@ -291,5 +352,20 @@ with sync_playwright() as p:
     go(f"/sops/{V['slug']}")
     log = cp.locator('section[aria-label=作废记录]'); log.wait_for()
     check('SOP 页的动态里写着作废了哪一条，点编号回到那条记录', f"#{V['stuck']}" in log.inner_text() and '重复开的，用另一条' in log.inner_text() and log.locator('a').get_attribute('href') == VOID + str(V['stuck']), log.inner_text())
+    # 在隔离实例的另一份浏览器存储里，从执行记录新开一条，核对没有接管原来的记录。
+    fresh = b.new_page()
+    fresh.set_default_timeout(10000)
+    def statuses():
+        return {r['id']: r['status'] for r in fresh.request.get(M + f"/api/sop/runs?slug={V['slug']}").json()}
+    original_states = statuses()
+    fresh.goto(M + f"/sops/{V['slug']}")
+    with fresh.expect_popup() as opened:
+        fresh.get_by_role('link', name=re.compile('开始执行')).click()
+    runner = opened.value
+    with runner.expect_response(lambda r: r.url.endswith('/finish') and r.request.method == 'POST', timeout=10000) as finished:
+        runner.get_by_role('button', name='完成执行', exact=True).click(timeout=10000)
+    new_id = finished.value.json().get('id')
+    check('执行记录仍能单独新开并办完，原在途记录保持原状', finished.value.ok and new_id and new_id not in original_states
+          and original_states.get(V['sent']) == 'running' and statuses() == {**original_states, new_id: 'finished'})
     b.close()
 print(f'sop-space-browser: {ok} passed / {fail} failed'); sys.exit(1 if fail else 0)

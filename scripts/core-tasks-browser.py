@@ -169,13 +169,24 @@ def main(p):
         w.tap(w.pg.get_by_test_id('area-lead-pick').locator('.wm-pick').filter(has_text='alpha'), '那个人')
         w.tap(w.pg.get_by_test_id('area-lead-save'), '指定并放行')
         return lambda: 'alpha' in w.pg.get_by_test_id('area-leads').first.inner_text()
-    def run(w):
+    def read_process(w):
+        before = get('/api/sop/runs?slug=pump-check')
         w.nav('/market', '工作台市场')
         w.tap(w.pg.get_by_test_id('mkt-tab-流程'), '流程')
-        with ctx.expect_page() as tab: w.tap(w.pg.locator('.wm-mkt-cell').filter(has_text='水泵点检').get_by_test_id('mkt-run'), '执行')
+        target = w.pg.get_by_test_id('flow-directory').get_by_test_id('mkt-card').filter(has_text='水泵点检')
+        target.wait_for()
+        assert not w.pg.locator('a[href^="/sop/"]').count()
+        w.tap(target, '看步骤')
+        return lambda: (w.pg.get_by_text('看一遍外观', exact=True).is_visible()
+                        and w.pg.get_by_text('听有没有异响', exact=True).is_visible()
+                        and not w.pg.locator('a[href^="/sop/"]').count()
+                        and get('/api/sop/runs?slug=pump-check') == before)
+    def run(w):
+        w.tap(w.pg.locator(f'a.wm-decision-more[href="/sops/pump-check/runs/{run_id}"]'), '水泵点检的执行记录')
+        with ctx.expect_page() as tab: w.tap(w.pg.locator(f'a[href="/sop/pump-check/?run={run_id}"]'), '继续执行')
         w.follow(tab.value)
         w.tap(w.pg.get_by_text('完成执行', exact=True), '完成执行')
-        return lambda: [r['status'] for r in get('/api/sop/runs?slug=pump-check')] == ['finished']
+        return lambda: [(r['id'], r['status']) for r in get('/api/sop/runs?slug=pump-check')] == [(run_id, 'finished')]
     def tools(w):
         w.admin('MCP 网关')
         w.tap(w.pg.locator('[data-testid=mcp-grants-edit][data-name=stock-bot]'), '改授权')
@@ -238,7 +249,7 @@ def main(p):
         return lambda: item('due')['item']['priority'] == 'P0'
 
     TASKS = [('批准权限申请', grant), ('派出去', release), ('验收通过', accept), ('打回重做', redo), ('改期限', due), ('答会话', say), ('打开一个台', open_bench), ('只看一台设备', only), ('只看今天', today), ('改一格', cell),
-             ('看驾驶舱', cockpit), ('看一条经验', lesson), ('收回授予', revoke), ('指定负责人', lead), ('跑一次流程', run), ('给智能体工具', tools), ('查调用记录', failed), ('签发令牌', token), ('撤销一批写入', undo),
+             ('看驾驶舱', cockpit), ('看一条经验', lesson), ('收回授予', revoke), ('指定负责人', lead), ('查流程步骤', read_process), ('跑一次流程', run), ('给智能体工具', tools), ('查调用记录', failed), ('签发令牌', token), ('撤销一批写入', undo),
              ('删没人用的表', clear), ('找回删掉的表', back), ('停用一个台', off), ('新建接入会话', session), ('新建驾驶舱', board), ('改优先级', urgent)]
     only_these = os.environ.get('CORE_ONLY', '').split(',') if os.environ.get('CORE_ONLY') else None
     rows, bad = [], 0
@@ -246,6 +257,12 @@ def main(p):
         if only_these and name not in only_these: continue
         w = None
         try:
+            if fn is run:
+                # 单独准备一条在途记录，避免改变前面拍板用例的首页数量。
+                seeded = ctx.request.post(M + '/api/sop/runs', headers={'Origin': M, 'Sec-Fetch-Site': 'same-origin'},
+                                          data={'slug': 'pump-check', 'started_by': '合成巡检员'})
+                assert seeded.ok, seeded.status
+                run_id = seeded.json()['id']
             w = Walk(ctx, name)
             done = until(w.pg, fn(w))
             # 鼠标还停在刚点的那一处，那里是悬停的颜色；移开再量一次
