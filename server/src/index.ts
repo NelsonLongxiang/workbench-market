@@ -1106,6 +1106,7 @@ registerCockpitRoutes(http, { can: cockpits.can, gate: cockpits.gate });
 
 // ---------- 自产台（台生成器：AI 发布 API + 全版本快照，发布即入册） ----------
 const appsRoot = join(dataDir, 'apps');
+const sopMapRoot = join(dataDir, 'sop-process-maps');
 initializeTaskCenter(appsRoot);
 startWorkbenchEventWorker(); // 工作台事件 v1（人提交 → 事件 → 团队接单）；表随 initializeTaskCenter 建
 // #198（监督席裁 A·P11 回归修复）：自产台按台令牌——CSP sandbox 下页面源为 null，
@@ -1884,7 +1885,7 @@ function sopTransition(slug: string, from: string[], to: string, label: string):
   return updated;
 }
 
-registerSopStateRoutes(http, { appDetail, getApp, sameOriginGuard, adminGuard, sopTransition, appsRoot });
+registerSopStateRoutes(http, { appDetail, getApp, sameOriginGuard, adminGuard, sopTransition, appsRoot, sopMapRoot });
 
 // ---------- SOP Runner：GET /sop/:slug/ → 内置执行页（读活跃版本 sop.yaml 服务端渲染）----------
 /** #321：执行页内联 DESIGN.md 生成的 --wm-* 变量，与市场前端同色同字号 */
@@ -3230,7 +3231,7 @@ registerTaskControlRoutes(http, { readActiveManifest, sameOriginGuard, adminGuar
 
 registerRemoteAllowRoutes(http, { adminGuard, lastAllowDiff });
 
-registerSopSpaceRoutes(http, { getApp, adminHeaderOk, bad, appsRoot, parseSopManifest });
+registerSopSpaceRoutes(http, { getApp, adminHeaderOk, bad, appsRoot, sopMapRoot, parseSopManifest });
 
 registerBindingRoutes(http, { adminGuard, getApp });
 registerA2aPeerRoutes(http, { adminGuard, adminActor, adminTokenOk: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined) }); // 对端登记表：只给管理员

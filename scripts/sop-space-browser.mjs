@@ -48,10 +48,13 @@ try {
     ],
   };
   const pub = await ghPublish(base, gh, { slug: 'rack-check', kind: 'sop', title: '机柜验收', changelog: '首版', files: [
-    { path: 'sop.yaml', content: yaml }, { path: 'sop-process.json', content: JSON.stringify(processMap) },
+    { path: 'sop.yaml', content: yaml },
   ] }, { 'x-admin-token': env.ADMIN_TOKEN });
   if (!pub.ok) throw new Error(`sync rack-check → ${pub.status} ${await pub.text()}`);
   await api('POST', '/api/sops/rack-check/publish', {});
+  const mapDir = join(env.DATA_DIR, 'sop-process-maps', 'rack-check');
+  mkdirSync(mapDir, { recursive: true });
+  writeFileSync(join(mapDir, 'v1.json'), JSON.stringify(processMap));
   const run = await api('POST', '/api/sop/runs', { slug: 'rack-check', started_by: '合成·张工' });
   await api('PUT', `/api/sop/runs/${run.id}`, { stepKey: 'pos', value: { 机位: 'A-12', 备注: '<b>SECRET-POS</b>' } });
   await api('PUT', `/api/sop/runs/${run.id}`, { stepKey: 'torque', value: 'PRIVATE-TORQUE-42' });

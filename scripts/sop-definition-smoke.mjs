@@ -109,8 +109,35 @@ try {
   const current = (await readMap()).body;
   ok('新版本移除图后卡片与定义同步恢复，历史图仍可读', onlySteps.ok && current?.version === 3 && !current?.process_map
     && !current?.process_map_error && !(await card()).has_process_map && (await readMap('&version=1')).body?.process_map?.goal === map.goal);
+  // 给已发布的规程补图，保持快照和在途任务原样。
+  const run = (await call('POST', '/api/sop/runs', { slug: 'mapped' })).body;
+  const readRun = async () => (await call('GET', '/api/sop/runs/' + run.id)).body;
+  const before = await readRun();
+  const folder = join(TMP, 'data', 'sop-process-maps', 'mapped');
+  mkdirSync(folder, { recursive: true });
+  const attach = (v, doc) => writeFileSync(join(folder, 'v' + v + '.json'), JSON.stringify(doc));
+  const supplement = { ...map, goal: '仅作本版说明' };
+  attach(1, supplement); attach(2, supplement);
+  ok('补图不跨版本，也不覆盖原版声明或掩盖损坏', !(await card()).has_process_map
+    && (await readMap('&version=1')).body?.process_map?.goal === map.goal && (await readMap('&version=2')).body?.process_map_error);
+  attach(3, { ...supplement, work: [{ ...work[0], key: 'missing' }] });
+  const badMap = await readMap();
+  ok('市场补图同样核对本版步骤，出错仍可读步骤', badMap.body?.process_map_error && !badMap.body?.process_map && badMap.body?.steps.length === 2);
+  writeFileSync(join(folder, 'v3.json'), ' '.repeat(524289));
+  ok('过大的补图不影响读取步骤', (await readMap()).body?.process_map_error && (await readMap()).body?.steps.length === 2);
+  attach(3, supplement);
+  const added = await readMap();
+  ok('市场给已发布版本补图，无须重发或重启', (await card()).has_process_map && added.body?.process_map?.goal === supplement.goal
+    && added.body?.version === 3 && added.body?.active_version === 3 && !(await call('GET', '/api/sops/mapped/definition')).body.process_map);
+  ok('补图前后执行记录与版本不变', before?.status === 'running' && before.sop_version === 3 && JSON.stringify(await readRun()) === JSON.stringify(before));
+  rmSync(join(folder, 'v3.json'));
+  ok('撤下补图后原入口自动恢复', !(await card()).has_process_map && !(await readMap()).body?.process_map);
+  attach(3, supplement);
   await call('POST', '/api/sops/mapped/deprecate', {});
+  ok('停用后补图入口隐藏，匿名读图被拒绝', !(await card()).has_process_map && (await readMap()).status === 403);
   ok('停用后历史图同样受限', (await readMap('&version=1')).status === 403 && (await readMap('&version=1', true)).body?.process_map?.goal === map.goal);
+  rmSync(join(TMP, 'data', 'apps', 'mapped', 'v3'), { recursive: true, force: true });
+  ok('冷存版本有补图也不能脱离定义单独读', (await readMap('', true)).body?.code === 'version_not_materialized');
 } catch (e) {
   fail++; console.error(String(e?.stack ?? e));
 } finally {

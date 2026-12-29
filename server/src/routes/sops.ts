@@ -6,7 +6,7 @@
  * app 是 HTTP 服务，不是 Express 应用本身：注册的写法和 Express 一样，路由挂在调用那一刻的位置，注册可以撤销。
  * index.ts 里别的路由也在用、还没挪成模块的东西，经第二个参数传进来；处理函数照旧用原来的名字。
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type express from 'express';
 import type { HttpService } from '../http.ts';
@@ -21,9 +21,21 @@ import type { renderSopRunner } from '../sop-runner.ts';
 
 type SopManifest = Parameters<typeof renderSopRunner>[0];
 
-/** 列表和状态机从 index.ts 传进来的：台的详情、取台、跨源和管理员守卫、状态机（MCP 的 sop_publish 也用）。 */
-export interface SopStateDeps {
+interface ProcessDirs {
   appsRoot: string;
+  sopMapRoot: string;
+}
+
+/** 只读指定版本。同版自带的图优先，即使损坏也不能静默换成另一张。 */
+function processFile(dirs: ProcessDirs, slug: string, version: number) {
+  const bundled = join(dirs.appsRoot, slug, `v${version}`, PROCESS_FILE);
+  if (existsSync(bundled)) return bundled;
+  const attached = join(dirs.sopMapRoot, slug, `v${version}.json`);
+  return existsSync(attached) ? attached : undefined;
+}
+
+/** 列表和状态机从 index.ts 传进来的：台的详情、取台、跨源和管理员守卫、状态机（MCP 的 sop_publish 也用）。 */
+export interface SopStateDeps extends ProcessDirs {
   appDetail: (a: AppRow) => object;
   getApp: (slug: string) => AppRow;
   sameOriginGuard: (req: express.Request, res: express.Response) => boolean;
@@ -32,11 +44,10 @@ export interface SopStateDeps {
 }
 
 /** 定义和时间线从 index.ts 传进来的：取台、管理口令的判定、400 的快捷写法、台文件的根目录、解析 sop.yaml。 */
-export interface SopSpaceDeps {
+export interface SopSpaceDeps extends ProcessDirs {
   getApp: (slug: string) => AppRow;
   adminHeaderOk: (req: express.Request) => boolean;
   bad: (msg: string) => never;
-  appsRoot: string;
   parseSopManifest: (yamlText: string) => SopManifest;
 }
 
@@ -46,7 +57,8 @@ export function registerSopStateRoutes(app: HttpService, deps: SopStateDeps): vo
     const rows = svc<AppService>('app').sops() as unknown as AppRow[];
     res.json(rows.map(a => {
       const detail = appDetail(a);
-      if (a.status !== 'published' || !existsSync(join(deps.appsRoot, a.slug, `v${a.active_version}`, PROCESS_FILE))) return detail;
+      if (a.status !== 'published' || !processFile(deps, a.slug, a.active_version)
+          || !existsSync(join(deps.appsRoot, a.slug, `v${a.active_version}`, 'sop.yaml'))) return detail;
       return { ...detail, has_process_map: true };
     }));
   });
@@ -96,10 +108,13 @@ export function registerSopSpaceRoutes(app: HttpService, deps: SopSpaceDeps): vo
     // 只在显式请求时读同版图。材料缺失或受损不应妨碍原有的步骤回放。
     const extra: { process_map?: SopProcess; process_map_error?: string } = {};
     if (req.query.process === '1') {
-      const file = join(appsRoot, a.slug, `v${version}`, PROCESS_FILE);
-      if (existsSync(file)) {
-        try { extra.process_map = parseSopProcess(readFileSync(file, 'utf8'), m.steps); }
-        catch { extra.process_map_error = '本版流程图无法读取，请联系流程负责人核对配置。'; }
+      const file = processFile(deps, a.slug, version);
+      if (file) {
+        try {
+          const stat = lstatSync(file);
+          if (!stat.isFile() || stat.size > 512 * 1024) throw new Error('流程图文件不合规');
+          extra.process_map = parseSopProcess(readFileSync(file, 'utf8'), m.steps);
+        } catch { extra.process_map_error = '本版流程图无法读取，请联系流程负责人核对配置。'; }
       }
     }
     res.json({ slug: a.slug, version, active_version: a.active_version, status: a.status, title: m.title, code: m.code ?? a.code ?? '', description: m.description ?? '', steps: m.steps.map(({ key, title }) => ({ key, title })), ...extra });
