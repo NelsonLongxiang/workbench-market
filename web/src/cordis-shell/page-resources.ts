@@ -1,12 +1,14 @@
 import { adminTokenPresent } from '../admin-token';
 import { readShellHtml } from '../api';
+import { builtinDialogLoaders } from './builtin-dialogs.ts';
 
 type Load = () => Promise<unknown>;
 
 /** 首屏不等这些文件。空闲时一次只读一个模块，不挂载页面、不请求业务数据。 */
-export function prepareModules(loaders: readonly Load[]) {
+export function prepareModules(pages: readonly Load[]) {
   const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
   if (connection?.saveData) return;
+  const loaders = [...pages, ...builtinDialogLoaders.values()];
   let index = 0, disposed = false;
   let idle: number | undefined;
   let timer = window.setTimeout(next, 5_000);

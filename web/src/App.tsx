@@ -6,7 +6,6 @@ import type { BuiltInRoutePluginId } from './cordis-shell/route-manifest';
 import { ShellHostProvider, useShellExtensionShown, useShellLayout, useShellRoutes } from './cordis-shell/ShellContext';
 import { shellSeed } from './cordis-shell/boot-browser';
 import DialogHost from './cordis-shell/DialogHost';
-import { builtinDialogLoaders } from './cordis-shell/builtin-dialogs';
 import { prepareModules, recoverPage } from './cordis-shell/page-resources';
 import type { LayoutPluginId } from './cordis-shell/layout-plan';
 import { extensionRouteOverlaps, framelessUseRoutes, shellRoutesAfterExtensions, shellRoutesBeforeExtensions } from './cordis-shell/route-plan';
@@ -271,7 +270,7 @@ function AppLayout({ gen, admin }: { gen: number; admin: boolean }) {
 
 export default function App() {
   React.useEffect(() => {
-    if (!import.meta.hot) return prepareModules([...pages, ...builtinDialogLoaders.values()]);
+    if (!import.meta.hot) return prepareModules(pages);
   }, []);
   const location = useLocation();
   const admin = React.useSyncExternalStore(subscribeAdminToken, adminActive);
