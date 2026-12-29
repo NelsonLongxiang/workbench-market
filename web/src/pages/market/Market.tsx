@@ -21,6 +21,7 @@ import { adminActive, adminTokenPresent, subscribeAdminToken } from '../../admin
 import { isPatrolOff } from '../../bench-link-view';
 import FoundViews from './FoundViews';
 import ProcessDirectory from './ProcessDirectory';
+import { createDirectoryCache } from '../../process-directory';
 import { MissingDescriptionCard } from './MissingDescription';
 import { NO_DESCRIPTION, PAGE_ROWS, inTopic, shouldWarnMissingDescription, cardsOf, combineEntrances, connectorCards, directoryCards, emptyText, filterCards, findViews, needsDescription, runningBySlug, searchEmptyText, sectionsOf, skillCards, sopCards, sourceProblem, tabFromQuery, tabsFor, topicsOf, viewIndexOf, workbenchCards } from '../../market-view';
 import type { MarketCard, MarketKind, MarketSection, MarketTab, SourceResult, ViewIndex } from '../../market-view';
@@ -28,17 +29,21 @@ import type { MarketCard, MarketKind, MarketSection, MarketTab, SourceResult, Vi
 const ok = (r: SourceResult | null): r is SourceResult => !!r && r.status >= 200 && r.status < 300;
 
 /** 每份清单独立就绪，只在当前页面与身份内复用。退出分类时取消未完成的请求。 */
-function useSource(needed: boolean, load: (signal: AbortSignal) => Promise<SourceResult>, attempt = 0) {
-  const [saved, save] = useState<{ attempt: number; result: SourceResult }>();
-  const result = saved?.attempt === attempt ? saved.result : null;
+function useSource(needed: boolean, load: (signal: AbortSignal) => Promise<SourceResult>, refreshKey?: string) {
+  const [saved, save] = useState<{ key?: string; result: SourceResult }>();
+  const result = saved && saved.key === refreshKey ? saved.result : null;
   useEffect(() => {
-    if (!needed || result) return;
+    if (!needed) {
+      if (refreshKey !== undefined) save(undefined);
+      return;
+    }
+    if (result) return;
     const controller = new AbortController();
     void load(controller.signal).then(value => {
-      if (!controller.signal.aborted) save({ attempt, result: value });
+      if (!controller.signal.aborted) save({ key: refreshKey, result: value });
     });
     return () => controller.abort();
-  }, [needed, load, result, attempt]);
+  }, [needed, load, result, refreshKey]);
   return needed ? result : null;
 }
 /** 主题那一排的第一个：这个人最近打开过的台 */
@@ -128,6 +133,7 @@ function Catalog({ admin }: { admin: boolean }) {
   const urlQ = (params.get('q') ?? '').slice(0, 100);
   const [q, setQ] = useState(urlQ);
   const [attempt, setAttempt] = useState(0);
+  const [definitions] = useState(createDirectoryCache);
   const [running, setRunning] = useState<SourceResult | null>(null);
   const [showTestDemo, setShowTestDemo] = useState(tab === '流程' && params.get('demo') === '1');
   const [onlyNeedsDescription, setOnlyNeedsDescription] = useState(tab === '流程' && params.get('missing') === '1');
@@ -149,7 +155,8 @@ function Catalog({ admin }: { admin: boolean }) {
   const all = tab === '全部';
   const wb = useSource(viewsHere, getMarketWorkbenches);
   const settings = useSource(viewsHere, getMarketSettings);
-  const sop = useSource(all || tab === '流程', getMarketSops, attempt);
+  // 每次进入目录都先核对可见清单，包括从也有流程入口的「全部」切入。
+  const sop = useSource(all || tab === '流程', getMarketSops, `${tab}:${attempt}`);
   const skill = useSource(all || tab === '技能', getMarketSkills);
   const conn = useSource(admin && (all || tab === '连接器'), getMarketConnectors);
 
@@ -260,8 +267,8 @@ function Catalog({ admin }: { admin: boolean }) {
       {problems.map(({ k, p }) => <Alert key={k} className="wm-mkt-alert" type={p!.type} showIcon message={p!.text} />)}
       {findingViews && viewIdx && <FoundViews key={q} found={found} first={row * PAGE_ROWS} index={viewIdx} onRetry={() => setViewIdx(null)} />}
       {loading.length && !shown.length ? <Skeleton active /> : tab === '流程'
-        ? <ProcessDirectory cards={listed} query={q} view={params.get('view')} switchView={v => go('view', v)}
-            page={page} turn={turn} filters={filters} retry={() => setAttempt(n => n + 1)} empty={problems.length ? '' : noMatch} />
+        ? <ProcessDirectory cards={listed} cache={definitions} query={q} view={params.get('view')} switchView={v => go('view', v)}
+            page={page} turn={turn} filters={filters} retry={() => { definitions.clear(); setAttempt(n => n + 1); }} empty={problems.length ? '' : noMatch} />
         : shown.length > 0
         ? tab !== '全部' ? <Cards list={shown} row={row} page={page} turn={turn} />
           : sectionsOf(shown, q.trim() !== '' || onlyNeedsDescription || topic !== '', row).map((s) => <Section key={s.kind} s={s} row={row} onMore={() => { toTop.current = true; }} {...(s.kind === '工作台' ? { page, turn } : {})} />)

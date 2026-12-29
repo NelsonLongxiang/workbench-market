@@ -5,13 +5,14 @@ import { AimOutlined, ApartmentOutlined, ArrowRightOutlined, InboxOutlined, Link
 import { api } from '../../api';
 import type { SopDefinition } from '../../types';
 import { NO_DESCRIPTION, type MarketCard } from '../../market-view';
-import { flowDirectory, findFlows, flowHit, flowLink, flowQuestions, nodeLink, type FlowKind, type Listing } from '../../process-directory';
+import { flowDirectory, findFlows, flowHit, flowLink, flowQuestions, nodeLink, type createDirectoryCache, type FlowKind, type Listing } from '../../process-directory';
 import { FlowExtras, MethodFilter, MethodMenu, laneLabel } from './FlowReferences';
 import ProcessTerms from '../sop/ProcessTerms';
 import './process-directory.css';
 
 interface Props {
   cards: MarketCard[];
+  cache: ReturnType<typeof createDirectoryCache>;
   query: string;
   view: string | null;
   switchView: (view: FlowKind | 'pending') => void;
@@ -27,12 +28,16 @@ const kinds: FlowKind[] = ['business', 'work'];
 const pageSize = 6;
 
 /** 优先读有图的规程。只把已返回的项目交给目录归组，未返回不等于没有关联或读取失败。 */
-function useDirectory(cards: MarketCard[]) {
+function useDirectory(cards: MarketCard[], cache: Props['cache']) {
   const [loaded, setLoaded] = useState<{ cards: MarketCard[]; entries: Map<string, Listing>; pending: number; waitingForMap: boolean }>();
   useEffect(() => {
     const controller = new AbortController();
     const defs = new Map<string, SopDefinition>();
-    const queue = [...cards].sort((a, b) => Number(!!b.processMap) - Number(!!a.processMap));
+    const queue = cards.filter(card => {
+      const saved = cache.get(card);
+      if (saved) defs.set(card.key, saved);
+      return !saved;
+    }).sort((a, b) => Number(!!b.processMap) - Number(!!a.processMap));
     const pending = new Set(queue);
     let timer: number | undefined;
     // 快速连续返回的定义一起更新。慢项仍在等待时，其他流程已能搜索、打开。
@@ -51,7 +56,11 @@ function useDirectory(cards: MarketCard[]) {
           if (!card.sop) continue;
           const { slug, version } = card.sop;
           const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(25000)]);
-          defs.set(card.key, await api.getSopDefinition(slug, version, !!card.processMap, signal));
+          const definition = await api.getSopDefinition(slug, version, !!card.processMap, signal);
+          if (!signal.aborted) {
+            defs.set(card.key, definition);
+            cache.save(card, definition);
+          }
         } catch {
           // 单独显示读取失败的工作流程，其余定义可继续查阅。
         } finally {
@@ -60,12 +69,13 @@ function useDirectory(cards: MarketCard[]) {
         }
       }
     }
+    if (defs.size && queue.length) publish();
     void Promise.all(Array.from({ length: Math.min(3, queue.length) }, next)).then(() => {
       window.clearTimeout(timer);
       publish();
     });
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [cards]);
+  }, [cards, cache]);
   return loaded?.cards === cards ? loaded : undefined;
 }
 
@@ -111,7 +121,7 @@ function FlowLink({ item, matches, from }: {
 }
 
 export default function ProcessDirectory(props: Props) {
-  const loaded = useDirectory(props.cards);
+  const loaded = useDirectory(props.cards, props.cache);
   return <MethodFilter>{method => loaded ? <DirectoryResults {...props} loaded={loaded} method={method} />
     : <Skeleton active paragraph={{ rows: 4 }} />}</MethodFilter>;
 }

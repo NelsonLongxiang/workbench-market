@@ -101,7 +101,7 @@ export const subscribeSession = (fn: () => void): (() => void) => watch?.subscri
 
 /** 应用启动时调一次。onLost：身份变了要做的事（清共用缓存等）。
  *  装在 window.fetch 上：同源 /api/ 回 401 就去确认；请求发出时记下世代号，回来时世代号已经变了就丢弃（这个 Promise 不再结束）。 */
-export function installSessionWatch(onLost: () => void): void {
+export function installSessionWatch(onLost: () => void, onInitial?: (check: Promise<{ status: number; body: unknown }>) => void): void {
   if (watch || typeof window === 'undefined') return;
   const raw = window.fetch.bind(window);
   const origin = window.location.origin;
@@ -113,7 +113,13 @@ export function installSessionWatch(onLost: () => void): void {
     return { status: r.status, body };
   };
   const w = createSessionWatch({
-    ask,
+    ask: () => {
+      const check = ask();
+      // 仅启动时把同一份应答交给首屏。切回前台、定时和 401 复查始终重新问服务端。
+      onInitial?.(check);
+      onInitial = undefined;
+      return check;
+    },
     onLost: () => { onLost(); window.dispatchEvent(new Event(SESSION_LOST)); },
   });
   watch = w;

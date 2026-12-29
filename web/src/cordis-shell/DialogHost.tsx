@@ -7,16 +7,39 @@
  * 两张表各写各读，就会出现「有 store 更新、没有 DialogSlot 渲染」（#1502 评审指出的打不开）。
  */
 import React from 'react';
+import { Modal, Spin } from 'antd';
 import { useShellHost, useShellSlots } from './ShellContext.tsx';
-import { DIALOG_SLOT_ID, type DialogPluginPayload, type RegisteredDialog } from './dialog-plan.ts';
+import { CLOSED, DIALOG_SLOT_ID, type DialogPluginPayload, type RegisteredDialog } from './dialog-plan.ts';
 import { resolveDialogs } from './dialog-components.ts';
-import { builtinDialogComponents } from './builtin-dialogs.ts';
+import { builtinDialogLoaders, type DialogComponent } from './builtin-dialogs.ts';
+
+const DialogLoadError: DialogComponent = ({ state, dialog }) => (
+  <Modal open={state.open} title="对话框加载失败" footer={null} onCancel={dialog.close}>
+    请检查网络，或刷新页面获取当前版本。
+  </Modal>
+);
+
+// 快速命中时不闪动。网络卡住时可直接取消，资源到达后仍保持关闭。
+function LoadingDialog({ close }: { close: () => void }) {
+  const [show, setShow] = React.useState(false);
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => setShow(true), 350);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return show ? <Modal open title="正在加载对话框" onCancel={close} footer={null}><Spin /></Modal> : null;
+}
 
 function DialogSlot({ dialog }: { readonly dialog: RegisteredDialog<unknown> }) {
   const state = React.useSyncExternalStore(dialog.subscribe, dialog.getSnapshot, dialog.getSnapshot);
-  const Component = builtinDialogComponents.get(dialog.dialogId);
-  if (!Component) return null;
-  return <Component state={state} dialog={dialog} />;
+  const load = builtinDialogLoaders.get(dialog.dialogId);
+  const Component = React.useMemo(() => load && React.lazy(async () => ({
+    default: await load().catch(() => DialogLoadError),
+  })), [load]);
+  // 初始和身份重置时都用 CLOSED。普通关闭保留参数，让已打开的弹窗完成收起动画。
+  if (!Component || state === CLOSED) return null;
+  return <React.Suspense fallback={state.open && <LoadingDialog close={dialog.close} />}>
+    <Component state={state} dialog={dialog} />
+  </React.Suspense>;
 }
 
 /** 画已登记的全部对话框。放在外壳布局里，和页面同级。 */

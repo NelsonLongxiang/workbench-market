@@ -165,6 +165,51 @@ with sync_playwright() as p:
     fast.get_by_text('匹配步骤 · 盘点').wait_for()
     check('最后一份定义到达后按当前词和视角补齐', not directory.get_by_role('status').count()
           and fast.get_by_test_id('flow-view-work').get_attribute('aria-pressed') == 'true')
+    # 固定检查首屏代码量和请求数。单独记时间，避免共用机器的负载影响判定。
+    js_bytes = fast.evaluate("""() => [...new Map(performance.getEntriesByType('resource')
+        .filter(e => e.name.startsWith(location.origin + '/assets/') && new URL(e.name).pathname.endsWith('.js')
+          && e.initiatorType !== 'fetch').map(e => [e.name, e.decodedBodySize])).values()].reduce((a,b) => a+b,0)""")
+    check('市场首屏脚本解码后不超过 3.2 MB', 0 < js_bytes <= 3_200_000, js_bytes)
+    fast.locator('[data-testid=wm-me-name][aria-busy=false]').wait_for()
+    check('市场启动时外壳和会话检查只读一次本人信息', requested.count('/api/auth/me') == 1, requested)
+    fast.get_by_test_id('mkt-search').fill('')
+    fast.unroute('**/api/settings')
+    fast.unroute('**/api/sops/sort/definition?*')
+    sort_flow = sample[1]
+    fast.route('**/api/sops/sort/definition?*', lambda r: r.fulfill(json=dict(
+        sort_flow, version=sort_flow['active_version'], steps=[{'key': 'count', 'title': '新版盘点'}])))
+    def return_to_flows():
+        fast.get_by_test_id('mkt-tab-工作台').click()
+        fast.locator('[data-testid=mkt-card][data-kind=工作台]').first.wait_for()
+        fast.get_by_test_id('mkt-tab-流程').click()
+        directory.get_by_test_id('flow-view-pending').wait_for()
+        fast.locator('.wm-mkt-loading').wait_for(state='hidden')
+    def counts():
+        return [requested.count('/api/sops/' + slug + '/definition') for slug in ('pack', 'sort')]
+    return_to_flows()
+    check('回到流程复用两个已完成的同版定义', counts() == [1, 1], counts())
+    sample[1]['active_version'] = 2
+    return_to_flows()
+    check('清单换版只重取改变的定义', counts() == [1, 2] and not directory.locator('.ant-alert').count(), counts())
+    fast.get_by_test_id('flow-view-work').click()
+    fast.get_by_test_id('mkt-search').fill('盘点')
+    check('返回后能搜到新版的步骤', '新版盘点' in directory.inner_text())
+    fast.get_by_test_id('mkt-search').fill('')
+    sample.pop()
+    return_to_flows()
+    check('清单撤回后不沿用已读步骤', directory.locator('[data-testid=flow-view-work] span').inner_text() == '1'
+          and counts() == [1, 2], counts())
+    # 「全部」也需要规程清单。在这里发生的变动，切回流程时同样要能看到。
+    fast.unroute('**/api/skills')
+    fast.get_by_test_id('mkt-tab-全部').click()
+    fast.locator('[data-testid=mkt-section][data-kind=流程]').wait_for()
+    sort_flow['active_version'] = 3
+    sample.append(sort_flow)
+    fast.get_by_test_id('mkt-tab-流程').click()
+    directory.get_by_test_id('flow-view-pending').wait_for()
+    fast.locator('.wm-mkt-loading').wait_for(state='hidden')
+    check('从全部返回也按新清单核对版本，已读同版无需重传', counts() == [1, 3]
+          and directory.locator('[data-testid=flow-view-work] span').inner_text() == '2', counts())
     fast.close()
     fast = ctx.new_page(); fast.set_default_timeout(10000); slow(fast)
     requested.clear(); held_settings.clear(); held_skills.clear()
@@ -200,6 +245,81 @@ with sync_playwright() as p:
     check('离开后重读未完成的栏目，显式换口令再读清单', requested.count('/api/skills') == 2
           and requested.count('/api/workbenches') == 2 and '/api/mcp/upstreams' not in requested, requested)
     fast.close()
+
+    # 会话确认始终独立执行。首屏可复用有效应答，异常时仍能单独读用户卡。
+    for code, body, expected in [
+        (200, {'gate': 'off', 'authenticated': True, 'via': 'session', 'login': 'alpha'}, 'alpha'),
+        (200, {'gate': 'off', 'authenticated': False, 'login': 'ignored'}, '未登录'),
+        (502, {'error': 'identity_unavailable'}, 'fallback'),
+        (401, {'authenticated': True, 'login': 'invalid'}, 'fallback'),
+        (200, {'login': 'missing-flag'}, 'fallback'),
+        (200, None, 'fallback'),
+    ]:
+        probe = ctx.new_page(); probe.set_default_timeout(10000)
+        calls, ordinary = [], 'fallback'
+        def who(route):
+            is_check = 'session_check=1' in route.request.url
+            calls.append('check' if is_check else 'card')
+            if not is_check:
+                route.fulfill(json={'gate': 'off', 'authenticated': True, 'via': 'session', 'login': ordinary})
+            elif body is None:
+                route.abort()
+            else:
+                route.fulfill(status=code, json=body)
+        probe.route('**/api/auth/me*', who)
+        probe.goto(M + '/market?k=工作台')
+        user = probe.locator('[data-testid=wm-me-name][aria-busy=false]')
+        user.wait_for()
+        check('首次检查与用户卡 ' + str((code, body)), user.inner_text() == expected
+              and 'check' in calls and calls.count('card') == int(expected == 'fallback'), (calls, user.inner_text()))
+        if expected == 'alpha':
+            ordinary = 'beta'
+            body = {'gate': 'off', 'authenticated': True, 'via': 'session', 'login': ordinary}
+            with probe.expect_response(lambda r: 'session_check=1' in r.url):
+                probe.evaluate("window.dispatchEvent(new Event('focus'))")
+            soft(lambda: probe.get_by_test_id('wm-me-name').filter(has_text='beta').wait_for(timeout=3000))
+            check('回到前台发现换人，丢掉首屏资料并重读', user.inner_text() == 'beta' and calls.count('card') == 1, calls)
+        probe.close()
+
+    # 旧标签可能跨过一次发布，详情脚本失效时保留页面外壳，不自动刷新。
+    late = ctx.new_page(); late.set_default_timeout(10000)
+    missing = []
+    def missing_chunk(route):
+        missing.append(route.request.url)
+        route.abort()
+    late.route('**/assets/WorkbenchDetail-*.js', missing_chunk)
+    late.goto(M + '/market?k=工作台')
+    late.get_by_test_id('mkt-detail').first.wait_for()
+    check('只浏览目录时不下载工作台详情', not missing)
+    late.get_by_test_id('mkt-detail').first.click()
+    soft(lambda: late.get_by_text('页面资源加载失败', exact=True).wait_for(timeout=3000))
+    check('详情资源失效可手动刷新，保留外壳和返回路径', len(missing) == 1 and '/market/wb/' in late.url
+          and late.get_by_role('button', name='刷新页面').count() == 1 and late.get_by_test_id('wm-me').is_visible())
+    late.go_back()
+    late.get_by_test_id('mkt-detail').first.wait_for()
+    check('资源失效后仍可返回目录', '/market?k=' in late.url)
+    late.close()
+
+    # 延迟一个真实对话框的资源，只检查打开和取消，不提交表单。
+    dialog_page = ctx.new_page(); dialog_page.set_default_timeout(10000)
+    dialog_page.route('**/api/auth/me*', lambda r: r.fulfill(json={
+        'gate': 'off', 'authenticated': True, 'login': 'sample', 'local_account': True}))
+    delayed = []
+    dialog_page.route('**/assets/password-change.dialog-*.js', lambda r: delayed.append(r))
+    dialog_page.goto(M + '/market?k=工作台')
+    dialog_page.get_by_test_id('mkt-detail').first.wait_for()
+    check('浏览目录不加载未使用的弹窗', not delayed)
+    dialog_page.get_by_test_id('wm-me').click()
+    dialog_page.get_by_test_id('pw-open').click()
+    waiting = dialog_page.get_by_role('dialog', name='正在加载对话框')
+    waiting.wait_for()
+    waiting.locator('.ant-modal-close').click()
+    waiting.wait_for(state='hidden')
+    with dialog_page.expect_event('requestfinished', predicate=lambda r: '/password-change.dialog-' in r.url):
+        delayed.pop().continue_()
+    dialog_page.wait_for_function("() => !document.querySelector('.ant-modal-wrap')")
+    check('慢弹窗可以取消，资源到达后不会自己打开', not dialog_page.get_by_test_id('pw-current').is_visible())
+    dialog_page.close()
 
     # 一个来源坏了不拖垮整页
     pg2 = ctx.new_page(); pg2.set_default_timeout(10000); slow(pg2)
@@ -299,7 +419,7 @@ with sync_playwright() as p:
     MANY = [wb(100 + n, f'合成·财务对账 {n:02d}') for n in range(11)] + [wb(200 + n, f'合成·收货登记 {n:02d}', '采购') for n in range(9)] + [wb(300, '合成·只此一份的物流表'), wb(301, '合成·值班表')]
     ctx4 = b.new_context(viewport={'width': 1366, 'height': 768}); pg4 = ctx4.new_page(); pg4.set_default_timeout(10000); slow(pg4)
     pg4.route('**/api/workbenches', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(MANY)))
-    pg4.route('**/api/auth/me', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'authenticated': True, 'login': 'synthetic', 'display_name': '合成甲', 'roles': []})))
+    pg4.route('**/api/auth/me*', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'authenticated': True, 'login': 'synthetic', 'display_name': '合成甲', 'roles': []})))
     pg4.add_init_script("localStorage.setItem('wm.recent', JSON.stringify({ who: 'synthetic', list: [{ path: '/use/203/rows', name: '合成·收货登记 03', view: '明细', at: 2 }, { path: '/use/301', name: '合成·值班表', view: '', at: 1 }, { path: '/use/999', name: '已经不在的台', view: '', at: 0 }] }))")
     mine4, pick4, pages4 = (pg4.locator(q) for q in ('[data-testid=mkt-card][data-kind=工作台]', '[data-testid=mkt-topic]', '[data-testid=mkt-pager]'))
     names4 = lambda: [x.split('\n')[0] for x in pg4.locator('[data-testid=mkt-card][data-kind=工作台] .wm-mkt-name').all_inner_texts()]

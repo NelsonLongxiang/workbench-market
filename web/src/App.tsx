@@ -12,43 +12,55 @@ import PageBoundary from './components/PageBoundary';
 import Shell from './components/Shell';
 import { KeyOutlined } from '@ant-design/icons';
 import { api } from './api';
-import Market from './pages/Market';
 import MarketHome from './pages/market/Market';
-import WorkbenchDetail from './pages/market/WorkbenchDetail';
-import SkillDetail from './pages/market/SkillDetail';
-import Access from './pages/access/Access';
-import Types from './pages/Types';
-import Settings from './pages/Settings';
 import AcceptHandoff from './pages/AcceptHandoff';
-import UseEntry from './pages/UseEntry';
-import BenchReports from './pages/BenchReports';
-import BenchMcp from './pages/BenchMcp';
-import BenchDatasets from './pages/BenchDatasets';
-import Cockpit from './pages/Cockpit';
-import Sops from './pages/Sops';
-import SopSpace from './pages/SopSpace';
-import SopRunDetail from './pages/SopRunDetail';
-import McpGateways from './pages/McpGateways';
-import Vault from './pages/Vault';
 import { adminActive, adminTokenPresent, adminLogin, checkAdminToken, getAdminToken, refreshAdminIdentity, setAdminToken, subscribeAdminToken } from './admin-token';
 import { marketOnly, marketUrl, onSurface, surface } from './surface';
 import { WEB_EXTENSIONS } from './extensions';
 import { Alert, Button as AButton, Input as AInput, Popover, Result, Tag } from 'antd';
-import Attention from './pages/Attention';
-import WorkItem from './pages/WorkItem';
-import Knowledge from './pages/knowledge/Knowledge';
-import KnowledgeItem from './pages/knowledge/KnowledgeItem';
-import KnowledgeProjects from './pages/knowledge/KnowledgeProjects';
-import KnowledgeTree from './pages/knowledge/KnowledgeTree';
-import Team from './pages/team/Team';
-import Areas from './pages/areas/Areas';
 import Home from './pages/Home';
-
-import WorkItems from './pages/WorkItems';
-import Sessions from './pages/Sessions';
 import ViewerChip from './components/ViewerChip';
 import LoginChip from './components/LoginChip';
 import PasswordChip from './components/PasswordChip';
+
+// 首页、市场目录与交接入口随外壳到达。其余页面点开时才读取，侧栏和对话框保留。
+function page(load: () => Promise<{ default: React.ComponentType }>) {
+  return React.lazy(() => load().catch(() => ({ default: PageLoadError })));
+}
+
+// 旧标签可能跨过一次发版，旧文件已被替换。只在用户主动选择时刷新当前页。
+function PageLoadError() {
+  return <Result status="warning" title="页面资源加载失败" subTitle="请检查网络，或刷新页面获取当前版本。"
+    extra={<AButton onClick={() => window.location.reload()}>刷新页面</AButton>} />;
+}
+
+const Market = page(() => import('./pages/Market'));
+const UseEntry = page(() => import('./pages/UseEntry'));
+const WorkbenchDetail = page(() => import('./pages/market/WorkbenchDetail'));
+const SkillDetail = page(() => import('./pages/market/SkillDetail'));
+const Access = page(() => import('./pages/access/Access'));
+const Types = page(() => import('./pages/Types'));
+const Settings = page(() => import('./pages/Settings'));
+const BenchReports = page(() => import('./pages/BenchReports'));
+const BenchMcp = page(() => import('./pages/BenchMcp'));
+const BenchDatasets = page(() => import('./pages/BenchDatasets'));
+const Cockpit = page(() => import('./pages/Cockpit'));
+const Sops = page(() => import('./pages/Sops'));
+const SopSpace = page(() => import('./pages/SopSpace'));
+const SopRunDetail = page(() => import('./pages/SopRunDetail'));
+const McpGateways = page(() => import('./pages/McpGateways'));
+const Vault = page(() => import('./pages/Vault'));
+const Attention = page(() => import('./pages/Attention'));
+const WorkItem = page(() => import('./pages/WorkItem'));
+const Knowledge = page(() => import('./pages/knowledge/Knowledge'));
+const KnowledgeItem = page(() => import('./pages/knowledge/KnowledgeItem'));
+const KnowledgeProjects = page(() => import('./pages/knowledge/KnowledgeProjects'));
+const KnowledgeTree = page(() => import('./pages/knowledge/KnowledgeTree'));
+const Team = page(() => import('./pages/team/Team'));
+const Areas = page(() => import('./pages/areas/Areas'));
+const WorkItems = page(() => import('./pages/WorkItems'));
+const Sessions = page(() => import('./pages/Sessions'));
+
 // import.meta.hot 只在 vite dev 时有；正式构建里它是 undefined，这一行连同演示页整个被摇掉
 const extensionRoutes = WEB_EXTENSIONS.flatMap((extension) => (extension.routes ?? []).map((route) => ({ ...route, extensionName: extension.name, key: extension.name + ':' + route.path })));
 // 扩展路由在这里登记进首屏宿主。启动模块不能自己去取扩展清单：扩展经 @wm/host 引回导航，导航又引扩展清单，启动模块一取就绕成圈、白屏
@@ -233,7 +245,11 @@ function AppLayout({ gen, admin }: { gen: number; admin: boolean }) {
   return (
     <Layout gen={gen} admin={admin}>
       <OutboundBanner />
-      <PageBoundary at={location.pathname + location.search}><MarketRoutes frameless={selection.layout === 'frameless-use'} /></PageBoundary>
+      <PageBoundary at={location.pathname + location.search}>
+        <React.Suspense fallback={<div role="status">正在加载页面…</div>}>
+          <MarketRoutes frameless={selection.layout === 'frameless-use'} />
+        </React.Suspense>
+      </PageBoundary>
       {/* #1108 对话框试点：对话框由外壳统一画（槽 wm.dialog），页面只留触发入口 */}
       <DialogHost />
     </Layout>
