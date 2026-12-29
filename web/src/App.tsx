@@ -6,6 +6,8 @@ import type { BuiltInRoutePluginId } from './cordis-shell/route-manifest';
 import { ShellHostProvider, useShellExtensionShown, useShellLayout, useShellRoutes } from './cordis-shell/ShellContext';
 import { shellSeed } from './cordis-shell/boot-browser';
 import DialogHost from './cordis-shell/DialogHost';
+import { builtinDialogLoaders } from './cordis-shell/builtin-dialogs';
+import { prepareModules, recoverPage } from './cordis-shell/page-resources';
 import type { LayoutPluginId } from './cordis-shell/layout-plan';
 import { extensionRouteOverlaps, framelessUseRoutes, shellRoutesAfterExtensions, shellRoutesBeforeExtensions } from './cordis-shell/route-plan';
 import PageBoundary from './components/PageBoundary';
@@ -23,13 +25,24 @@ import ViewerChip from './components/ViewerChip';
 import LoginChip from './components/LoginChip';
 import PasswordChip from './components/PasswordChip';
 
-// 首页、市场目录与交接入口随外壳到达。其余页面点开时才读取，侧栏和对话框保留。
+// 首页、市场目录与交接入口随外壳到达。其余页面按需读取，空闲时为跨版的标签备好。
+const pages: (() => Promise<unknown>)[] = [];
 function page(load: () => Promise<{ default: React.ComponentType }>) {
+  pages.push(load);
   return React.lazy(() => load().catch(() => ({ default: PageLoadError })));
 }
 
-// 旧标签可能跨过一次发版，旧文件已被替换。只在用户主动选择时刷新当前页。
 function PageLoadError() {
+  const location = useLocation();
+  const [failed, setFailed] = React.useState(false);
+  React.useEffect(() => {
+    const controller = new AbortController();
+    void recoverPage(controller.signal).then(reloading => {
+      if (!reloading && !controller.signal.aborted) setFailed(true);
+    });
+    return () => controller.abort();
+  }, [location]);
+  if (!failed) return <div role="status">正在检查页面版本…</div>;
   return <Result status="warning" title="页面资源加载失败" subTitle="请检查网络，或刷新页面获取当前版本。"
     extra={<AButton onClick={() => window.location.reload()}>刷新页面</AButton>} />;
 }
@@ -257,6 +270,9 @@ function AppLayout({ gen, admin }: { gen: number; admin: boolean }) {
 }
 
 export default function App() {
+  React.useEffect(() => {
+    if (!import.meta.hot) return prepareModules([...pages, ...builtinDialogLoaders.values()]);
+  }, []);
   const location = useLocation();
   const admin = React.useSyncExternalStore(subscribeAdminToken, adminActive);
   // 身份世代：没登录了、换了人就加一。下面整棵按它做 key，各页的状态一起丢掉、按现在的人重读（session-watch.ts）

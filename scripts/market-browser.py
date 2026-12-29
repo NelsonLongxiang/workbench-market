@@ -147,6 +147,17 @@ with sync_playwright() as p:
              'work': [{'key': 'pack', 'title': '包装', 'after': [], 'output': '包裹', 'business': ['ship']}]}
     fast.route('**/api/sops/pack/definition?*', lambda r: r.fulfill(json=dict(sample[0], version=1, steps=[], process_map=graph)))
     fast.route('**/api/sops/sort/definition?*', lambda r: held_slow.append(r))
+    # 在目录第一次显示内容时取样，后续空闲读取的脚本不计入首屏。
+    fast.add_init_script("""{
+        const observer = new MutationObserver(() => {
+            if (!document.querySelector('[data-testid=flow-peer]')) return;
+            observer.disconnect();
+            window.firstFlowJS = [...new Map(performance.getEntriesByType('resource')
+                .filter(e => e.name.startsWith(location.origin + '/assets/') && new URL(e.name).pathname.endsWith('.js')
+                  && e.initiatorType !== 'fetch').map(e => [e.name, e.decodedBodySize])).values()].reduce((a,b) => a+b,0);
+        });
+        observer.observe(document, { childList:true, subtree:true });
+    }""")
     fast.goto(M + '/market?k=流程')
     directory = fast.get_by_test_id('flow-directory')
     soft(lambda: directory.get_by_test_id('flow-peer').wait_for(timeout=4000))
@@ -165,10 +176,7 @@ with sync_playwright() as p:
     fast.get_by_text('匹配步骤 · 盘点').wait_for()
     check('最后一份定义到达后按当前词和视角补齐', not directory.get_by_role('status').count()
           and fast.get_by_test_id('flow-view-work').get_attribute('aria-pressed') == 'true')
-    # 固定检查首屏代码量和请求数。单独记时间，避免共用机器的负载影响判定。
-    js_bytes = fast.evaluate("""() => [...new Map(performance.getEntriesByType('resource')
-        .filter(e => e.name.startsWith(location.origin + '/assets/') && new URL(e.name).pathname.endsWith('.js')
-          && e.initiatorType !== 'fetch').map(e => [e.name, e.decodedBodySize])).values()].reduce((a,b) => a+b,0)""")
+    js_bytes = fast.evaluate('window.firstFlowJS || 0')
     check('市场首屏脚本解码后不超过 3.2 MB', 0 < js_bytes <= 3_200_000, js_bytes)
     fast.locator('[data-testid=wm-me-name][aria-busy=false]').wait_for()
     check('市场启动时外壳和会话检查只读一次本人信息', requested.count('/api/auth/me') == 1, requested)
@@ -281,8 +289,10 @@ with sync_playwright() as p:
             check('回到前台发现换人，丢掉首屏资料并重读', user.inner_text() == 'beta' and calls.count('card') == 1, calls)
         probe.close()
 
-    # 旧标签可能跨过一次发布，详情脚本失效时保留页面外壳，不自动刷新。
+    # 节省流量时不在后台取页面。同一版的网络错误只显示手动刷新。
+    no_warmup = "Object.defineProperty(navigator,'connection',{value:{saveData:true}})"
     late = ctx.new_page(); late.set_default_timeout(10000)
+    late.add_init_script(no_warmup)
     missing = []
     def missing_chunk(route):
         missing.append(route.request.url)
@@ -302,6 +312,7 @@ with sync_playwright() as p:
 
     # 延迟一个真实对话框的资源，只检查打开和取消，不提交表单。
     dialog_page = ctx.new_page(); dialog_page.set_default_timeout(10000)
+    dialog_page.add_init_script(no_warmup)
     dialog_page.route('**/api/auth/me*', lambda r: r.fulfill(json={
         'gate': 'off', 'authenticated': True, 'login': 'sample', 'local_account': True}))
     delayed = []
@@ -320,6 +331,93 @@ with sync_playwright() as p:
     dialog_page.wait_for_function("() => !document.querySelector('.ant-modal-wrap')")
     check('慢弹窗可以取消，资源到达后不会自己打开', not dialog_page.get_by_test_id('pw-current').is_visible())
     dialog_page.close()
+
+    # 模拟旧标签跨过一次发布。只把探测入口换成另一个文件名，不执行这个合成入口。
+    entry_next = '<script type="module" src="/assets/index-NEXT.js"></script>'
+    for persist in (False, True):
+        old = ctx.new_page(); old.set_default_timeout(10000)
+        old.add_init_script(no_warmup)
+        old.goto(M + '/market?k=工作台')
+        link = old.get_by_test_id('mkt-detail').first
+        target = link.get_attribute('href')
+        probes, reloads, blocked = [], [], []
+        def probe(r):
+            probes.append(r.request.url)
+            r.fulfill(content_type='text/html', body=entry_next)
+        def chunk(r):
+            if reloads and not persist: return r.continue_()
+            # 新页面启动自检也可能核对文件摘要，fetch 不算页面加载脚本。
+            if r.request.resource_type == 'script': blocked.append(r.request.url)
+            r.fulfill(status=404, body='')
+        def navigate(r):
+            if r.request.is_navigation_request():
+                reloads.append(r.request.url)
+                if len(reloads) > 1: return r.abort()
+            r.continue_()
+        old.route(M + '/', probe)
+        old.route('**/assets/WorkbenchDetail-*.js', chunk)
+        old.route(M + '/market/wb/**', navigate)
+        link.click()
+        soft(lambda: old.wait_for_function("() => performance.getEntriesByType('navigation')[0].type === 'reload'", timeout=4500))
+        if persist:
+            soft(lambda: old.get_by_role('button', name='刷新页面').wait_for(timeout=3000))
+        else:
+            soft(lambda: old.get_by_test_id('wbd-name').wait_for(timeout=3000))
+        check('换版仍失败的地址只自动刷新一次，留下手动入口' if persist else '确认入口换版后，自动恢复到刚点的工作台详情',
+              reloads == [M + target] and old.url == M + target and len(probes) == 1 and len(blocked) == 1 + int(persist)
+              and (old.get_by_role('button', name='刷新页面').is_visible() if persist else old.get_by_test_id('wbd-name').is_visible()),
+              [len(probes), len(reloads), len(blocked), target, old.url])
+        old.close()
+
+    # 对话框不替当前页面决定刷新。即使有新版也不打断目录里的输入。
+    failed = ctx.new_page(); failed.set_default_timeout(10000)
+    failed.add_init_script(no_warmup)
+    failed.route('**/api/auth/me*', lambda r: r.fulfill(json={
+        'gate': 'off', 'authenticated': True, 'login': 'sample', 'local_account': True}))
+    failed.goto(M + '/market?k=工作台')
+    failed.get_by_test_id('mkt-search').fill('合成')
+    reloads = []
+    failed.on('request', lambda r: reloads.append(r.url) if r.is_navigation_request() or r.url == M + '/' else None)
+    failed.route('**/assets/password-change.dialog-*.js', lambda r: r.fulfill(status=404, body=''))
+    failed.get_by_test_id('wm-me').click()
+    failed.get_by_test_id('pw-open').click()
+    problem = failed.get_by_role('dialog', name='对话框加载失败')
+    problem.wait_for()
+    problem.locator('.ant-modal-close').click()
+    problem.wait_for(state='hidden')
+    check('对话框的脚本失效不检查换版、不刷新，保留原输入', not reloads and failed.get_by_test_id('mkt-search').input_value() == '合成')
+    failed.close()
+
+    # 旧标签在首屏之后空闲时备好页面和弹窗，不挂载它们，也不启动它们的业务请求。
+    warm = ctx.new_page(); warm.set_default_timeout(12000)
+    warm.route('**/api/auth/me*', lambda r: r.fulfill(json={
+        'gate': 'off', 'authenticated': True, 'login': 'sample', 'local_account': True}))
+    gone, reads, writes = [], [], []
+    warm.on('request', lambda r: (writes if r.method != 'GET' else reads).append(r.url) if '/api/' in r.url else None)
+    warm.goto(M + '/market?k=工作台')
+    warm.get_by_test_id('mkt-detail').first.wait_for()
+    ready = "() => performance.getEntriesByName('wm:modules-ready').length > 0"
+    soft(lambda: warm.wait_for_function(ready, timeout=30000))
+    check('空闲时逐个备好页面和弹窗，不打开弹窗或替人读详情', warm.evaluate(ready)
+          and not warm.get_by_role('dialog').count() and not writes and not any('/api/workbenches/' in u for u in reads), reads)
+    def obsolete(route):
+        gone.append(route.request.url)
+        route.fulfill(status=404, body='')
+    warm.route('**/assets/**', obsolete)
+    warm.get_by_test_id('mkt-detail').first.click()
+    warm.get_by_test_id('wbd-name').wait_for()
+    links = warm.locator('[data-testid=wm-side] nav[aria-label="工作"] a.wm-nav-item')
+    paths = links.evaluate_all('links => links.map(a=>a.pathname)')
+    for path in paths:
+        warm.locator('[data-testid=wm-side] nav[aria-label="工作"] a[href="' + path + '"]').click()
+        warm.wait_for_function("""p => location.pathname === p && document.querySelector('.wm-page [data-testid=wm-top]')""", arg=path)
+        check('旧资源全部 404，已备好的侧栏仍能打开 ' + path, not warm.get_by_text('页面资源加载失败', exact=True).count())
+    warm.get_by_test_id('wm-me').click()
+    warm.get_by_test_id('pw-open').click()
+    warm.get_by_test_id('pw-current').wait_for()
+    check('旧标签仍可打开对话框，内置页面和对话框无需再下载脚本', '/team' in paths and '/knowledge-tree' in paths
+          and not any('.js' in u or '.css' in u for u in gone), gone)
+    warm.close()
 
     # 一个来源坏了不拖垮整页
     pg2 = ctx.new_page(); pg2.set_default_timeout(10000); slow(pg2)
