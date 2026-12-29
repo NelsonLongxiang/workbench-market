@@ -67,6 +67,8 @@ import type { NodeDecisionService } from './services/node-decisions.ts';
 import { canRelease, canSee, creatorOf, holdsManagementGrant, isManagement, itemDecisionVerdict, requestViewer, stuckGoesTo, TERMINAL_STATES, turnOf, type WorkItemViewer } from './work-item-access.ts';
 import { pendingAsksOfEvent } from './services/attention-sources.ts';
 import { eventOfItem } from './seat-messages.ts';
+import { knowledgeTreeProposalApprover } from './routes/knowledge-tree.ts';
+import type { KnowledgeTreeService } from './services/knowledge-tree.ts';
 
 export type AttentionDeps = {
   /** index.ts 的管理门（变更申请、MCP 权限申请、工作台事件用的就是它） */
@@ -601,6 +603,46 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
             // 宿主上拍板的页面：宿主给的是路径，这里拼它登记的根地址
             decide_at: c.decide_at === '' ? '' : `${c.peer_root}${c.decide_at}`,
             ...((confirmableHere(c.proposer_kind) || (owner && svc<NodeDecisionService>('nodeDecisions').ownAssistant(principal!, c))) && paired.get(`${c.peer_root}\n${c.key_fingerprint}`) ? { confirm: { key_fingerprint: c.key_fingerprint, team: c.team, card_id: c.card_id, rev: c.rev } } : {}),
+          },
+        }));
+      },
+    }),
+    provide({
+      // 知识树待审分叉：用知识树路由同一处审批判定（knowledge-tree.meta-manage），只有管理员看得到、批得了；
+      // 首页「要你动手」与「等你拍板」直接点「同意，长出来」或「不同意」，不另造一套待办系统
+      source: 'knowledge-tree-proposals', label: '知识树待审分叉',
+      list: async (req) => {
+        if (!knowledgeTreeProposalApprover || !(await knowledgeTreeProposalApprover(req))) return null;
+        const rows = await svc<KnowledgeTreeService>('knowledgeTree').listProposals('pending');
+        return rows.map((p) => item({
+          source: 'knowledge-tree-proposals',
+          source_id: String(p.id),
+          category: 'review',
+          kind: 'knowledge-tree-proposal',
+          title: `知识树待审分叉「${p.name}」`,
+          waiting_for: p.proposed_by_name,
+          since: new Date(p.proposed_at).toISOString(),
+          answers: ['approve', 'reject'],
+          link: `/knowledge-tree?proposal=${p.id}`,
+          detail: {
+            id: p.id,
+            name: p.name,
+            parent_id: p.parent_id,
+            parent_path: p.parent_path,
+            meta_domain_id: p.meta_domain_id,
+            meta_domain_name: p.meta_domain_name,
+            initial_knowledge: p.initial_knowledge,
+            why: p.why,
+            proposed_by_name: p.proposed_by_name,
+            proposed_at: p.proposed_at,
+          },
+          answer_via: {
+            method: 'POST',
+            path: `/api/knowledge-tree/proposals/${p.id}/approve`,
+            answers: {
+              approve: { path: `/api/knowledge-tree/proposals/${p.id}/approve`, body: {} },
+              reject: { path: `/api/knowledge-tree/proposals/${p.id}/reject`, body: {}, input: { reason: { to: 'reason', required: true, max: 500 } } },
+            },
           },
         }));
       },

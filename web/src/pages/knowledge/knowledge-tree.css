@@ -241,6 +241,58 @@
   border: 1.5px solid var(--wm-color-success);
 }
 
+.wm-kt-swatch-pending {
+  background: var(--wm-color-surface);
+  border: 1.5px dashed var(--wm-color-warning);
+}
+
+.wm-kt-outline-pending {
+  padding: var(--wm-space-2) var(--wm-space-3);
+  border: 1px dashed var(--wm-color-warning);
+  border-radius: var(--wm-radius-md);
+  background: var(--wm-color-surface);
+}
+
+.wm-kt-pending-tag {
+  cursor: pointer;
+}
+
+.wm-kt-lock-icon {
+  color: var(--wm-color-warning);
+}
+
+.wm-kt-rev-diff {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--wm-space-2);
+  margin-top: var(--wm-space-2);
+}
+
+.wm-kt-rev-box {
+  padding: var(--wm-space-2) var(--wm-space-3);
+  border-radius: var(--wm-radius-md);
+  border: 1px solid var(--wm-color-border);
+  font-size: var(--wm-font-size-caption);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.wm-kt-rev-before {
+  background: var(--wm-color-surface);
+  border-color: var(--wm-color-border-strong);
+}
+
+.wm-kt-rev-after {
+  background: var(--wm-color-success-bg);
+  border-color: var(--wm-color-success);
+}
+
+.wm-kt-rev-label {
+  font-weight: 600;
+  margin-bottom: 4px;
+  color: var(--wm-color-text-secondary);
+}
+
 .wm-kt-svg {
   display: block;
   user-select: none;
@@ -701,4 +753,28 @@
 
 .wm-kt-front-motion-text {
   text-align: right;
+}
+
+.wm-kt-guide-prompt {
+  margin: 0;
+  padding: var(--wm-space-3);
+  border-radius: var(--wm-radius-md);
+  border: 1px solid var(--wm-color-border);
+  background: var(--wm-color-page);
+  color: var(--wm-color-text);
+  font-family: inherit;
+  font-size: var(--wm-font-size-body);
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.wm-kt-guide-footer {
+  margin-top: var(--wm-space-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wm-space-2);
+  flex-wrap: wrap;
 }

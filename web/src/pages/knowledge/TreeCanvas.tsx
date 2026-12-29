@@ -5,8 +5,8 @@
  */
 import { useMemo, useRef, useState } from 'react';
 import { Button, Empty, Space, Table, Tag, Tooltip, Typography } from 'antd';
-import { AimOutlined, BranchesOutlined, ExpandOutlined, PlusOutlined, ShrinkOutlined, StarFilled, ZoomInOutlined, ZoomOutOutlined } from '@ant-design/icons';
-import type { DomainTreeNode, MetaDomain } from '../../knowledge-tree-api';
+import { AimOutlined, BranchesOutlined, ExpandOutlined, LockOutlined, PlusOutlined, ShrinkOutlined, StarFilled, ZoomInOutlined, ZoomOutOutlined } from '@ant-design/icons';
+import type { DomainTreeNode, EnrichedBranchProposal, MetaDomain } from '../../knowledge-tree-api';
 
 export type TreeLayoutMode = 'orthogonal' | 'radial' | 'outline';
 
@@ -17,11 +17,14 @@ interface TreeCanvasProps {
   mode: TreeLayoutMode;
   domains: DomainTreeNode[];
   metaDomains: MetaDomain[];
+  proposals?: EnrichedBranchProposal[];
   maxDepth: number;
   matchedIds: number[] | null;
   selectedId: number | null;
   canContribute: boolean;
+  canDirectBranch?: boolean;
   onSelect: (nodeId: number) => void;
+  onSelectProposal?: (proposalId: number) => void;
   onBranchFrom: (parentId: number) => void;
 }
 
@@ -32,6 +35,8 @@ interface PositionedNode {
   name: string;
   isRoot: boolean;
   isBreaker: boolean;
+  isLocked: boolean;
+  proposalId: number | null;
   knowledgeCount: number;
   hiddenChildren: number;
   metaName: string;
@@ -46,17 +51,41 @@ function buildHierarchy(
   metaMap: Map<string, MetaDomain>,
   depthCap: number | null,
   matchedSet: Set<number> | null,
+  proposals: EnrichedBranchProposal[] = [],
 ) {
-  const allChildrenOf = new Map<number, DomainTreeNode[]>();
+  type TreeItem = DomainTreeNode & { _proposalId?: number };
+  const allChildrenOf = new Map<number, TreeItem[]>();
   for (const d of domains) {
     const arr = allChildrenOf.get(d.parent_id);
     if (arr) arr.push(d);
     else allChildrenOf.set(d.parent_id, [d]);
   }
+  const activeDomainIds = new Set(domains.map((d) => d.id));
+  for (const p of proposals) {
+    if (p.status !== 'pending') continue;
+    if (p.parent_id !== 0 && !activeDomainIds.has(p.parent_id)) continue;
+    const synth: TreeItem = {
+      id: -p.id,
+      parent_id: p.parent_id,
+      depth: Number.isFinite(p.depth) ? p.depth : 1,
+      name: p.name,
+      meta_domain_id: p.meta_domain_id,
+      is_depth_breaker: false,
+      created_by: p.proposed_by,
+      created_by_name: p.proposed_by_name,
+      created_at: p.proposed_at,
+      knowledge_count: p.initial_knowledge.length,
+      knowledge: [],
+      _proposalId: p.id,
+    };
+    const arr = allChildrenOf.get(p.parent_id);
+    if (arr) arr.push(synth);
+    else allChildrenOf.set(p.parent_id, [synth]);
+  }
   const activeMetaCount = [...metaMap.values()].filter((m) => m.status === 'active').length;
 
   // 大树模式下按层截断且对单父节点过多子节点做展示预算，避免一次性塞入数千个 SVG 节点
-  const visibleChildrenOf = new Map<number, DomainTreeNode[]>();
+  const visibleChildrenOf = new Map<number, TreeItem[]>();
   const hiddenCountOf = new Map<number, number>();
   let budget = depthCap === null ? Infinity : MAX_VISIBLE_NODES;
 
@@ -64,12 +93,18 @@ function buildHierarchy(
     const kids = allChildrenOf.get(parentId) ?? [];
     if (kids.length === 0) return;
     if (depthCap !== null && depth > depthCap) {
-      hiddenCountOf.set(parentId, kids.length);
+      const pendingKids = kids.filter((k) => k._proposalId !== undefined);
+      if (pendingKids.length > 0) {
+        visibleChildrenOf.set(parentId, pendingKids);
+        hiddenCountOf.set(parentId, kids.length - pendingKids.length);
+      } else {
+        hiddenCountOf.set(parentId, kids.length);
+      }
       return;
     }
-    const kept: DomainTreeNode[] = [];
+    const kept: TreeItem[] = [];
     for (const k of kids) {
-      const priority = matchedSet?.has(k.id) || k.is_depth_breaker;
+      const priority = matchedSet?.has(k.id) || k.is_depth_breaker || k._proposalId !== undefined;
       if (budget > 0 || priority) {
         kept.push(k);
         if (budget > 0) budget--;
@@ -87,7 +122,7 @@ function buildHierarchy(
   const rowGap = 72;
   let leafRow = 0;
 
-  function placeOrtho(id: number, depth: number, node: DomainTreeNode | null): number {
+  function placeOrtho(id: number, depth: number, node: TreeItem | null): number {
     const kids = visibleChildrenOf.get(id) ?? [];
     let y: number;
     if (kids.length === 0) {
@@ -105,6 +140,8 @@ function buildHierarchy(
       name: node ? node.name : '元领域（系统根）',
       isRoot: !node,
       isBreaker: node ? node.is_depth_breaker : false,
+      isLocked: Boolean(node?.locked),
+      proposalId: node?._proposalId ?? null,
       knowledgeCount: node ? node.knowledge_count : activeMetaCount,
       hiddenChildren: hiddenCountOf.get(id) ?? 0,
       metaName: meta?.name ?? '系统维护',
@@ -130,7 +167,7 @@ function buildHierarchy(
   }
   const ringStep = 148;
   const totalLeaves = Math.max(1, leafWeight(0));
-  function placeRadial(id: number, depth: number, node: DomainTreeNode | null, startAngle: number, endAngle: number) {
+  function placeRadial(id: number, depth: number, node: TreeItem | null, startAngle: number, endAngle: number) {
     const midAngle = (startAngle + endAngle) / 2;
     const r = depth * ringStep;
     const x = depth === 0 ? 0 : Math.cos(midAngle) * r;
@@ -143,6 +180,8 @@ function buildHierarchy(
       name: node ? node.name : '元领域（系统根）',
       isRoot: !node,
       isBreaker: node ? node.is_depth_breaker : false,
+      isLocked: Boolean(node?.locked),
+      proposalId: node?._proposalId ?? null,
       knowledgeCount: node ? node.knowledge_count : activeMetaCount,
       hiddenChildren: hiddenCountOf.get(id) ?? 0,
       metaName: meta?.name ?? '系统维护',
@@ -163,7 +202,8 @@ function buildHierarchy(
   placeRadial(0, 0, null, -Math.PI, Math.PI);
 
   const visibleDepthMax = orthoNodes.reduce((m, n) => Math.max(m, n.depth), 0);
-  const hiddenTotal = Math.max(0, domains.length - (orthoNodes.length - 1));
+  const realVisibleCount = orthoNodes.filter((n) => !n.isRoot && n.proposalId === null).length;
+  const hiddenTotal = Math.max(0, domains.length - realVisibleCount);
   return { orthoNodes, radialNodes, visibleDepthMax, hiddenTotal };
 }
 
@@ -171,11 +211,14 @@ export default function TreeCanvas({
   mode,
   domains,
   metaDomains,
+  proposals = [],
   maxDepth,
   matchedIds,
   selectedId,
   canContribute,
+  canDirectBranch = true,
   onSelect,
+  onSelectProposal,
   onBranchFrom,
 }: TreeCanvasProps) {
   const metaMap = useMemo(() => new Map(metaDomains.map((m) => [m.id, m])), [metaDomains]);
@@ -200,8 +243,8 @@ export default function TreeCanvas({
 
   const effectiveDepthCap = isLargeTree ? expandedDepth : null;
   const { orthoNodes, radialNodes, visibleDepthMax, hiddenTotal } = useMemo(
-    () => buildHierarchy(domains, metaMap, effectiveDepthCap, highlightSet),
-    [domains, metaMap, effectiveDepthCap, highlightSet],
+    () => buildHierarchy(domains, metaMap, effectiveDepthCap, highlightSet, proposals),
+    [domains, metaMap, effectiveDepthCap, highlightSet, proposals],
   );
 
   const [zoom, setZoom] = useState(1);
@@ -211,16 +254,34 @@ export default function TreeCanvas({
 
   if (mode === 'outline') {
     const shown = matchedIds ? domains.filter((d) => matchedIds.includes(d.id)) : domains;
+    const pendingList = proposals.filter((p) => p.status === 'pending');
     return (
       <div className="wm-kt-outline-wrap">
         <Space className="wm-kt-space-between wm-mb-3">
-          <Typography.Text type="secondary">大纲词典视图：按层级浏览全部共养领域与名词解释（共 {shown.length} 个分叉领域）</Typography.Text>
+          <Typography.Text type="secondary">大纲词典视图：按层级浏览全部共养领域与名词解释（共 {shown.length} 个分叉领域{pendingList.length ? ` · ${pendingList.length} 个待审分叉` : ''}）</Typography.Text>
         </Space>
+        {pendingList.length > 0 && (
+          <div className="wm-kt-outline-pending wm-mb-3" data-testid="kt-outline-pending">
+            <Space wrap size={8}>
+              <Typography.Text strong>待审分叉（虚线未入年轮）：</Typography.Text>
+              {pendingList.map((p) => (
+                <Tag
+                  key={p.id}
+                  color="warning"
+                  className="wm-kt-pending-tag"
+                  onClick={() => onSelectProposal?.(p.id)}
+                >
+                  待审 · {p.name}（{p.proposed_by_name}）
+                </Tag>
+              ))}
+            </Space>
+          </div>
+        )}
         {shown.length === 0 ? (
           <Empty description={domains.length === 0 ? '这棵树还是空的，点下面种下第一个领域' : '没有匹配的领域'}>
             {domains.length === 0 && canContribute && (
               <Button type="primary" icon={<PlusOutlined />} onClick={() => onBranchFrom(0)}>
-                种下第一个领域
+                {canDirectBranch ? '种下第一个领域' : '提交分叉'}
               </Button>
             )}
           </Empty>
@@ -244,7 +305,16 @@ export default function TreeCanvas({
                   </Space>
                 ),
               },
-              { title: '领域名称', dataIndex: 'name', render: (v: string) => <Typography.Text strong>{v}</Typography.Text> },
+              {
+                title: '领域名称',
+                dataIndex: 'name',
+                render: (v: string, r) => (
+                  <Space size={6}>
+                    {r.locked && <Tooltip title="已锁定"><LockOutlined className="wm-kt-lock-icon" /></Tooltip>}
+                    <Typography.Text strong>{v}</Typography.Text>
+                  </Space>
+                ),
+              },
               {
                 title: '绑定系统元领域知识',
                 dataIndex: 'meta_domain_id',
@@ -267,7 +337,7 @@ export default function TreeCanvas({
                 width: 110,
                 render: (_: unknown, r) => canContribute ? (
                   <Button size="small" type="link" icon={<BranchesOutlined />} onClick={(e) => { e.stopPropagation(); onBranchFrom(r.id); }}>
-                    向下分叉
+                    {canDirectBranch ? '向下分叉' : '提交分叉'}
                   </Button>
                 ) : null,
               },
@@ -336,6 +406,7 @@ export default function TreeCanvas({
         <span><span className="wm-kt-swatch wm-kt-swatch-root" />系统元领域</span>
         <span><span className="wm-kt-swatch wm-kt-swatch-branch" />共养分叉领域</span>
         <span><span className="wm-kt-swatch wm-kt-swatch-breaker" />破层节点</span>
+        <span><span className="wm-kt-swatch wm-kt-swatch-pending" />待审分叉</span>
       </div>
 
       <svg
@@ -389,7 +460,8 @@ export default function TreeCanvas({
             if (n.parentId === null) return null;
             const p = byId.get(n.parentId);
             if (!p) return null;
-            const dimmed = highlightSet !== null && (!highlightSet.has(n.id) || !highlightSet.has(p.id));
+            const isPending = n.proposalId !== null;
+            const dimmed = !isPending && highlightSet !== null && (!highlightSet.has(n.id) || !highlightSet.has(p.id));
             const pathD = isRadial
               ? `M ${p.x} ${p.y} Q ${(p.x + n.x) * 0.5} ${(p.y + n.y) * 0.5} ${n.x} ${n.y}`
               : `M ${p.x + 88} ${p.y} C ${p.x + 146} ${p.y}, ${n.x - 146} ${n.y}, ${n.x - 88} ${n.y}`;
@@ -398,8 +470,9 @@ export default function TreeCanvas({
                 key={`e-${p.id}-${n.id}`}
                 d={pathD}
                 fill="none"
-                stroke={n.isBreaker ? 'var(--wm-color-success)' : 'var(--wm-color-border-strong)'}
-                strokeWidth={n.isBreaker ? 2.4 : 1.5}
+                stroke={isPending ? 'var(--wm-color-warning)' : n.isBreaker ? 'var(--wm-color-success)' : 'var(--wm-color-border-strong)'}
+                strokeWidth={isPending ? 2 : n.isBreaker ? 2.4 : 1.5}
+                strokeDasharray={isPending ? '5 4' : undefined}
                 opacity={dimmed ? 0.18 : 0.85}
               />
             );
@@ -407,36 +480,46 @@ export default function TreeCanvas({
 
           {/* 节点卡片 */}
           {nodes.map((n) => {
-            const selected = selectedId === n.id;
-            const dimmed = highlightSet !== null && !highlightSet.has(n.id);
-            const matchedExact = matchedIds !== null && matchedIds.includes(n.id);
+            const isPending = n.proposalId !== null;
+            const selected = !isPending && selectedId === n.id;
+            const dimmed = !isPending && highlightSet !== null && !highlightSet.has(n.id);
+            const matchedExact = !isPending && matchedIds !== null && matchedIds.includes(n.id);
             const w = isRadial ? 156 : 176;
             const h = 54;
             const fill = n.isRoot
               ? 'var(--wm-color-primary-subtle)'
-              : n.isBreaker
-                ? 'var(--wm-color-success-bg)'
-                : 'var(--wm-color-surface)';
-            const stroke = selected || n.isRoot
-              ? 'var(--wm-color-primary)'
-              : matchedExact
-                ? 'var(--wm-color-warning)'
+              : isPending
+                ? 'var(--wm-color-warning-bg, var(--wm-color-surface))'
                 : n.isBreaker
-                  ? 'var(--wm-color-success)'
-                  : 'var(--wm-color-border-strong)';
+                  ? 'var(--wm-color-success-bg)'
+                  : 'var(--wm-color-surface)';
+            const stroke = isPending
+              ? 'var(--wm-color-warning)'
+              : selected || n.isRoot
+                ? 'var(--wm-color-primary)'
+                : matchedExact
+                  ? 'var(--wm-color-warning)'
+                  : n.isBreaker
+                    ? 'var(--wm-color-success)'
+                    : 'var(--wm-color-border-strong)';
             const titleColor = n.isRoot ? 'var(--wm-color-primary)' : 'var(--wm-color-text)';
             const subColor = 'var(--wm-color-text-secondary)';
-            const badgeBg = n.isRoot ? 'var(--wm-color-surface)' : 'var(--wm-color-primary-subtle)';
-            const badgeText = 'var(--wm-color-primary)';
-            const shortName = n.name.length > 8 ? `${n.name.slice(0, 8)}…` : n.name;
+            const badgeBg = isPending ? 'var(--wm-color-warning-bg, var(--wm-color-surface))' : n.isRoot ? 'var(--wm-color-surface)' : 'var(--wm-color-primary-subtle)';
+            const badgeText = isPending ? 'var(--wm-color-warning)' : 'var(--wm-color-primary)';
+            const shortName = n.name.length > 7 ? `${n.name.slice(0, 7)}…` : n.name;
             const shortMeta = n.metaTerm.length > 7 ? `${n.metaTerm.slice(0, 7)}…` : n.metaTerm;
+            const prefix = n.isRoot ? '● ' : isPending ? '' : `${n.isLocked ? '🔒' : ''}${n.isBreaker ? '★ ' : ''}`;
             return (
               <g
                 key={`n-${n.id}`}
                 transform={`translate(${n.x - w / 2}, ${n.y - h / 2})`}
                 opacity={dimmed ? 0.25 : 1}
                 className="wm-kt-node"
-                onClick={(e) => { e.stopPropagation(); onSelect(n.id); }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (isPending && n.proposalId !== null) onSelectProposal?.(n.proposalId);
+                  else onSelect(n.id);
+                }}
               >
                 <rect
                   width={w}
@@ -444,21 +527,24 @@ export default function TreeCanvas({
                   rx={8}
                   fill={fill}
                   stroke={stroke}
-                  strokeWidth={selected || matchedExact || n.isRoot ? 2 : 1.2}
+                  strokeWidth={selected || matchedExact || n.isRoot || isPending ? 2 : 1.2}
+                  strokeDasharray={isPending ? '5 3' : undefined}
                 />
                 <text x={10} y={21} fontSize={13} fontWeight={600} fill={titleColor}>
-                  {n.isRoot ? '● ' : n.isBreaker ? '★ ' : ''}{shortName}
+                  {prefix}{shortName}
                 </text>
                 <text x={10} y={40} fontSize={11} fill={subColor}>
                   {n.isRoot
                     ? `系统维护 · ${n.knowledgeCount} 元领域`
-                    : n.hiddenChildren > 0
-                      ? `元:${shortMeta} · 下藏 ${n.hiddenChildren} 支`
-                      : `元:${shortMeta} · ${n.knowledgeCount}词`}
+                    : isPending
+                      ? `${n.createdBy} 提 · ${n.knowledgeCount}词`
+                      : n.hiddenChildren > 0
+                        ? `元:${shortMeta} · 下藏 ${n.hiddenChildren} 支`
+                        : `元:${shortMeta} · ${n.knowledgeCount}词`}
                 </text>
-                <rect x={w - 48} y={8} width={40} height={18} rx={4} fill={badgeBg} stroke={n.isRoot ? 'var(--wm-color-primary)' : 'none'} strokeWidth={n.isRoot ? 1 : 0} />
+                <rect x={w - 48} y={8} width={40} height={18} rx={4} fill={badgeBg} stroke={n.isRoot ? 'var(--wm-color-primary)' : isPending ? 'var(--wm-color-warning)' : 'none'} strokeWidth={n.isRoot || isPending ? 1 : 0} />
                 <text x={w - 28} y={21} textAnchor="middle" fontSize={10} fontWeight={600} fill={badgeText}>
-                  第{n.depth}层
+                  {isPending ? '待审' : `第${n.depth}层`}
                 </text>
               </g>
             );
@@ -475,7 +561,7 @@ export default function TreeCanvas({
             </Typography.Text>
             {canContribute && (
               <Button type="primary" icon={<PlusOutlined />} onClick={() => onBranchFrom(0)}>
-                种下第一个领域
+                {canDirectBranch ? '种下第一个领域' : '提交分叉'}
               </Button>
             )}
           </Space>

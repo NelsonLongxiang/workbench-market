@@ -5,7 +5,7 @@
  *   · 同数据两次调用输出完全一致（固定种子 LCG）；
  *   · 内置自适应细度档位（lod 0/1/2），保证 2,000 个领域时单帧投影远低于 16ms。
  */
-import type { DomainTreeNode, MetaDomain } from '../../knowledge-tree-api';
+import type { DomainTreeNode, EnrichedBranchProposal, MetaDomain } from '../../knowledge-tree-api';
 
 export const VISUAL_MAX_DEPTH = 6;
 export const BASE_MAIN_BRANCHES = 12;
@@ -44,6 +44,10 @@ export interface BranchSlot {
   chronoOrder: number;
   /** 领域原始建立时间戳 */
   createdAt: number;
+  /** 是否已锁定（管理员加锁） */
+  locked: boolean;
+  /** 待审分叉编号（非 null 时为虚线待审嫩枝，不计入真长出领域与年轮） */
+  proposalId: number | null;
   /** 是否超出默认 12/3 架子额外分出来的叉 */
   readonly extraFork: boolean;
 }
@@ -96,9 +100,11 @@ export interface ProjectedBranch {
   readonly level: number;
   readonly index: number;
   readonly domainId: number | null;
+  readonly proposalId: number | null;
   readonly domainName: string;
   readonly domainDepth: number;
   readonly knowledgeCount: number;
+  readonly locked: boolean;
   readonly occupied: boolean;
   readonly sproutScale: number;
   readonly x0: number;
@@ -362,14 +368,20 @@ function pickMetaRootIndices(
   };
 }
 
-/** 构建确定性 3D 骨架并将真实领域绑定到枝位 */
+/** 构建确定性 3D 骨架并将真实领域绑定到枝位（pendingProposals 以虚线嫩枝挂在父枝下，不计入 writtenCount 与年轮） */
 export function buildFrontTreeModel(
   domains: readonly DomainTreeNode[],
   metaDomains: readonly MetaDomain[],
   maxDepth: number,
+  proposals: readonly EnrichedBranchProposal[] = [],
 ): FrontTreeModel {
   const actualMaxDepth = Math.max(0, maxDepth);
-  const visualDepth = Math.min(VISUAL_MAX_DEPTH, actualMaxDepth);
+  const pendingProps = proposals.filter((p) => p.status === 'pending');
+  const maxPropLevel = pendingProps.reduce((m, p) => {
+    const lv = Math.max(0, (Number.isFinite(p.depth) ? p.depth : 1) - 1);
+    return Math.max(m, Math.min(VISUAL_MAX_DEPTH, lv));
+  }, 0);
+  const visualDepth = Math.min(VISUAL_MAX_DEPTH, Math.max(actualMaxDepth, maxPropLevel));
   const { rnd, range } = createRng(11);
 
   // 1. 构建 12 × 3^k 枝骨架（只建到 visualDepth，节省内存与计算）
@@ -394,6 +406,8 @@ export function buildFrontTreeModel(
       knowledgeCount: 0,
       chronoOrder: -1,
       createdAt: 0,
+      locked: false,
+      proposalId: null,
       extraFork: false,
     });
   }
@@ -430,6 +444,8 @@ export function buildFrontTreeModel(
           knowledgeCount: 0,
           chronoOrder: -1,
           createdAt: 0,
+          locked: false,
+          proposalId: null,
           extraFork: false,
         });
         kids.push(idx);
@@ -610,6 +626,8 @@ export function buildFrontTreeModel(
           knowledgeCount: 0,
           chronoOrder: -1,
           createdAt: 0,
+          locked: false,
+          proposalId: null,
           extraFork: true,
         });
       }
@@ -620,6 +638,7 @@ export function buildFrontTreeModel(
       slot.knowledgeCount = kCount;
       slot.chronoOrder = order;
       slot.createdAt = d.created_at;
+      slot.locked = Boolean(d.locked);
       domainToSlot.set(d.id, { level: 0, index: slotIdx });
       continue;
     }
@@ -666,6 +685,8 @@ export function buildFrontTreeModel(
         knowledgeCount: 0,
         chronoOrder: -1,
         createdAt: 0,
+        locked: false,
+        proposalId: null,
         extraFork: true,
       });
       existingKids.push(slotIdx);
@@ -679,7 +700,91 @@ export function buildFrontTreeModel(
     slot.knowledgeCount = kCount;
     slot.chronoOrder = order;
     slot.createdAt = d.created_at;
+    slot.locked = Boolean(d.locked);
     domainToSlot.set(d.id, { level: targetLevel, index: slotIdx });
+  }
+
+  // 5. 待审分叉：画成虚线嫩枝，挂在对应父枝（或根干）上；不计入 writtenCount 与 chronological
+  for (const p of pendingProps) {
+    if (p.parent_id === 0) {
+      let slotIdx: number;
+      if (nextMainSlot < branches[0].length) {
+        slotIdx = nextMainSlot++;
+      } else {
+        const i = nextMainSlot++;
+        const t = ((i * 7) % 19 + 0.5) / 19;
+        const el = mix(0.16, 1.36, t ** 0.8);
+        const az = i * 2.39996 + 0.5;
+        slotIdx = branches[0].length;
+        branches[0].push({
+          level: 0,
+          index: slotIdx,
+          parentIndex: -1,
+          at: mix(0.52, 0.98, t ** 0.7),
+          v: [Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)],
+          l: mix(1.08, 0.88, t),
+          f: (i * 0.61803) % 6.2832,
+          domainId: null,
+          domainName: '',
+          domainDepth: 0,
+          knowledgeCount: 0,
+          chronoOrder: -1,
+          createdAt: 0,
+          locked: false,
+          proposalId: null,
+          extraFork: true,
+        });
+      }
+      const slot = branches[0][slotIdx];
+      slot.proposalId = p.id;
+      slot.domainName = p.name;
+      slot.domainDepth = 1;
+      slot.knowledgeCount = p.initial_knowledge.length;
+      continue;
+    }
+    const parentSlot = domainToSlot.get(p.parent_id);
+    if (!parentSlot) continue;
+    const targetLevel = Math.min(visualDepth, parentSlot.level + 1);
+    const pKey = keyOf(parentSlot.level, parentSlot.index);
+    const existingKids = childrenOfBranch.get(pKey) ?? [];
+    const used = usedChildCount.get(pKey) ?? 0;
+    usedChildCount.set(pKey, used + 1);
+    let slotIdx: number;
+    if (used < existingKids.length && targetLevel === parentSlot.level + 1) {
+      slotIdx = existingKids[used];
+    } else {
+      const parentBranch = branches[parentSlot.level][parentSlot.index];
+      const th = (used * 2.39996) + extraRng.range(-0.22, 0.22);
+      const s = 0.56 * extraRng.range(0.72, 1.24);
+      const l = extraRng.range(0.8, 1.16);
+      const f = extraRng.range(0, 6.28);
+      slotIdx = branches[targetLevel].length;
+      branches[targetLevel].push({
+        level: targetLevel,
+        index: slotIdx,
+        parentIndex: parentSlot.index,
+        at: 0,
+        v: forkDirection(parentBranch.v, th, s, 0.07),
+        l,
+        f,
+        domainId: null,
+        domainName: '',
+        domainDepth: 0,
+        knowledgeCount: 0,
+        chronoOrder: -1,
+        createdAt: 0,
+        locked: false,
+        proposalId: null,
+        extraFork: true,
+      });
+      existingKids.push(slotIdx);
+      childrenOfBranch.set(pKey, existingKids);
+    }
+    const slot = branches[targetLevel][slotIdx];
+    slot.proposalId = p.id;
+    slot.domainName = p.name;
+    slot.domainDepth = Number.isFinite(p.depth) ? p.depth : (targetLevel + 1);
+    slot.knowledgeCount = p.initial_knowledge.length;
   }
 
   return {
@@ -729,7 +834,11 @@ export function projectFrontTree(model: FrontTreeModel, input: ProjectInput): Pr
 
   const cosA = Math.cos(angle);
   const sinA = Math.sin(angle);
-  const maxK = Math.min(model.branches.length - 1, Math.ceil(Dv));
+  let maxProposalK = -1;
+  for (let k = model.branches.length - 1; k >= 0; k--) {
+    if (model.branches[k].some((s) => s.proposalId !== null)) { maxProposalK = k; break; }
+  }
+  const maxK = Math.min(model.branches.length - 1, Math.max(Math.ceil(Dv), maxProposalK));
 
   // 第一遍：照样稿取景算法按真实 3D 枝端坐标算包围盒，让树尽可能撑满画布
   const bx: Float64Array[] = [];
@@ -759,15 +868,19 @@ export function projectFrontTree(model: FrontTreeModel, input: ProjectInput): Pr
     const la = new Uint8Array(nLen);
     const ls = new Float32Array(nLen);
 
-    if (e > 0) {
-      const zScale = BRANCH_LENGTHS[k] * (k ? 1 : 0.62 + 0.38 * clamp(Dv / 2)) * (1 + 0.05 * Math.min(4, Math.max(0, Dv - k))) * e;
+    const hasProposalInLayer = layer.some((s) => s.proposalId !== null);
+    if (e > 0 || hasProposalInLayer) {
+      const effE = e > 0 ? e : 0.72;
+      const zScale = BRANCH_LENGTHS[k] * (k ? 1 : 0.62 + 0.38 * clamp(Dv / 2)) * (1 + 0.05 * Math.min(4, Math.max(0, Dv - k))) * effE;
       for (let i = 0; i < nLen; i++) {
         const slot = layer[i];
         const hasDomain = slot.domainId !== null && (input.visibleChronoCount === undefined || slot.chronoOrder < input.visibleChronoCount);
-        // LOD：高密大树下跳过深层无领域的光枝以保 <16ms，已写领域一律保留
-        if (!hasDomain && ((lod === 2 && k >= 4) || (lod === 1 && k >= 5 && (i % 3 !== 0)))) continue;
-        // 额外分叉（超 12 / 超 3）只在它对应的领域出现时画出
-        if (slot.extraFork && !hasDomain) continue;
+        const hasProposal = slot.proposalId !== null && input.visibleChronoCount === undefined;
+        if (e <= 0 && !hasProposal) continue;
+        // LOD：高密大树下跳过深层无领域的光枝以保 <16ms，已写领域与待审分叉一律保留
+        if (!hasDomain && !hasProposal && ((lod === 2 && k >= 4) || (lod === 1 && k >= 5 && (i % 3 !== 0)))) continue;
+        // 额外分叉（超 12 / 超 3）只在它对应的领域或待审分叉出现时画出
+        if (slot.extraFork && !hasDomain && !hasProposal) continue;
         if (k > 0 && !bActive[k - 1][slot.parentIndex]) continue;
 
         const sprout = hasDomain && input.sproutProgress?.has(slot.domainId!)
@@ -836,6 +949,7 @@ export function projectFrontTree(model: FrontTreeModel, input: ProjectInput): Pr
       if (!la[i]) continue;
       const slot = layer[i];
       const hasDomain = slot.domainId !== null && (input.visibleChronoCount === undefined || slot.chronoOrder < input.visibleChronoCount);
+      const hasProposal = slot.proposalId !== null && input.visibleChronoCount === undefined;
       const pv: Vec3 = k > 0
         ? model.branches[k - 1][slot.parentIndex].v
         : norm([slot.v[0] * 0.16, 0.97, slot.v[2] * 0.16]);
@@ -847,9 +961,11 @@ export function projectFrontTree(model: FrontTreeModel, input: ProjectInput): Pr
         level: k,
         index: i,
         domainId: hasDomain ? slot.domainId : null,
-        domainName: hasDomain ? slot.domainName : '',
-        domainDepth: hasDomain ? slot.domainDepth : 0,
-        knowledgeCount: hasDomain ? slot.knowledgeCount : 0,
+        proposalId: hasProposal ? slot.proposalId : null,
+        domainName: hasDomain || hasProposal ? slot.domainName : '',
+        domainDepth: hasDomain || hasProposal ? slot.domainDepth : 0,
+        knowledgeCount: hasDomain || hasProposal ? slot.knowledgeCount : 0,
+        locked: hasDomain ? slot.locked : false,
         occupied: hasDomain,
         sproutScale: ls[i],
         x0: cx + (lx0[i] * cosA + lz0[i] * sinA) * S,
@@ -865,7 +981,7 @@ export function projectFrontTree(model: FrontTreeModel, input: ProjectInput): Pr
       if (sx - (hasDomain ? leafPadPx : 4) < crownLeftX) crownLeftX = sx - (hasDomain ? leafPadPx : 4);
       if (sx + (hasDomain ? leafPadPx : 4) > crownRightX) crownRightX = sx + (hasDomain ? leafPadPx : 4);
       out.push(item);
-      if (hasDomain) hitTargets.push(item);
+      if (hasDomain || hasProposal) hitTargets.push(item);
     }
     projBranches.push(out);
   }

@@ -23,7 +23,7 @@ import { cardWording, splitAskTitle } from '../home-view';
 import { reasonsFor } from '../reasons';
 import { seatLabel, teamLabel, waitingLabel } from '../people';
 import { fallbackPlace, pageLink } from '../page-paths';
-import { REVIEW_NEEDS, changeCard, changeDetailOf, confirmText, grantCard, grantDetailOf, grantDoneText, withDoneText, hostDecisionCard, hostDecisionOf, LEVEL_TONE, reviewAnswerLabel, runCard, runDetailOf, taskKindLabel } from '../review-view';
+import { REVIEW_NEEDS, branchProposalCard, branchProposalDetailOf, changeCard, changeDetailOf, confirmText, grantCard, grantDetailOf, grantDoneText, withDoneText, hostDecisionCard, hostDecisionOf, LEVEL_TONE, reviewAnswerLabel, runCard, runDetailOf, taskKindLabel } from '../review-view';
 
 
 // 待办类别照模板的状态色（属主 12-19「整体风格和样式都需要跟模版保持一致」）：在问你＝要跟进；验收、审核、核准＝待复核；过目不分状态
@@ -99,6 +99,8 @@ export default function DecisionCard({ item, admin, onDone, more = true, lead = 
   const rc = run ? runCard(run, teamLabel) : null;
   const grant = grantDetailOf(item);
   const gc = grant ? grantCard(grant) : null;
+  const ktProp = branchProposalDetailOf(item);
+  const kpc = ktProp ? branchProposalCard(ktProp) : null;
   const via = answerViaOf(item);
   // 团队的决策卡（T8）：缺省到宿主上拍板；能在市场确认的（#1107 A）另有确认入口
   const hd = hostDecisionOf(item);
@@ -123,6 +125,8 @@ export default function DecisionCard({ item, admin, onDone, more = true, lead = 
     ? ''
     : grant
     ? ''
+    : kpc
+    ? kpc.who
     : hc
     ? hc.who
     : isAsk
@@ -228,7 +232,7 @@ export default function DecisionCard({ item, admin, onDone, more = true, lead = 
       {hd?.level && <Tag color={LEVEL_TONE[hd.level]} data-testid="decision-host-level">{hd.level}</Tag>}
       <Typography.Text type="secondary" className="wm-caption">{[whoLine, !stuck && item.since && `等了 ${waited(item.since)}`].filter(Boolean).join(' · ')}</Typography.Text>
     </div>
-    <Typography.Text strong className="wm-decision-title">{cc ? cc.title : rc ? rc.title : gc ? gc.title : hc ? hc.title : parsed.question}</Typography.Text>
+    <Typography.Text strong className="wm-decision-title">{cc ? cc.title : rc ? rc.title : gc ? gc.title : kpc ? kpc.title : hc ? hc.title : parsed.question}</Typography.Text>
     {hc && <div className="wm-decision-lines" data-testid="decision-host">
       {hc.lines.map((l, i) => <Typography.Text key={i} type="secondary">{l}</Typography.Text>)}
     </div>}
@@ -247,6 +251,10 @@ export default function DecisionCard({ item, admin, onDone, more = true, lead = 
       {gc.warn && <Typography.Text type="warning">{gc.warn}</Typography.Text>}
       {gc.opens && <Typography.Text type="warning" data-testid="decision-grant-opens">{gc.opens}</Typography.Text>}
       {gc.cardLink && <Link to={gc.cardLink} className="wm-tap" data-testid="decision-grant-card">看这张卡片 →</Link>}
+    </div>}
+    {kpc && <div className="wm-decision-lines" data-testid="decision-kt-proposal">
+      {kpc.lines.map((l, i) => <Typography.Text key={i} type="secondary">{l}</Typography.Text>)}
+      <Link to={kpc.link} className="wm-tap" data-testid="decision-kt-proposal-link">在知识树中查看 →</Link>
     </div>}
     {cc && <div className="wm-decision-lines" data-testid="decision-change">
       {cc.lines.map((l, i) => <Typography.Text key={i} type="secondary">{l}</Typography.Text>)}
@@ -333,7 +341,7 @@ export default function DecisionCard({ item, admin, onDone, more = true, lead = 
         >{actionText}</Button>;
       })}
       {open && !isAsk && needOf(open) && <Button onClick={() => { setOpen(null); setText(''); setCreate(false); }} data-testid="decision-cancel">取消</Button>}
-      {more && (!open || isAsk) && place.link && !((cc || gc) && choices.length) && <Link to={place.link} className="wm-decision-more">{choices.length ? '看详情' : '去处理'} →</Link>}
+      {more && (!open || isAsk) && place.link && !((cc || gc || kpc) && choices.length) && <Link to={place.link} className="wm-decision-more">{choices.length ? '看详情' : '去处理'} →</Link>}
       {!open && !place.link && place.text && !choices.length && <Typography.Text type="secondary" className="wm-caption" data-testid="decision-where">{place.text}</Typography.Text>}
     </Space>}
   </div>;

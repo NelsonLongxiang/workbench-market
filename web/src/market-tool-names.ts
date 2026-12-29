@@ -68,6 +68,8 @@ export const FREE_TOOL_SAYS: Readonly<Record<string, string>> = {
   session_draft_withdraw: '收回自己放给属主的一件',
   knowledge_tree_search: '搜知识树的领域和名词',
   knowledge_tree_get: '看知识树总览或领域详情',
+  knowledge_tree_write: '向知识树写词条、改词条或改领域名',
+  knowledge_tree_propose_branch: '提知识树新分叉待审或查审批结果',
 };
 
 /** 给不了会话，只凭本人签的代办委托用 */

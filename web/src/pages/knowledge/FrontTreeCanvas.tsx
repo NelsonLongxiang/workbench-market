@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Select, Space, Typography } from 'antd';
 import { PauseCircleOutlined, PlayCircleOutlined, PlusOutlined } from '@ant-design/icons';
-import { fmtBig, type DepthFormula, type DomainTreeNode, type GrowthEvent, type MetaDomain, type RealRingsFormula } from '../../knowledge-tree-api';
+import { fmtBig, type DepthFormula, type DomainTreeNode, type EnrichedBranchProposal, type GrowthEvent, type MetaDomain, type RealRingsFormula } from '../../knowledge-tree-api';
 import { useTokens } from '../../theme';
 import {
   LEAF_COUNTS, LEAF_SIZES, TIME_SPEEDS, VISUAL_MAX_DEPTH, WEATHER_LABELS, WEATHER_PRESETS,
@@ -24,6 +24,7 @@ import { getMotionState, subscribeMotionState, writeMotionOverride, type MotionS
 interface FrontTreeCanvasProps {
   domains: DomainTreeNode[];
   metaDomains: MetaDomain[];
+  proposals?: EnrichedBranchProposal[];
   maxDepth: number;
   formula: DepthFormula;
   realRings: RealRingsFormula;
@@ -33,7 +34,9 @@ interface FrontTreeCanvasProps {
   matchedIds: number[] | null;
   selectedId: number | null;
   canContribute: boolean;
+  canDirectBranch?: boolean;
   onSelect: (nodeId: number) => void;
+  onSelectProposal?: (proposalId: number) => void;
   onBranchFrom: (parentId: number) => void;
   onOpenMetaTab?: () => void;
 }
@@ -129,6 +132,7 @@ interface BlownLeaf {
 export default function FrontTreeCanvas({
   domains,
   metaDomains,
+  proposals = [],
   maxDepth,
   formula,
   realRings,
@@ -138,7 +142,9 @@ export default function FrontTreeCanvas({
   matchedIds,
   selectedId,
   canContribute,
+  canDirectBranch = true,
   onSelect,
+  onSelectProposal,
   onBranchFrom,
   onOpenMetaTab,
 }: FrontTreeCanvasProps) {
@@ -161,7 +167,7 @@ export default function FrontTreeCanvas({
     return formatClockLabel(beijingHourNow(), initW === 'auto' ? 'sun' : initW);
   });
   const clockTextRef = useRef<string>(clockText);
-  const [hovered, setHovered] = useState<{ id: number; name: string; depth: number; knowledgeCount: number } | null>(null);
+  const [hovered, setHovered] = useState<{ id: number; proposalId?: number; name: string; depth: number; knowledgeCount: number; locked?: boolean } | null>(null);
   const [hoveredMeta, setHoveredMeta] = useState<MetaRootLabelBox | null>(null);
   const [replayState, setReplayState] = useState<'idle' | 'playing' | 'paused'>('idle');
   const [statusNote, setStatusNote] = useState<string>('');
@@ -169,7 +175,7 @@ export default function FrontTreeCanvas({
   const reduced = motion.reduced;
   const systemReduced = motion.systemReduced;
 
-  const model = useMemo(() => buildFrontTreeModel(domains, metaDomains, maxDepth), [domains, metaDomains, maxDepth]);
+  const model = useMemo(() => buildFrontTreeModel(domains, metaDomains, maxDepth, proposals), [domains, metaDomains, maxDepth, proposals]);
   const matchedSet = useMemo(() => (matchedIds ? new Set(matchedIds) : null), [matchedIds]);
 
   void activeBands;
@@ -707,7 +713,7 @@ export default function FrontTreeCanvas({
       g.beginPath();
       for (let k = proj.branches.length - 1; k >= 1; k--) {
         for (const n of proj.branches[k]) {
-          if (n.occupied || (n.z >= 0) !== front) continue;
+          if (n.occupied || n.proposalId !== null || (n.z >= 0) !== front) continue;
           g.moveTo(n.x0, n.y0);
           g.quadraticCurveTo(n.xm, n.ym, n.x, n.y);
         }
@@ -723,7 +729,7 @@ export default function FrontTreeCanvas({
       g.globalAlpha = 0.88;
       g.beginPath();
       for (const n of l0) {
-        if (n.occupied || (n.z >= 0) !== front) continue;
+        if (n.occupied || n.proposalId !== null || (n.z >= 0) !== front) continue;
         g.moveTo(n.x0, n.y0);
         g.quadraticCurveTo(n.xm, n.ym, n.x, n.y);
       }
@@ -737,7 +743,7 @@ export default function FrontTreeCanvas({
       g.strokeStyle = budStroke;
       g.lineWidth = 0.9;
       for (const n of l0) {
-        if (n.occupied || (n.z >= 0) !== front) continue;
+        if (n.occupied || n.proposalId !== null || (n.z >= 0) !== front) continue;
         const tipAng = Math.atan2(n.y - n.ym, n.x - n.xm);
         const bx = n.x + Math.cos(tipAng) * budRx * 0.55;
         const by = n.y + Math.sin(tipAng) * budRx * 0.55;
@@ -746,6 +752,35 @@ export default function FrontTreeCanvas({
         g.fill();
         g.stroke();
       }
+
+      // 待审分叉：虚线嫩枝 + 梢头嫩芽（点开就能审，不计入年轮）
+      g.save();
+      g.setLineDash([5, 4]);
+      g.strokeStyle = P.highlight;
+      g.lineWidth = Math.max(2, 2.4 * Math.min(1.15, S));
+      g.beginPath();
+      const pendingTips: ProjectedBranch[] = [];
+      for (let k = proj.branches.length - 1; k >= 0; k--) {
+        for (const n of proj.branches[k]) {
+          if (n.proposalId === null || (n.z >= 0) !== front) continue;
+          g.moveTo(n.x0, n.y0);
+          g.quadraticCurveTo(n.xm, n.ym, n.x, n.y);
+          pendingTips.push(n);
+        }
+      }
+      g.stroke();
+      g.setLineDash([]);
+      for (const n of pendingTips) {
+        const tipAng = Math.atan2(n.y - n.ym, n.x - n.xm);
+        g.fillStyle = budFill;
+        g.strokeStyle = P.highlight;
+        g.lineWidth = 1.2;
+        g.beginPath();
+        g.ellipse(n.x + Math.cos(tipAng) * 3, n.y + Math.sin(tipAng) * 3, Math.max(3.8, budRx * 1.25), Math.max(2.2, budRy * 1.25), tipAng, 0, Math.PI * 2);
+        g.fill();
+        g.stroke();
+      }
+      g.restore();
 
       // 已写领域占住的枝：立体树皮
       for (let k = proj.branches.length - 1; k >= 0; k--) {
@@ -1024,37 +1059,66 @@ export default function FrontTreeCanvas({
       g.fillText(ringCap, rx0, capY + 0.5);
     }
 
-    // ── 第 1 层领域常驻标签（12 根以内全标，放不下就错开，不丢名字） ──
+    // ── 第 1 层领域常驻标签（12 根以内全标，放不下就错开）+ 待审分叉虚线标签 + 锁定小锁标 ──
     {
       g.font = '600 12px "Segoe UI","Microsoft YaHei",system-ui,sans-serif';
+      const lockedById = new Map<number, boolean>();
+      for (const b of proj.branches[0] ?? []) {
+        if (b.domainId !== null && b.locked) lockedById.set(b.domainId, true);
+      }
       const l1Boxes = layoutLevel1BranchLabels(proj, highlightSet, (text) => g.measureText(text).width);
       cv.dataset.level1Labels = String(l1Boxes.length);
       cv.dataset.level1LabelNames = l1Boxes.map((b) => b.domainName).join(',');
-      if (l1Boxes.length > 0) {
-        g.textAlign = 'center';
-        g.textBaseline = 'middle';
-        for (const box of l1Boxes) {
-          const dist = Math.hypot(box.cx - box.anchorX, box.cy - box.anchorY);
-          if (dist > 26) {
-            g.strokeStyle = box.highlighted ? P.highlight : P.labelBorder;
-            g.lineWidth = 1;
-            g.globalAlpha = 0.65;
-            g.beginPath();
-            g.moveTo(box.anchorX, box.anchorY);
-            g.lineTo(box.cx, box.cy);
-            g.stroke();
-            g.globalAlpha = 1;
-          }
-          g.fillStyle = P.labelBg;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      for (const box of l1Boxes) {
+        const dist = Math.hypot(box.cx - box.anchorX, box.cy - box.anchorY);
+        if (dist > 26) {
           g.strokeStyle = box.highlighted ? P.highlight : P.labelBorder;
-          g.lineWidth = box.highlighted ? 1.8 : 1;
+          g.lineWidth = 1;
+          g.globalAlpha = 0.65;
           g.beginPath();
-          g.roundRect(box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1, 6);
-          g.fill();
+          g.moveTo(box.anchorX, box.anchorY);
+          g.lineTo(box.cx, box.cy);
           g.stroke();
-          g.fillStyle = P.labelInk;
-          g.fillText(box.text, box.cx, box.cy + 0.5);
+          g.globalAlpha = 1;
         }
+        const shownText = lockedById.get(box.domainId) ? `🔒 ${box.text}` : box.text;
+        const padW = Math.max(box.x2 - box.x1, g.measureText(shownText).width + 14);
+        const rx = clamp(box.cx - padW / 2, 8, W - padW - 8);
+        g.save();
+        g.fillStyle = P.labelBg;
+        g.strokeStyle = box.highlighted ? P.highlight : P.labelBorder;
+        g.lineWidth = box.highlighted ? 1.8 : 1;
+        g.beginPath();
+        g.roundRect(rx, box.y1, padW, box.y2 - box.y1, 6);
+        g.fill();
+        g.stroke();
+        g.restore();
+        g.fillStyle = P.labelInk;
+        g.fillText(shownText, rx + padW / 2, box.cy + 0.5);
+      }
+
+      const pendingAll = proj.branches.flatMap((layer) => layer.filter((b) => b.proposalId !== null && b.domainName));
+      for (const b of pendingAll.slice(0, 10)) {
+        const shortBase = [...b.domainName].length > 10 ? `${[...b.domainName].slice(0, 9).join('')}…` : b.domainName;
+        const text = `待审·${shortBase}`;
+        const twPx = g.measureText(text).width + 14;
+        const thPx = 22;
+        const lx = clamp(b.x, twPx / 2 + 8, W - twPx / 2 - 8);
+        const ly = clamp(b.y - 14, 72, gy - 16);
+        g.save();
+        g.setLineDash([4, 3]);
+        g.fillStyle = P.labelBg;
+        g.strokeStyle = P.highlight;
+        g.lineWidth = 1.6;
+        g.beginPath();
+        g.roundRect(lx - twPx / 2, ly - thPx / 2, twPx, thPx, 6);
+        g.fill();
+        g.stroke();
+        g.restore();
+        g.fillStyle = P.labelInk;
+        g.fillText(text, lx, ly + 0.5);
       }
     }
 
@@ -1209,9 +1273,13 @@ export default function FrontTreeCanvas({
     if (hoveredMeta !== null) setHoveredMeta(null);
 
     const hit: ProjectedBranch | null = hitTestFrontBranch(proj, mx, my, 14);
-    if (hit && hit.domainId !== null) {
+    if (hit && hit.proposalId !== null) {
+      if (hovered?.proposalId !== hit.proposalId) {
+        setHovered({ id: -hit.proposalId, proposalId: hit.proposalId, name: hit.domainName, depth: hit.domainDepth, knowledgeCount: hit.knowledgeCount });
+      }
+    } else if (hit && hit.domainId !== null) {
       if (hovered?.id !== hit.domainId) {
-        setHovered({ id: hit.domainId, name: hit.domainName, depth: hit.domainDepth, knowledgeCount: hit.knowledgeCount });
+        setHovered({ id: hit.domainId, name: hit.domainName, depth: hit.domainDepth, knowledgeCount: hit.knowledgeCount, locked: hit.locked });
       }
     } else if (hovered !== null) {
       setHovered(null);
@@ -1235,6 +1303,10 @@ export default function FrontTreeCanvas({
       return;
     }
     const hit = hitTestFrontBranch(proj, mx, my, 16);
+    if (hit && hit.proposalId !== null) {
+      onSelectProposal?.(hit.proposalId);
+      return;
+    }
     if (hit && hit.domainId !== null) {
       onSelect(hit.domainId);
     }
@@ -1349,7 +1421,11 @@ export default function FrontTreeCanvas({
       {/* 仅在鼠标指向枝条或地下系统元领域标签时短暂浮出提示，平时画布底部保持干净 */}
       {hovered && (
         <div className="wm-kt-front-hover-tip" data-testid="kt-front-hover-tip">
-          <strong>{hovered.name}</strong> · 第 {hovered.depth} 层 · {hovered.knowledgeCount} 条词条（点击打开详情）
+          {hovered.proposalId ? (
+            <><strong>待审分叉 · {hovered.name}</strong> · 含 {hovered.knowledgeCount} 条解释（点击审批）</>
+          ) : (
+            <><strong>{hovered.locked ? '🔒 ' : ''}{hovered.name}</strong> · 第 {hovered.depth} 层 · {hovered.knowledgeCount} 条词条（点击打开详情）</>
+          )}
         </div>
       )}
       {!hovered && hoveredMeta && (
@@ -1388,7 +1464,7 @@ export default function FrontTreeCanvas({
           </Typography.Paragraph>
           {canContribute && (
             <Button type="primary" size="small" icon={<PlusOutlined />} onClick={() => onBranchFrom(0)}>
-              种下第一个领域
+              {canDirectBranch ? '种下第一个领域' : '提交分叉'}
             </Button>
           )}
         </div>

@@ -45,6 +45,7 @@ if (process.argv.includes('--direct-meta-guard')) {
     get: (p, _m, h) => app.get(p, h),
     post: (p, _m, h) => app.post(p, h),
     put: (p, _m, h) => app.put(p, h),
+    patch: (p, _m, h) => app.patch(p, h),
   };
   registerKnowledgeTreeRoutes(httpSvc, {
     wrap: (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next),
@@ -193,25 +194,41 @@ async function runHttpAuthSuite() {
     // 超长字数回 400（不截断）
     const tooLong = await reqJson(base, '/api/knowledge-tree/branches', {
       method: 'POST',
-      headers: alphaCookie,
+      headers: adminHdr,
       body: { parent_id: 0, name: '超'.repeat(81), meta_domain_id: 'meta-ontology', initial_knowledge: [{ term: 'a', definition: 'b' }] },
     });
     assert.equal(tooLong.status, 400);
     assert.equal(tooLong.json.error, 'text_too_long');
     assert.equal(tooLong.json.max_length, 80);
 
-    // 普通成员 alpha 建分叉、补词条；beta 不能撤 alpha 的领域；alpha 能撤自己的；管理员能恢复
+    // 普通成员 alpha 不能直接 POST /branches（403 branch_approval_required），必须提交待审分叉再由管理员同意；
+    // 同意后领域记在 alpha 名下：beta 不能撤 alpha 的领域；alpha 能撤自己的；管理员能恢复
     const st1 = await reqJson(base, '/api/knowledge-tree/state', { headers: alphaCookie });
     assert.equal(st1.status, 200);
     assert.equal(st1.json.can.contribute, true);
     assert.equal(st1.json.can.manage_meta, false);
+    assert.equal(st1.json.can.direct_branch, false);
 
-    const br1 = await reqJson(base, '/api/knowledge-tree/branches', {
+    const directDenied = await reqJson(base, '/api/knowledge-tree/branches', {
       method: 'POST',
       headers: alphaCookie,
-      body: { parent_id: 0, name: 'HTTP 验证分支', meta_domain_id: 'meta-ontology', initial_knowledge: [{ term: '统一判定', definition: '所有写操作都经 judge 裁定。' }] },
+      body: { parent_id: 0, name: 'HTTP 绕过直建', meta_domain_id: 'meta-ontology', initial_knowledge: [{ term: 'a', definition: 'b' }] },
     });
-    assert.equal(br1.status, 201);
+    assert.equal(directDenied.status, 403);
+    assert.equal(directDenied.json.error, 'branch_approval_required');
+
+    const prop1 = await reqJson(base, '/api/knowledge-tree/proposals', {
+      method: 'POST',
+      headers: alphaCookie,
+      body: { parent_id: 0, name: 'HTTP 验证分支', meta_domain_id: 'meta-ontology', initial_knowledge: [{ term: '统一判定', definition: '所有写操作都经 judge 裁定。' }], why: '验证成员提交分叉再由管理员审批' },
+    });
+    assert.equal(prop1.status, 201);
+    const br1 = await reqJson(base, `/api/knowledge-tree/proposals/${prop1.json.proposal.id}/approve`, {
+      method: 'POST',
+      headers: adminHdr,
+      body: {},
+    });
+    assert.equal(br1.status, 200);
     const domainId = br1.json.domain.id;
 
     const kn1 = await reqJson(base, '/api/knowledge-tree/knowledge', {
