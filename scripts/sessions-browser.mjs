@@ -136,6 +136,7 @@ const macRows = (heard) => {
 };
 const chatId = '019b67d2-1071-70a6-b254-0123456789ab';
 let mac = null, onlyChats = false;
+const machineStatsByNode = { 甲: null, 乙: null };
 /** 新版节点自己的会话也写明在哪台机器、什么状态、能办哪几样、最后说了什么；旧版这些都不写 */
 const rowsOf = (name) => (name === '乙' ? LISTS.乙 : [...LISTS[name], ...(mac === null ? [] : macRows(mac))].map((s) => {
   // 从网页上开的，排着几句写在行上
@@ -387,7 +388,7 @@ const answers = (name) => ({
     return [200, { ok: true, id: body.id, key: body.key, ...(body.answers ? {} : { option: body.option }), ...(on ? { taken: false, delivered: 'queued', until: 'turn' } : { taken: true }), speaker: body.speaker, request_id: body.request_id }];
   },
   '/__dsh_a2a/user/sessions': () => (hear(), down.has(name) ? [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }]
-    : [200, { ok: true, count: 0, truncated: false, sessions: rowsOf(name).filter((s) => !onlyChats || s.id.endsWith(chatId)), machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(name === '甲' && tells.size ? { outside: { total: unjoined.length, goals: unjoined } } : {}), ...(name === '甲' && clicks ? { clicks } : {}) }]),
+    : [200, { ok: true, count: 0, truncated: false, sessions: rowsOf(name).filter((s) => !onlyChats || s.id.endsWith(chatId)), machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(machineStatsByNode[name] ? { machineStats: machineStatsByNode[name] } : {}), ...(name === '甲' && tells.size ? { outside: { total: unjoined.length, goals: unjoined } } : {}), ...(name === '甲' && clicks ? { clicks } : {}) }]),
   '/__dsh_a2a/user/session': ({ query }) => {
     if (down.has(name) || mute.has(query.id)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
     const row = LISTS[name].find((s) => s.id === query.id);
@@ -553,6 +554,15 @@ const ctl = createServer(async (req, res) => {
       held.set(id, list.filter((e) => e !== item));
       add(short(id), { ...item, time: Date.now() + ahead });
     }
+  }
+  if (ask.machineStats) {
+    const [nodeName, stats] = ask.machineStats;
+    machineStatsByNode[nodeName] = stats ?? null;
+  }
+  if (ask.addRow) {
+    const [nodeName, row] = ask.addRow;
+    LISTS[nodeName] = [...LISTS[nodeName].filter((s) => s.id !== row.id), row];
+    if (!TALKS[row.id]) TALKS[row.id] = log([they('近况如何？', (row.mtimeMs ?? Date.now()) - MIN, 'user'), it('一切正常，已就绪。', row.mtimeMs ?? Date.now())]);
   }
   if (ask.row) Object.assign(LISTS[ask.row[0]].find((s) => [ask.row[1], dsh(ask.row[1])].includes(s.id)), ask.row[2]);
   const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop|rename|recall)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body, by: r.by })));

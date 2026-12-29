@@ -3,12 +3,13 @@ import { choiceIn } from './asked-view.ts';
 import type { Choice } from './choice-view.ts';
 import { settles } from './owner-asks.ts';
 import { actionResult, call, notWoken, ownProblem, pageOf, pageQuery, requestId, type PageAsk, type RecallResult, type SaidWith, type SessionEvent, type SessionPage, type SessionProblem, type SessionResult } from './seat-session.ts';
+import type { MachineHistoryPoint, MachineStat } from './machine-panel-view.ts';
 import type { SessionChannel, Waits } from './cordis-shell/conversation-datasource.ts';
 import { noRecallText, noStopText, tailOf, wordsIn, type NodeList, type NodeRow, type SessionRow, type SessionWatch, type Tail } from './sessions-view.ts';
 import type { Placed } from './todo-view.ts';
 import { indexedReport } from '../../server/src/session-sources.ts';
 
-const LIST = '/api/node-sessions', MESSAGES = '/api/node-sessions/messages', DRAFTS = '/api/node-sessions/drafts', WATCH = '/api/node-sessions/watch';
+const LIST = '/api/node-sessions', MACHINES = '/api/node-sessions/machines', MESSAGES = '/api/node-sessions/messages', DRAFTS = '/api/node-sessions/drafts', WATCH = '/api/node-sessions/watch';
 
 /** 节点不接、读不出来的几种，按它给的代号说清楚 */
 const REFUSED: Record<string, string> = {
@@ -84,10 +85,16 @@ export async function getNodes(signal: AbortSignal): Promise<SessionResult<NodeR
   return r.status === 200 && Array.isArray(r.body?.nodes) ? { ok: true, data: r.body.nodes as NodeRow[] } : problem(r.status, r.body);
 }
 
-export async function getSessions(node: string, signal: AbortSignal): Promise<SessionResult<Pick<NodeList, 'machine' | 'truncated' | 'direct' | 'outside' | 'clicks'> & { sessions: SessionRow[] }>> {
+export async function getSessions(node: string, signal: AbortSignal): Promise<SessionResult<Pick<NodeList, 'machine' | 'machine_stats' | 'truncated' | 'direct' | 'outside' | 'clicks'> & { sessions: SessionRow[] }>> {
   const r = await call(`${LIST}?${new URLSearchParams({ node })}`, signal);
   if (r.status !== 200 || !Array.isArray(r.body?.sessions)) return problem(r.status, r.body);
-  return { ok: true, data: { sessions: r.body.sessions as SessionRow[], machine: r.body.machine as NodeList['machine'], outside: r.body.outside as NodeList['outside'], clicks: r.body.clicks as NodeList['clicks'], truncated: r.body.truncated === true, direct: r.body.direct === true } };
+  return { ok: true, data: { sessions: r.body.sessions as SessionRow[], machine: r.body.machine as NodeList['machine'], ...(Array.isArray(r.body.machine_stats) ? { machine_stats: r.body.machine_stats as MachineStat[] } : {}), outside: r.body.outside as NodeList['outside'], clicks: r.body.clicks as NodeList['clicks'], truncated: r.body.truncated === true, direct: r.body.direct === true } };
+}
+
+export async function getMachinesHistory(signal?: AbortSignal): Promise<SessionResult<{ machines: MachineStat[]; history: Record<string, MachineHistoryPoint[]>; now: number }>> {
+  const r = await call(MACHINES, signal ?? new AbortController().signal);
+  if (r.status !== 200 || !Array.isArray(r.body?.machines)) return problem(r.status, r.body);
+  return { ok: true, data: { machines: r.body.machines as MachineStat[], history: (r.body.history ?? {}) as Record<string, MachineHistoryPoint[]>, now: typeof r.body.now === 'number' ? r.body.now : Date.now() } };
 }
 
 async function read(node: string, session: string, ask: PageAsk, signal: AbortSignal): Promise<SessionResult<SessionPage>> {

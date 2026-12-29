@@ -10,6 +10,7 @@ import { choiceText, leftText, offeredIn, type Choice, type Keyed, type Option, 
 import { askIn, asksToGoOn, DONE, isIt, matterOf, mattersIn, quietOf, repliesTo, troubled, type Ask, type Quiet, type Reply } from './closing-view.ts';
 import { permitLine, type Permit } from './permit-view.ts';
 import type { SessionEvent } from './seat-session.ts';
+import type { MachineStat, SessionMemory } from './machine-panel-view.ts';
 
 /** 一个会话的目标走到哪：在转（active），或者停着（stopped）、为什么停；转了几轮、最多几轮。
  *  pickup：模型断了、那台重启过停下的，宿主自己接（0.8.32 起）：接过几次、最近一次几时、下一次几时；over 是不再自己接；why 是那台重启停下的，或者（还在转的）它自己歇一会儿 */
@@ -50,14 +51,17 @@ export interface SessionRow {
   asks_first?: boolean; folder?: string; permits?: Permit[];
   said?: { text: string; at?: number };
   queued?: number; at?: number; url?: string;
+  /** 0.8.44 起会话内存占用；睡着的 DSH 会话不带此项而带 asleep: true。 */
+  memory?: SessionMemory;
+  asleep?: boolean;
   watch?: SessionWatch;
 }
 export type Machine = { id?: string; name?: string; seen_at?: number };
-export interface NodeRow { id: string; address: string; /** 那台 DSH 的网页 */ url: string; paired: boolean; /** 他亲手说的话，那台认不认是他本人说的 */ voice?: boolean; /** 他亲手办的几样（换模型、重置），那台给没给；files：看会话文件夹里的文件；until：看会话、代办发话那一份管到几时，没记的是 null。都只告诉市场属主本人 */ hands?: boolean; files?: boolean; until?: string | null }
+export interface NodeRow { id: string; address: string; /** 市场里起的名字（工作台名或唯一对端名） */ name?: string; /** 那台 DSH 的网页 */ url: string; paired: boolean; /** 他亲手说的话，那台认不认是他本人说的 */ voice?: boolean; /** 他亲手办的几样（换模型、重置），那台给没给；files：看会话文件夹里的文件；until：看会话、代办发话那一份管到几时，没记的是 null。都只告诉市场属主本人 */ hands?: boolean; files?: boolean; until?: string | null }
 /** 有程序想替他在那台上办事（terminal）、有另一台想和它配对（host），等他去那台的页面上点「允许」。name 是对方自己报的；link 是那台上的路径 */
 export interface Click { id: string; kind: string; name?: string; code?: string; scope?: string[]; days?: number; since?: number; until?: number; link: string }
 /** 一个节点读到的清单；sessions 为 null：还没读到，或者没应答（problem 写着原因） */
-export interface NodeList { node: NodeRow; machine?: Machine; sessions: SessionRow[] | null; /** 没入网、目标没做完的 */ outside?: { id: string; name: string; goal: Goal }[]; /** 等他点「允许」的；没有这一项的，那台还说不出来 */ clicks?: Click[]; truncated?: boolean; /** 那台的网页能直接打开某一个会话 */ direct?: boolean; problem?: string; /** 几时去读的（这个浏览器的钟） */ asked?: number }
+export interface NodeList { node: NodeRow; machine?: Machine; /** 0.8.44 起各台机器的 CPU、内存与 DSH 宿主水位 */ machine_stats?: readonly MachineStat[]; sessions: SessionRow[] | null; /** 没入网、目标没做完的 */ outside?: { id: string; name: string; goal: Goal }[]; /** 等他点「允许」的；没有这一项的，那台还说不出来 */ clicks?: Click[]; truncated?: boolean; /** 那台的网页能直接打开某一个会话 */ direct?: boolean; problem?: string; /** 几时去读的（这个浏览器的钟） */ asked?: number }
 /** 在哪台机器。where：清单上写的，短的；place：全名，鼠标放上去看 */
 export interface Place { where: string; place: string }
 /** 人问了一句，它没答完就停了：问的是什么、几时问的 */

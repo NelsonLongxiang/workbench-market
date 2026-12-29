@@ -2702,6 +2702,26 @@ CREATE TABLE IF NOT EXISTS session_recall_audit (
 CREATE INDEX IF NOT EXISTS idx_session_recall_audit_said ON session_recall_audit (said, at);
 `);
 
+// 各台机器的 CPU / 内存 / DSH 服务内存采样（留 7 天，只给「机器」面板画 24 小时细线与失联提示）。
+db.exec(`
+CREATE TABLE IF NOT EXISTS machine_stats_samples (
+  machine_id TEXT NOT NULL CHECK (machine_id <> ''),
+  sampled_at INTEGER NOT NULL,
+  machine_name TEXT NOT NULL CHECK (machine_name <> ''),
+  system TEXT NOT NULL CHECK (system <> ''),
+  cpu_pct REAL,
+  cpu_cores INTEGER,
+  cpu_minutes INTEGER,
+  mem_used_mib REAL,
+  mem_total_mib REAL,
+  hosts_json TEXT NOT NULL DEFAULT '[]',
+  recorded_at INTEGER NOT NULL,
+  PRIMARY KEY (machine_id, sampled_at)
+);
+CREATE INDEX IF NOT EXISTS idx_machine_stats_samples_sampled ON machine_stats_samples (sampled_at);
+CREATE INDEX IF NOT EXISTS idx_machine_stats_samples_recorded ON machine_stats_samples (recorded_at);
+`);
+
 // 会话「帮我盯」（services/session-watches.ts）：按节点＋会话全号一行。
 // 属主本人才能开关；登记过的智能体只能读名单、写「看过」记录（关掉以后写入被拒）。
 // 会话不在清单里、那台读不到时留着不自动关。时间由代码生成（毫秒）。

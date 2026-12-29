@@ -3,6 +3,7 @@
   "what": "会话页（只给市场属主）。response 由 scripts/route-replay-test.mjs --record 写入，不手改。登录人、节点、会话都是合成的；越权、节点变更、对外断开这些在 scripts/node-sessions-test.mjs。",
   "routes": [
     "GET /api/node-sessions",
+    "GET /api/node-sessions/machines",
     "GET /api/node-sessions/messages",
     "POST /api/node-sessions/messages",
     "GET /api/node-sessions/drafts",
@@ -19,7 +20,10 @@
     "GET /api/node-sessions/file",
     "POST /api/node-sessions/pair"
   ],
-  "exempt": [{ "route": "GET /api/node-sessions/drafts", "class": "invalid", "why": "在等他发的草稿一次全给，不读请求里的任何东西", "shown_by": "owner/drafts" }],
+  "exempt": [
+    { "route": "GET /api/node-sessions/drafts", "class": "invalid", "why": "在等他发的草稿一次全给，不读请求里的任何东西", "shown_by": "owner/drafts" },
+    { "route": "GET /api/node-sessions/machines", "class": "invalid", "why": "各台机器最近采样与走势一次全给，不读请求里的任何东西", "shown_by": "owner/machines" }
+  ],
   "scenarios": [
     {
       "name": "owner",
@@ -61,6 +65,46 @@
           }
         },
         {
+          "id": "machines-anonymous",
+          "route": "GET /api/node-sessions/machines",
+          "class": "unauthorized",
+          "what": "没登录：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/machines", "headers": { "x-forwarded-for": "192.0.2.99" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "machines-staff",
+          "route": "GET /api/node-sessions/machines",
+          "class": "unauthorized",
+          "what": "普通员工：403",
+          "request": { "method": "GET", "path": "/api/node-sessions/machines", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "115", "etag": "W/\"73-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 403, "code": "node_session_owner_required", "error": "只有市场属主能看各节点的会话" }
+          }
+        },
+        {
+          "id": "machines",
+          "route": "GET /api/node-sessions/machines",
+          "class": "normal",
+          "what": "属主读各台机器最近采样与走势",
+          "vary": { "now": 60000 },
+          "request": { "method": "GET", "path": "/api/node-sessions/machines", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "58", "etag": "W/\"3a-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "machines": [], "history": {}, "now": 1893456000000 }
+          }
+        },
+        {
           "id": "nodes-before-pair",
           "route": "GET /api/node-sessions",
           "class": "normal",
@@ -69,8 +113,8 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "187", "etag": "W/\"bb-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
-            "body": { "ok": true, "nodes": [{ "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "url": "https://seat-session.synthetic.invalid", "voice": false, "hands": false, "files": false, "paired": false }] }
+            "headers": { "cache-control": "private, no-store", "content-length": "209", "etag": "W/\"d1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "nodes": [{ "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "url": "https://seat-session.synthetic.invalid", "name": "合成节点", "voice": false, "hands": false, "files": false, "paired": false }] }
           }
         },
         {
@@ -96,10 +140,12 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "221", "etag": "W/\"dd-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "243", "etag": "W/\"f3-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "ok": true,
-              "nodes": [{ "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "url": "https://seat-session.synthetic.invalid", "voice": false, "hands": false, "files": false, "paired": true, "until": "<每个实例随机·string·24>" }]
+              "nodes": [
+                { "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "url": "https://seat-session.synthetic.invalid", "name": "合成节点", "voice": false, "hands": false, "files": false, "paired": true, "until": "<每个实例随机·string·24>" }
+              ]
             }
           }
         },
@@ -1517,10 +1563,10 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "219", "etag": "W/\"db-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "241", "etag": "W/\"f1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "ok": true,
-              "nodes": [{ "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "url": "https://seat-session.synthetic.invalid", "voice": true, "hands": true, "files": false, "paired": true, "until": "<每个实例随机·string·24>" }]
+              "nodes": [{ "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "url": "https://seat-session.synthetic.invalid", "name": "合成节点", "voice": true, "hands": true, "files": false, "paired": true, "until": "<每个实例随机·string·24>" }]
             }
           }
         },
@@ -1721,10 +1767,10 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "218", "etag": "W/\"da-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "240", "etag": "W/\"f0-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "ok": true,
-              "nodes": [{ "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "url": "https://seat-session.synthetic.invalid", "voice": true, "hands": true, "files": true, "paired": true, "until": "<每个实例随机·string·24>" }]
+              "nodes": [{ "id": "peer_f6d0", "address": "seat-session.synthetic.invalid", "url": "https://seat-session.synthetic.invalid", "name": "合成节点", "voice": true, "hands": true, "files": true, "paired": true, "until": "<每个实例随机·string·24>" }]
             }
           }
         },

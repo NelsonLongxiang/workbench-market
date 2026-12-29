@@ -288,6 +288,7 @@ export const NARROWED: readonly NarrowedAction[] = [
   { action: 'work-items.create', only: ['person'], why: '「安排一件事」只认人：建立人就是提需求的本人。任何启用的人都能安排（不靠角色给写权限）；管理口令、本机命令行、席位都不是人，一律不能' },
   // 各节点的会话（services/node-sessions.ts 里还按登录的本人再判一次）：看内容、说话、停当前轮，只给属主本人
   { action: 'node-session.list', only: ['owner'], why: '各节点上有哪些会话只给属主看：会话里是各处的业务内容，管理层、系统管理员也看不到；管理口令、本机命令行都不是属主本人' },
+  { action: 'node-session.machines', only: ['owner'], why: '各台机器的 CPU、内存与 DSH 服务水位和会话清单属同一属主面，只给属主本人看' },
   { action: 'node-session.read', only: ['owner'], why: '一个会话的最近过程只给属主看，理由同上' },
   { action: 'node-session.write', only: ['owner'], why: '对会话说一句、停它的当前轮只有属主能做：话是以属主本人或者他代办人的名义送到节点上的' },
   { action: 'node-session.draft-list', only: ['owner'], why: '智能体替属主拟好、等他发的话只给属主本人看' },
