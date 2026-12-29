@@ -130,14 +130,17 @@ ok('ci.yml 存在 identity-seam-shard 且 matrix.shard 为 [1,2,3,4]', JSON.stri
 ok('identity-seam-shard 关闭 fail-fast（便于一次看全所有分片结果）', shardJob?.strategy?.['fail-fast'] === false);
 const shardRuns = (shardJob?.steps ?? []).map((s) => s.run ?? '').join('\n');
 ok('分片 1 跑 --shard 1/4，不带 --skip-baseline', shardRuns.includes('--shard 1/4') && !/--shard 1\/4[^\n]*--skip-baseline/.test(shardRuns));
+const runCond = "(github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'workflow_dispatch'";
 const suitesJob = workflow.jobs['identity-suites'], suiteSteps = (suitesJob?.steps ?? []).filter((s) => s.run && !s.run.startsWith('pnpm install'));
-ok('identity-suites 跑 ci-suite identity 和三种席位烟测；整项和各步都不带条件，每次都跑，红了不放过',
+ok('identity-suites 跑 ci-suite identity 和三种席位烟测；仅草稿 PR 跳过，各步无条件且红了不放过',
   suiteSteps.map((s) => s.run.trim()).join('\n') === 'node scripts/ci-suite.mjs identity\nnode scripts/seat-sessions-smoke.mjs && node scripts/seat-sessions-smoke.mjs --outbound-off && node scripts/seat-sessions-smoke.mjs --assistant-mark-off'
-    && [suitesJob, ...suiteSteps].every((x) => x.if === undefined && x['continue-on-error'] === undefined), JSON.stringify(suiteSteps));
+    && suitesJob?.if === runCond && suitesJob?.['continue-on-error'] === undefined
+    && suiteSteps.every((x) => x.if === undefined && x['continue-on-error'] === undefined), JSON.stringify(suiteSteps));
 ok('分片 2..4 跑 --shard ${{ matrix.shard }}/4 --skip-baseline',
   shardRuns.includes('--shard ${{ matrix.shard }}/4 --skip-baseline'));
-ok('同名汇聚作业 identity-seam 保留，if: always()，等的是 identity-suites 和 identity-seam-shard 两项',
-  JSON.stringify([...(gateJob?.needs ?? [])].sort()) === '["identity-seam-shard","identity-suites"]' && gateJob?.if === 'always()');
+ok('同名汇聚作业 identity-seam 保留，仅在非草稿 PR / workflow_dispatch 时以 always() 汇聚 identity-suites 和 identity-seam-shard 两项',
+  JSON.stringify([...(gateJob?.needs ?? [])].sort()) === '["identity-seam-shard","identity-suites"]'
+    && gateJob?.if === `always() && (${runCond})`, String(gateJob?.if));
 // 把两项的结果各种组合代进汇聚作业的那段脚本真跑一遍：只有两边都是 success 才放行
 const gateRun = (gateJob?.steps ?? []).map((s) => s.run ?? '').join('\n');
 const gate = (suites, shards) => spawnSync('bash', ['-e', '-c', gateRun.replaceAll('${{ needs.identity-suites.result }}', suites).replaceAll('${{ needs.identity-seam-shard.result }}', shards)], { encoding: 'utf8' }).status;
