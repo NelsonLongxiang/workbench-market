@@ -1482,6 +1482,7 @@ body .wm-dsh-conversation [data-chat-flow] [data-clock] { opacity: 1; gap: var(-
 .wm-chat-queue-toggle + .wm-chat-queue-list .wm-chat-queue-row:first-child { border-top: 1px solid var(--wm-color-border); }
 .wm-chat-queue-row.is-lost { background: var(--wm-color-warning-bg); }
 .wm-chat-queue-text { flex: 1 1 200px; min-width: 0; overflow: hidden; color: var(--wm-color-text); text-overflow: ellipsis; white-space: nowrap; }
+.wm-chat-queue-from { font-weight: var(--wm-font-weight-body-strong); }
 .wm-chat-queue-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); flex: none; max-width: 100%; }
 .wm-chat-queue-status { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
 .wm-chat-queue-status.is-lost { color: var(--wm-color-warning-text); }

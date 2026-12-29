@@ -9,7 +9,7 @@
  */
 import { choiceIn } from '../../asked-view.ts';
 import type { Choice } from '../../choice-view.ts';
-import { byHand, newerIn, requestId as anyId, type PageAsk, type QueuedMessage, type SessionBlock, type SessionEvent, type SessionPage, type SessionResult } from '../../seat-session.ts';
+import { byHand, newerIn, requestId as anyId, type PageAsk, type QueuedFrom, type QueuedMessage, type SessionBlock, type SessionEvent, type SessionPage, type SessionResult } from '../../seat-session.ts';
 import { answered, goalOpen, saidIn, SOON, taskOf, unanswered, wordsIn, type Plan, type TaskSaid } from '../../sessions-view.ts';
 import type { Shelf, Unseen } from '../../unseen.ts';
 import type { ConversationDataSource, ConversationPage, Waits } from '../conversation-datasource.ts';
@@ -35,6 +35,8 @@ export interface QueuedItem {
   readonly key: string;
   readonly requestId?: string;
   readonly text: string;
+  readonly cut?: boolean;
+  readonly from?: QueuedFrom;
   readonly kind: 'owner' | 'window' | 'other';
   readonly time: number;
   readonly mine: boolean;
@@ -341,16 +343,27 @@ export function createSeatSessions<Scope>(options: {
           seen.add(id);
           if (mine) {
             const text = q.cut && local?.text ? local.text : (typeof q.text === 'string' && q.text !== '' ? q.text : (local?.text ?? ''));
-            items.push({ key: id, requestId: id, text, kind: 'owner', time: q.at ?? local?.time ?? Date.now(), mine: true, serverBacked: true, ...(q.lost ? { lost: q.lost } : {}) });
+            const cut = q.cut === true && !local?.text;
+            items.push({ key: id, requestId: id, text, ...(cut ? { cut: true } : {}), kind: 'owner', time: q.at ?? local?.time ?? Date.now(), mine: true, serverBacked: true, ...(q.lost ? { lost: q.lost } : {}) });
           } else {
             // 有 said 但不是本人的：照次序列出来、不给撤、不显示原话
             items.push({ key: id, requestId: id, text: '', kind: 'other', time: q.at ?? Date.now(), mine: false, serverBacked: true, ...(q.lost ? { lost: q.lost } : {}) });
           }
         } else {
-          // 没有 said / request_id：在窗口里打的或别人说的，照次序列出、不画撤回；节点给了原话就显示
-          const kind = q.by === 'other' ? 'other' : 'window';
+          // 没有 said / request_id：在窗口里打的或别人说的（0.8.44 起带 from），照次序列出、不画撤回；节点给了原话就显示
+          const kind = q.from || q.by === 'other' ? 'other' : 'window';
           const text = typeof q.text === 'string' ? q.text : '';
-          items.push({ key: `anon-${anon++}-${q.at ?? 0}`, text, kind, time: q.at ?? Date.now(), mine: false, serverBacked: true, ...(q.lost ? { lost: q.lost } : {}) });
+          items.push({
+            key: `anon-${anon++}-${q.at ?? 0}`,
+            text,
+            ...(q.cut === true ? { cut: true } : {}),
+            ...(q.from ? { from: q.from } : {}),
+            kind,
+            time: q.at ?? Date.now(),
+            mine: false,
+            serverBacked: true,
+            ...(q.lost ? { lost: q.lost } : {}),
+          });
         }
       }
       for (const said of waiting.values()) {
@@ -373,7 +386,7 @@ export function createSeatSessions<Scope>(options: {
     const queued = buildQueuedItems();
     const missed = () => [...waiting.values()].filter((said) => said.missed).map(({ text }) => text).join('\n') || null;
     const { pendingSubmissions: was, queuedItems: wasQ, missed: told } = snapshot.getSnapshot();
-    const sameQ = queued.length === wasQ.length && queued.every((a, i) => a.key === wasQ[i].key && a.requestId === wasQ[i].requestId && a.kind === wasQ[i].kind && a.mine === wasQ[i].mine && a.lost === wasQ[i].lost && a.serverBacked === wasQ[i].serverBacked && a.text === wasQ[i].text);
+    const sameQ = queued.length === wasQ.length && queued.every((a, i) => a.key === wasQ[i].key && a.requestId === wasQ[i].requestId && a.kind === wasQ[i].kind && a.mine === wasQ[i].mine && a.lost === wasQ[i].lost && a.serverBacked === wasQ[i].serverBacked && a.text === wasQ[i].text && a.cut === wasQ[i].cut && a.from?.kind === wasQ[i].from?.kind && a.from?.name === wasQ[i].from?.name);
     if (sameQ && missed() === told && listed().map(({ id }) => id).join() === was.map((m) => m.requestId).join()) return;
     nextFrame(() => {
       if (disposed) return;

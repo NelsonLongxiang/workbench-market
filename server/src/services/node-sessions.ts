@@ -18,6 +18,7 @@ import type { UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { db } from '../db.ts';
 import { CANNOT, fail, NodeDelegateService, nodeFailure, object, PROMPT_TIMEOUT_MS, type JsonObject } from './node-delegate.ts';
 import { actOnSession, clientOptions, SEAT_SESSION_DELEGATE, SESSION_ID, sessionClient, type SessionClient, type SessionOperation } from './seat-sessions.ts';
+import { unnumberedQueuedOf } from './session-page.ts';
 import type { OwnerHandsService } from './owner-hands.ts';
 import type { SessionFilesService } from './session-files.ts';
 import { goalByHand, type Browser, type OwnerVoiceService } from './owner-voice.ts';
@@ -474,10 +475,10 @@ export class NodeSessionService extends NodeDelegateService {
           this.pruneNonQueuedOwnerSayTexts(principal, peerId, session, queuedIds);
           result.queued = (result.queued as JsonObject[]).map((item) => {
             const id = typeof item.said === 'string' ? item.said : typeof item.request_id === 'string' ? item.request_id : undefined;
-            if (!id) return item;
+            if (!id) return unnumberedQueuedOf(item);
             const mine = this.findOwnerSay(id, principal, peerId, session);
             if (mine && mine.recalled_at === null) {
-              const { request_id: _dropReq, cut: nodeCut, ...rest } = item;
+              const { request_id: _dropReq, cut: nodeCut, from: _dropFrom, ...rest } = item;
               return {
                 ...rest,
                 said: id,
@@ -487,7 +488,7 @@ export class NodeSessionService extends NodeDelegateService {
               };
             }
             // 有 said/request_id 但不是本人的：照次序留位，绝不露原话
-            const { text: _dropText, cut: _dropCut, request_id: _dropReq, ...rest } = item;
+            const { text: _dropText, cut: _dropCut, request_id: _dropReq, from: _dropFrom, ...rest } = item;
             return { ...rest, said: id };
           });
         } else if (!isRecallable && op.page?.before === undefined) {
