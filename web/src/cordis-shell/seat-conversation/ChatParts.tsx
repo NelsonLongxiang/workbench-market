@@ -2,7 +2,8 @@
  * 官方消息列表（DSH 的 ui-chat）里由市场自己画的几小块：这句是谁说的、长的先收起来、它写的正文、输入框上面那一行。
  * 画在上游自己的 React 根里，拿不到 antd 的主题，只用站里的样式（web/src/index.css 的 .wm-chat-*）。
  */
-import { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
+import { createPortal } from 'react-dom';
 import { MarkdownDelegateProvider, MarkdownText, UserTextRun, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives';
 import { taskIn } from '../../../../server/src/task-lines.ts';
 import { safeLink } from '../../bench-blocks/blocks-view.ts';
@@ -36,27 +37,97 @@ export interface FileWritten { readonly path: string; readonly line?: number; re
 /** 这个会话的文件能从这里看，点了怎么打开；from 是写着它的那一段。不能看的不给，点了链接只把路径放进剪贴板 */
 export const FileOpenContext = createContext<((file: FileWritten, from: Element | null) => void) | undefined>(undefined);
 
+/** 这台还没开通从网页看文件时，悬停在文件名上的提示 */
+export const FILE_OFF_HINT = '这台电脑还没开通从网页看文件，点击复制路径';
+
+export interface FileNotice {
+  readonly words: string;
+  readonly path: string;
+  readonly rect: { readonly left: number; readonly top: number; readonly bottom: number; readonly width: number } | null;
+  readonly seq: number;
+}
+
+/** 不能从网页看文件时，把提示弹在被点文件手边（且保证留在视口内） */
+export const FileNoticeContext = createContext<((words: string, path: string, anchor: Element | null) => void) | undefined>(undefined);
+
 /** 文件在它那台机器上，从这里打不开、取不到：点了就把路径放进剪贴板。回写在路径前面的那几个字 */
-export const copyPath = async (path: string) => `文件在它那台机器上${await writeClipboard(path) ? '，路径已复制' : ''}：`;
+export const copyPath = async (path: string) => `这台电脑还没开通从网页看文件${await writeClipboard(path) ? '，路径已复制' : ''}：`;
+
+/** 点了不能从网页看的文件后，在被点文件旁边（视口内防越界）弹出的轻提示 */
+export function FileNoticeToast({ notice, onClose }: { notice: FileNotice | null; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!notice || !el) return;
+    const vw = window.innerWidth, vh = window.innerHeight, pad = 12;
+    const w = el.offsetWidth || 320, h = el.offsetHeight || 40;
+    const r = notice.rect;
+    let x = r ? r.left + r.width / 2 - w / 2 : (vw - w) / 2;
+    let y = r ? r.bottom + 8 : Math.min(vh - h - 24, Math.max(pad, 72));
+    if (r && y + h > vh - pad) y = r.top - h - 8;
+    x = Math.max(pad, Math.min(vw - w - pad, x));
+    y = Math.max(pad, Math.min(vh - h - pad, y));
+    el.style.setProperty('--wm-toast-x', `${Math.round(x)}px`);
+    el.style.setProperty('--wm-toast-y', `${Math.round(y)}px`);
+  }, [notice]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(onClose, 6500);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    let armed = false;
+    const raf = requestAnimationFrame(() => { armed = true; });
+    const onDown = (e: PointerEvent) => {
+      if (!armed) return;
+      if (ref.current && e.target instanceof Node && ref.current.contains(e.target)) return;
+      onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onDown, true);
+    return () => {
+      window.clearTimeout(timer);
+      cancelAnimationFrame(raf);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onDown, true);
+    };
+  }, [notice, onClose]);
+  if (!notice) return null;
+  const node = (
+    <div ref={ref} role="status" className="wm-chat-file wm-chat-file-toast" data-testid="seat-conversation-file">
+      <span className="wm-chat-file-body">{notice.words}<span>{notice.path}</span></span>
+      <button type="button" className="wm-chat-file-close" aria-label="关闭提示" onClick={onClose}>×</button>
+    </div>
+  );
+  return typeof document === 'undefined' ? node : createPortal(node, document.body);
+}
 
 /** 它写的正文：还是官方的 MarkdownText 画，写法先经 answer-text.ts 改过。写着的文件（链接、反引号里、正文里的都算）点一下就在旁边打开；
- *  这台的文件不能从这里看的，只有链接能点，点了在下面写出路径并放进剪贴板。quoted：不是它说的，是工具查回来的 */
+ *  这台的文件不能从这里看的，只有链接能点，文件名画得和能看的不一样并带悬停说明，点了在手边弹出提示并把路径放进剪贴板。quoted：不是它说的，是工具查回来的 */
 export const AnswerText = memo(function AnswerText({ text, quoted, ...rest }: ComponentProps<typeof MarkdownText> & { quoted?: boolean }) {
-  const onFile = useContext(FileOpenContext), files = !!onFile, said = !quoted && rest.variant !== 'compact';
+  const onFile = useContext(FileOpenContext), onNotice = useContext(FileNoticeContext), files = !!onFile, said = !quoted && rest.variant !== 'compact';
   const drawn = useMemo(() => answerText(text, { files }), [text, files]);
   // 它说的话里可能夹着别处来的字。画好了、浏览器还没去取的这一刻，把不该有的摘掉，写法再怎么绕都一样：
   // 图一律不取（一取，就把谁在看、图址里带的东西送出去了）；链接照站里的规矩只认完整的网址，别的（会叫起这台电脑上的程序的、夹着账号密码的）只留字
   const box = useRef<HTMLDivElement>(null);
+  const lastClicked = useRef<Element | null>(null);
   useLayoutEffect(() => {
-    for (const img of box.current!.querySelectorAll('img')) img.removeAttribute('src');
-    for (const a of box.current!.querySelectorAll('a')) if (!safeLink(a.getAttribute('href'))) a.removeAttribute('href');
+    const root = box.current!;
+    for (const img of root.querySelectorAll('img')) img.removeAttribute('src');
+    for (const a of root.querySelectorAll('a')) if (!safeLink(a.getAttribute('href'))) a.removeAttribute('href');
+    for (const btn of root.querySelectorAll('button')) {
+      if (!files) btn.setAttribute('title', FILE_OFF_HINT);
+      else if (btn.getAttribute('title') === FILE_OFF_HINT) btn.removeAttribute('title');
+    }
   });
-  const [file, setFile] = useState({ path: '', words: '' });
+  const [localNotice, setLocalNotice] = useState<FileNotice | null>(null);
   const openFile = useCallback(async (name: string, { line }: { line?: number } = {}) => {
     if (onFile) return onFile({ path: fullerIn(text, name), line, said }, box.current);
     const path = line ? `${name}:${line}` : name;
-    setFile({ path, words: await copyPath(path) });
-  }, [onFile, text, said]);
+    const anchor = lastClicked.current ?? (document.activeElement instanceof Element && box.current?.contains(document.activeElement) ? document.activeElement : box.current);
+    const words = await copyPath(path);
+    if (onNotice) { onNotice(words, path, anchor); return; }
+    const r = anchor?.getBoundingClientRect();
+    setLocalNotice((prev) => ({ words, path, rect: r && r.width > 0 ? { left: r.left, top: r.top, bottom: r.bottom, width: r.width } : null, seq: (prev?.seq ?? 0) + 1 }));
+  }, [onFile, onNotice, text, said]);
   const { fileMentions: ofTurn } = rest;
   const inCode = useMemo(() => (files ? { resolve(words: string) {
     // 只写了名字的：它这一轮写过、交出来的里面叫这个的只有一个，官方认得是哪一条路径。写了整条路径的走自己的，那台要看是哪一条里说的
@@ -64,8 +135,14 @@ export const AnswerText = memo(function AnswerText({ text, quoted, ...rest }: Co
     return spot && (!exact || exact.title === words) ? { open: () => { void openFile(spot.path, spot); }, label: `打开 ${spot.path}`, title: spot.path } : exact;
   } } : undefined), [files, openFile, ofTurn]);
   return <MarkdownDelegateProvider openFile={openFile}>
-    <div ref={box} className="wm-chat-answer"><MarkdownText {...rest} text={drawn} pathImages={undefined} fileMentions={inCode} /></div>
-    {file.path && !files && <p role="status" className="wm-chat-file" data-testid="seat-conversation-file">{file.words}<span>{file.path}</span></p>}
+    <div
+      ref={box}
+      className="wm-chat-answer"
+      data-files-off={files ? undefined : '1'}
+      onPointerDownCapture={(e) => { const b = (e.target as Element | null)?.closest('button'); if (b) lastClicked.current = b; }}
+      onClickCapture={(e) => { const b = (e.target as Element | null)?.closest('button'); if (b) lastClicked.current = b; }}
+    ><MarkdownText {...rest} text={drawn} pathImages={undefined} fileMentions={inCode} /></div>
+    {!files && !onNotice && <FileNoticeToast notice={localNotice} onClose={() => setLocalNotice(null)} />}
   </MarkdownDelegateProvider>;
 });
 /** 工具查回来的东西里的正文 */
