@@ -39,7 +39,7 @@ export const SESSION_AGENT_TOOL_DEFS: McpToolDef[] = [
   {
     name: 'session_watch_list',
     category: 'read',
-    description: '看属主打开了「帮我盯」的会话名单：节点、会话全号、谁开的、几点开的、最近一次谁看的、几点、做了什么、下次几点看。节点暂不可达、超过三天没动的也在名单里。只能读，不能替属主开关。',
+    description: '看属主打开了「帮我盯」的会话名单：节点、会话全号、谁开的、几点开的、最近一次谁看的、几点、做了什么、下次几点看、最后一次谁替他说的话和几点。节点暂不可达、超过三天没动的也在名单里。只能读，不能替属主开关。',
     inputSchema: { type: 'object', additionalProperties: false, properties: {
       node: NODE,
     } },
@@ -47,11 +47,12 @@ export const SESSION_AGENT_TOOL_DEFS: McpToolDef[] = [
   {
     name: 'session_watch_note',
     category: 'write',
-    description: '给一个正在「帮我盯」的会话写「看过」记录：谁看的自动记为当前登记名，写明做了什么（120 字以内）与可选的下次巡看时刻。只能写属主已打开「帮我盯」的会话，关掉后写入会被拒，也不能替属主开关。',
+    description: '给一个正在「帮我盯」的会话写「看过」记录：谁看的自动记为当前登记名，写明做了什么（120 字以内）与可选的下次巡看时刻；带 said: true 时一并记下最后一次谁替他说的话和几点（由服务端按当前登记名与当前时间写入）。只能写属主已打开「帮我盯」的会话，关掉后写入会被拒，也不能替属主开关。',
     inputSchema: { type: 'object', additionalProperties: false, required: ['node', 'session', 'action'], properties: {
       node: NODE, session: SESSION,
       action: { type: 'string', description: '做了什么，1 到 120 字（单行）' },
       next_check_at: { type: 'string', description: '下次几点看（可选，带时区的 ISO 时间字符串）' },
+      said: { type: 'boolean', description: '是否记录本次替属主对会话说了话（可选，true 时由服务端记当前登记名与时间）' },
     } },
   },
 ];

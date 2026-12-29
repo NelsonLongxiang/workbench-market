@@ -1008,6 +1008,8 @@
       "last_checked_at INTEGER",
       "last_action TEXT NOT NULL DEFAULT ''",
       "next_check_at INTEGER",
+      "last_said_by TEXT NOT NULL DEFAULT ''",
+      "last_said_at INTEGER",
       "updated_at INTEGER NOT NULL"
     ],
     "settings": [

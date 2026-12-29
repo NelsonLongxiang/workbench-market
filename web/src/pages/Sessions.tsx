@@ -147,14 +147,20 @@ export default function Sessions() {
     (list.current?.querySelector(`[data-testid=sessions-${part}]`) ?? list.current?.querySelector(`:is([data-part=${part}], [data-state=${part}])`))?.scrollIntoView({ block: 'start' });
   };
   const many = clear ? tally(rows, look) : [];
+  const watchCount = clear ? rows.filter((r) => !!r.watch?.enabled).length : 0;
+  useEffect(() => {
+    if (sift.watched && clear && watchCount === 0) setSift((s) => (s.watched ? { ...s, watched: undefined } : s));
+  }, [sift.watched, clear, watchCount]);
   const sources = [...new Set([...rows.map((r) => r.harness), ...(sift.source ? [sift.source] : [])])].sort();
   /** 开好了，清单里还没有它，或者头一秒还读不了 */
   const arriving = chase?.opened === id && !!id && !row?.can.includes('read');
 
-  return <WmPage className="wm-ss" subTitle={many.length > 0 ? <span className="wm-ss-many" data-testid="sessions-many">{many.map((x) => <button key={x.part} type="button" className="wm-state" data-tone={x.tone} onClick={() => show(x.part)}><b>{x.n}</b> {x.text}</button>)}</span>
+  return <WmPage className="wm-ss" subTitle={many.length > 0 || watchCount > 0 ? <span className="wm-ss-many" data-testid="sessions-many">
+    {many.map((x) => <button key={x.part} type="button" className="wm-state" data-tone={x.tone} onClick={() => show(x.part)}><b>{x.n}</b> {x.text}</button>)}
+    {watchCount > 0 && <button type="button" className="wm-ss-watch-chip" aria-pressed={!!sift.watched} onClick={() => setSift((s) => ({ ...s, watched: s.watched ? undefined : true }))} data-testid="sessions-filter-watch"><b>{watchCount}</b> 个在帮你盯</button>}
+  </span>
     : rows.length && clear ? `${rows.length} 个会话都空着` : '各台机器上的会话：看它最近做了什么，直接说一句。'}
     extra={lists && !problem?.unavailable && <>
-      <Button type={sift.watched ? 'primary' : 'default'} aria-pressed={!!sift.watched} onClick={() => setSift((s) => ({ ...s, watched: s.watched ? undefined : true }))} data-testid="sessions-filter-watch">在帮我盯</Button>
       {(sources.some((s) => s !== 'dsh') || sift.source) && <Select allowClear placeholder="全部来源" aria-label="会话来源"
         value={sift.source} onChange={(source?: string) => setSift((s) => ({ ...s, source }))} data-testid="sessions-source"
         options={sources.map((value) => ({ value, label: <HarnessLabel source={value} />, title: harnessText(value) }))} />}

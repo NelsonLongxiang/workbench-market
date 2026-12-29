@@ -23,6 +23,8 @@ export interface SessionWatch {
   last_checked_at?: number;
   last_action?: string;
   next_check_at?: number;
+  last_said_by?: string;
+  last_said_at?: number;
 }
 export interface SessionRow {
   id: string; name: string; harness: string; state: string;

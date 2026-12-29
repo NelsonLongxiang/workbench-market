@@ -29,6 +29,8 @@ export interface WatchRow {
   last_checked_at: number | null;
   last_action: string;
   next_check_at: number | null;
+  last_said_by: string;
+  last_said_at: number | null;
   updated_at: number;
 }
 
@@ -40,6 +42,8 @@ export interface WatchView {
   last_checked_at?: number;
   last_action?: string;
   next_check_at?: number;
+  last_said_by?: string;
+  last_said_at?: number;
 }
 
 export interface WatchListItem extends WatchView {
@@ -56,6 +60,8 @@ function toWatchView(r: WatchRow): WatchView {
     ...(r.last_checked_at !== null ? { last_checked_at: r.last_checked_at } : {}),
     ...(r.last_action ? { last_action: r.last_action } : {}),
     ...(r.next_check_at !== null ? { next_check_at: r.next_check_at } : {}),
+    ...(r.last_said_by ? { last_said_by: r.last_said_by } : {}),
+    ...(r.last_said_at !== null ? { last_said_at: r.last_said_at } : {}),
   };
 }
 
@@ -100,7 +106,7 @@ export class SessionWatchService extends Service {
   /** 某节点上当前开着「帮我盯」的会话，供会话清单附带 watch 字段（未开的条目不带） */
   activeForNode(node: string): Map<string, WatchView> {
     const rows = db.prepare(
-      'SELECT node, session, enabled, enabled_by, enabled_at, last_checked_by, last_checked_at, last_action, next_check_at, updated_at FROM session_watches WHERE node = ? AND enabled = 1',
+      'SELECT node, session, enabled, enabled_by, enabled_at, last_checked_by, last_checked_at, last_action, next_check_at, last_said_by, last_said_at, updated_at FROM session_watches WHERE node = ? AND enabled = 1',
     ).all(node) as unknown as WatchRow[];
     return new Map(rows.map((r) => [r.session, toWatchView(r)]));
   }
@@ -109,20 +115,20 @@ export class SessionWatchService extends Service {
   listActive(node?: string): WatchListItem[] {
     const rows = (node
       ? db.prepare(
-        'SELECT node, session, enabled, enabled_by, enabled_at, last_checked_by, last_checked_at, last_action, next_check_at, updated_at FROM session_watches WHERE node = ? AND enabled = 1 ORDER BY updated_at DESC, node, session',
+        'SELECT node, session, enabled, enabled_by, enabled_at, last_checked_by, last_checked_at, last_action, next_check_at, last_said_by, last_said_at, updated_at FROM session_watches WHERE node = ? AND enabled = 1 ORDER BY updated_at DESC, node, session',
       ).all(node)
       : db.prepare(
-        'SELECT node, session, enabled, enabled_by, enabled_at, last_checked_by, last_checked_at, last_action, next_check_at, updated_at FROM session_watches WHERE enabled = 1 ORDER BY updated_at DESC, node, session',
+        'SELECT node, session, enabled, enabled_by, enabled_at, last_checked_by, last_checked_at, last_action, next_check_at, last_said_by, last_said_at, updated_at FROM session_watches WHERE enabled = 1 ORDER BY updated_at DESC, node, session',
       ).all()) as unknown as WatchRow[];
     return rows.map((r) => ({ node: r.node, session: r.session, ...toWatchView(r) }));
   }
 
-  /** 属主本人开关「帮我盯」；开着时再开幂等保留原记录，关后再开清空上次看过记录 */
+  /** 属主本人开关「帮我盯」；开着时再开幂等保留原记录，关后再开清空上次看过与说话记录 */
   set(principal: string, node: string, session: string, enabled: boolean, now = Date.now()): UserResult<JsonObject> {
     const may = this.sessions.permit(principal);
     if ('ok' in may) return may;
     const existing = db.prepare(
-      'SELECT node, session, enabled, enabled_by, enabled_at, last_checked_by, last_checked_at, last_action, next_check_at, updated_at FROM session_watches WHERE node = ? AND session = ?',
+      'SELECT node, session, enabled, enabled_by, enabled_at, last_checked_by, last_checked_at, last_action, next_check_at, last_said_by, last_said_at, updated_at FROM session_watches WHERE node = ? AND session = ?',
     ).get(node, session) as WatchRow | undefined;
     if (enabled) {
       const peer = this.peers.byId(node);
@@ -131,8 +137,8 @@ export class SessionWatchService extends Service {
         return { ok: true, watch: toWatchView(existing) as unknown as JsonObject };
       }
       db.prepare(
-        `INSERT INTO session_watches (node, session, enabled, enabled_by, enabled_at, last_checked_by, last_checked_at, last_action, next_check_at, updated_at)
-         VALUES (?, ?, 1, ?, ?, '', NULL, '', NULL, ?)
+        `INSERT INTO session_watches (node, session, enabled, enabled_by, enabled_at, last_checked_by, last_checked_at, last_action, next_check_at, last_said_by, last_said_at, updated_at)
+         VALUES (?, ?, 1, ?, ?, '', NULL, '', NULL, '', NULL, ?)
          ON CONFLICT (node, session) DO UPDATE SET
            enabled = 1,
            enabled_by = excluded.enabled_by,
@@ -141,6 +147,8 @@ export class SessionWatchService extends Service {
            last_checked_at = NULL,
            last_action = '',
            next_check_at = NULL,
+           last_said_by = '',
+           last_said_at = NULL,
            updated_at = excluded.updated_at`,
       ).run(node, session, principal, now, now);
       this.audit(principal, node, session, 'enable', now);
@@ -153,21 +161,31 @@ export class SessionWatchService extends Service {
     return { ok: true, watch: null };
   }
 
-  /** 智能体写「看过」记录：仅对已打开（enabled = 1）的会话生效，未开或已关一律 409 拒绝 */
-  note(author: string, node: string, session: string, rawAction: unknown, rawNextCheckAt?: unknown, now = Date.now()): WatchListItem {
+  /** 智能体写「看过」记录（可选 said: true 同步记最后一次谁替他说的话、几点）：仅对已打开（enabled = 1）的会话生效，未开或已关一律 409 拒绝 */
+  note(author: string, node: string, session: string, rawAction: unknown, rawNextCheckAt?: unknown, rawSaid?: unknown, now = Date.now()): WatchListItem {
     const action = cleanWatchAction(rawAction);
     const nextCheckAt = parseNextCheckAt(rawNextCheckAt);
-    const res = db.prepare(
-      `UPDATE session_watches
-       SET last_checked_by = ?, last_checked_at = ?, last_action = ?, next_check_at = ?, updated_at = ?
-       WHERE node = ? AND session = ? AND enabled = 1`,
-    ).run(author, now, action, nextCheckAt, now, node, session);
+    if (rawSaid !== undefined && typeof rawSaid !== 'boolean') {
+      throw new HttpError(400, 'said 只能是 true 或 false', { code: 'session_watch_said_invalid' });
+    }
+    const said = rawSaid === true;
+    const res = said
+      ? db.prepare(
+        `UPDATE session_watches
+         SET last_checked_by = ?, last_checked_at = ?, last_action = ?, next_check_at = ?, last_said_by = ?, last_said_at = ?, updated_at = ?
+         WHERE node = ? AND session = ? AND enabled = 1`,
+      ).run(author, now, action, nextCheckAt, author, now, now, node, session)
+      : db.prepare(
+        `UPDATE session_watches
+         SET last_checked_by = ?, last_checked_at = ?, last_action = ?, next_check_at = ?, updated_at = ?
+         WHERE node = ? AND session = ? AND enabled = 1`,
+      ).run(author, now, action, nextCheckAt, now, node, session);
     if (Number(res.changes) === 0) {
       throw new HttpError(409, '这个会话没有打开「帮我盯」，不能写看过记录', { code: 'session_watch_not_enabled' });
     }
-    this.audit(author, node, session, 'note', now);
+    this.audit(author, node, session, said ? 'note_said' : 'note', now);
     const row = db.prepare(
-      'SELECT node, session, enabled, enabled_by, enabled_at, last_checked_by, last_checked_at, last_action, next_check_at, updated_at FROM session_watches WHERE node = ? AND session = ? AND enabled = 1',
+      'SELECT node, session, enabled, enabled_by, enabled_at, last_checked_by, last_checked_at, last_action, next_check_at, last_said_by, last_said_at, updated_at FROM session_watches WHERE node = ? AND session = ? AND enabled = 1',
     ).get(node, session) as WatchRow | undefined;
     if (!row) {
       throw new HttpError(409, '这个会话没有打开「帮我盯」，不能写看过记录', { code: 'session_watch_not_enabled' });

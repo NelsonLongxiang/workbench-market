@@ -194,11 +194,14 @@ try {
     assert.equal(g3.status, 403, JSON.stringify(g3.json));
   });
 
-  await check('对抗组：智能体无权调未开会话的 note、无权传 enabled 企图开关、无权自报 last_checked_by', async () => {
-    // 从未开过：409 拒
+  await check('对抗组：智能体无权调未开会话的 note（含 said: true）、无权传 enabled 企图开关、无权自报 last_checked_by/last_said_by', async () => {
+    // 从未开过：409 拒（含带 said: true）
     const n0 = await toolCall(coordinator.token, 'session_watch_note', { node: 'peer_01', session: DSH_A, action: '偷写一条' });
     assert.equal(n0.status, 409, JSON.stringify(n0.json));
     assert.equal(n0.json.code, 'session_watch_not_enabled');
+    const n0s = await toolCall(coordinator.token, 'session_watch_note', { node: 'peer_01', session: DSH_A, action: '偷写说话', said: true });
+    assert.equal(n0s.status, 409, JSON.stringify(n0s.json));
+    assert.equal(n0s.json.code, 'session_watch_not_enabled');
     // 传 enabled 企图打开：403 拒
     const n1 = await toolCall(coordinator.token, 'session_watch_note', { node: 'peer_01', session: DSH_A, action: '开一下', enabled: true });
     assert.equal(n1.status, 403, JSON.stringify(n1.json));
@@ -250,18 +253,26 @@ try {
     assert.equal(wl.json.watches.length, 2);
   });
 
-  await check('智能体写看过记录：自动记登记名、限 120 字、遮秘、支持 next_check_at、拒绝伪造字段', async () => {
-    // 伪造 last_checked_by 被拒
+  await check('智能体写看过与说话记录（said: true）：自动记登记名、限 120 字、名单与行上均可读、拒绝伪造字段', async () => {
+    // 伪造 last_checked_by / last_said_by / last_said_at 被拒
     const forged = await toolCall(coordinator.token, 'session_watch_note', {
       node: 'peer_01', session: DSH_A, action: '在干活', last_checked_by: '冒充别人',
     });
     assert.equal(forged.status, 400);
+    const forgedSaidBy = await toolCall(coordinator.token, 'session_watch_note', {
+      node: 'peer_01', session: DSH_A, action: '在干活', last_said_by: '冒充别人',
+    });
+    assert.equal(forgedSaidBy.status, 400);
+    const badSaid = await toolCall(coordinator.token, 'session_watch_note', {
+      node: 'peer_01', session: DSH_A, action: '在干活', said: 'yes',
+    });
+    assert.equal(badSaid.status, 400);
     // 超 120 字被拒
     const tooLong = await toolCall(coordinator.token, 'session_watch_note', {
       node: 'peer_01', session: DSH_A, action: '长'.repeat(121),
     });
     assert.equal(tooLong.status, 400);
-    // 正常写入（含疑似令牌会遮住）
+    // 正常写入（未带 said，不写 last_said_*）
     const nextIso = new Date(Date.now() + 15 * 60_000).toISOString();
     const okNote = await toolCall(coordinator.token, 'session_watch_note', {
       node: 'peer_01', session: DSH_A, action: '断线停了，已接上', next_check_at: nextIso,
@@ -271,24 +282,52 @@ try {
     assert.equal(okNote.json.watch.last_action, '断线停了，已接上');
     assert.equal(okNote.json.watch.next_check_at, Date.parse(nextIso));
     assert.ok(okNote.json.watch.last_checked_at > 0);
+    assert.equal(okNote.json.watch.last_said_by, undefined);
+    assert.equal(okNote.json.watch.last_said_at, undefined);
 
-    // 清单回显 watch
+    // 带 said: true 写入：由服务端记登记名与时间
+    const saidNote = await toolCall(coordinator.token, 'session_watch_note', {
+      node: 'peer_01', session: DSH_A, action: '统筹已发引导继续推进', said: true,
+    });
+    assert.equal(saidNote.status, 200, JSON.stringify(saidNote.json));
+    assert.equal(saidNote.json.watch.last_said_by, '统筹');
+    assert.ok(saidNote.json.watch.last_said_at > 0);
+    const savedSaidAt = saidNote.json.watch.last_said_at;
+
+    // 之后只写看过（不带 said），保留上次说话记录不被抹掉
+    const followNote = await toolCall(coordinator.token, 'session_watch_note', {
+      node: 'peer_01', session: DSH_A, action: '断线停了，已接上', next_check_at: nextIso,
+    });
+    assert.equal(followNote.status, 200);
+    assert.equal(followNote.json.watch.last_said_by, '统筹');
+    assert.equal(followNote.json.watch.last_said_at, savedSaidAt);
+
+    // 清单行、session_list 与 session_watch_list 均读得到 last_said_by / last_said_at
     const list = await m.call('GET', '/api/node-sessions?node=peer_01', { viewer: OWNER });
     const rowA = list.json.sessions.find((s) => s.id === DSH_A);
     assert.equal(rowA.watch.last_checked_by, '统筹');
     assert.equal(rowA.watch.last_action, '断线停了，已接上');
+    assert.equal(rowA.watch.last_said_by, '统筹');
+    assert.equal(rowA.watch.last_said_at, savedSaidAt);
 
-    // session_list 也回显 watch
     const ml = await toolCall(coordinator.token, 'session_list', {});
     const mRowA = ml.json.nodes[0].sessions.find((s) => s.id === DSH_A);
     assert.equal(mRowA.watch?.last_action, '断线停了，已接上');
+    assert.equal(mRowA.watch?.last_said_by, '统筹');
+    assert.equal(mRowA.watch?.last_said_at, savedSaidAt);
 
-    // 幂等重开保留已写过的看过记录
+    const wl = await toolCall(readerOnly.token, 'session_watch_list', {});
+    const wA = wl.json.watches.find((w) => w.session === DSH_A);
+    assert.equal(wA?.last_said_by, '统筹');
+    assert.equal(wA?.last_said_at, savedSaidAt);
+
+    // 幂等重开保留已写过的看过与说话记录
     const idem = await m.call('POST', '/api/node-sessions/watch', {
       viewer: OWNER, body: { node: 'peer_01', session: DSH_A, enabled: true, own: true },
     });
     assert.equal(idem.status, 200);
     assert.equal(idem.json.watch.last_action, '断线停了，已接上');
+    assert.equal(idem.json.watch.last_said_by, '统筹');
   });
 
   await check('节点读不到或会话暂不在清单中：开关原样留着，不自动关', async () => {
@@ -338,14 +377,19 @@ try {
     const list = await m.call('GET', '/api/node-sessions?node=peer_01', { viewer: OWNER });
     assert.equal('watch' in list.json.sessions.find((s) => s.id === DSH_A), false);
 
-    // 智能体再写「看过」被 409 拒绝
+    // 智能体再写「看过」与「说话（said: true）」均被 409 拒绝
     const lateNote = await toolCall(coordinator.token, 'session_watch_note', {
       node: 'peer_01', session: DSH_A, action: '关后补写',
     });
     assert.equal(lateNote.status, 409, JSON.stringify(lateNote.json));
     assert.equal(lateNote.json.code, 'session_watch_not_enabled');
+    const lateSaid = await toolCall(coordinator.token, 'session_watch_note', {
+      node: 'peer_01', session: DSH_A, action: '关后补写说话', said: true,
+    });
+    assert.equal(lateSaid.status, 409, JSON.stringify(lateSaid.json));
+    assert.equal(lateSaid.json.code, 'session_watch_not_enabled');
 
-    // 重新打开后，旧的 last_action / last_checked_at 清空
+    // 重新打开后，旧的 last_action / last_checked_at / last_said_* 清空
     const reopen = await m.call('POST', '/api/node-sessions/watch', {
       viewer: OWNER, body: { node: 'peer_01', session: DSH_A, enabled: true, own: true },
     });
@@ -353,6 +397,8 @@ try {
     assert.equal(reopen.json.watch.enabled, true);
     assert.equal(reopen.json.watch.last_checked_at, undefined);
     assert.equal(reopen.json.watch.last_action, undefined);
+    assert.equal(reopen.json.watch.last_said_by, undefined);
+    assert.equal(reopen.json.watch.last_said_at, undefined);
   });
 
   await check('对抗组：吊销智能体令牌后，不能读名单也不能写看过', async () => {

@@ -135,11 +135,11 @@ export class SessionAgentService extends Service {
     return { watches: this.watches.listActive(nodeId) };
   }
 
-  /** 写「看过」记录：仅对已打开的会话生效，不能替属主开关，也不能自报谁看的 */
+  /** 写「看过」记录（可选 said: true 同步记最后一次谁替他说的话、几点）：仅对已打开的会话生效，不能替属主开关，也不能自报谁看的/谁说的 */
   private watchNote(args: JsonObject, author: string, who: () => Actor | UserFailure): JsonObject {
     const may = who();
     if ('ok' in may) return passOn(may);
-    const allowed = new Set(['node', 'session', 'action', 'next_check_at']);
+    const allowed = new Set(['node', 'session', 'action', 'next_check_at', 'said']);
     for (const k of Object.keys(args)) {
       if (k === 'enabled') return refuse(403, 'session_watch_toggle_forbidden', '智能体不能替属主开关「帮我盯」，只能写看过记录');
       if (!allowed.has(k)) return refuse(400, 'session_watch_args_invalid', `不支持参数：${k}`);
@@ -149,7 +149,7 @@ export class SessionAgentService extends Service {
     const nodeId = nodeAt(peers, rawNode)?.id ?? (/^peer_[0-9a-f]{1,59}$/.test(rawNode) && peers.byId(rawNode) ? rawNode : undefined);
     if (!nodeId) return refuse(404, 'session_agent_node_unknown', '没有登记这个节点：照 session_list 里的 node 写，或者写它的主机:端口');
     if (!isSessionId(args.session)) return refuse(400, 'session_agent_session_invalid', '会话编号写法不对：照 session_list 里的 id 写全');
-    const watch = this.watches.note(author, nodeId, args.session, args.action, args.next_check_at);
+    const watch = this.watches.note(author, nodeId, args.session, args.action, args.next_check_at, args.said);
     return { ok: true, watch };
   }
 

@@ -2716,11 +2716,15 @@ CREATE TABLE IF NOT EXISTS session_watches (
   last_checked_at INTEGER,
   last_action TEXT NOT NULL DEFAULT '',
   next_check_at INTEGER,
+  last_said_by TEXT NOT NULL DEFAULT '',
+  last_said_at INTEGER,
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (node, session)
 );
 CREATE INDEX IF NOT EXISTS idx_session_watches_enabled ON session_watches (enabled, updated_at);
 `);
+addColumnIfMissing('session_watches', "last_said_by TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing('session_watches', 'last_said_at INTEGER');
 
 // 只读存档（清退旧对象时用）：一次清退一行，subject 写清退的是什么，payload 是清退前那几张表的全部行（JSON，代码生成），
 //   payload_sha256 是 payload 的摘要，row_counts 是各表行数。只增不改（下面三条触发器；启动自检核对它们在，见 APPEND_ONLY_TRIGGERS），
