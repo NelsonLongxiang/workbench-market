@@ -71,7 +71,7 @@ try {
 
   // ---------- 一、读技能不用申请 ----------
   const names = await listNames(bare.token);
-  ok('零授权会话 tools/list 有两个权限自助工具、通用调用、分段读大结果、三个读技能的和三个放给属主等他点的工具，别的没有', J([...names].sort()) === J(['access_info', 'access_request', 'invoke', 'result_read', 'session_draft_list', 'session_draft_put', 'session_draft_withdraw', ...SKILL_READS].sort()), J(names));
+  ok('零授权会话 tools/list 有两个权限自助工具、通用调用、分段读大结果、三个读技能的、三个放给属主等他点的和两个知识树只读工具，别的没有', J([...names].sort()) === J(['access_info', 'access_request', 'invoke', 'knowledge_tree_get', 'knowledge_tree_search', 'result_read', 'session_draft_list', 'session_draft_put', 'session_draft_withdraw', ...SKILL_READS].sort()), J(names));
   const info = await tool(bare.token, 'access_info');
   // 工具结果是紧凑 JSON（不缩进）：同一份内容，换行和缩进不占上下文
   ok('tools/call 的结果是紧凑 JSON：没有换行和缩进，解析得开', info.text.length > 100 && !info.text.includes('\n') && info.payload && JSON.stringify(info.payload) === info.text, info.text.slice(0, 80));
@@ -101,7 +101,7 @@ try {
   {
     const { readFileSync } = await import('node:fs');
     // 有意新增的报告与图片入库工具（#1114），按目录里的位置放回历史基准再比。
-    const ADDED = ['invoke', 'result_read', 'dataset_drop', 'dataset_purge', 'report_list', 'report_get', 'report_generate', 'report_dimension_get', 'report_template_get', 'report_binding_get', 'report_respond', 'image_ingest', 'ask_list', 'ask_answer', 'work_list', 'work_get', 'work_create', 'session_draft_put', 'session_draft_list', 'session_draft_withdraw', 'session_list', 'session_read', 'session_say'];
+    const ADDED = ['invoke', 'result_read', 'dataset_drop', 'dataset_purge', 'report_list', 'report_get', 'report_generate', 'report_dimension_get', 'report_template_get', 'report_binding_get', 'report_respond', 'image_ingest', 'ask_list', 'ask_answer', 'work_list', 'work_get', 'work_create', 'session_draft_put', 'session_draft_list', 'session_draft_withdraw', 'session_list', 'session_read', 'session_say', 'knowledge_tree_search', 'knowledge_tree_get'];
     // 有意改了参数表的工具：去掉这次加的那一处，应当和基准一字不差；放回基准时用现在的那一项
     // dataset_query：查询描述加了 current_only（公共区的数据集只取每条更正链最新那行）
     // view_put：从历史基准到当下已新增 records、dag、gantt 和 flow（若流程图已合入）。

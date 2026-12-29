@@ -1416,4 +1416,437 @@ export class KnowledgeTreeService extends Service {
       return { ok: true as const, entry: restored };
     });
   }
+
+  // ── 只读 MCP 查询（与网页共用同一台库与同一套数据，不另写取数） ──
+
+  /** 构建安全可达索引：过滤已撤回、父链含已撤回/缺失节点、或父链成环的领域，保证 O(N) 不死循环 */
+  private buildReachableIndex(meta: MetaDomain[], domains: DomainNode[], knowledge: KnowledgeEntry[]) {
+    const metaById = new Map(meta.map((m) => [m.id, m]));
+    const byId = new Map(domains.map((d) => [d.id, d]));
+    type Reachable = {
+      domain: DomainNode;
+      path: string[];
+      depth: number;
+      metaName: string;
+      category: string;
+    };
+    const resolved = new Map<number, Reachable | null>();
+    const visiting = new Set<number>();
+
+    const resolve = (id: number): Reachable | null => {
+      if (resolved.has(id)) return resolved.get(id)!;
+      if (visiting.has(id)) { resolved.set(id, null); return null; }
+      const d = byId.get(id);
+      if (!d || d.status === 'withdrawn') { resolved.set(id, null); return null; }
+      visiting.add(id);
+      let path: string[];
+      if (d.parent_id === 0) {
+        path = [d.name];
+      } else {
+        const parent = resolve(d.parent_id);
+        if (!parent) {
+          visiting.delete(id);
+          resolved.set(id, null);
+          return null;
+        }
+        path = [...parent.path, d.name];
+      }
+      visiting.delete(id);
+      const m = metaById.get(d.meta_domain_id);
+      const item: Reachable = {
+        domain: d,
+        path,
+        depth: path.length,
+        metaName: m?.name ?? d.meta_domain_id,
+        category: m?.category ?? '',
+      };
+      resolved.set(id, item);
+      return item;
+    };
+
+    const reachableDomains: Reachable[] = [];
+    const reachableById = new Map<number, Reachable>();
+    const childCount = new Map<number, number>();
+    for (const d of domains) {
+      const r = resolve(d.id);
+      if (!r) continue;
+      reachableDomains.push(r);
+      reachableById.set(d.id, r);
+      if (d.parent_id > 0) childCount.set(d.parent_id, (childCount.get(d.parent_id) ?? 0) + 1);
+    }
+    reachableDomains.sort((a, b) => a.domain.id - b.domain.id);
+
+    const reachableKnowledge: KnowledgeEntry[] = [];
+    const knowledgeByDomain = new Map<number, KnowledgeEntry[]>();
+    for (const k of knowledge) {
+      if (k.status === 'withdrawn' || !reachableById.has(k.domain_id)) continue;
+      reachableKnowledge.push(k);
+      const list = knowledgeByDomain.get(k.domain_id);
+      if (list) list.push(k); else knowledgeByDomain.set(k.domain_id, [k]);
+    }
+    reachableKnowledge.sort((a, b) => a.id - b.id);
+    for (const list of knowledgeByDomain.values()) list.sort((a, b) => a.id - b.id);
+
+    const maxDepth = reachableDomains.reduce((m, r) => Math.max(m, r.depth), 0);
+    return { reachableDomains, reachableById, childCount, reachableKnowledge, knowledgeByDomain, maxDepth };
+  }
+
+  /** 只读 MCP 搜索：搜领域名、名词、解释；解释超 300 字截断并标明剩余字数；单次应答严控在 64 KB 以内 */
+  async mcpSearch(input: { query?: unknown; limit?: unknown; cursor?: unknown }): Promise<
+    | {
+        ok: true;
+        result: {
+          query: string;
+          total: number;
+          items: Array<{
+            kind: 'domain' | 'knowledge';
+            id: number;
+            domain_id?: number;
+            name: string;
+            definition: string;
+            definition_remaining?: number;
+            path: string[];
+            meta_domain: string;
+            category: string;
+            knowledge_count?: number;
+            created_by_name: string;
+          }>;
+          next_cursor: string | null;
+          note?: string;
+        };
+      }
+    | KnowledgeTreeRefusal
+  > {
+    const qCheck = checkText(input.query, 'query', '搜索词', 200, { required: true });
+    if (!qCheck.ok) return qCheck.refusal;
+    const query = qCheck.value;
+
+    let limit = 20;
+    if (input.limit !== undefined) {
+      if (typeof input.limit !== 'number' || !Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 50) {
+        return refuse(400, 'limit_invalid', 'limit 须为 1 到 50 的整数', { field: 'limit' });
+      }
+      limit = input.limit;
+    }
+
+    let offset = 0;
+    if (input.cursor !== undefined && input.cursor !== '') {
+      if (typeof input.cursor !== 'string' || !/^(?:0|[1-9]\d{0,8})$/.test(input.cursor)) {
+        return refuse(400, 'cursor_invalid', 'cursor 格式不对，请填上次应答里的 next_cursor', { field: 'cursor' });
+      }
+      offset = Number(input.cursor);
+    }
+
+    const s = await this.store();
+    const [meta, domains, knowledge] = await Promise.all([
+      this.allMeta(s),
+      this.allDomains(s),
+      this.allKnowledge(s),
+    ]);
+    const { reachableDomains, reachableById, reachableKnowledge, knowledgeByDomain } = this.buildReachableIndex(meta, domains, knowledge);
+    const needle = query.toLowerCase();
+
+    const clipDef = (def: string): { text: string; remaining: number } => {
+      const chars = [...def];
+      if (chars.length <= 300) return { text: def, remaining: 0 };
+      const remaining = chars.length - 300;
+      return { text: `${chars.slice(0, 300).join('')}…（还有 ${remaining} 字）`, remaining };
+    };
+
+    type SearchItem = {
+      rank: number;
+      item: {
+        kind: 'domain' | 'knowledge';
+        id: number;
+        domain_id?: number;
+        name: string;
+        definition: string;
+        definition_remaining?: number;
+        path: string[];
+        meta_domain: string;
+        category: string;
+        knowledge_count?: number;
+        created_by_name: string;
+      };
+    };
+    const hits: SearchItem[] = [];
+
+    for (const r of reachableDomains) {
+      const lower = r.domain.name.toLowerCase();
+      if (!lower.includes(needle)) continue;
+      const rank = lower === needle ? 0 : lower.startsWith(needle) ? 1 : 2;
+      hits.push({
+        rank,
+        item: {
+          kind: 'domain',
+          id: r.domain.id,
+          name: r.domain.name,
+          definition: '',
+          path: r.path,
+          meta_domain: r.metaName,
+          category: r.category,
+          knowledge_count: (knowledgeByDomain.get(r.domain.id) ?? []).length,
+          created_by_name: r.domain.created_by_name,
+        },
+      });
+    }
+
+    for (const k of reachableKnowledge) {
+      const termLower = k.term.toLowerCase();
+      const defLower = k.definition.toLowerCase();
+      if (!termLower.includes(needle) && !defLower.includes(needle)) continue;
+      const r = reachableById.get(k.domain_id);
+      if (!r) continue;
+      const rank = termLower === needle ? 0 : termLower.startsWith(needle) ? 1 : termLower.includes(needle) ? 2 : 3;
+      const clipped = clipDef(k.definition);
+      hits.push({
+        rank,
+        item: {
+          kind: 'knowledge',
+          id: k.id,
+          domain_id: k.domain_id,
+          name: k.term,
+          definition: clipped.text,
+          ...(clipped.remaining > 0 ? { definition_remaining: clipped.remaining } : {}),
+          path: [...r.path, k.term],
+          meta_domain: r.metaName,
+          category: r.category,
+          created_by_name: k.created_by_name,
+        },
+      });
+    }
+
+    hits.sort((a, b) => a.rank - b.rank || (a.item.kind === b.item.kind ? a.item.id - b.item.id : a.item.kind === 'knowledge' ? -1 : 1));
+    const total = hits.length;
+    if (total === 0) {
+      return {
+        ok: true,
+        result: {
+          query,
+          total: 0,
+          items: [],
+          next_cursor: null,
+          note: '树上还没有，可以请人到知识树页补上',
+        },
+      };
+    }
+
+    const MAX_MCP_BYTES = 52 * 1024;
+    const page: SearchItem['item'][] = [];
+    let idx = offset;
+    while (idx < total && page.length < limit) {
+      const cand = hits[idx].item;
+      page.push(cand);
+      const nextCursor = idx + 1 < total ? String(idx + 1) : null;
+      const bytes = Buffer.byteLength(JSON.stringify({ query, total, items: page, next_cursor: nextCursor }), 'utf8');
+      if (bytes > MAX_MCP_BYTES && page.length > 1) {
+        page.pop();
+        break;
+      }
+      idx++;
+    }
+
+    return {
+      ok: true,
+      result: {
+        query,
+        total,
+        items: page,
+        next_cursor: idx < total ? String(idx) : null,
+      },
+    };
+  }
+
+  /** 只读 MCP 读取：不带 domain_id 回总览；带 domain_id 回该领域路径、归类、下级领域和完整名词解释；单次应答严控在 64 KB 以内 */
+  async mcpGet(input: { domain_id?: unknown; cursor?: unknown }): Promise<
+    | { ok: true; result: Record<string, unknown> }
+    | KnowledgeTreeRefusal
+  > {
+    const MAX_MCP_BYTES = 52 * 1024;
+    const PAGE_CAP = 50;
+
+    let domainId: number | null = null;
+    if (input.domain_id !== undefined) {
+      if (typeof input.domain_id !== 'number' || !Number.isSafeInteger(input.domain_id) || input.domain_id <= 0) {
+        return refuse(400, 'domain_id_invalid', '领域编号须为正整数', { field: 'domain_id' });
+      }
+      domainId = input.domain_id;
+    }
+
+    const s = await this.store();
+    const [meta, domains, knowledge] = await Promise.all([
+      this.allMeta(s),
+      this.allDomains(s),
+      this.allKnowledge(s),
+    ]);
+    const { reachableDomains, reachableById, childCount, reachableKnowledge, knowledgeByDomain, maxDepth } = this.buildReachableIndex(meta, domains, knowledge);
+
+    if (domainId === null) {
+      let offset = 0;
+      if (input.cursor !== undefined && input.cursor !== '') {
+        if (typeof input.cursor !== 'string' || !/^(?:0|[1-9]\d{0,8})$/.test(input.cursor)) {
+          return refuse(400, 'cursor_invalid', 'cursor 格式不对，请填上次应答里的 next_cursor', { field: 'cursor' });
+        }
+        offset = Number(input.cursor);
+      }
+
+      const formula = depthFormula(maxDepth);
+      const activeMeta = meta
+        .filter((m) => m.status === 'active')
+        .map((m) => ({
+          id: m.id,
+          name: m.name,
+          category: m.category,
+          meta_term: m.meta_term,
+          meta_def: m.meta_def,
+        }));
+      const topAll = reachableDomains
+        .filter((r) => r.domain.parent_id === 0)
+        .map((r) => ({
+          id: r.domain.id,
+          name: r.domain.name,
+          meta_domain: r.metaName,
+          category: r.category,
+          child_count: childCount.get(r.domain.id) ?? 0,
+          knowledge_count: (knowledgeByDomain.get(r.domain.id) ?? []).length,
+          created_by_name: r.domain.created_by_name,
+        }));
+
+      const topPage: typeof topAll = [];
+      let idx = offset;
+      while (idx < topAll.length && topPage.length < PAGE_CAP) {
+        topPage.push(topAll[idx]);
+        const nextCursor = idx + 1 < topAll.length ? String(idx + 1) : null;
+        const payload = {
+          scope: 'overview',
+          max_depth: maxDepth,
+          rings_total: formula.rings_total,
+          domains_count: reachableDomains.length,
+          knowledge_count: reachableKnowledge.length,
+          meta_domains: activeMeta,
+          top_domains_total: topAll.length,
+          top_domains: topPage,
+          next_cursor: nextCursor,
+        };
+        if (Buffer.byteLength(JSON.stringify(payload), 'utf8') > MAX_MCP_BYTES && topPage.length > 1) {
+          topPage.pop();
+          break;
+        }
+        idx++;
+      }
+
+      return {
+        ok: true,
+        result: {
+          scope: 'overview',
+          max_depth: maxDepth,
+          rings_total: formula.rings_total,
+          domains_count: reachableDomains.length,
+          knowledge_count: reachableKnowledge.length,
+          meta_domains: activeMeta,
+          top_domains_total: topAll.length,
+          top_domains: topPage,
+          next_cursor: idx < topAll.length ? String(idx) : null,
+        },
+      };
+    }
+
+    // 指定领域详情：已撤回、父链已撤回、成环、不存在一律回「没有这个领域」
+    const target = reachableById.get(domainId);
+    if (!target) return refuse(404, 'domain_not_found', '没有这个领域', { field: 'domain_id' });
+
+    let phase: 'c' | 'k' = 'c';
+    let offset = 0;
+    if (input.cursor !== undefined && input.cursor !== '') {
+      const m = typeof input.cursor === 'string' ? /^([ck]):(0|[1-9]\d{0,8})$/.exec(input.cursor) : null;
+      if (!m) return refuse(400, 'cursor_invalid', 'cursor 格式不对，请填上次应答里的 next_cursor', { field: 'cursor' });
+      phase = m[1] as 'c' | 'k';
+      offset = Number(m[2]);
+    }
+
+    const allChildren = reachableDomains
+      .filter((r) => r.domain.parent_id === domainId)
+      .map((r) => ({
+        id: r.domain.id,
+        name: r.domain.name,
+        meta_domain: r.metaName,
+        category: r.category,
+        child_count: childCount.get(r.domain.id) ?? 0,
+        knowledge_count: (knowledgeByDomain.get(r.domain.id) ?? []).length,
+        created_by_name: r.domain.created_by_name,
+      }));
+    const allKnow = (knowledgeByDomain.get(domainId) ?? []).map((k) => ({
+      id: k.id,
+      term: k.term,
+      definition: k.definition,
+      created_by_name: k.created_by_name,
+      updated_at: k.updated_at,
+    }));
+
+    const baseEnvelope = {
+      scope: 'domain',
+      id: target.domain.id,
+      name: target.domain.name,
+      depth: target.depth,
+      path: target.path,
+      meta_domain: target.metaName,
+      category: target.category,
+      created_by_name: target.domain.created_by_name,
+      children_total: allChildren.length,
+      knowledge_total: allKnow.length,
+    };
+
+    const childrenPage: typeof allChildren = [];
+    const knowPage: typeof allKnow = [];
+    let nextCursor: string | null = null;
+    let cIdx = phase === 'c' ? offset : allChildren.length;
+    let kIdx = phase === 'k' ? offset : 0;
+
+    const fits = (candCursor: string | null) =>
+      Buffer.byteLength(JSON.stringify({ ...baseEnvelope, children: childrenPage, knowledge: knowPage, next_cursor: candCursor }), 'utf8') <= MAX_MCP_BYTES;
+
+    let budgetHit = false;
+    while (cIdx < allChildren.length && childrenPage.length < PAGE_CAP) {
+      childrenPage.push(allChildren[cIdx]);
+      const curNext = cIdx + 1 < allChildren.length ? `c:${cIdx + 1}` : allKnow.length > 0 ? 'k:0' : null;
+      if (!fits(curNext) && childrenPage.length > 1) {
+        childrenPage.pop();
+        nextCursor = `c:${cIdx}`;
+        budgetHit = true;
+        break;
+      }
+      cIdx++;
+    }
+    if (!budgetHit && cIdx < allChildren.length) {
+      nextCursor = `c:${cIdx}`;
+      budgetHit = true;
+    }
+
+    if (!budgetHit) {
+      while (kIdx < allKnow.length && knowPage.length < PAGE_CAP) {
+        knowPage.push(allKnow[kIdx]);
+        const curNext = kIdx + 1 < allKnow.length ? `k:${kIdx + 1}` : null;
+        if (!fits(curNext) && (childrenPage.length + knowPage.length) > 1) {
+          knowPage.pop();
+          nextCursor = `k:${kIdx}`;
+          budgetHit = true;
+          break;
+        }
+        kIdx++;
+      }
+      if (!budgetHit && kIdx < allKnow.length) {
+        nextCursor = `k:${kIdx}`;
+      }
+    }
+
+    return {
+      ok: true,
+      result: {
+        ...baseEnvelope,
+        children: childrenPage,
+        knowledge: knowPage,
+        next_cursor: nextCursor,
+      },
+    };
+  }
 }

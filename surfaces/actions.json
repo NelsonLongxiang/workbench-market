@@ -441,6 +441,8 @@
     "design_standard  read",
     "image_ingest  write",
     "invoke  write",
+    "knowledge_tree_get  read",
+    "knowledge_tree_search  read",
     "report_binding_get  read",
     "report_dimension_get  read",
     "report_generate  write",

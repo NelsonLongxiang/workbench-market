@@ -68,6 +68,7 @@ import { registerNodeDecisionRoutes } from './routes/node-decisions.ts';
 import { registerNodeSessionRoutes } from './routes/node-sessions.ts';
 import { SESSION_AGENT_TOOLS } from './session-agent-mcp-tools.ts';
 import { SESSION_DRAFT_TOOLS } from './session-draft-mcp-tools.ts';
+import { KNOWLEDGE_TREE_TOOLS, callKnowledgeTreeTool } from './knowledge-tree-mcp-tools.ts';
 import type { SessionAgentService } from './services/session-agents.ts';
 import type { SessionDraftService } from './services/session-drafts.ts';
 import { registerSettingsRoutes } from './routes/settings.ts';
@@ -4386,6 +4387,8 @@ async function mcpInvokeTool(sess: McpSess | null, toolName: string, args: any, 
       ? await svc<SessionDraftService>('sessionDrafts').call(toolName, args ?? {}, sess, origin)
       : SESSION_AGENT_TOOLS.has(toolName)
       ? await svc<SessionAgentService>('sessionAgents').call(toolName, args ?? {}, sess)
+      : KNOWLEDGE_TREE_TOOLS.has(toolName)
+      ? await callKnowledgeTreeTool(toolName, args ?? {}, sess)
       : up
       ? await upstreamRpc(up.upstream, 'tools/call', { name: up.remoteTool, arguments: args ?? {} }, 2, sess ? `mcp/${sess.name}` : undefined)
       : await callTool(toolName, args ?? {}, sess ? `mcp:${sess.name}` : 'anonymous', origin);

@@ -22,3 +22,4 @@
 | 知识树总账与结构（需登录） | GET /api/knowledge-tree/{state,tree,rings,meta,preview}（未登录 401，跨站 403，经统一判定判权） |
 | 知识树共养写入、撤回与 5 分钟内自助恢复（成员/管理员） | POST /api/knowledge-tree/{branches,knowledge}、POST /api/knowledge-tree/{domains,knowledge}/<id>/{withdraw,restore}（普通成员 5 分钟内可恢复本人刚撤回的记录） |
 | 知识树元领域维护与超期恢复（管理员） | PUT /api/knowledge-tree/meta、POST /api/knowledge-tree/{domains,knowledge}/<id>/restore（管理员不限时恢复任意撤回记录） |
+| 知识树只读 MCP 工具（免申请，登记会话持有效令牌即可用） | `/mcp` 与 `/api/mcp-rest/tools/{knowledge_tree_search,knowledge_tree_get}`（`category: read`、`exempt: true`，仅返回生效记录与显示名，单次 ≤ 64 KB） |

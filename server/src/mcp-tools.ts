@@ -2,12 +2,14 @@
  *  category：read 只读 / write 写业务数据 / admin 改市场配置或发布——供 access_info 目录与管理员审批参考。
  *  exempt：任何已认证会话都能调、不受 grants 限制（与 initialize、tools/list 同级），tools/list 始终列出。
  *  免授权的：权限自助两个（看目录、提申请）；分段读大结果的 result_read（只读得到本会话的结果，读时按原工具再判授权）；
- *  和读技能的三个（skills_list、skill_search、skill_read）——技能里没有业务数据，新来的席位不用等人批就能自学。 */
+ *  读技能的三个（skills_list、skill_search、skill_read）；放给属主等他点的三个（session_draft_*）；
+ *  和只读查知识树的两个（knowledge_tree_search、knowledge_tree_get）。 */
 import { BENCH_TOOL_DEFS } from './bench-mcp-tools.ts';
 import { ASK_TOOL_DEFS, WORK_CREATE_DEF } from './ask-mcp-tools.ts';
 import { WORK_TOOL_DEFS } from './work-mcp-tools.ts';
 import { SESSION_AGENT_TOOL_DEFS } from './session-agent-mcp-tools.ts';
 import { SESSION_DRAFT_TOOL_DEFS } from './session-draft-mcp-tools.ts';
+import { KNOWLEDGE_TREE_TOOL_DEFS } from './knowledge-tree-mcp-tools.ts';
 
 export type McpToolCategory = 'read' | 'write' | 'admin';
 
@@ -457,4 +459,6 @@ export const MCP_TOOLS: McpToolDef[] = [
   ...SESSION_DRAFT_TOOL_DEFS,
   // ── 用自己的名字看各节点的会话、对会话说一句 ──
   ...SESSION_AGENT_TOOL_DEFS,
+  // ── 知识树只读（免申请，登记过的会话可查名词、解释与路径） ──
+  ...KNOWLEDGE_TREE_TOOL_DEFS,
 ];

@@ -68,7 +68,7 @@ try {
   r = await call('GET', '/api/mcp/tools');
   ok('GET /api/mcp/tools 无口令 403', r.status === 403);
   r = await call('GET', '/api/mcp/tools', null, AT);
-  ok('网关工具面共 47 个', Array.isArray(r.body) && r.body.length === 47, `len=${r.body?.length}`);
+  ok('网关工具面共 49 个', Array.isArray(r.body) && r.body.length === 49, `len=${r.body?.length}`);
   // 授权两个
   r = await call('PUT', `/api/mcp/sessions/${sid}/grants`, { grants: ['workbench_summary', 'use_url'] }, AT);
   ok('grants 整体替换', r.status === 200 && r.body.grants.length === 2);
@@ -87,7 +87,7 @@ try {
   // tools/list 过滤
   r = await rpc('tools/list', {}, alphaToken);
   const names = (r.body?.result?.tools ?? []).map((t) => t.name);
-  ok('tools/list 按授权过滤=2 + 免授权的十个（权限自助两个、通用调用、分段读大结果、读技能三个、放给属主等他点的三个）', [...names].sort().join() === 'access_info,access_request,invoke,result_read,session_draft_list,session_draft_put,session_draft_withdraw,skill_read,skill_search,skills_list,use_url,workbench_summary', JSON.stringify(names));
+  ok('tools/list 按授权过滤=2 + 免授权的十二个（权限自助两个、通用调用、分段读大结果、读技能三个、放给属主等他点的三个、知识树只读两个）', [...names].sort().join() === 'access_info,access_request,invoke,knowledge_tree_get,knowledge_tree_search,result_read,session_draft_list,session_draft_put,session_draft_withdraw,skill_read,skill_search,skills_list,use_url,workbench_summary', JSON.stringify(names));
   // 未授权调用 = 与未知工具同应答
   const r1 = await rpc('tools/call', { name: 'app_sync', arguments: {} }, alphaToken);   // 未授权（存在但未授予）
   const r2 = await rpc('tools/call', { name: 'no_such_tool', arguments: {} }, alphaToken);  // 不存在

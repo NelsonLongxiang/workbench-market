@@ -532,6 +532,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   judgment-builtins.ts（内置身份：管理口令、本机命令行、本机页面、匿名，权限按动作逐条列出，进快照·问判定用的类别和按部门问的动作（ASKED）、按关系对自己的事拍板的动作（SELF_DECIDED）：路由放行、scopedVerdict、「谁能做什么」的矩阵都照这两张表）
   knowledge-remember.ts（经验库第 2 步「记成经验」：「关注」的答复带 remember、POST /api/knowledge/remember 都走这一处·只有答这一条的人、持有对经验库拍板的授予才能记·范围缺省取事项所在团队挂的领域，推不出只给管理层·回写 ygl-trees 的 kb，写不上进待写队列后台重试，不挡答复）
   knowledge-tree-math.ts（知识树无上限深度计数与质数/年轮引擎：S_d = 42·2^d + 4·3^d + 17 与 Meissel-Lehmer 精确 π(S)）
+  knowledge-tree-mcp-tools.ts（知识树只读 MCP 工具 `knowledge_tree_search` / `knowledge_tree_get`：免申请、复走 `KnowledgeTreeService` 与 `knowledge-tree.read` 判定、隐藏已撤回与内部标识、64 KB 分页与成环保护）
   judgment-compare.ts（判定的并行比对：WM_JUDGMENT_COMPARE 打开时比新旧结论、记不一致）
   team-relation.ts（「这个人或席位，对这个领域、团队、席位是什么关系」：team-lead、seat-owner、team-seat、router，另带显示用的名字（部门清退后不再答 dept-member、dept-lead）；过目、安排、事项详情、数据视图「谁能改这个台」共用）
   judgment-enforce.ts（判定切换的开关 WM_JUDGMENT_ENFORCE：读开关、核域、在切了的域里路由处理之前先判；「暂不切」清单在 judgment-builtins.ts）
