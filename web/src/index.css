@@ -1691,6 +1691,7 @@ button.wm-ss-row { cursor: pointer; }
 .wm-ss-out > div { flex: 1; min-width: 0; }
 .wm-ss-name { display: flex; align-items: center; gap: var(--wm-space-2); }
 .wm-ss-name b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--wm-font-weight-body-strong); }
+.wm-ss-watch-tag { flex: none; display: inline-flex; align-items: center; padding: 1px 6px; border: 1px solid var(--wm-color-primary); border-radius: var(--wm-radius-sm); background: var(--wm-color-primary-subtle); color: var(--wm-color-primary); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-caption-strong); line-height: 18px; white-space: nowrap; }
 .wm-ss-name .ant-typography { flex: none; margin-left: auto; font-size: var(--wm-font-size-caption); }
 [data-tone=plain] .wm-ss-name b { color: var(--wm-color-text-secondary); font-weight: var(--wm-font-weight-body); }
 .wm-ss-quiet { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); overflow-wrap: anywhere; }
@@ -1716,7 +1717,12 @@ button.wm-ss-row { cursor: pointer; }
 .wm-ss-rename .ant-btn { flex: none; min-height: 32px; }
 .wm-ss-rename-note, .wm-ss-rename-err { flex: 1 0 100%; grid-column: 1 / -1; font-size: var(--wm-font-size-caption); line-height: var(--wm-line-height-caption); }
 .wm-ss-rename-err { color: var(--wm-color-danger-text); }
-.wm-ss-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--wm-space-2); margin-left: auto; }
+.wm-ss-watch-line { flex: 1 0 100%; grid-column: 1 / -1; display: flex; align-items: center; gap: var(--wm-space-2); min-width: 0; font-size: var(--wm-font-size-caption); line-height: var(--wm-line-height-caption); color: var(--wm-color-text-secondary); white-space: nowrap; overflow: hidden; }
+.wm-ss-watch-line[data-stale=true] .wm-ss-watch-status { color: var(--wm-color-warning-text); font-weight: var(--wm-font-weight-caption-strong); }
+.wm-ss-watch-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wm-ss-watch-hint { flex: none; padding-left: var(--wm-space-2); border-left: 1px solid var(--wm-color-border-strong); color: var(--wm-color-text-secondary); white-space: nowrap; }
+.wm-ss-acts { display: flex; flex-wrap: nowrap; justify-content: flex-end; gap: var(--wm-space-2); margin-left: auto; }
+.wm-ss-acts .ant-btn { flex: none; white-space: nowrap; }
 /* 窄双栏：按钮只占第一行，第二行可以一直写到右边。更窄时把状态签移到按钮下方。 */
 @media (min-width: 992px) and (max-width: 1199px) {
   .wm-ss-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-2); }

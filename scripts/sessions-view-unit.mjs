@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, firstUp, forget, goalLine, goalOpen, goOf, harnessText, inlineOnly, inPlace, lastSaid, letAllGo, letAsk, letGo, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noStopText, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, placesOf, plain, readsWhen, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toneOf, unanswered, unread, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, firstUp, forget, goalLine, goalOpen, goOf, harnessText, inlineOnly, inPlace, lastSaid, letAllGo, letAsk, letGo, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noStopText, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, placesOf, plain, readsWhen, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toneOf, unanswered, unread, WATCH_NO_NUDGE, WATCH_STALE, WATCH_STALE_MS, WATCH_WAITING, watchCanNudge, watchLine, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
 import { notWoken } from '../web/src/seat-session.ts';
@@ -1207,6 +1207,30 @@ test('窗口刚读到它在做什么：比清单新的先照窗口的，在等�
   assert.deepEqual([seen(quiet)[1], seen(quiet, live())[1]], ['断了｜这台 8 分钟没报了', '在干活'], '刚从那台读到了，它就没断');
   const row = farRow(), [own] = listOf(session('s'));
   for (const [r, l] of [[row, live({ heard: NOW - 20_000 })], [row, live({ key: 'peer_a claude-code:9' })], [row, undefined], [own, live({ key: own.key })]]) assert.equal(withLive(r, l), r);
+});
+test('帮我盯：标题下小字（未看过/已看过/超时一小时）与只读窗口说明', () => {
+  assert.equal(watchCanNudge({ id: 'session-11223344-5566-4788-8900-aabbccddeeff', can: ['read', 'say'] }), true);
+  assert.equal(watchCanNudge({ id: 'session-11223344-5566-4788-8900-aabbccddeeff', can: ['read'] }), false);
+  assert.equal(watchCanNudge({ id: 'claude-code:abc', can: ['read', 'say'] }), false);
+
+  const day = (h, m) => new Date(2026, 11, 24, h, m, 0).getTime();
+  const baseNow = day(3, 40);
+  // 还没看过且未满一小时
+  const fresh = watchLine({ enabled: true, enabled_by: 'user:owner', enabled_at: baseNow - 5 * 60_000 }, true, baseNow);
+  assert.deepEqual(fresh, { text: WATCH_WAITING, stale: false, title: WATCH_WAITING });
+  // 看过且在一小时内
+  const checked = watchLine({ enabled: true, enabled_by: 'user:owner', enabled_at: day(2, 0), last_checked_by: '统筹', last_checked_at: day(3, 10), last_action: '断线停了，已接上' }, true, baseNow);
+  assert.deepEqual(checked, { text: '统筹 03:10 看过：断线停了，已接上', stale: false, title: '统筹 03:10 看过：断线停了，已接上' });
+  // 超过一小时没人看（不装作在盯）
+  const staleChecked = watchLine({ enabled: true, enabled_by: 'user:owner', enabled_at: day(1, 0), last_checked_by: '统筹', last_checked_at: day(3, 10), last_action: '断线停了，已接上' }, true, day(3, 10) + WATCH_STALE_MS + 1);
+  assert.equal(staleChecked.text, WATCH_STALE);
+  assert.equal(staleChecked.stale, true);
+  assert.ok(staleChecked.title.includes('统筹 03:10 看过：断线停了，已接上'));
+  // 打开超一小时从未看过
+  const staleNever = watchLine({ enabled: true, enabled_by: 'user:owner', enabled_at: baseNow - WATCH_STALE_MS - 1 }, false, baseNow);
+  assert.equal(staleNever.text, WATCH_STALE);
+  assert.equal(staleNever.stale, true);
+  assert.equal(staleNever.hint, WATCH_NO_NUDGE);
 });
 
 console.log(`\nsessions-view-unit: ${passed} 过 / ${failed} 败`);

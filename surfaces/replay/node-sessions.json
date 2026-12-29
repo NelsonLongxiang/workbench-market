@@ -14,6 +14,7 @@
     "GET /api/node-sessions/model",
     "POST /api/node-sessions/model",
     "POST /api/node-sessions/rename",
+    "POST /api/node-sessions/watch",
     "GET /api/node-sessions/files",
     "GET /api/node-sessions/file",
     "POST /api/node-sessions/pair"
@@ -1414,6 +1415,97 @@
             },
             "body": { "ok": true, "id": "codex:synthetic-1", "name": "接口清单核对", "shows": "reopen" }
           }
+        },
+        {
+          "id": "watch-anonymous",
+          "route": "POST /api/node-sessions/watch",
+          "class": "unauthorized",
+          "what": "没登录开关不了帮我盯：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/watch",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "enabled": true, "own": true }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "watch-staff",
+          "route": "POST /api/node-sessions/watch",
+          "class": "unauthorized",
+          "what": "普通员工开关不了帮我盯：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/watch",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "enabled": true, "own": true }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "watch-invalid",
+          "route": "POST /api/node-sessions/watch",
+          "class": "invalid",
+          "what": "enabled 不是布尔值：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/watch",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "enabled": "yes", "own": true }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "69", "etag": "W/\"45-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "enabled 只能是 true 或 false", "code": "enabled_invalid" }
+          }
+        },
+        {
+          "id": "watch-on",
+          "route": "POST /api/node-sessions/watch",
+          "class": "normal",
+          "what": "属主本人打开帮我盯：200",
+          "vary": { "watch.enabled_at": "random" },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/watch",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "enabled": true, "own": true }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "94", "etag": "W/\"5e-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "ok": true, "watch": { "enabled": true, "enabled_by": "user:root-admin", "enabled_at": "<每个实例随机·number·13>" } }
+          }
+        },
+        {
+          "id": "watch-off",
+          "route": "POST /api/node-sessions/watch",
+          "class": "normal",
+          "what": "属主本人关掉帮我盯：200，不影响后续清单回放",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/watch",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "enabled": false, "own": true }
+          },
+          "response": { "status": 200, "type": "application/json; charset=utf-8", "headers": { "cache-control": "private, no-store", "content-length": "24", "etag": "W/\"18-<指纹>\"", "x-powered-by": "Express" }, "body": { "ok": true, "watch": null } }
         },
         {
           "id": "nodes-after-hands",

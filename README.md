@@ -496,7 +496,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   delegated-create.ts（#1107 问二：work_create 凭当前有效的 work:create 委托代建事项，沿用本人权限和幂等。事项标记助理代建，待过目时创建人可经独立的 withdraw 路由撤回。）
   work-mcp-tools.ts（上面两个 MCP 工具的声明）
   session-draft-mcp-tools.ts（放给市场属主、等他点的三个 MCP 工具的声明，登记过的智能体都能用：放、看自己放的、收回；规则在 services/session-drafts.ts）
-  session-agent-mcp-tools.ts（智能体用自己的名字看各节点的会话、对会话说一句的三个 MCP 工具的声明；规则在 services/session-agents.ts）
+  session-agent-mcp-tools.ts（智能体用自己的名字看各节点的会话、对会话说一句、看「帮我盯」名单与写看过记录的五个 MCP 工具的声明；规则在 services/session-agents.ts 与 services/session-watches.ts）
   attention-via.ts（「关注」卡片经 answer_via 直接调来源路由时也记进「关注」的答复账：请求体带 from_attention、这一条此刻在这个人的「关注」里、动作成功才补记一行，记不上只告警不回滚；同样接受 remember，判定和写入与答复入口同一处·别处直接调的照旧不记账）
   bench-retention-triggers.ts（#994 路线 B：清旧表的改写守卫，SQLite 触发器与 PostgreSQL 函数加触发器成对生成，开台库时执行；已守 bs_dataset_versions、bs_view_versions、bs_snapshot_rows、bs_changes、bs_writes 整行与 bs_snapshots 除 reason 外各列，这六张表另拒用同一个键覆盖式插入，删除不拦；口径 docs/data-views.md §14）
   bench-card-delete.ts（删一张卡片时连带它的台库：台库里有数据时要持管理层授予（或本机命令行）并带 confirm_bench_data，只有管理口令、系统管理员身份、MCP 会话的一律 409，409 只给规模·删前备份进 bench-stores/.deleted/ 留 30 天·台的登记、授予、卡片在一个事务里删，之后删库文件、清 Redis 键，清不掉的由清扫补）
@@ -679,6 +679,7 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   session-open.ts（从网页上开会话、把关掉的接着用、批它动手前问的一步：能开在哪由节点说，只认他本人亲手点的；文件夹、名字只交给他的页面，不入库、不进日志）
   session-drafts.ts（智能体替属主拟好、等他点「发出」的话：谁拟的照令牌认，只能放、看、收回自己放的；属主点了才送，先占住再送，没送成放回去；三天过期，正文过后清掉，发没发、改没改过一直留着）
   session-agents.ts（智能体带着自己的令牌看会话清单、读一个会话、对它说一句：在节点上记成代办、写它自己的名字，每一句先记一笔再发，像令牌密码的一截遮住）
+  session-watches.ts（会话「帮我盯」：按节点＋会话全号一行，只有属主本人能开关，登记过的智能体只能读名单、写看过记录，关掉以后写入被拒）
   node-delegate.ts（市场向节点配对、取用限定范围属主委托的公用部分：钉住对端、名片复核、配对、凭据库条目、带代办人的节点客户端；每种用途一份范围和一条凭据）
   node-decisions.ts（市场页确认节点决策卡：只认市场属主，发给节点前重判；市场的卡和节点现卡逐项对得上才发，只发选一个选项；同一张卡并发只放一个，没收到结果不重发）
   team-binding-sql.ts（团队归属绑节点的核对条件 boundSql：只有 SQL 文本、不引任何服务，team.ts 和 bench-registry.ts 共用）

@@ -14,6 +14,16 @@ import type { SessionEvent } from './seat-session.ts';
 /** 一个会话的目标走到哪：在转（active），或者停着（stopped）、为什么停；转了几轮、最多几轮。
  *  pickup：模型断了、那台重启过停下的，宿主自己接（0.8.32 起）：接过几次、最近一次几时、下一次几时；over 是不再自己接；why 是那台重启停下的，或者（还在转的）它自己歇一会儿 */
 export interface Goal { state: string; why?: string; rounds: number; maxRounds: number; pickup?: { times: number; at?: number; next?: number; over?: boolean; why?: string } }
+/** 会话「帮我盯」状态：只给开着的会话（未开不带 watch 字段） */
+export interface SessionWatch {
+  enabled: true;
+  enabled_by: string;
+  enabled_at: number;
+  last_checked_by?: string;
+  last_checked_at?: number;
+  last_action?: string;
+  next_check_at?: number;
+}
 export interface SessionRow {
   id: string; name: string; harness: string; state: string;
   /** 在这里能对它办的：翻看（read）、说一句（say）、停下这一轮（stop）、看它写的文件（files）、改名（rename）、撤回排着的话（recall）。别的电脑上的还写着，说的话能插进手上这一轮（steer）、能排到这一轮完（queue） */
@@ -38,6 +48,7 @@ export interface SessionRow {
   asks_first?: boolean; folder?: string; permits?: Permit[];
   said?: { text: string; at?: number };
   queued?: number; at?: number; url?: string;
+  watch?: SessionWatch;
 }
 export type Machine = { id?: string; name?: string; seen_at?: number };
 export interface NodeRow { id: string; address: string; /** 那台 DSH 的网页 */ url: string; paired: boolean; /** 他亲手说的话，那台认不认是他本人说的 */ voice?: boolean; /** 他亲手办的几样（换模型、重置），那台给没给；files：看会话文件夹里的文件；until：看会话、代办发话那一份管到几时，没记的是 null。都只告诉市场属主本人 */ hands?: boolean; files?: boolean; until?: string | null }
@@ -851,3 +862,27 @@ export const nextRead = (working: boolean, sinceSaid: number, heavy = false): nu
 
 /** 人和别的智能体发来的长话先收起来 */
 export const longText = (text: string): boolean => text.length > 400 || text.split('\n').length > 8;
+
+/** 超过一小时没人看就算断档，不装作在盯 */
+export const WATCH_STALE_MS = 60 * 60_000;
+export const WATCH_WAITING = '还没轮到，十几分钟内看一次';
+export const WATCH_STALE = '一小时没人看了';
+export const WATCH_NO_NUDGE = '能看着，催不了它；停了会告诉你';
+
+/** 智能体能不能对这个会话发话：节点自己的 DSH 会话且允许说话才行；外部窗口或只读会话只能看、不能催 */
+export const watchCanNudge = (r: Pick<SessionRow, 'id' | 'can'>): boolean =>
+  r.id.startsWith('session-') && r.can.includes('say');
+
+/** 标题下「帮我盯」的一行小字：谁、几点看过、做了什么；没看过或超时如实写；催不了的附说明 */
+export function watchLine(watch: SessionWatch, canNudge: boolean, now = Date.now()): { text: string; stale: boolean; title: string; hint?: string } {
+  const checked = typeof watch.last_checked_at === 'number' && watch.last_checked_at > 0;
+  const ref = checked ? watch.last_checked_at! : watch.enabled_at;
+  const stale = now - ref > WATCH_STALE_MS;
+  const who = (watch.last_checked_by ?? '').trim();
+  const shown = checked
+    ? `${who ? `${who} ` : ''}${clockOf(watch.last_checked_at!, now)} 看过${watch.last_action ? `：${watch.last_action}` : ''}`
+    : '';
+  const text = stale ? WATCH_STALE : (checked ? shown : WATCH_WAITING);
+  const title = stale && shown ? `${WATCH_STALE}（上次：${shown}）` : text;
+  return { text, stale, title, ...(canNudge ? {} : { hint: WATCH_NO_NUDGE }) };
+}
