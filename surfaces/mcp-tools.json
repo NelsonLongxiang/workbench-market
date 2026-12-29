@@ -25,6 +25,8 @@
   "design_standard  read",
   "image_ingest  write",
   "invoke  write  exempt",
+  "knowledge_tree_get  read  exempt",
+  "knowledge_tree_search  read  exempt",
   "report_binding_get  read",
   "report_dimension_get  read",
   "report_generate  write",
