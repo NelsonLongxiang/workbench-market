@@ -105,33 +105,60 @@ export function pagesOf(name: string, words: string): { readonly loose: boolean;
   };
 }
 
-/** 网页关在框里，只能用它自己带着的东西：写在里头的脚本、样式、图。往外的一样都不许：取图、取数、连别的站、打电话（WebRTC）、跳走、再套一层框、交表单 */
+/** 网页预览隔离沙盒：允许脚本、新标签页弹窗（跳出沙盒）、表单、对话框与下载；绝不加 allow-same-origin 与顶层跳转，拿不到市场登录也换不走市场页 */
+export const PREVIEW_SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms allow-modals allow-downloads';
+
+/** 网页关在框里：放开 https/http 的脚本、样式、图、字体、媒体、取数、嵌页、交表单；保持与市场源隔离，不放插件/WebRTC/base-uri */
 const ALONE = [
-  "default-src 'none'", "script-src 'unsafe-inline' 'unsafe-eval' blob: data:", "style-src 'unsafe-inline' blob: data:", 'img-src data: blob:', 'font-src data: blob:', 'media-src data: blob:',
-  'connect-src data: blob:', "frame-src 'none'", "worker-src 'none'", "object-src 'none'", "form-action 'none'", "base-uri 'none'", "webrtc 'block'",
+  "default-src 'none'",
+  "script-src 'unsafe-inline' 'unsafe-eval' blob: data: https: http:",
+  "style-src 'unsafe-inline' blob: data: https: http:",
+  'img-src data: blob: https: http:',
+  'font-src data: blob: https: http:',
+  'media-src data: blob: https: http:',
+  'connect-src data: blob: https: http:',
+  'frame-src data: blob: https: http:',
+  "worker-src 'none'",
+  "object-src 'none'",
+  'form-action https: http:',
+  "base-uri 'none'",
+  "webrtc 'block'",
 ].join('; ');
 const RULE = `<meta http-equiv="Content-Security-Policy" content="${ALONE}">`, quoted = (html: string) => html.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
 
-/** 官方把网页装进一份会自己写开的文档（page）。给它外面再套一层框，规矩两层都写：
- *  里头那份的规矩写在它自己的脚本前面，写开以后还管着；外头那层管它自己跳走：跳到哪都是换掉里头那个框，外头不许 */
-export function boxed(page: string): string {
-  const [head] = /^<!doctype\s+html>\s*(?:<meta\s+charset=["']?utf-8["']?\s*\/?>)?/i.exec(page) ?? [''];
-  const inner = `${head || '<!doctype html><meta charset="utf-8">'}${RULE}${page.slice(head.length)}`;
-  return `<!doctype html><meta charset="utf-8">${RULE}<style>html,body,iframe{display:block;width:100%;height:100%;margin:0;padding:0;border:0;overflow:hidden}</style>`
-    + `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${quoted(inner)}"></iframe>`;
+/** 框内点击拦截脚本：外链默认新标签页打开，页内 #锚点 在框里滚，指向旁边文件的相对链接通知市场在右边打开 */
+function linkScript(token: string, protocol: string): string {
+  return `<script>(function(){var T=${JSON.stringify(token)},P=${JSON.stringify(protocol === 'http:' ? 'http:' : 'https:')};document.addEventListener('click',function(e){if(e.defaultPrevented||e.button!==0)return;var el=e.target,a=el&&el.closest?el.closest('a[href]'):null;if(!a)return;var raw=(a.getAttribute('href')||'').trim();if(!raw)return;if(raw[0]==='#'){if(raw.length>1){var id=raw.slice(1);try{id=decodeURIComponent(id)}catch(_){}var hit=document.getElementById(id)||document.getElementsByName(id)[0];if(hit){e.preventDefault();hit.scrollIntoView();}}return;}if(/^\\/\\//.test(raw)){e.preventDefault();window.open(P+raw,'_blank','noopener,noreferrer');return;}if(/^https?:\\/\\//i.test(raw)){if(!a.target||a.target==='_self'||a.target==='_parent'||a.target==='_top'){a.setAttribute('target','_blank');a.setAttribute('rel','noopener noreferrer');}return;}if(/^[a-z][a-z\\d+.-]*:/i.test(raw))return;if(T){e.preventDefault();try{window.parent.parent.postMessage({type:'wm-preview-file',token:T,href:raw},'*');}catch(_){}}},false);})();</script>`;
 }
 
-/** 网页自己带不全的：要从哪几家站上取（图、脚本、样式、字体、嵌着的网页），旁边还放着几张图。框里不联网，这些都出不来，页面上说一句。光是点得过去的链接不算 */
-export function wantsOf(html: string): { sites: string[]; pictures: number } {
-  const sites = new Set<string>(), pictures = new Set<string>();
-  const add = (url = '') => { const site = /^\s*(?:https?:)?\/\/([^/?#\s"'<>)]+)/i.exec(url)?.[1]; if (site) sites.add(site.toLowerCase()); return !!site; };
+/** 官方把网页装进一份会自己写开的文档（page）。给它外面再套一层框，规矩两层都写：
+ *  里头那份的规矩写在它自己的脚本前面，写开以后还管着；两层都走同一组不带 allow-same-origin 与顶层跳转的沙盒 */
+export function boxed(page: string, opts: { readonly token?: string; readonly protocol?: string } = {}): string {
+  const [head] = /^<!doctype\s+html>\s*(?:<meta\s+charset=["']?utf-8["']?\s*\/?>)?/i.exec(page) ?? [''];
+  const script = linkScript(opts.token ?? '', opts.protocol ?? 'https:');
+  const inner = `${head || '<!doctype html><meta charset="utf-8">'}${RULE}${script}${page.slice(head.length)}`;
+  return `<!doctype html><meta charset="utf-8">${RULE}<style>html,body,iframe{display:block;width:100%;height:100%;margin:0;padding:0;border:0;overflow:hidden}</style>`
+    + `<iframe sandbox="${PREVIEW_SANDBOX}" referrerpolicy="no-referrer" srcdoc="${quoted(inner)}"></iframe>`;
+}
+
+/** 网页预览补充提示：是否含 http:// 外链子资源（市场跑在 https 下会被浏览器按混合内容拦截），以及旁边未带进来的相对图片数；光是点得过去的链接不算 */
+export function wantsOf(html: string): { http: boolean; pictures: number } {
+  let hasHttp = false;
+  const pictures = new Set<string>();
+  const checkUrl = (url = '') => {
+    const trimmed = url.trim();
+    if (/^http:\/\//i.test(trimmed)) { hasHttp = true; return true; }
+    return /^\s*(?:https?:)?\/\//i.test(trimmed);
+  };
   for (const [tag, kind] of html.matchAll(/<(script|img|iframe|video|audio|source|embed|object|link)\b[^>]{0,4000}>/gi)) {
     const of = (name: string) => { const m = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag); return m?.[1] ?? m?.[2] ?? m?.[3]; };
     const src = of('src');
-    if (kind.toLowerCase() === 'link') { if (/stylesheet|icon|preload/i.test(of('rel') ?? '')) add(of('href')); continue; }
-    if (!add(src) && kind.toLowerCase() === 'img' && src?.trim() && !/^\s*[a-z][a-z\d+.-]+:/i.test(src)) pictures.add(src.trim());
-    for (const name of ['data', 'poster', 'srcset']) add(of(name));
+    if (kind.toLowerCase() === 'link') { if (/stylesheet|icon|preload/i.test(of('rel') ?? '')) checkUrl(of('href')); continue; }
+    if (!checkUrl(src) && kind.toLowerCase() === 'img' && src?.trim() && !/^\s*[a-z][a-z\d+.-]+:/i.test(src)) pictures.add(src.trim());
+    for (const name of ['data', 'poster']) checkUrl(of(name));
+    const srcset = of('srcset');
+    if (srcset) for (const part of srcset.split(',')) checkUrl(part.trim().split(/\s+/)[0]);
   }
-  for (const m of html.matchAll(/(?:@import\s+(?:url\(\s*)?|url\(\s*)["']?([^"')\s;]+)/gi)) add(m[1]);
-  return { sites: [...sites], pictures: pictures.size };
+  for (const m of html.matchAll(/(?:@import\s+(?:url\(\s*)?|url\(\s*)["']?([^"')\s;]+)/gi)) checkUrl(m[1]);
+  return { http: hasHttp, pictures: pictures.size };
 }

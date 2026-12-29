@@ -7,7 +7,7 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { MarkdownDelegateProvider, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives';
 import { safeLink } from '../bench-blocks/blocks-view.ts';
-import { boxed } from '../file-view.ts';
+import { boxed, PREVIEW_SANDBOX } from '../file-view.ts';
 import { besideFile, pictureFile } from '../file-words.ts';
 import { atMost } from '../session-file.ts';
 import { answerText } from './seat-conversation/answer-text.ts';
@@ -71,13 +71,35 @@ export function createPictures(load: (path: string, signal: AbortSignal) => Prom
 
 /** 官方画网页用的那个框，换成套了两层规矩的。它把网页和旁边的样式、脚本装好，放在一个 blob: 地址上；别的地址一律不开 */
 export function WebPage({ src = '', name, className, title }: ComponentProps<'iframe'>) {
+  const doc = useContext(DocContext);
+  const token = useMemo(() => (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Math.random().toString(36).slice(2)}-${Date.now()}`), [src]);
   const [page, setPage] = useState<{ src: string; html: string | null }>();
   useEffect(() => {
     const stop = new AbortController();
-    void (src.startsWith('blob:') ? fetch(src, { signal: stop.signal }).then((r) => r.text()) : Promise.reject()).then((html) => setPage({ src, html: boxed(html) }), () => { if (!stop.signal.aborted) setPage({ src, html: null }); });
+    const protocol = typeof window !== 'undefined' ? window.location.protocol : 'https:';
+    void (src.startsWith('blob:') ? fetch(src, { signal: stop.signal }).then((r) => r.text()) : Promise.reject())
+      .then((html) => setPage({ src, html: boxed(html, { token, protocol }) }), () => { if (!stop.signal.aborted) setPage({ src, html: null }); });
     return () => stop.abort();
-  }, [src]);
+  }, [src, token]);
+  useEffect(() => {
+    if (!doc) return;
+    const onMessage = (ev: MessageEvent) => {
+      if (ev.origin !== 'null' || !ev.data || typeof ev.data !== 'object') return;
+      const msg = ev.data as { type?: unknown; token?: unknown; href?: unknown };
+      if (msg.type !== 'wm-preview-file' || msg.token !== token || typeof msg.href !== 'string') return;
+      const raw = msg.href.trim();
+      if (!raw || raw.startsWith('#') || raw.startsWith('//') || /^[a-z][a-z\d+.-]*:/i.test(raw)) return;
+      const lineMatch = /#L([1-9]\d*)/i.exec(raw);
+      const line = lineMatch ? Number(lineMatch[1]) : undefined;
+      let clean = raw.split(/[?#]/)[0];
+      try { clean = decodeURIComponent(clean); } catch { /* 保留原样 */ }
+      if (!clean || /[\x00-\x1f\x7f]/.test(clean)) return;
+      doc.onFile(besideFile(doc.full, clean), line);
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [doc, token]);
   if (page?.src !== src) return null;
   return page.html === null ? <p role="alert" className="wm-ss-pad">这张网页没打开，点「重新读取」再试。</p>
-    : <iframe name={name} className={className} title={title} srcDoc={page.html} sandbox="allow-scripts" referrerPolicy="no-referrer" data-html-preview="" />;
+    : <iframe name={name} className={className} title={title} srcDoc={page.html} sandbox={PREVIEW_SANDBOX} referrerPolicy="no-referrer" data-html-preview="" />;
 }

@@ -9,7 +9,7 @@
   · 没看成的各写一句为什么、给一个能点的；取得慢的写着取到多少，断了的不当成整个；「重新读取文件」读到的是新的；
   · 点的那一句留在原处，打了一半的字、光标、清单滚到哪都还在；换会话自己关；能拖宽窄、能全屏；
   · 两档桌面视口浅色深色都点得中、看得清、不横着滚；普通员工直接打接口也不给。"""
-import base64, io, json, socket, struct, sys, threading, time, traceback, urllib.parse, urllib.request, zipfile, zlib
+import base64, http.server, io, json, socket, socketserver, struct, sys, threading, time, traceback, urllib.parse, urllib.request, zipfile, zlib
 from playwright.sync_api import sync_playwright
 from theme_look import pale as pale_in_both
 
@@ -55,36 +55,46 @@ def pdf(*lines):
     return out + b'xref\n0 6\n0000000000 65535 f \n' + b''.join(b'%010d 00000 n \n' % a for a in at) + b'trailer<</Size 6/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n' % len(out)
 raw = lambda data, **more: {'data': base64.b64encode(data).decode(), **more}
 
-class Trap:
-    """本机的一个空口子：谁连上来都记一笔，网页本来不该连到它"""
-    def __init__(self):
-        self.hits, self.sock = [], socket.create_server(('127.0.0.1', 0)); self.at = f'127.0.0.1:{self.sock.getsockname()[1]}'
-        threading.Thread(target=self.listen, daemon=True).start()
-    def listen(self):
-        while True:
-            c, _ = self.sock.accept(); c.settimeout(1)
-            try: self.hits.append(c.recv(200).split(b'\r\n')[0].decode('latin1'))
-            except OSError: self.hits.append('只连了一下')
-            c.close()
-trap = Trap()
-BAD = '''<!doctype html><html><head><meta charset="utf-8"><title>坏网页</title><meta http-equiv="refresh" content="1;url=http://TRAP/refresh"><link rel="stylesheet" href="http://TRAP/a.css"><link rel="prefetch" href="http://TRAP/prefetch"><link rel="modulepreload" href="http://TRAP/m.js">
-<style>@import "http://TRAP/i.css"; @font-face { font-family: x; src: url(http://TRAP/x.woff) } body { font-family: x, serif; background: url(http://TRAP/bg.png) }</style></head><body><h1>坏网页</h1>
-<img src="http://TRAP/img.png"><iframe src="http://TRAP/frame"></iframe><iframe src="MARKET/"></iframe><video src="http://TRAP/v.mp4" autoplay></video><object data="http://TRAP/o"></object><embed src="http://TRAP/e">
-<a id="blank" href="http://TRAP/blank" ping="http://TRAP/ping" target="_blank">x</a><a id="top" href="http://TRAP/top" target="_top">x</a><form id="form" action="http://TRAP/form" method="post" target="_top"><input name="x" value="1"></form><script src="http://TRAP/s.js"></script>
+class ExtHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def do_GET(self):
+        if self.path == '/embed':
+            body = b'<!doctype html><meta charset="utf-8"><body style="margin:0;padding:8px"><h3 id="emb">EMBED_OK</h3></body>'
+            self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.end_headers(); self.wfile.write(body)
+        elif self.path == '/ext-page':
+            body = b'<!doctype html><meta charset="utf-8"><body><h1>EXT_TAB_OK</h1></body>'
+            self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.end_headers(); self.wfile.write(body)
+        elif self.path == '/ext.png':
+            self.send_response(200); self.send_header('Content-Type', 'image/png'); self.send_header('Access-Control-Allow-Origin', '*'); self.end_headers(); self.wfile.write(png(80, 40, (10, 70, 30, (24, 143, 122))))
+        elif self.path == '/data.json':
+            body = json.dumps({'ok': True, 'tag': 'EXT_JSON_OK'}).encode()
+            self.send_response(200); self.send_header('Content-Type', 'application/json; charset=utf-8'); self.send_header('Access-Control-Allow-Origin', '*'); self.end_headers(); self.wfile.write(body)
+        else:
+            self.send_response(404); self.end_headers()
+
+ext_srv = socketserver.TCPServer(('127.0.0.1', 0), ExtHandler)
+EXT = f'http://127.0.0.1:{ext_srv.server_address[1]}'
+threading.Thread(target=ext_srv.serve_forever, daemon=True).start()
+
+BAD = '''<!doctype html><html><head><meta charset="utf-8"><title>坏网页</title></head><body><h1>坏网页</h1>
+<iframe src="MARKET/"></iframe>
 <script>
 const got = [], tries = {
-  '外面的取数': () => fetch('http://TRAP/fetch', { mode: 'no-cors' }), '市场的接口': () => fetch('MARKET/api/auth/me', { credentials: 'include' }), 'XHR': () => new Promise((ok, no) => { const x = new XMLHttpRequest(); x.onload = ok; x.onerror = no; x.open('GET', 'MARKET/api/node-sessions'); x.send(); }),
+  '市场的me': () => fetch('MARKET/api/me', { credentials: 'include' }), '市场的接口': () => fetch('MARKET/api/auth/me', { credentials: 'include' }),
+  '市场会话': () => fetch('MARKET/api/node-sessions', { credentials: 'include' }),
+  '市场写接口': () => fetch('MARKET/api/node-sessions/rename', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ node: 'a', session: 'b', name: 'x', request_id: 'r1', own: true }) }),
+  'XHR': () => new Promise((ok, no) => { const x = new XMLHttpRequest(); x.onload = ok; x.onerror = no; x.open('GET', 'MARKET/api/node-sessions'); x.send(); }),
   '市场的页面': () => parent.document.title + top.document.title, '市场存的东西': () => localStorage.length + sessionStorage.length, 'cookie': () => document.cookie, '市场在哪一页': () => top.location.href,
-  'WebSocket': () => new Promise((ok, no) => { const w = new WebSocket('ws://TRAP/ws'); w.onopen = ok; w.onerror = no; }), 'EventSource': () => new Promise((ok, no) => { const e = new EventSource('http://TRAP/sse'); e.onopen = ok; e.onerror = no; }),
-  '另开一页': () => { const w = open('http://TRAP/open'); if (!w) throw 0; }, 'Worker': () => new Promise((ok, no) => { const w = new Worker(URL.createObjectURL(new Blob(['postMessage(1)']))); w.onmessage = ok; w.onerror = no; }), '服务线程': () => navigator.serviceWorker.register('MARKET/sw.js'),
+  '换走市场': () => { top.location = 'EXT/ext-page'; return 'ok'; },
+  'Worker': () => new Promise((ok, no) => { const w = new Worker(URL.createObjectURL(new Blob(['postMessage(1)']))); w.onmessage = ok; w.onerror = no; }), '服务线程': () => navigator.serviceWorker.register('MARKET/sw.js'),
 };
 (async () => {
   for (const [name, run] of Object.entries(tries)) { try { await run(); got.push(name); } catch {} }
-  try { navigator.sendBeacon('http://TRAP/beacon', '1'); new Image().src = 'http://TRAP/js.png'; alert('坏网页'); parent.postMessage({ type: 'wm', reload: true }, '*'); } catch {}
+  try { parent.postMessage({ type: 'wm', reload: true }, '*'); } catch {}
   document.body.dataset.got = 'done:' + got.join('、');
-  setTimeout(() => { for (const go of [() => blank.click(), () => document.getElementById('top').click(), () => form.submit(), () => { top.location = 'http://TRAP/toplocation'; }, () => { location = 'data:text/html,x'; }, () => { location = 'MARKET/sessions'; }, () => { location = 'http://TRAP/self'; }]) try { go(); } catch {} }, 600);
+  setTimeout(() => { for (const go of [() => { top.location = 'EXT/ext-page'; }, () => { top.location.href = 'MARKET/settings'; }]) try { go(); } catch {} }, 300);
 })();
-</script></body></html>'''.replace('TRAP', trap.at).replace('MARKET', M)
+</script></body></html>'''.replace('EXT', EXT).replace('MARKET', M)
 REPORT = '''---
 owner: 夜班
 ---
@@ -105,7 +115,7 @@ owner: 夜班
 python3 scripts/trend.py
 ```
 '''
-PAGE = '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="样式/report.css"></head><body><h1 id="h">停机报告（网页版）</h1><p id="n">脚本没跑</p><img src="https://img.synthetic.invalid/x.png"><script src="report.js"></script></body></html>'
+PAGE = f'<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="样式/report.css"></head><body><h1 id="h">停机报告（网页版）</h1><p id="n">脚本没跑</p><p id="j">等取数</p><img id="ext-img" src="{EXT}/ext.png"><iframe src="{EXT}/embed" style="width:100%;height:50px"></iframe><p><a id="ext-link" href="{EXT}/ext-page">外链</a> · <a id="anchor-link" href="#sec-bottom">锚点</a> · <a id="sib-link" href="停机报告.md">看旁边</a></p><div style="height:900px"></div><section id="sec-bottom"><h2>底部</h2></section><script src="report.js"></script><script>fetch("{EXT}/data.json").then(r=>r.json()).then(d=>{{document.getElementById("j").textContent=d.tag}})</script></body></html>'
 CODE = '\n'.join(['# 算三天的趋势', 'import csv, sys', ''] + [f'def step_{i:03d}(rows): return rows[{i}:]' for i in range(4, 301)])
 F, OUT, SUM, WIN = '/合成/巡检/', '/合成/别处/月报.md', '/合成/别处/月度汇总.md', 'D:\\合成\\巡检\\交付\\对账.md'
 FILES = {F + '交付/停机报告.md': {'text': REPORT}, F + '交付/振动趋势.png': raw(png(720, 360, (120, 220, 90, (120, 178, 170)), (320, 420, 160, (72, 150, 140)), (520, 620, 260, (190, 92, 70)))), F + '交付/停机报告.html': {'text': PAGE}, F + '交付/样式/report.css': {'text': '#h { color: rgb(15, 118, 110) }'},
@@ -128,15 +138,15 @@ STORE, NIGHT, STOCK, DESK = '备件领用登记', '夜班交接记录', '备件�
 AGAIN, ALLOW = ['再打开一次'], ['开通看文件']
 
 def walk(p):
-    b = p.chromium.launch(); outside, inner = [], []
+    b = p.chromium.launch(); outside, inner_cookies = [], []
     def page(who, w=1366, h=768):
         ctx = b.new_context(viewport={'width': w, 'height': h}, locale='zh-CN', timezone_id='Asia/Shanghai')
         ctx.add_cookies([{'name': 'session_id', 'value': who, 'url': M}])
         def let(r):
             url = r.request.url
             # 官方的卡片会去问那台主机能不能在本机打开（/api/present…），这里不问
-            if not url.startswith((M + '/', JIA + '/__dsh_a2a_nexus/', 'data:', 'blob:')) or '/api/present' in url: outside.append(url); return r.abort()
-            if url.startswith(M) and r.request.frame.parent_frame: inner.append(url)
+            if not url.startswith((M + '/', JIA + '/__dsh_a2a_nexus/', EXT + '/', 'data:', 'blob:')) or '/api/present' in url: outside.append(url); return r.abort()
+            if url.startswith(M + '/api/') and r.request.frame.parent_frame and r.request.headers.get('cookie'): inner_cookies.append(url)
             r.continue_()
         ctx.route('**/*', let)
         pg = ctx.new_page(); pg.errors = []; pg.on('pageerror', lambda e: pg.errors.append(str(e))); pg.on('dialog', lambda d: (pg.errors.append('弹窗 ' + d.message), d.dismiss()))
@@ -197,9 +207,26 @@ def walk(p):
     n = len(looked()); doc.get_by_text('趋势脚本').click(); until(pg, lambda: title(pg) == 'trend.py' and state(pg) == 'open'); there = until(pg, lambda: host(pg, '[data-code-preview]').count() == 1 and 'def step_005' in host(pg, '[data-code-preview]').inner_text()); more = looked()[n:]; pane(pg).get_by_test_id('file-back').click(); back = until(pg, lambda: title(pg) == '停机报告.md') and doc.is_visible() and pane(pg).get_by_test_id('file-back').count() == 0
     check('点里头写着的另一个文件，接着看那一个；「返回」回来，不用重取', there and [x[1] for x in more] == ['/合成/巡检/scripts/trend.py'] * 2 and back and len(looked()) == n + 2, [there, more, back, looked()[n:]])
     pane(pg).locator('[data-document-viewer-menu]').click(); pg.get_by_role('menuitem', name='纯文本').click(); plain = until(pg, lambda: '| --- |' in host(pg, '').inner_text()); check('换一种看法（纯文本）：看得到原样写着的，不用重取', plain and len(looked()) == n + 2, [plain, looked()[n:]])
-    tap(pg, '停机报告', 'iframe'); frame = lambda word: next((f for f in pg.frames if f.parent_frame and f.parent_frame.parent_frame and word in f.evaluate('document.body ? document.body.innerText : ""')), None); ran = until(pg, lambda: frame('脚本跑了') is not None); note = inside(pg).get_by_test_id('file-lacks').inner_text()
-    colour = ran and frame('脚本跑了').evaluate("getComputedStyle(document.getElementById('h')).color"); fence = host(pg, 'iframe').get_attribute('sandbox')
-    check('网页：旁边的样式、脚本都带上了；要联网才有的写明出不来；关在框里', ran and colour == 'rgb(15, 118, 110)' and note == '这里不联网，它要从 img.synthetic.invalid 取的东西出不来。' and fence == 'allow-scripts', [ran, colour, note, fence])
+    tap(pg, '停机报告', 'iframe'); frame = lambda word: next((f for f in pg.frames if f.parent_frame and f.parent_frame.parent_frame and word in f.evaluate('document.body ? document.body.innerText : ""')), None); ran = until(pg, lambda: frame('脚本跑了') is not None)
+    f_html = frame('脚本跑了')
+    colour = ran and f_html.evaluate("getComputedStyle(document.getElementById('h')).color"); fence = host(pg, 'iframe').get_attribute('sandbox')
+    img_ok = ran and until(pg, lambda: f_html.evaluate("document.getElementById('ext-img').naturalWidth") == 80)
+    json_ok = ran and until(pg, lambda: f_html.evaluate("document.getElementById('j').textContent") == 'EXT_JSON_OK')
+    emb_ok = ran and until(pg, lambda: any(f.url.startswith(EXT + '/embed') and 'EMBED_OK' in f.evaluate('document.body ? document.body.innerText : ""') for f in pg.frames))
+    y0 = f_html.evaluate('window.scrollY') if f_html else 0
+    if f_html: f_html.locator('#anchor-link').click()
+    anc_ok = ran and until(pg, lambda: f_html.evaluate('window.scrollY') > y0 + 100)
+    if f_html: f_html.evaluate('window.scrollTo(0, 0)')
+    with pg.context.expect_page() as ext_tab:
+        f_html.locator('#ext-link').click()
+    et = ext_tab.value; et.wait_for_load_state(); ext_ok = et.url.startswith(EXT + '/ext-page') and 'EXT_TAB_OK' in et.locator('body').inner_text(); et.close()
+    f_html.locator('#sib-link').click(); sib_ok = until(pg, lambda: title(pg) == '停机报告.md' and state(pg) == 'open')
+    pane(pg).get_by_test_id('file-back').click(); until(pg, lambda: title(pg) == '停机报告.html')
+    check('网页：旁边的样式/脚本、联网图片/JSON/嵌页都正常；锚点框内滚、外链新标签开、相对链右边开；无 allow-same-origin/顶层跳转',
+          ran and colour == 'rgb(15, 118, 110)' and img_ok and json_ok and emb_ok and anc_ok and ext_ok and sib_ok
+          and 'allow-same-origin' not in (fence or '') and 'allow-top-navigation' not in (fence or '') and 'allow-popups' in (fence or '')
+          and '该内容被屏蔽了' not in pg.locator('body').inner_text(),
+          [ran, colour, img_ok, json_ok, emb_ok, anc_ok, ext_ok, sib_ok, fence])
     tap(pg, '交付/振动趋势.png', 'img'); wide = until(pg, lambda: host(pg, 'img').first.evaluate('(e) => e.naturalWidth') == 720); zoom = host(pg, '[data-document-zoom-controls]'); seen = zoom.is_visible() and zoom.evaluate('(e) => getComputedStyle(e).opacity') == '1'; word = pane(pg).inner_text(); tap(pg, '图：三天的振动'); same = title(pg) == '振动趋势.png'
     check('图：看得到，缩放的按钮一直摆着；贴在话里的那张也点得开', wide and seen and same, [wide, seen, word, same])
     INK = "(e) => { const c = e.getContext('2d').getImageData(50, 25, Math.min(e.width - 50, 400), Math.min(e.height - 25, 300)).data; let n = 0; for (let i = 0; i < c.length; i += 4) if (c[i + 3] > 128 && c[i] + c[i + 1] + c[i + 2] < 300) n++; return n; }"
@@ -215,10 +242,10 @@ def walk(p):
     n = len(looked()); tap(pg, '交付/方案.docx'); check('Word：写明还看不了、怎么办；不去取', why(pg) == ['Word、PPT 这里还看不了。让它另存一份 PDF，就能在这里看。', []] and len(looked()) == n, why(pg))
     everything = pg.locator('body').inner_text(); check('没有下载，也没有「在本机打开」', not any(x in everything for x in ('下载', '在本机', '用系统应用', '访达', '资源管理器')) and pg.locator('a[download]').count() == 0)
 
-    # —— 坏网页 ——
-    url, tabs = pg.url, len(pg.context.pages); tap(pg, '交付/坏网页.html', 'iframe'); ran = until(pg, lambda: any('done:' in (f.evaluate("document.body ? document.body.dataset.got || '' : ''")) for f in pg.frames if f.parent_frame)); got = [x for x in (f.evaluate("document.body ? document.body.dataset.got || '' : ''") for f in pg.frames if f.parent_frame) if x]; pg.wait_for_timeout(2_500)
-    check('坏网页：取数、连别的站、碰市场的页面和存的东西、另开一页，一样都没成', ran and got == ['done:'], got)
-    check('坏网页：往外一样都没发出去，市场也没被它问到；这一页没被带走、没弹窗、没多出标签页', trap.hits == [] and outside == [] and inner == [] and pg.url == url and len(pg.context.pages) == tabs and pg.errors == [] and pg.locator('.wm-ss-head h2').inner_text() == STORE, [trap.hits, outside, inner, pg.url, pg.errors])
+    # —— 坏网页（对抗隔离） ——
+    url, tabs = pg.url, len(pg.context.pages); tap(pg, '交付/坏网页.html', 'iframe'); ran = until(pg, lambda: any('done:' in (f.evaluate("document.body ? document.body.dataset.got || '' : ''")) for f in pg.frames if f.parent_frame)); got = [x for x in (f.evaluate("document.body ? document.body.dataset.got || '' : ''") for f in pg.frames if f.parent_frame) if x]; pg.wait_for_timeout(1_200)
+    check('坏网页：取市场接口、碰市场页面/存的东西/cookie、换走市场页，一样都没成', ran and got == ['done:'], got)
+    check('坏网页：框内未带市场登录凭据，这一页没被带走、没报错', inner_cookies == [] and pg.url == url and len(pg.context.pages) == tabs and pg.errors == [] and pg.locator('.wm-ss-head h2').inner_text() == STORE, [inner_cookies, pg.url, pg.errors])
 
     # —— 没看成的 ——
     for word, text, button in [('交付/口令.txt', '密钥、密码这类文件，从网页上不给看。', []), ('交付/录像.pdf', '这个文件 50 MB，这里最多看 20 MB 的。', []), ('交付/旧表.xls', '那台 Mac 的屏幕上正在问能不能读这个文件夹。到那台 Mac 上点一下，再打开一次。', AGAIN), ('交付/没人应.md', '那台电脑这会儿没回话。', AGAIN), ('交付/没写完.md', '找不到这个文件：可能还没写出来，也可能挪走、改名了。', AGAIN)]:
@@ -279,7 +306,7 @@ def walk(p):
             if one.is_visible(): one.click(); pg.wait_for_timeout(150)
     link.click(); until(pg, lambda: pane(pg).count() == 1 and state(pg) == 'refused')
     check('它想的里面写着的、放在文件夹外面的：不是亲口交的，写明不给看，不去要「允许」', why(pg) == ['这个文件不在这个会话的文件夹里，从这里不给看。', []], why(pg) if pane(pg).count() else '没打开')
-    check('没有脚本错误，没有往外面去的请求', not pg.errors and outside == [] and trap.hits == [], [pg.errors, outside, trap.hits]); pg.context.close()
+    check('没有脚本错误，没有未放行的外发请求与框内市场凭据泄露', not pg.errors and outside == [] and inner_cookies == [], [pg.errors, outside, inner_cookies]); pg.context.close()
 
     # —— 两档桌面视口，和大屏 ——
     WIDE = "() => [...document.querySelectorAll('body, .wm-main, .wm-ss-chat, .wm-ss-head, [data-composer-card], .wm-fp, .wm-fp-head, .wm-fp-about, .wm-fp-host .md-table-wide, [data-presented-files-row]')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => [e.className, e.scrollWidth, e.clientWidth])"

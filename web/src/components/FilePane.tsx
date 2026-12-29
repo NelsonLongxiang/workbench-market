@@ -98,8 +98,8 @@ function Contents({ file, said, line, times, hidden, onOpen, onFile }: { file: F
   // 他在那台点了「允许」：自己打开
   useEffect(() => { if (had.current !== granted) { had.current = granted; if (why?.next === 'files' || why?.next === 'handed') again(); } }, [granted]);
   const no = why ?? (failed && GONE), use = no?.next;
-  const { sites = [], pictures = 0 } = wants ?? {}, lacks = [
-    sites.length > 0 && `这里不联网，它要从 ${sites.slice(0, 2).join('、')}${sites.length > 2 ? ` 等 ${sites.length} 处` : ' '}取的东西出不来。`,
+  const { http = false, pictures = 0 } = wants ?? {}, lacks = [
+    http && window.location.protocol === 'https:' && '这张网页里有 http 的内容，浏览器不让在这里显示。',
     pictures > 0 && `放在它旁边的 ${pictures} 张图没有带进来。`,
     missed.length > 0 && `旁边有 ${missed.length} 个样式或脚本没取到，看着可能不对。`,
     loose && '这份 JSON 原来挤在一起没换行，这里排开了给你看，行号不是原来的。',
