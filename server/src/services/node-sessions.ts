@@ -120,6 +120,8 @@ const cannotOf = (v: unknown, can: readonly string[], keys: readonly string[] = 
 };
 /** 属主从市场发出的消息保留 7 天，用于跨电脑还原排队正文与撤回归属核对 */
 const OWNER_SAY_KEEP_MS = 7 * 86_400_000;
+/** 老宿主（不能撤回或尚未确认能撤回）发完未再读页的，超过 1 小时清扫时抹掉原话 */
+const OWNER_SAY_OLD_HOST_TEXT_MS = 60 * 60 * 1000;
 /** 别的电脑上的窗口，为什么不能代他打字：那台没开、不在能代打的窗口里、会话已经结束、那台 Mac 的「终端」这会儿不收字（0.8.37 起）、窗口里弹着一道题或者一个框（0.8.41 起） */
 const MUTE = ['off', 'window', 'exited', 'access', 'dialog'];
 
@@ -172,10 +174,30 @@ const reached = (version = '', want: readonly number[]): boolean => {
 const DIRECT = [0, 8, 30];
 /** 到了的，行上写着目标走到哪 */
 const GOALS = [0, 8, 31];
+/** 到了的，支持排队原话与撤回 */
+const RECALL: readonly [number, number, number] = [0, 8, 44];
+const parseSemver = (version = ''): readonly [number, number, number] | undefined => {
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-|$)/.exec(version.trim());
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : undefined;
+};
+const versionBefore = (version: string | undefined, want: readonly [number, number, number]): boolean => {
+  const have = parseSemver(version);
+  if (!have) return false;
+  const n = want.findIndex((w, k) => have[k] !== w);
+  return n >= 0 && have[n] < want[n];
+};
+const versionAtLeast = (version: string | undefined, want: readonly [number, number, number]): boolean => {
+  const have = parseSemver(version);
+  if (!have) return false;
+  const n = want.findIndex((w, k) => have[k] !== w);
+  return n < 0 || have[n] > want[n];
+};
 
 export type Actor = { principal: string; display_name: string };
 
 export class NodeSessionService extends NodeDelegateService {
+  /** 最近在清单或读页上见过的「这行能不能撤」，发话时手里已有就不多问节点 */
+  private readonly knownRecall = new Map<string, boolean>();
   constructor(ctx: any) {
     super(ctx, 'nodeSessions', {
       ...SEAT_SESSION_DELEGATE,
@@ -218,6 +240,7 @@ export class NodeSessionService extends NodeDelegateService {
   async nodes(principal: string): Promise<UserResult<JsonObject>> {
     const may = this.permit(principal);
     if ('ok' in may) return may;
+    this.sweepOwnerSays();
     const off = this.off();
     if (off) return off;
     const found = this.peers.list({ status: 'active' }).flatMap((p) => {
@@ -304,6 +327,8 @@ export class NodeSessionService extends NodeDelegateService {
         }
         return [row];
       });
+      this.sweepOwnerSays();
+      for (const row of sessions) this.rememberRecall(peerId, String(row.id), (row.can as string[]).includes('recall'));
       return {
         ok: true, sessions, truncated: listed.truncated === true || rows.length > MAX_ROWS,
         machine: machineOf(machine), ...(Array.isArray(clicks) ? { clicks: clicksOf(clicks) } : {}), ...(unjoined.length ? { outside: unjoined } : {}), ...(reached(version, DIRECT) ? { direct: true } : {}),
@@ -322,22 +347,40 @@ export class NodeSessionService extends NodeDelegateService {
     return { ok: true, delivered: said.delivered, ...until, window: true, replayed: said.replayed === true };
   }
 
-  /** 清理超过 7 天的本人发话记录 */
+  private rememberRecall(node: string, session: string, can: boolean): void {
+    const key = `${node}\0${session}`;
+    if (!this.knownRecall.has(key) && this.knownRecall.size >= 2000) {
+      const oldest = this.knownRecall.keys().next().value;
+      if (oldest !== undefined) this.knownRecall.delete(oldest);
+    }
+    this.knownRecall.set(key, can);
+  }
+
+  /** 清理超过 7 天的本人发话记录；老宿主超过 1 小时抹掉原话，能撤的宿主照旧最长 7 天 */
   private sweepOwnerSays(now = Date.now()): void {
     db.prepare('DELETE FROM session_owner_says WHERE created_at < ?').run(now - OWNER_SAY_KEEP_MS);
+    db.prepare("UPDATE session_owner_says SET text = '' WHERE recallable = 0 AND text != '' AND created_at < ?").run(now - OWNER_SAY_OLD_HOST_TEXT_MS);
   }
   /** 记下属主本人从市场发往会话的一句（仅本人页面发话；智能体与外部窗不入此表） */
-  private recordOwnerSay(requestId: string, principal: string, node: string, session: string, text: string, now = Date.now()): void {
+  private recordOwnerSay(requestId: string, principal: string, node: string, session: string, text: string, recallable: boolean, now = Date.now()): void {
     this.sweepOwnerSays(now);
-    db.prepare('INSERT INTO session_owner_says (request_id, principal, node, session, text, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (request_id) DO NOTHING')
-      .run(requestId, principal, node, session, text, now);
+    db.prepare('INSERT INTO session_owner_says (request_id, principal, node, session, text, recallable, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (request_id) DO NOTHING')
+      .run(requestId, principal, node, session, text, recallable ? 1 : 0, now);
   }
   /** 保留归属核对所需的编号与主体，立即抹掉原文（插进当前轮、撤回成功或超过 5 分钟已不在排着时调用） */
   private clearOwnerSayText(requestId: string, principal: string): void {
     db.prepare("UPDATE session_owner_says SET text = '' WHERE request_id = ? AND principal = ?").run(requestId, principal);
   }
-  /** 读会话页发现某句已不在 queued 且发出超过 5 分钟，清除原文；仍排着和带 lost 的保留原文至多 7 天 */
+  /** 读页确认还在 queued 的行标为可撤，保留原文最长 7 天 */
+  private markQueuedRecallable(principal: string, node: string, session: string, queuedIds: readonly string[]): void {
+    if (queuedIds.length === 0) return;
+    const placeholders = queuedIds.map(() => '?').join(', ');
+    db.prepare(`UPDATE session_owner_says SET recallable = 1 WHERE principal = ? AND node = ? AND session = ? AND recallable = 0 AND request_id IN (${placeholders})`)
+      .run(principal, node, session, ...queuedIds);
+  }
+  /** 读会话页发现某句已不在 queued（或老宿主无 queued）且发出超过 5 分钟，清除原文；仍排着和带 lost 的保留原文至多 7 天 */
   private pruneNonQueuedOwnerSayTexts(principal: string, node: string, session: string, queuedIds: readonly string[], now = Date.now()): void {
+    this.sweepOwnerSays(now);
     const cutoff = now - 5 * 60 * 1000;
     if (queuedIds.length === 0) {
       db.prepare("UPDATE session_owner_says SET text = '' WHERE principal = ? AND node = ? AND session = ? AND text != '' AND created_at < ?")
@@ -388,6 +431,7 @@ export class NodeSessionService extends NodeDelegateService {
         const matches = Array.isArray(listed.sessions) ? listed.sessions.filter((r) => object(r) && r.id === session) : [];
         const row = matches.length === 1 && listed.truncated !== true ? rowOf(matches[0]) : null;
         if (!row || !(row.can as string[]).includes('say')) return fail(403, 'node_session_read_only', '这个会话目前无法接收消息，文字已保留。');
+        this.rememberRecall(peerId, session, (row.can as string[]).includes('recall'));
       }
       const voice = this.ctx.get('ownerVoice') as OwnerVoiceService;
       const client = await voice.through(sessionClient(node.client(clientOptions(op))), own, node.peer, node.actor);
@@ -395,7 +439,13 @@ export class NodeSessionService extends NodeDelegateService {
       const heard = op.kind === 'read' ? await voice.heard(node.peer, principal) : undefined, gone = node.still();
       if (gone) return gone;
       const trackOwn = isHuman && (op.kind === 'steer' || op.kind === 'queue') && !!own;
-      if (trackOwn) this.recordOwnerSay(op.requestId, principal, peerId, session, op.text);
+      if (trackOwn) {
+        const known = this.knownRecall.get(`${peerId}\0${session}`);
+        const noRecall = known === false || versionBefore(node.card.version, RECALL);
+        const recallable = !noRecall && (known === true || versionAtLeast(node.card.version, RECALL));
+        // 手上已经知道那一行没有 recall 的，干脆不存原话，只记编号和本人
+        this.recordOwnerSay(op.requestId, principal, peerId, session, noRecall ? '' : op.text, recallable);
+      }
       const result = await (typed ? this.typeInto(client, session, typed.kind, typed.text, typed.requestId, node.secret) : actOnSession(client, session, op, node.secret, node.still));
       if (trackOwn && ((!result.ok && result.status >= 400 && result.status < 500) || (result.ok && result.delivered === 'command'))) {
         this.forgetOwnerSay(op.requestId, principal);
@@ -403,15 +453,23 @@ export class NodeSessionService extends NodeDelegateService {
         // 插进当前轮的消息立刻抹掉原文，只保留编号与主体供归属核对
         this.clearOwnerSayText(op.requestId, principal);
       }
-      if (result.ok && op.kind === 'read' && isHuman && Array.isArray(result.queued)) {
-        const queuedIds = (result.queued as JsonObject[]).map((item) => String(item.said ?? '')).filter(Boolean);
-        this.pruneNonQueuedOwnerSayTexts(principal, peerId, session, queuedIds);
-        result.queued = (result.queued as JsonObject[]).map((item) => {
-          const mine = this.findOwnerSay(String(item.said), principal, peerId, session);
-          return mine && mine.recalled_at === null
-            ? { ...item, ...(item.at === undefined ? { at: mine.created_at } : {}), ...(mine.text ? { text: mine.text } : {}), mine: true }
-            : item;
-        });
+      if (result.ok && op.kind === 'read' && isHuman) {
+        const newestPage = op.page?.before === undefined;
+        if (Array.isArray(result.queued)) {
+          this.rememberRecall(peerId, session, true);
+          const queuedIds = (result.queued as JsonObject[]).map((item) => String(item.said ?? '')).filter(Boolean);
+          this.markQueuedRecallable(principal, peerId, session, queuedIds);
+          this.pruneNonQueuedOwnerSayTexts(principal, peerId, session, queuedIds);
+          result.queued = (result.queued as JsonObject[]).map((item) => {
+            const mine = this.findOwnerSay(String(item.said), principal, peerId, session);
+            return mine && mine.recalled_at === null
+              ? { ...item, ...(item.at === undefined ? { at: mine.created_at } : {}), ...(mine.text ? { text: mine.text } : {}), mine: true }
+              : item;
+          });
+        } else if (newestPage) {
+          this.rememberRecall(peerId, session, false);
+          this.pruneNonQueuedOwnerSayTexts(principal, peerId, session, []);
+        }
       }
       return result.ok && heard !== undefined ? { ...result, voice: heard } : result;
     };

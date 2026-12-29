@@ -2667,7 +2667,7 @@ CREATE INDEX IF NOT EXISTS idx_session_says_by ON session_says (mcp_session, cre
 CREATE INDEX IF NOT EXISTS idx_session_says_at ON session_says (created_at);
 `);
 
-// 属主本人从市场发往会话的话（按 request_id 留底 7 天，用于跨电脑还原排队正文与撤回归属核对）。
+// 属主本人从市场发往会话的话（按 request_id 留底 7 天，用于跨电脑还原排队正文与撤回归属核对；老宿主超过 1 小时清扫即抹原话）。
 db.exec(`
 CREATE TABLE IF NOT EXISTS session_owner_says (
   request_id TEXT PRIMARY KEY,
@@ -2675,12 +2675,16 @@ CREATE TABLE IF NOT EXISTS session_owner_says (
   node TEXT NOT NULL CHECK (node <> ''),
   session TEXT NOT NULL CHECK (session <> ''),
   text TEXT NOT NULL,
+  recallable INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   recalled_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_session_owner_says_scope ON session_owner_says (principal, node, session, created_at);
 CREATE INDEX IF NOT EXISTS idx_session_owner_says_at ON session_owner_says (created_at);
 `);
+if (!hasColumn('session_owner_says', 'recallable')) {
+  db.exec('ALTER TABLE session_owner_says ADD COLUMN recallable INTEGER NOT NULL DEFAULT 0');
+}
 
 // 撤回排队消息留痕（谁、哪句、结果；绝不存正文）。
 db.exec(`

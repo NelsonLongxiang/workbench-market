@@ -33,7 +33,7 @@ function makeNode(name, old = false) {
     scripted: [],
     during: null,
   };
-  const node = fakeDshNode(name, old ? scope : [scope, VOICE], {
+  const node = fakeDshNode(name, [scope, VOICE], {
     '/__dsh_a2a/user/sessions': async () => {
       await state.during?.();
       const sessions = old
@@ -129,6 +129,7 @@ try {
   await pair('peer_01', 'sessions');
   await pair('peer_01', 'voice');
   await pair('peer_02', 'sessions');
+  await pair('peer_02', 'voice');
 
   await check('清单暴露 can.recall 与 cannot.recall，老节点两者都没有', async () => {
     const r1 = await srv.call('GET', '/api/node-sessions?node=peer_01', owner);
@@ -355,6 +356,73 @@ try {
     assert.equal(cleared.principal, ownerPrincipal, '归属主体仍保留');
     const kept = srv.db.prepare('SELECT text FROM session_owner_says WHERE request_id = ?').get(stillLost);
     assert.equal(kept.text, 'LOST_SECRET_MUST_STAY', '带 lost 的条目在 7 天内保留原文');
+  });
+
+  await check('FIRST-180（一）：往不给 queued 的老节点排一句，5 分钟后读一页原话变空；手上已知无 recall 的发话即不存原话且不多问节点', async () => {
+    const dshOldUnlisted = 'session-33445566-5566-7788-9900-aabbccddeeff';
+    const rOldSend = await srv.call('POST', '/api/node-sessions/messages', {
+      ...owner,
+      body: { node: 'peer_02', session: dshOldUnlisted, action: 'queue', text: 'OLD_HOST_SECRET_5M', request_id: 'say-old-no-queued-5m', own: true },
+    });
+    assert.equal(rOldSend.status, 200, JSON.stringify(rOldSend.json));
+
+    // 模拟已过 6 分钟后读一页（老节点应答不含 queued）
+    srv.db.prepare('UPDATE session_owner_says SET created_at = ? WHERE request_id = ?')
+      .run(Date.now() - 6 * 60 * 1000, 'say-old-no-queued-5m');
+    const rdOld = await srv.call('GET', `/api/node-sessions/messages?node=peer_02&session=${encodeURIComponent(dshOldUnlisted)}`, owner);
+    assert.equal(rdOld.status, 200);
+    assert.equal(rdOld.json.queued, undefined);
+    const oldAfterRead = srv.db.prepare('SELECT principal, text FROM session_owner_says WHERE request_id = ?').get('say-old-no-queued-5m');
+    assert.ok(oldAfterRead && oldAfterRead.principal, '归属记录应保留');
+    assert.equal(oldAfterRead.text, '', '老节点读页无 queued 且超过 5 分钟必须抹掉原话');
+
+    // 手上已经知道那一行没有 recall（清单里看过的 peer_02/dshSession 与 peer_01/dshOther）：发话即不存原话，且不多问一次清单
+    const listBefore = one.requests.filter((r) => r.path === '/__dsh_a2a/user/sessions').length
+      + two.requests.filter((r) => r.path === '/__dsh_a2a/user/sessions').length;
+    const rKnownOld = await srv.call('POST', '/api/node-sessions/messages', {
+      ...owner,
+      body: { node: 'peer_02', session: dshSession, action: 'queue', text: 'KNOWN_OLD_NO_STORE', request_id: 'say-known-old-norecall', own: true },
+    });
+    assert.equal(rKnownOld.status, 200);
+    const rKnownOther = await srv.call('POST', '/api/node-sessions/messages', {
+      ...owner,
+      body: { node: 'peer_01', session: dshOther, action: 'queue', text: 'KNOWN_OTHER_NO_STORE', request_id: 'say-known-other-norecall', own: true },
+    });
+    assert.equal(rKnownOther.status, 200);
+    const listAfter = one.requests.filter((r) => r.path === '/__dsh_a2a/user/sessions').length
+      + two.requests.filter((r) => r.path === '/__dsh_a2a/user/sessions').length;
+    assert.equal(listAfter, listBefore, '发话不得为此多问一次节点清单');
+    const rowOld = srv.db.prepare('SELECT principal, text FROM session_owner_says WHERE request_id = ?').get('say-known-old-norecall');
+    assert.ok(rowOld && rowOld.principal && rowOld.text === '', '已知无 recall 的老节点行发话即不存原话');
+    const rowOther = srv.db.prepare('SELECT principal, text FROM session_owner_says WHERE request_id = ?').get('say-known-other-norecall');
+    assert.ok(rowOther && rowOther.principal && rowOther.text === '', '已知无 recall 的会话行发话即不存原话');
+  });
+
+  await check('FIRST-180（二）：从不读页，老宿主 1 小时后清扫原话为空，能撤宿主照旧保留至多 7 天', async () => {
+    const dshOldNeverRead = 'session-44556677-5566-7788-9900-aabbccddeeff';
+    const sOld = await srv.call('POST', '/api/node-sessions/messages', {
+      ...owner,
+      body: { node: 'peer_02', session: dshOldNeverRead, action: 'queue', text: 'NEVER_READ_OLD_1H', request_id: 'say-old-never-read-1h', own: true },
+    });
+    assert.equal(sOld.status, 200);
+    const sNew = await srv.call('POST', '/api/node-sessions/messages', {
+      ...owner,
+      body: { node: 'peer_01', session: dshSession, action: 'queue', text: '能撤宿主1小时仍保留', request_id: 'say-new-never-read-1h', own: true },
+    });
+    assert.equal(sNew.status, 200);
+
+    // 两条都调回 61 分钟前，绝不读页，只触发一次常规清扫（GET /api/node-sessions）
+    const overHourAgo = Date.now() - 61 * 60 * 1000;
+    srv.db.prepare('UPDATE session_owner_says SET created_at = ? WHERE request_id IN (?, ?)')
+      .run(overHourAgo, 'say-old-never-read-1h', 'say-new-never-read-1h');
+    const sweepTrigger = await srv.call('GET', '/api/node-sessions', owner);
+    assert.equal(sweepTrigger.status, 200);
+
+    const oldRow = srv.db.prepare('SELECT principal, text FROM session_owner_says WHERE request_id = ?').get('say-old-never-read-1h');
+    assert.ok(oldRow && oldRow.principal, '归属记录仍保留');
+    assert.equal(oldRow.text, '', '老宿主从不读页，1 小时后清扫原话必须为空');
+    const newRow = srv.db.prepare('SELECT text FROM session_owner_says WHERE request_id = ?').get('say-new-never-read-1h');
+    assert.equal(newRow.text, '能撤宿主1小时仍保留', '能撤宿主 1 小时后照旧保留原话（最长 7 天）');
   });
 
   console.log(`\nsession-recall-test: ${count} passed / 0 failed`);
