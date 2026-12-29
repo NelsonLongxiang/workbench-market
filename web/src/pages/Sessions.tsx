@@ -47,7 +47,7 @@ import { AS_PEER, byHand, newerIn, type Doing, type SessionEvent, type SessionRe
 import { changeModel, readModels } from '../session-model';
 import { cleanRenameInput, RENAME_NAME_MAX, renameSession } from '../session-rename';
 import { OPENERS, pathParts } from '../session-open';
-import { addPhrase, answeredBy, badgeOf, beside, choosing, countText, elsewhere, ENDLESS, far, firstUp, fromWeb, goalLine, harnessText, inPlace, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, movedAt, muteText, needOfAsk, needsOf, nextRead, noStopText, noteAsleep, noteStopped, offerText, outsideRows, partOf, parts, pauseFirst, PHRASES, phrasesFor, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
+import { addPhrase, answeredBy, badgeOf, beside, choosing, countText, elsewhere, ENDLESS, far, firstUp, fromWeb, goalLine, harnessText, inPlace, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, movedAt, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteStopped, offerText, outsideRows, partOf, parts, pauseFirst, PHRASES, phrasesFor, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
   pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toneOf, unread, withPin, withSeen, wordsFor, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type TaskSaid } from '../sessions-view';
 import { letAskGo } from '../todo-send';
 import type { Todo } from '../todo-view';
@@ -404,10 +404,13 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
   const recent = useRef<readonly SessionEvent[]>([]), heavy = useRef(false);
   /** 清单跟着再读，是几时的事 */
   const listedAt = useRef(0);
-  const [how, setHow] = useState<'queue' | 'steer'>('queue');
-  /** 它停下来等他选、或者没等到自己往下做了：排在后面的，要等它做完这一轮才读得到，所以先换成现在插话 */
+  /** Claude Code / Antigravity 窗口支持排着以后，默认仍是「现在插话」，「排在后面」由他自己选（FIRST-174） */
+  const windowHold = !fromWeb(row) && (row.harness === 'claude-code' || row.harness === 'antigravity');
   const asking = !!row.choice;
-  useEffect(() => setHow(asking ? 'steer' : 'queue'), [asking]);
+  const [how, setHow] = useState<'queue' | 'steer'>(() => (asking || windowHold ? 'steer' : 'queue'));
+  /** 它停下来等他选、或者没等到自己往下做了：排在后面的，要等它做完这一轮才读得到，所以先换成现在插话 */
+  useEffect(() => setHow(asking || windowHold ? 'steer' : 'queue'), [asking, windowHold]);
+  const canRecall = row.can.includes('recall'), cannotRecall = noRecallText(row.cannot?.recall);
   /** 说成了一句、停了一轮、窗口又读了一遍：清单里它的状态也马上再读，标题上写的和窗口里看到的是同一刻的 */
   const acted = useRef(onActed), stopped = useRef(onStopped), drafted = useRef(onDrafted), told = useRef(onTold), spoke = useRef(onSaid), slept = useRef(onAsleep), choose = useRef<(words: string, was: string) => void>(undefined), latest = useRef(row), openHands = useRef(() => {}), files = row.can.includes('files');
   acted.current = onActed;
@@ -429,7 +432,7 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
     const source = conversationDataSource(sessionChannel(row.node, row.id, fromWeb(row)));
     const done = (r: SessionResult<string>) => { if (r.ok) { saidAt.current = Date.now(); acted.current(); } return r; };
     const mounted = await dsh.mountConversation(container, {
-      id: row.id, name: row.name, slow, shelf: unseenIn(me, row.key), standing: standing.current, desk, onTask: setTask, onChoice: (choice) => onChoice(latest.current, choice), onChoose: (words, was) => choose.current?.(words, was), files, onFile: (file) => onFile(latest.current, file),
+      id: row.id, name: row.name, slow, shelf: unseenIn(me, row.key), standing: standing.current, desk, onTask: setTask, onChoice: (choice) => onChoice(latest.current, choice), onChoose: (words, was) => choose.current?.(words, was), files, onFile: (file) => onFile(latest.current, file), canRecall: latest.current.can.includes('recall'), cannotRecall: noRecallText(latest.current.cannot?.recall), onRecalled: () => acted.current(),
       // 能从这里换模型的，只有节点自己的 DSH 会话。没成的，多半是委托刚在那台上收回了：马上再读一遍，换回「开通换模型」的按钮
       models: row.site ? {
         read: async (signal) => { const r = await readModels(row.node, row.id, signal); if (!r.ok) onHostAgain(); return r; },
@@ -447,8 +450,8 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
           onRead(listed, recent.current, page.now);
           return page;
         },
-        send: async (text, mode, signal, hand, waits) => {
-          const { choice } = latest.current, r = done(await desk.send(text, (draft) => source.send(text, mode, signal, draft ? { ...hand, draft } : hand, waits)));
+        send: async (text, mode, signal, hand, waits, requestId) => {
+          const { choice } = latest.current, r = done(await desk.send(text, (draft) => source.send(text, mode, signal, draft ? { ...hand, draft } : hand, waits, requestId)));
           // 没有时限的，它停在那道题上，说的话读不到：还放在「等你」里
           if (r.ok && (choice?.until || choice?.over)) told.current(choice.at);
           if (r.ok) spoke.current(latest.current, text);
@@ -472,6 +475,7 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
   });
   useEffect(() => { conversation?.setStanding(standing.current); }, [conversation, row.state, row.at, row.asked, row.waiting?.length, asleep]);
   useEffect(() => { conversation?.setFiles(files); }, [conversation, files]);
+  useEffect(() => { conversation?.setRecall(canRecall, cannotRecall); }, [conversation, canRecall, cannotRecall]);
   useEffect(() => { hold.current = () => conversation?.hold(); }, [conversation, hold]);
   /** 它在忙的时候，这一句几时读得到。只有一种的不用他挑；那台没说的旧版，一律当插话送 */
   const when = readsWhen(row), mode = when === 'both' ? how : when === 'turn' ? 'queue' : 'steer';
@@ -494,7 +498,8 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
   useRepeat(async () => {
     if (!conversation) return;
     // 刷新以后，还没看到的那几句也算刚说的
-    const unseen = conversation.state.getSnapshot().pendingSubmissions, sinceSaid = Date.now() - Math.max(saidAt.current, ...unseen.map((m) => m.time));
+    const snap = conversation.state.getSnapshot();
+    const unseen = [...snap.pendingSubmissions, ...snap.queuedItems], sinceSaid = Date.now() - Math.max(saidAt.current, ...unseen.map((m) => m.time));
     if (Date.now() - readAt.current < nextRead(working, sinceSaid, heavy.current)) return;
     // 停着的，清单上它的记录没动过，就不去占那条线。刚对它说过话的、有话还没看到它收下的照读：那台一分钟才报一次
     if (slow && !working && !unseen.length && sinceSaid >= JUST_SAID && upTo.current === row.at) return;
@@ -539,7 +544,10 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
         : voice === false && row.site && <ToDsh row={row} first={async () => { const done = await conversation.copy(more); setCopied(done); return done; }} data-testid="session-endless-there">
           {copied === undefined ? `${called}（复制好，去 DSH 说）` : copied ? '已复制，在那边贴上、发出' : '没复制成，再点一次'}</ToDsh>)}
       <Button className="wm-ss-say-more" onClick={() => setEvery(!every)} data-testid="session-phrases-more">{every ? '收起' : '更多'}</Button>
-      {working && (when === 'both' ? <Segmented value={how} onChange={setHow} options={[{ value: 'queue', label: '排在后面' }, { value: 'steer', label: '现在插话' }]} data-testid="session-how" />
+      {working && (when === 'both' ? <>
+        <Segmented value={how} onChange={setHow} options={[{ value: 'queue', label: '排在后面' }, { value: 'steer', label: '现在插话' }]} data-testid="session-how" />
+        {windowHold && how === 'queue' && <span className="wm-ss-when wm-ss-quiet" data-testid="session-queue-hint">等它这一轮做完再给它。你在它窗口里直接打的字会先被读到。</span>}
+      </>
         : when && <span className="wm-ss-when wm-ss-quiet" data-testid="session-when">{when === 'step' ? '它做完手上这一步就读到' : '这一轮完了它才读到'}</span>)}
     </div>}
   </>;

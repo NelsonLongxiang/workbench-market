@@ -16,10 +16,10 @@ import type { SessionEvent } from './seat-session.ts';
 export interface Goal { state: string; why?: string; rounds: number; maxRounds: number; pickup?: { times: number; at?: number; next?: number; over?: boolean; why?: string } }
 export interface SessionRow {
   id: string; name: string; harness: string; state: string;
-  /** 在这里能对它办的：翻看（read）、说一句（say）、停下这一轮（stop）、看它写的文件（files）、改名（rename）。别的电脑上的还写着，说的话能插进手上这一轮（steer）、能排到这一轮完（queue） */
+  /** 在这里能对它办的：翻看（read）、说一句（say）、停下这一轮（stop）、看它写的文件（files）、改名（rename）、撤回排着的话（recall）。别的电脑上的还写着，说的话能插进手上这一轮（steer）、能排到这一轮完（queue） */
   can: readonly string[];
-  /** 别的电脑上的，插不了话（steer）、停不下来（stop）的，为什么：那台给的代号 */
-  cannot?: { steer?: string; stop?: string };
+  /** 插不了话（steer）、停不下来（stop）、撤不回（recall）的，为什么：那台给的代号 */
+  cannot?: { steer?: string; stop?: string; recall?: string };
   /** 节点只按编号取正文，跨机器重号时只能展示摘要。 */
   ambiguous?: boolean;
   why?: string;
@@ -269,6 +269,34 @@ const NO_STOP = new Map([
 ]);
 /** 停不了的，去哪停、为什么。它忙着闲着都摆在那里，所以写成什么时候看都对的一句；别的原因，说不了话那一行已经写着 */
 export const noStopText = (why: string | undefined): string | undefined => NO_STOP.get(why ?? '');
+const NO_RECALL = new Map([
+  ['no-entry', '这个程序不支持撤回排着的话。'],
+  ['no-server', '这个 Codex 没开共用服务，撤不了排着的话。'],
+  ['older', '那台电脑上的程序还是旧的，换成新的才能撤回。'],
+  ['off', '那台电脑停用了代打，现在撤不了。'],
+  ['window', '它不在能代打的窗口里，现在撤不了。'],
+  ['access', '那台电脑没给打字的权限，现在撤不了。'],
+  ['exited', '它已经结束了，撤不了。'],
+  ['dialog', '它的窗口里弹着一道题，现在撤不了。'],
+  ['ambiguous', '有两台电脑都报了这个会话，暂时撤不了。'],
+  ['lost', '那台电脑没有消息了，暂时撤不了。'],
+]);
+/** 撤不了排着的话的原因；没写原因的老节点返回 undefined（只收起按钮，不多说） */
+export const noRecallText = (why: string | undefined): string | undefined => NO_RECALL.get(why ?? '');
+const LOST_WHY = new Map([
+  ['busy', '等了一天，它一直没歇下来'],
+  ['closed', '它的窗口关了，没再打开'],
+  ['draft', '它的窗口里有没发出去的字'],
+  ['dialog', '它的窗口里一直弹着一道题'],
+  ['off', '那台电脑停用了代打'],
+  ['access', '那台电脑没给打字的权限'],
+]);
+/** 没送进去（queued[].lost）的提示文案：unsure 不写「没送进去」改写「说不准」，不认识的值写「没送进去，原因不明」 */
+export function lostMessageText(lost: string): { label: string; unsure?: true } {
+  if (lost === 'unsure') return { label: '说不准：程序中途重启过，说不准送没送到，请到会话里看一眼', unsure: true };
+  const reason = LOST_WHY.get(lost);
+  return { label: reason ? `没送进去：${reason}` : '没送进去，原因不明' };
+}
 /** 单子上的一件认哪个名字：点了回答先收走、没发成再放回来，都照它（todo-send.ts） */
 export const talkKey = (r: Pick<Row, 'key'>, need: string): string => `talk ${r.key} ${need}`;
 /** 在这里答了的几题先收走：几秒内还能撤回，没答成会放回来。它停在那里等的都答了，就算接着往下做了；清单再读到它，照清单写。out：单子上先不摆的几件 */

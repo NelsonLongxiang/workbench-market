@@ -965,6 +965,27 @@
       "picked TEXT",
       "delivered INTEGER"
     ],
+    "session_owner_says": [
+      "request_id TEXT PK",
+      "principal TEXT NOT NULL",
+      "node TEXT NOT NULL",
+      "session TEXT NOT NULL",
+      "text TEXT NOT NULL",
+      "recallable INTEGER NOT NULL DEFAULT 0",
+      "created_at INTEGER NOT NULL",
+      "recalled_at INTEGER"
+    ],
+    "session_recall_audit": [
+      "id INTEGER PK",
+      "by TEXT NOT NULL",
+      "node TEXT NOT NULL",
+      "session TEXT NOT NULL",
+      "said TEXT NOT NULL",
+      "request_id TEXT NOT NULL",
+      "result TEXT NOT NULL",
+      "status INTEGER NOT NULL",
+      "at INTEGER NOT NULL"
+    ],
     "session_says": [
       "id TEXT PK",
       "mcp_session INTEGER NOT NULL",
@@ -1648,6 +1669,9 @@
     "idx_seat_assign_principal ON seat_assignments: CREATE INDEX idx_seat_assign_principal ON seat_assignments (principal_id, ended_at)",
     "idx_session_drafts_mine ON session_drafts: CREATE INDEX idx_session_drafts_mine ON session_drafts (mcp_session, created_at)",
     "idx_session_drafts_state ON session_drafts: CREATE INDEX idx_session_drafts_state ON session_drafts (state, expires_at)",
+    "idx_session_owner_says_at ON session_owner_says: CREATE INDEX idx_session_owner_says_at ON session_owner_says (created_at)",
+    "idx_session_owner_says_scope ON session_owner_says: CREATE INDEX idx_session_owner_says_scope ON session_owner_says (principal, node, session, created_at)",
+    "idx_session_recall_audit_said ON session_recall_audit: CREATE INDEX idx_session_recall_audit_said ON session_recall_audit (said, at)",
     "idx_session_says_at ON session_says: CREATE INDEX idx_session_says_at ON session_says (created_at)",
     "idx_session_says_by ON session_says: CREATE INDEX idx_session_says_by ON session_says (mcp_session, created_at)",
     "idx_setup_wizard_grants_grant ON setup_wizard_grants: CREATE INDEX idx_setup_wizard_grants_grant ON setup_wizard_grants (grant_id)",

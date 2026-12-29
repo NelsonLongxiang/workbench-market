@@ -104,6 +104,11 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
     const body = bodyOf(req), node = nodeOf(body.node), session = sessionOf(body.session);
     const requestId = requestOf(body.request_id);
     if (body.action === 'stop') return sessions().act(person, node, session, { kind: 'stop', requestId });
+    if (body.action === 'recall') {
+      const said = str(body.said, 'said', /^[A-Za-z0-9._:-]{1,64}$/, 64);
+      byHand(req, body, '撤回消息');
+      return sessions().recall(person, node, session, said, requestId, SESSION_ID.test(session) ? undefined : browserOf(req, person));
+    }
     if (body.action !== 'steer' && body.action !== 'queue') throw new HttpError(400, '未知会话操作', { code: 'node_session_action_invalid' });
     if (typeof body.text !== 'string' || !body.text.trim() || [...body.text].length > 8000) {
       throw new HttpError(400, '要说的话须为 1 到 8000 字', { code: 'node_session_text_invalid' });

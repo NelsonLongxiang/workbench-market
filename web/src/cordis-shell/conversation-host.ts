@@ -19,7 +19,7 @@ import { createSeatConversationDataSource, type ConversationDataSource } from '.
 import { constant, freshContext, given, plugin, putIcons, wording } from './dsh-plugins.ts';
 import { loadDshUiRenderer } from './dsh-ui-renderer-loader.ts';
 import './dsh-theme.css';
-import { AnswerText, copyPath, DraftLine, FILE_OFF_HINT, FileNoticeContext, FileNoticeToast, FileOpenContext, FoundText, Left, LongText, ModelAfter, ModelLine, SayLine, TaskAnswer, Untimed, Who, type FileNotice, type FileWritten, type ModelSeat } from './seat-conversation/ChatParts.tsx';
+import { AnswerText, copyPath, DraftLine, FILE_OFF_HINT, FileNoticeContext, FileNoticeToast, FileOpenContext, FoundText, Left, LongText, ModelAfter, ModelLine, QueueLine, SayLine, TaskAnswer, Untimed, Who, type FileNotice, type FileWritten, type ModelSeat } from './seat-conversation/ChatParts.tsx';
 import { ChoiceLine, type Choose } from './seat-conversation/ChoiceCard.tsx';
 import type { Desk } from './seat-conversation/drafts.ts';
 import { fromHere, LEFT_ROW, QUIET_ROW, seqOfRow } from './seat-conversation/events.ts';
@@ -64,6 +64,10 @@ export interface ConversationOptions {
   /** 点了会话里写着的文件，在旁边打开。files：这个会话的文件这会儿能不能从这里看，打开的时候先给一次，变了用 setFiles 说；不能看的，点了链接照旧只复制路径 */
   readonly onFile?: (file: FileAsked) => void;
   readonly files?: boolean;
+  /** 排着的话能不能撤回、做不到的原因，以及撤回后通知页面刷新清单 */
+  readonly canRecall?: boolean;
+  readonly cannotRecall?: string;
+  readonly onRecalled?: () => void;
 }
 
 export interface MountedConversation {
@@ -83,6 +87,8 @@ export interface MountedConversation {
   readonly setModel: (seat: ModelSeat | null) => void;
   /** 会话里写着的文件能不能点开 */
   readonly setFiles: (can: boolean) => void;
+  /** 排着的话此刻能不能撤回及做不到的原因 */
+  readonly setRecall: (can: boolean, cannot?: string) => void;
   /** 窗口就要变宽变窄了：眼前那一句留在原来的高度 */
   readonly hold: () => void;
   /** 先写好的第一句没说成，字放进了输入框（edit）：写明为什么 */
@@ -129,7 +135,7 @@ function standIns(enter: object, openFile: (address: string, line?: number) => v
 export const mountSeatConversation = (container: HTMLElement, target: SeatTarget): Promise<MountedConversation> =>
   mountConversation(container, { id: target.seat_id, name: '席位', datasource: createSeatConversationDataSource(target) });
 
-export async function mountConversation(container: HTMLElement, { id, name, datasource: source, standing, confirmStop, plan, desk, onTask, onChoice, onChoose, slow, shelf, models: access, onFile, files }: ConversationOptions): Promise<MountedConversation> {
+export async function mountConversation(container: HTMLElement, { id, name, datasource: source, standing, confirmStop, plan, desk, onTask, onChoice, onChoose, slow, shelf, models: access, onFile, files, canRecall, cannotRecall, onRecalled }: ConversationOptions): Promise<MountedConversation> {
   const renderer = await loadDshUiRenderer();
   const locale = await plugin('@deepseek-ai/dsh-client-locale', () => import('@deepseek-ai/dsh-client-locale/client' as string));
   const uiSession = await plugin('@deepseek-ai/dsh-client-ui-session', () => import('@deepseek-ai/dsh-client-ui-session/client' as string));
@@ -230,7 +236,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
       name: 'wm.seat.services',
       apply(ctx: any) {
         for (const [name, value] of Object.entries(standIns(enter, openFile, models))) ctx.provide(name, value);
-        seat = createSeatSessions<unknown>({ sessionId: id, datasource, scope: ctx, sendMode, confirmStop, plan, onTask, onChoice, slow, shelf, above, faces: models && { modelSelection: models.face } });
+        seat = createSeatSessions<unknown>({ sessionId: id, datasource, scope: ctx, sendMode, confirmStop, plan, onTask, onChoice, slow, shelf, above, faces: models && { modelSelection: models.face }, canRecall, cannotRecall, onRecalled });
         if (standing) seat.setStanding(standing);
         ctx.provide('sessions', seat.sessions);
       },
@@ -302,7 +308,13 @@ export async function mountConversation(container: HTMLElement, { id, name, data
         put('conversation.user.text.node', { key: 'text' }, LongText);
         put('conversation.chat.assistant-actions', { id: 'wm.untimed', order: 0 }, Untimed);
         const say = (text: string) => seat!.binding.session.prompt([{ type: 'text', text }], 'queue');
-        put('conversation.input.dock', { id: 'wm.say', order: 10, inject: () => ({ say, giveUp: () => seat!.giveUp(), back: (words: string) => { edit((draft) => (draft.trim() ? `${draft.trimEnd()}\n${words}` : words)); seat!.forget(); } }) }, SayLine);
+        const putDraft = (words: string) => edit((draft) => (draft.trim() ? `${draft.trimEnd()}\n${words}` : words));
+        put('conversation.input.dock', { id: 'wm.queue', order: 12, inject: () => ({
+          recall: (said: string) => seat!.recall(said, read, (words: string) => { write(words); focus(); }),
+          putDraft,
+          clearRecall: () => seat!.clearRecallNotice(),
+        }) }, QueueLine);
+        put('conversation.input.dock', { id: 'wm.say', order: 10, inject: () => ({ say, giveUp: () => seat!.giveUp(), back: (words: string) => { putDraft(words); seat!.forget(); } }) }, SayLine);
         if (desk) put('conversation.input.dock', { id: 'wm.draft', order: 11, inject: () => ({ desk }) }, DraftLine);
         if (onChoose) put('conversation.input.dock', { id: 'wm.choice', order: 9, inject: () => ({ choose: onChoose }) }, ChoiceLine);
         put('conversation.chat.node', { key: QUIET_ROW.kind }, () => null);
@@ -371,6 +383,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     setChoice: (choice) => seat!.setChoice(choice),
     setModel,
     setFiles: (can) => { canFiles.set(can && !!onFile); if (can && onFile) clearFileNotice(); },
+    setRecall: (can, cannot) => seat!.setRecall(can, cannot),
     hold: still.hold,
     setUnsent: (why) => seat!.fail(why),
     state: seat!.binding.session,

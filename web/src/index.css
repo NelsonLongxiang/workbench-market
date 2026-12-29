@@ -1469,8 +1469,25 @@ body .wm-dsh-conversation [data-chat-flow] [data-clock] { opacity: 1; gap: var(-
 .wm-dsh-conversation [data-chat-history] > button { min-height: 32px; font-size: var(--wm-font-size-body-sm); }
 /* 发出去了、会话里还没有的一句：虚线框 */
 .wm-dsh-conversation [data-submission-echo] [data-message-bubble] { border: 1px dashed var(--wm-color-border-strong); background: transparent; }
-/* 排队的那一条：节点上的队列还看不到、改不了，三个灰按钮不摆 */
+/* 排队的那一条：市场自己的排队区（带「排着」与按权限显隐的「撤回」/「放回输入框」/「不要了」） */
 .wm-dsh-conversation [data-queue-dock] li[data-submission-echo] button { display: none; }
+.wm-chat-queue-wrap { margin-bottom: var(--wm-space-2); }
+.wm-chat-queue { border: 1px solid var(--wm-color-border-strong); border-radius: var(--wm-radius-md); background: var(--wm-color-surface); font-size: var(--wm-font-size-body-sm); }
+.wm-chat-queue-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 32px; padding: var(--wm-space-1) var(--wm-space-3); border: 0; background: none; color: var(--wm-color-text); font: inherit; font-weight: var(--wm-font-weight-body-strong); text-align: left; cursor: pointer; }
+.wm-chat-queue-chevron { color: var(--wm-color-primary); font-weight: var(--wm-font-weight-body); }
+.wm-chat-queue-list { margin: 0; padding: 0; list-style: none; }
+.wm-chat-queue-list[hidden] { display: none; }
+.wm-chat-queue-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--wm-space-1) var(--wm-space-3); padding: var(--wm-space-1) var(--wm-space-3); border-top: 1px solid var(--wm-color-border); }
+.wm-chat-queue-row:first-child { border-top: 0; }
+.wm-chat-queue-toggle + .wm-chat-queue-list .wm-chat-queue-row:first-child { border-top: 1px solid var(--wm-color-border); }
+.wm-chat-queue-row.is-lost { background: var(--wm-color-warning-bg); }
+.wm-chat-queue-text { flex: 1 1 200px; min-width: 0; overflow: hidden; color: var(--wm-color-text); text-overflow: ellipsis; white-space: nowrap; }
+.wm-chat-queue-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); flex: none; max-width: 100%; }
+.wm-chat-queue-status { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+.wm-chat-queue-status.is-lost { color: var(--wm-color-warning-text); }
+.wm-chat-queue-acts { display: inline-flex; align-items: center; gap: var(--wm-space-1); }
+.wm-chat-queue-acts > .wm-chat-more { display: inline-flex; align-items: center; margin: 0; }
+.wm-chat-queue-why { margin: 0; padding: var(--wm-space-1) var(--wm-space-3); border-top: 1px solid var(--wm-color-border); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
 .wm-dsh-conversation button[aria-label="回到最新"] { gap: var(--wm-space-1); width: auto; padding: 0 var(--wm-space-3); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-md); font: inherit; font-size: var(--wm-font-size-body-sm); }
 .wm-dsh-conversation button[aria-label="回到最新"]::after { content: "回到最新"; }
 /* 系统提示折成一行，点开看原文 */

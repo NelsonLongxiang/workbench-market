@@ -2,9 +2,9 @@
 import { choiceIn } from './asked-view.ts';
 import type { Choice } from './choice-view.ts';
 import { settles } from './owner-asks.ts';
-import { actionResult, call, notWoken, ownProblem, pageOf, pageQuery, requestId, type PageAsk, type SessionEvent, type SessionPage, type SessionProblem, type SessionResult } from './seat-session.ts';
+import { actionResult, call, notWoken, ownProblem, pageOf, pageQuery, requestId, type PageAsk, type RecallResult, type SaidWith, type SessionEvent, type SessionPage, type SessionProblem, type SessionResult } from './seat-session.ts';
 import type { SessionChannel, Waits } from './cordis-shell/conversation-datasource.ts';
-import { noStopText, tailOf, wordsIn, type NodeList, type NodeRow, type SessionRow, type Tail } from './sessions-view.ts';
+import { noRecallText, noStopText, tailOf, wordsIn, type NodeList, type NodeRow, type SessionRow, type Tail } from './sessions-view.ts';
 import type { Placed } from './todo-view.ts';
 import { indexedReport } from '../../server/src/session-sources.ts';
 
@@ -201,20 +201,41 @@ export function sessionChannel(node: string, session: string, web = false): Sess
     },
     async act(action, signal, waits, closing = false) {
       const text = action.action === 'stop' ? '' : action.text, key = JSON.stringify([text, 'own' in action]), last = doubts.get(place);
-      const again = text && last?.key === key && Date.now() - last.at < SAME_FOR ? last : undefined, id = again?.id ?? requestId();
-      if (again && action.action !== 'stop') action = { ...action, action: again.how };
-      const { r, asked, lost } = await insist(() => call(MESSAGES, signal, { node, session, ...action, request_id: id }, closing), signal, waits, (x) => inWindow && lostIn(x));
+      const again = text && last?.key === key && Date.now() - last.at < SAME_FOR ? last : undefined;
+      const id = again?.id ?? (action.action !== 'stop' && action.requestId ? action.requestId : requestId());
+      const wire = action.action === 'stop' ? action : (() => { const { requestId: _drop, ...rest } = action; return again ? { ...rest, action: again.how } : rest; })();
+      const { r, asked, lost } = await insist(() => call(MESSAGES, signal, { node, session, ...wire, request_id: id }, closing), signal, waits, (x) => inWindow && lostIn(x));
       // 草稿刚被收走：多半就是没收到答复的那一次送到了
       const taken = lost > 0 && r.body?.code === 'session_draft_gone';
-      if (action.action !== 'stop' && (lostIn(r) || taken)) doubts.set(place, { key, how: action.action, id, text: text.trim().slice(0, 200), at: again?.at ?? Date.now(), after: again?.after ?? newest });
+      if (wire.action !== 'stop' && (lostIn(r) || taken)) doubts.set(place, { key, how: wire.action, id, text: text.trim().slice(0, 200), at: again?.at ?? Date.now(), after: again?.after ?? newest });
       else if (last?.id === id) doubts.delete(place);
       if (asked && r.body?.code === 'browser-asks') return said(`${unasked(waits!)}这句没有送过去，字还在。`);
       if (taken) return { ok: false, text: UNSURE, unavailable: false, gone: true };
       if (indexedReport(session) && r.body?.code === 'window' && r.body.why === 'unsent') return said('没有收到客户端确认。请先去原会话核对，避免重复发送。');
-      if (r.status !== 200 || r.body?.ok !== true) return notWoken(action, r.body) ?? problem(r.status, r.body, action.action === 'stop' ? 'stop' : 'say');
-      if (action.action === 'stop' && inWindow) return halted(r.body);
-      const sent = actionResult(action, r.body, '已叫醒它，正在处理这句话。') ?? { ok: false, text: '节点没说清结果。先看看会话里有没有这句话。', unavailable: false };
-      return sent.ok && sent.queued ? { ...sent, data: whenSeen(r.body.until, session.split(':')[0], web) } : sent;
+      if (r.status !== 200 || r.body?.ok !== true) return notWoken(wire, r.body) ?? problem(r.status, r.body, wire.action === 'stop' ? 'stop' : 'say');
+      if (wire.action === 'stop' && inWindow) return halted(r.body);
+      const sent = actionResult(wire, r.body, '已叫醒它，正在处理这句话。') ?? { ok: false, text: '节点没说清结果。先看看会话里有没有这句话。', unavailable: false };
+      if (!sent.ok) return sent;
+      return { ...sent, ...(action.action !== 'stop' && action.requestId ? { requestId: id } : {}), ...(sent.queued ? { data: whenSeen(r.body.until, session.split(':')[0], web) } : {}) };
+    },
+    async recall(targetSaid: string, signal: AbortSignal, hand?: SaidWith, waits?: Waits, reqId?: string): Promise<RecallResult> {
+      const id = reqId ?? requestId();
+      const { r, asked } = await insist(() => call(MESSAGES, signal, { node, session, action: 'recall', said: targetSaid, request_id: id, ...hand }), signal, waits, () => false);
+      if (asked && r.body?.code === 'browser-asks') return { ok: false, text: `${unasked(waits!)}没有撤回。`, unavailable: false };
+      const code = codeOf(r.body);
+      if (r.status === 200 && r.body?.ok === true) {
+        if (r.body.recalled === true) return { ok: true, recalled: true, ...(r.body.replayed === true ? { replayed: true } : {}) };
+        if (r.body.recalled === false && (r.body.why === 'read' || r.body.why === 'gone')) return { ok: true, recalled: false, why: r.body.why };
+      }
+      if (r.status === 409 && code === 'no-recall') {
+        const why = typeof r.body?.why === 'string' ? r.body.why : undefined;
+        return { ok: false, noRecall: true, why, code, text: noRecallText(why) ?? '这台不支持撤回排着的话。', unavailable: false };
+      }
+      if (r.status === 0 || r.status === 502 || r.status === 504 || code === 'recall-unconfirmed' || code === 'machine-silent' || code === 'node-unavailable') {
+        return { ok: false, unsure: true, code, text: '没问到，不知道撤没撤', unavailable: false };
+      }
+      const p = problem(r.status, r.body, 'say');
+      return { ok: false, code, text: p.text, unavailable: p.unavailable };
     },
   };
 }

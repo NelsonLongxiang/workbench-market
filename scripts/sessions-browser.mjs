@@ -213,6 +213,9 @@ const barred = ({ id }) => {
   if (!browsers.has(id) && allow !== null) { browsers.set(id, allow); allow = null; }
   return !browsers.has(id) ? [409, 'browser-asks', { confirm: 'HKMQ' }] : browsers.get(id) ? null : [403, 'browser-refused'];
 };
+/** 撤回测试：recalls 排脚本化应答；recalledIds 记幂等；recallOn 为 true 时读页返回 queued */
+const recalls = [], recalledIds = new Map();
+let recallOn = false;
 function typeInto(row, { id, text, mode, speaker, browser, request_id: ask }, now) {
   const no = (status, code, more) => [status, { ok: false, code, error: 'nothing was typed', ...more }];
   if (!speaker) return no(403, 'owner-voice-required');
@@ -225,7 +228,7 @@ function typeInto(row, { id, text, mode, speaker, browser, request_id: ask }, no
   if (how === 'silent') return no(504, 'machine-silent');
   if (how && !['lost', 'gone', 'click'].includes(how)) return no(409, 'window', { why: how });
   // 打进窗口的，在它的记录里就是人说的一句。从网页上开的没有窗口：记录里写明是他本人，每次一变那台马上就报，清单上写的和窗口读到的是一样的
-  const web = row.asksFirst !== undefined, line = they(text, now, web ? { kind: 'user', speaker } : 'user'), works = doing(id).state === 'working' || !!row.asks?.length, line_up = (web && held.get(id)) || [], busy = works || line_up.length > 0 || how === 'click';
+  const web = row.asksFirst !== undefined, line = Object.assign(they(text, now, web ? { kind: 'user', speaker } : 'user'), { _said: ask, _at: now }), works = doing(id).state === 'working' || !!row.asks?.length, line_up = (web && held.get(id)) || [], busy = works || line_up.length > 0 || how === 'click';
   // 那一行写着能插（steer）、能排（queue）的，照他选的送；选的做不到，就照做得到的。没写的是 0.8.41 以前：不管选哪样都一样送，从网页上开的才说得出几时读
   const can = (w) => row.can.includes(w), until = how === 'click' ? 'click' : can('steer') && (mode === 'steer' || !can('queue')) ? 'step' : can('queue') || web ? 'turn' : undefined;
   const told = { ok: true, id, delivered: busy ? 'queued' : 'steered', ...(busy && until ? { until } : {}), request_id: ask };
@@ -291,6 +294,37 @@ const pour = ({ full, bytes, pace: [most, wait] = [bytes.length || 1, 0], cut })
 const his = (by) => by === 1 || by === 2;
 const renames = [], renamedIds = new Map();
 const answers = (name) => ({
+  '/__dsh_a2a/user/session/recall': ({ body, by }) => {
+    if (name !== '甲') return (res) => { res.writeHead(404); res.end(); };
+    if (!his(by) || body.speaker?.kind !== 'owner' || !heeds) return [403, { ok: false, code: 'owner-voice-required', error: 'synthetic refusal' }];
+    const row = LISTS[name].find((s) => s.id === body.id);
+    if (!row) return [404, { ok: false, code: 'unknown-session', error: 'not found' }];
+    if (!body.id.startsWith('session-')) {
+      const why = barred(body.browser);
+      if (why) return [why[0], { ok: false, code: why[1], error: 'synthetic refusal', ...why[2] }];
+    }
+    const prev = recalledIds.get(body.request_id);
+    if (prev) return prev.said === body.said ? [200, { ...prev.told, replayed: true }] : [409, { ok: false, code: 'request-id-conflict', error: 'conflict' }];
+    const scripted = recalls.shift();
+    if (scripted === 'lost') return (res) => res.destroy();
+    if (Array.isArray(scripted)) {
+      if (scripted[0] === 200 && scripted[1]?.recalled === true) {
+        held.set(body.id, (held.get(body.id) ?? []).filter((e) => e._said !== body.said));
+      }
+      return [scripted[0], scripted[0] === 200 ? { ok: true, id: body.id, ...scripted[1] } : { ok: false, error: 'synthetic refusal', ...scripted[1] }];
+    }
+    const list = held.get(body.id) ?? [], idx = list.findIndex((e) => e._said === body.said);
+    if (idx >= 0) {
+      held.set(body.id, list.filter((_, i) => i !== idx));
+      const told = { ok: true, id: body.id, recalled: true };
+      recalledIds.set(body.request_id, { said: body.said, told });
+      return [200, told];
+    }
+    const inLog = short(body.id).some((e) => e._said === body.said);
+    const told = { ok: true, id: body.id, recalled: false, why: inLog ? 'read' : 'gone' };
+    recalledIds.set(body.request_id, { said: body.said, told });
+    return [200, told];
+  },
   // 给会话改名：只认属主本人委托（voice 或 hands）；支持脚本排错/截断/reopen/幂等
   '/__dsh_a2a/user/session/rename': ({ body, by }) => {
     if (name !== '甲') return (res) => { res.writeHead(404); res.end(); };
@@ -356,7 +390,11 @@ const answers = (name) => ({
     : [200, { ok: true, count: 0, truncated: false, sessions: rowsOf(name).filter((s) => !onlyChats || s.id.endsWith(chatId)), machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(name === '甲' && tells.size ? { outside: { total: unjoined.length, goals: unjoined } } : {}), ...(name === '甲' && clicks ? { clicks } : {}) }]),
   '/__dsh_a2a/user/session': ({ query }) => {
     if (down.has(name) || mute.has(query.id)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
-    return [200, { ok: true, id: query.id, ...(name === '乙' ? wordsPage : eventsPage)(short(query.id), { ...query, limit: Number(query.limit), chars: Number(query.chars) }), ...(name === '乙' || query.before ? {} : { now: doing(query.id) }) }];
+    const row = LISTS[name].find((s) => s.id === query.id);
+    const list = held.get(query.id) ?? [];
+    const wantQueued = name === '甲' && !query.before && (recallOn || row?.can?.includes('recall') || list.some((e) => e._lost));
+    const queued = wantQueued ? list.filter((e) => e._said).map((e) => ({ said: e._said, at: e._at ?? e.time, ...(e._lost ? { lost: e._lost } : {}) })) : undefined;
+    return [200, { ok: true, id: query.id, ...(name === '乙' ? wordsPage : eventsPage)(short(query.id), { ...query, limit: Number(query.limit), chars: Number(query.chars) }), ...(name === '乙' || query.before ? {} : { now: doing(query.id) }), ...(queued !== undefined ? { queued } : {}) }];
   },
   '/__dsh_a2a/user/session/prompt': ({ body, by }) => {
     if (down.has(name)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
@@ -378,9 +416,9 @@ const answers = (name) => ({
       return [200, { ok: true, delivered: 'command', speaker: body.speaker, result: goal ? { kind: 'success', text: 'Goal resumed\nStatus: active' } : { kind: 'error', text: 'The goal command is not valid for the current state. Run /goal to view available commands.' } }];
     }
     if (body.mode === 'trigger' && row.status === 'running') return [409, { ok: false, code: 'busy', error: 'trigger requires an idle session' }];
-    const said = own ? they(body.text, now, { kind: 'user', speaker: body.speaker }) : they(mark('WorkBench Market seat sessions', '合成属主', body.mode) + body.text, now);
-    // 停在提问里的：说的话先排着，那次调用有了结果才进会话
-    if (all.at(-1)?.data.message?.content.some((b) => `${b.name} ${b.arguments}`.includes('ask_user_question'))) held.set(body.id, [...held.get(body.id) ?? [], said]);
+    const said = Object.assign(own ? they(body.text, now, { kind: 'user', speaker: body.speaker }) : they(mark('WorkBench Market seat sessions', '合成属主', body.mode) + body.text, now), { _said: body.request_id, _at: now });
+    // 停在提问里的，或者撤回模式下正忙并选排队的：先排着
+    if (all.at(-1)?.data.message?.content.some((b) => `${b.name} ${b.arguments}`.includes('ask_user_question')) || (recallOn && row.status === 'running' && body.mode === 'queue')) held.set(body.id, [...held.get(body.id) ?? [], said]);
     else { add(all, said); row.mtimeMs = now; }
     return [200, { ok: true, ...(own ? { speaker: body.speaker } : {}), ...(body.mode === 'trigger' ? { delivered: 'steered', woken: true } : { delivered: body.mode === 'steer' ? 'steered' : 'queued' }) }];
   },
@@ -478,8 +516,21 @@ const ctl = createServer(async (req, res) => {
   if (ask.away !== undefined) LISTS.甲 = [...LISTS.甲.filter((s) => s.id !== away.id), ...(ask.away ? [{ ...away, ...ask.away }] : [])];
   if (ask.voice !== undefined) { heeds = ask.voice; if (heeds) await pairVoice(); }
   if (ask.renames) { renames.splice(0, renames.length, ...ask.renames); }
+  if (ask.recallOn !== undefined) recallOn = !!ask.recallOn;
+  if (ask.recalls) { recalls.splice(0, recalls.length, ...ask.recalls); }
+  if (ask.markLost) {
+    const [n, targetSaid, why] = ask.markLost, id = numbered(n);
+    for (const item of held.get(id) ?? []) if (item._said === targetSaid) item._lost = why;
+  }
+  if (ask.deliverOne) {
+    const [n, targetSaid] = ask.deliverOne, id = numbered(n), list = held.get(id) ?? [], item = list.find((e) => e._said === targetSaid);
+    if (item) {
+      held.set(id, list.filter((e) => e !== item));
+      add(short(id), { ...item, time: Date.now() + ahead });
+    }
+  }
   if (ask.row) Object.assign(LISTS[ask.row[0]].find((s) => [ask.row[1], dsh(ask.row[1])].includes(s.id)), ask.row[2]);
-  const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop|rename)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body, by: r.by })));
+  const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop|rename|recall)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body, by: r.by })));
   res.setHeader('content-type', 'application/json');
   const reads = nodes.乙.requests.filter((r) => r.path.endsWith('/user/session')).map((r) => [Number(r.query.id.slice(-12)), r.query.steps === 'none' && r.query.limit !== '100']);
   const wanted = nodes.甲.requests.filter((r) => r.path.endsWith('/pair') && r.body.action === 'start').map(({ body: { name, scope, days } }) => ({ name, scope, days }));

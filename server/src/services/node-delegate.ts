@@ -98,7 +98,7 @@ const NOT_TYPED = ['off', 'window', 'exited', 'dialog', 'draft', 'view', 'closed
  *  清单那一行上写的，和停的时候回的，是同一套 */
 export const CANNOT = ['no-entry', 'no-server', 'older', 'off', 'window', 'access', 'exited', 'dialog', 'ambiguous', 'lost'];
 /** 文件读不出来（0.8.40 起）：那台电脑的屏幕上正问让不让读这个文件夹 */
-const REASONS = new Map<string, readonly string[]>([['not-live', NOT_WOKEN], ['window', NOT_TYPED], ['no-stop', CANNOT], ['unreadable', ['asks']]]);
+const REASONS = new Map<string, readonly string[]>([['not-live', NOT_WOKEN], ['window', NOT_TYPED], ['no-stop', CANNOT], ['no-recall', CANNOT], ['unreadable', ['asks']]]);
 /** 文件在会话的文件夹外面，要他再点一样才给看（0.8.39 起） */
 export const HANDED = 'session.handed';
 type Refusal = UserFailure & { why?: unknown; confirm?: unknown; needs?: unknown; bytes?: unknown; most?: unknown };

@@ -5,7 +5,14 @@ export type SeatTarget = { host: string; team: string; seat: string; seat_id: st
 export interface ByHand { own: true; time_zone: string }
 /** 一句话带着的：是不是本人亲手发的；draft：照哪份智能体替他拟的草稿发的（只有「会话」页有） */
 export type SaidWith = Partial<ByHand> & { draft?: string };
-export type SeatAction = ({ action: 'steer' | 'queue'; text: string } & SaidWith) | { action: 'stop' };
+export type SeatAction = ({ action: 'steer' | 'queue'; text: string; requestId?: string } & SaidWith) | { action: 'stop' };
+/** 节点报上来的还在排着（或没送进去）的一句：said 是说那句时的 request_id；text 与 mine 由市场服务端按本人发话库补全 */
+export interface QueuedMessage { said: string; at?: number; lost?: string; text?: string; mine?: boolean }
+/** 撤回排着的话的应答 */
+export type RecallResult =
+  | { ok: true; recalled: true; replayed?: boolean }
+  | { ok: true; recalled: false; why: 'read' | 'gone' }
+  | { ok: false; text: string; unavailable: boolean; unsure?: true; noRecall?: true; why?: string; code?: string };
 /** 一件事里的一块：说的话、它想的（text）、一次调用（id、name、arguments）；别的（图、文件）只写是哪一种。cut：太长，只给了开头 */
 export interface SessionBlock { type: string; text?: string; id?: string; name?: string; arguments?: string; cut?: boolean }
 /** 会话里的一件事（server/src/services/session-page.ts）。seq 是它在记录里的位置：越往后越大，不会变，不连着。from：这句话节点记的是哪种来历；speaker：节点写明了的是谁说的；call：是哪次调用的结果；
@@ -14,16 +21,16 @@ export interface SessionEvent {
   type: 'user/message' | 'assistant/message' | 'tool/result' | 'deliverables/presented';
   seq: number; time?: number; from?: string; speaker?: { kind: 'owner' | 'colleague' | 'agent'; name: string; via?: string; note?: string }; call?: string; failed?: boolean; steps?: number; files?: { path: string; description?: string }[]; content: SessionBlock[];
 }
-/** 从旧到新。next：还有更早的，从它往前读；anew：那边的记录换过了，手上的都不算数；now：读的时候它在做什么；voice：他从这里说的话，那台当他本人说的（true），还是当代办（false）。后两样只给属主 */
-export interface SessionPage { events: SessionEvent[]; next?: number; anew?: boolean; now?: Doing; voice?: boolean }
+/** 从旧到新。next：还有更早的，从它往前读；anew：那边的记录换过了，手上的都不算数；now：读的时候它在做什么；voice：他从这里说的话，那台当他本人说的（true），还是当代办（false）；queued：还在排着（或没送进去）的几句。后三样只给属主 */
+export interface SessionPage { events: SessionEvent[]; next?: number; anew?: boolean; now?: Doing; voice?: boolean; queued?: QueuedMessage[] }
 /** model、effort：在用哪个模型、想到哪一档，照那边的写法；旧版本不说 */
 export interface Doing { state: string; why?: string; model?: string; effort?: string }
 /** 读哪一段、多少件、每段话要多长；after：只要这一件以后的，和 before 不一起用；said：只要两边说的话 */
 export interface PageAsk { before?: number; after?: number; limit?: number; chars?: number; said?: boolean }
 /** unheard：那台不认他本人的话了，这句没发出去，再发就是代办；gone：照着发的那份草稿刚被收回、发过了，这句也没发出去；asleep：没叫醒它，从那台的 DSH 打开可能把整台拖停；answered：送到了，那台答的是这条命令现在办不了 */
 export type SessionProblem = { ok: false; text: string; unavailable: boolean; unheard?: true; gone?: true; asleep?: true; answered?: true };
-/** decision：照这句办了，它不进会话；queued：打进了它的窗口，它在忙，话排在它自己那里；resumed：这一轮停了，它马上接着看前面排着的话 */
-export type SessionResult<T> = { ok: true; data: T; decision?: boolean; queued?: boolean; resumed?: boolean } | SessionProblem;
+/** decision：照这句办了，它不进会话；queued：打进了它的窗口，它在忙，话排在它自己那里；resumed：这一轮停了，它马上接着看前面排着的话；requestId：实际发给节点的请求编号 */
+export type SessionResult<T> = { ok: true; data: T; decision?: boolean; queued?: boolean; resumed?: boolean; requestId?: string } | SessionProblem;
 /** 发之前就写在输入框旁边的：节点太旧，或者还没给市场配「属主本人的话」那份委托 */
 export const AS_PROXY_SHORT = '这台会当成代办的话';
 export const AS_PROXY = '这台现在会把你的话当成代办。要算你本人说的，到它自己的 DSH 里说。';
@@ -129,8 +136,19 @@ export function pageQuery(target: Record<string, string>, { before, after, limit
   return query;
 }
 /** 读到的一页。每件事的样子服务端逐项核过；这里只认得出是不是这种页（刚上线时，开着的旧页面会读到新写法，反过来也有） */
-export function pageOf({ events, next, anew, now, voice }: Record<string, unknown>): SessionResult<SessionPage> {
-  return Array.isArray(events) ? { ok: true, data: { events, ...(typeof next === 'number' ? { next } : {}), ...(anew === true ? { anew } : {}), ...(now ? { now: now as Doing } : {}), ...(typeof voice === 'boolean' ? { voice } : {}) } }
+export function pageOf({ events, next, anew, now, voice, queued }: Record<string, unknown>): SessionResult<SessionPage> {
+  const listed = Array.isArray(queued) ? queued.flatMap((x) => {
+    const r = record(x);
+    if (!r || typeof r.said !== 'string' || !r.said) return [];
+    return [{
+      said: r.said,
+      ...(typeof r.at === 'number' && Number.isFinite(r.at) ? { at: r.at } : {}),
+      ...(typeof r.lost === 'string' && r.lost ? { lost: r.lost } : {}),
+      ...(typeof r.text === 'string' ? { text: r.text } : {}),
+      ...(r.mine === true ? { mine: true } : {}),
+    }];
+  }) : undefined;
+  return Array.isArray(events) ? { ok: true, data: { events, ...(typeof next === 'number' ? { next } : {}), ...(anew === true ? { anew } : {}), ...(now ? { now: now as Doing } : {}), ...(typeof voice === 'boolean' ? { voice } : {}), ...(listed !== undefined ? { queued: listed } : {}) } }
     : { ok: false, text: '市场刚更新过，请刷新页面再看。', unavailable: true };
 }
 
