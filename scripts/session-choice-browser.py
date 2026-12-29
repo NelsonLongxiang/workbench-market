@@ -8,7 +8,7 @@
   · 在它自己的窗口里答过了、到点了：写明过去了，不让卡片悄悄没了；快到点的不留撤回，马上交；
   · 在会话的窗口里：两档桌面视口题目都看得到、按钮一直在、对话也还露着；停在题上时不摆那排现成的话，答完再摆；点得中，浅色深色都看得清；
   · 那台不认他本人的授权了：写明，不再给选项；普通员工什么都看不到。"""
-import json, re, sys, time, traceback, urllib.request
+import json, re, sys, time, traceback, urllib.parse, urllib.request
 from playwright.sync_api import sync_playwright
 from theme_look import pale as pale_in_both
 
@@ -121,7 +121,29 @@ def walk(p):
     keep()
     for w, h in [(1366, 768), (1093, 614)]:
         window(asked(f'k-{w}', SHELF)); pg = page(cfg['owner'], w, h); land(pg); until(pg, lambda: item(pg, WALL).count() == 1); pg.wait_for_timeout(200); until(pg, lambda: pg.evaluate(CALM)); small, pale = pg.evaluate(SMALL, '.wm-main'), pale_in_both(pg, '.wm-main')
-        item(pg, WALL).get_by_test_id('todo-talk').click(); until(pg, lambda: opened(pg, WALL) and strip(pg).get_by_test_id('choose').count() == 1); pg.wait_for_timeout(600); fits = pg.evaluate(FITS); strip(pg).evaluate('(e) => { e.scrollTop = e.scrollHeight }'); end = pg.evaluate(FITS); until(pg, lambda: pg.evaluate(CALM)); tight, faint = pg.evaluate(SMALL, '.wm-ss-todo'), pale_in_both(pg, '.wm-ss-todo')
+        # 让消息稍后到达，分别检查加载中和已打开的布局。输入框和消息预览不是同时就绪的。
+        pending, released = [], False
+        pg.route('**/api/node-sessions/messages?*', lambda r: r.fallback()
+                 if released or FAR not in urllib.parse.unquote(r.request.url) else pending.append(r))
+        item(pg, WALL).get_by_test_id('todo-talk').click()
+        until(pg, lambda: opened(pg, WALL) and strip(pg).get_by_test_id('choose').count() == 1)
+        pg.locator('[data-composer-seat]').wait_for()
+        pg.get_by_test_id('session-first').wait_for()
+        pg.get_by_test_id('conversation-loading').wait_for()
+        held = until(pg, lambda: bool(pending))
+        loading = pg.evaluate(FITS)
+        check(f'{w}×{h}：等待对话时也能看题、点操作、看上次回复', held and loading['strip'] >= (300 if h > 700 else 200)
+              and loading['acts'] and loading['talk'] >= 60 and loading['wide'], loading)
+        released = True
+        for r in pending:
+            r.fallback()
+        pg.get_by_test_id('conversation-loading').wait_for(state='hidden')
+        pg.get_by_test_id('session-first').wait_for(state='hidden')
+        fits = pg.evaluate(FITS)
+        strip(pg).evaluate('(e) => { e.scrollTop = e.scrollHeight }')
+        end = pg.evaluate(FITS)
+        until(pg, lambda: pg.evaluate(CALM))
+        tight, faint = pg.evaluate(SMALL, '.wm-ss-todo'), pale_in_both(pg, '.wm-ss-todo')
         check(f'{w}×{h}：窗口里先看得到题，滚到哪按钮都在；对话也还露着；两页都点得中、不横着滚，浅色深色都看得清', fits['strip'] >= (300 if h > 700 else 200) and all(f['acts'] and f['talk'] >= 60 and f['wide'] for f in (fits, end)) and small == tight == [] and pale == faint == [], [fits, end, small[:5], tight[:5], pale[:5], faint[:5]])
         check(f'{w}×{h}：没有脚本错误，没有往外面去的请求', not pg.errors and outside == [], [pg.errors, outside]); pg.context.close()
     window()

@@ -53,13 +53,34 @@ export function flowQuestions(entries: Map<string, Listing>) {
   });
 }
 
+function currentDefinition(card: MarketCard, d?: SopDefinition) {
+  return d && card.sop && d.slug === card.sop.slug && d.version === card.sop.version && d.active_version === d.version
+    && d.status === 'published' && Array.isArray(d.steps) ? d : undefined;
+}
+
+/** 一个市场页一份。每个规程只留最近一版，重进目录时用新清单核对版本和读图范围。 */
+export function createDirectoryCache() {
+  const entries = new Map<string, { withMap: boolean; definition: SopDefinition }>();
+  return {
+    get(card: MarketCard) {
+      const entry = entries.get(card.key);
+      if (entry && entry.withMap === !!card.processMap) return currentDefinition(card, entry.definition);
+    },
+    save(card: MarketCard, d: SopDefinition) {
+      if (currentDefinition(card, d) && Number.isSafeInteger(d.version) && d.version > 0
+        && !d.process_map_error && (!card.processMap || d.process_map)) {
+        entries.set(card.key, { withMap: !!card.processMap, definition: d });
+      }
+    },
+    clear: () => entries.clear(),
+  };
+}
+
 export function flowDirectory(cards: MarketCard[], definitions: Map<string, SopDefinition>) {
   const entries = new Map<string, Listing>();
   for (const card of cards) {
     if (!card.sop) continue;
-    const d = definitions.get(card.key);
-    const current = d && d.slug === card.sop.slug && d.version === card.sop.version && d.active_version === d.version
-      && d.status === 'published' && Array.isArray(d.steps) ? d : undefined;
+    const current = currentDefinition(card, definitions.get(card.key));
     const graph = current?.process_map_error ? undefined : current?.process_map;
     const meta = graph?.catalog?.work;
     const owners = new Set(graph?.work.map(n => n.owner));

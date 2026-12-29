@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** 工作台市场页的纯函数单测（web/src/market-view.ts）：三个来源合成卡片、分类计数、读不到和空着时怎么说。数据都是合成的。 */
 import { readFileSync } from 'node:fs'
-import { flowDirectory, findFlows, flowLink, nodeLink, flowQuestions, deliveryPoints } from '../web/src/process-directory.ts';
+import { createDirectoryCache, flowDirectory, findFlows, flowLink, nodeLink, flowQuestions, deliveryPoints } from '../web/src/process-directory.ts';
 import { combineEntrances } from '../web/src/market-view.ts';
 import { methodEntry } from '../web/src/process-terms.ts';
 import { TOPICS_MAX, inTopic, topicsOf, COPY_PURPOSE_EXTRA, copyWorkbenchInitial, PURPOSE_PLACEHOLDER, PURPOSE_REQUIRED, purposeProblem, purposeRules, directoryCards, menuCockpits, isTestOrDemo, needsDescription, workbenchListParams, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillFileOf, skillHref, skillLink, skillOf, skillProblem, skillSlugs, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, PAGE_ROWS, sectionsOf, connectorCards, detailProblem, filterCards, findViews, viewIndexOf, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
@@ -65,6 +65,21 @@ ok('只有明确提供流程图的版本显示图入口', sopCards([sop('a', { h
     return [c.key, { slug, version: 1, active_version: slug === 'stale' ? 2 : 1, status: 'published',
       steps: [{ key: 'count', title: '数量检查' }], process_map }];
   }));
+  const cache = createDirectoryCache();
+  const mapped = cards.find(c => c.sop.slug === 'a'), good = defs.get(mapped.key);
+  cache.save(mapped, good);
+  ok('相同版本和读图范围能复用，另一市场页取不到', cache.get({ ...mapped }) === good
+    && !createDirectoryCache().get(mapped));
+  ok('换版、换规程、换读图范围都不能复用', !cache.get({ ...mapped, sop: { ...mapped.sop, version: 2 } })
+    && !cache.get({ ...mapped, sop: { ...mapped.sop, slug: 'other' } })
+    && !cache.get({ ...mapped, processMap: false }));
+  cache.clear();
+  ok('手动重读可丢掉已读定义', !cache.get(mapped));
+  for (const changes of [{ version: 2 }, { active_version: 2 }, { slug: 'other' }, { status: 'draft' },
+    { steps: null }, { process_map: null }, { process_map_error: 'unavailable' }]) {
+    cache.save(mapped, { ...good, ...changes });
+    ok('无效定义不进入目录缓存 ' + Object.keys(changes)[0], !cache.get(mapped));
+  }
   const items = flowDirectory(cards, defs);
   const all = findFlows(items, '');
   const shared = all.business.find(e => e.name === '交付' && e.output === '签收单');
