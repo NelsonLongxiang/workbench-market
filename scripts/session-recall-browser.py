@@ -216,6 +216,78 @@ def walk(p):
           rec_btns(pg).count() == 0 and T(pg, 'seat-conversation-no-recall').count() == 0,
           [rec_btns(pg).count(), T(pg, 'seat-conversation-no-recall').count()])
 
+    # —— 6b) FIRST-195：0.8.42 真实宿主夹具（queued 每行 text/at/request_id 无 said，无 can.recall）——
+    # 排一句 → 连读三次页 → 刷新 → 换个浏览器，这句和原文都在且不画「撤回」
+    ctl(clearHeld=MAC_ID, legacyQueued=[MAC_ID, '0.8.42'])
+    open_session(pg, MAC_ID)
+    report(pg, MAC_ID, state='working', can=['read', 'say', 'steer', 'queue', 'stop'], cannot=None)
+    until(pg, lambda: how(pg).count() == 1)
+    if picked(pg) != '排在后面':
+        how(pg).get_by_text('排在后面', exact=True).click()
+    MSG_0842 = send_text(pg, '0.8.42真实宿主排一句')
+    check('FIRST-195（0.8.42）：发完即显示排队原话，无撤回按钮',
+          until(pg, lambda: q_texts(pg) == [MSG_0842] and rec_btns(pg).count() == 0 and T(pg, 'seat-conversation-no-recall').count() == 0),
+          [q_texts(pg), rec_btns(pg).count()])
+    three_ok = True
+    for i in range(3):
+        pg.clock.fast_forward(6_000); pg.wait_for_timeout(350)
+        if q_texts(pg) != [MSG_0842] or rec_btns(pg).count() != 0:
+            three_ok = False; break
+    check('FIRST-195（0.8.42）：连着读三次页，这句和原文都在且不画撤回', three_ok, [q_texts(pg), rec_btns(pg).count()])
+    pg.reload(); said_el(pg).first.wait_for()
+    check('FIRST-195（0.8.42）：刷新页面后这句和原文仍在且不画撤回',
+          until(pg, lambda: q_texts(pg) == [MSG_0842] and rec_btns(pg).count() == 0),
+          [q_texts(pg), rec_btns(pg).count()])
+    ctl(allow=True)
+    pg0842 = mk_page(cfg['owner'], 1366, 768)
+    open_session(pg0842, MAC_ID)
+    check('FIRST-195（0.8.42）：换个浏览器（空 localStorage）打开，这句和原文仍在且不画撤回',
+          until(pg0842, lambda: q_texts(pg0842) == [MSG_0842] and rec_btns(pg0842).count() == 0),
+          [q_texts(pg0842), rec_btns(pg0842).count()])
+    pg0842.context.close()
+    ctl(legacyQueued=[MAC_ID, None], clearHeld=MAC_ID)
+
+    # —— 6c) FIRST-195：更老宿主（无 queued 字段、无 can.recall）排一句 → 连读三次 → 刷新都在 ——
+    ctl(clearHeld=OLD_ID, legacyQueued=[OLD_ID, 'none'], row=['乙', OLD_ID, {'status': 'running', 'live': True}])
+    open_session(pg, OLD_ID)
+    MSG_OLDER = send_text(pg, '更老宿主无queued排一句')
+    check('FIRST-195（无 queued 更老宿主）：发完显示在排队区且不画撤回',
+          until(pg, lambda: MSG_OLDER in dock_text(pg) and rec_btns(pg).count() == 0),
+          [dock_text(pg), rec_btns(pg).count()])
+    older_three_ok = True
+    for _ in range(3):
+        pg.clock.fast_forward(6_000); pg.wait_for_timeout(350)
+        if MSG_OLDER not in dock_text(pg) or rec_btns(pg).count() != 0:
+            older_three_ok = False; break
+    check('FIRST-195（无 queued 更老宿主）：连读三次页仍在且原文不丢', older_three_ok, dock_text(pg))
+    pg.reload(); said_el(pg).first.wait_for()
+    check('FIRST-195（无 queued 更老宿主）：刷新后仍在且不画撤回',
+          until(pg, lambda: MSG_OLDER in dock_text(pg) and rec_btns(pg).count() == 0),
+          [dock_text(pg), rec_btns(pg).count()])
+    ctl(legacyQueued=[OLD_ID, None], clearHeld=OLD_ID, row=['乙', OLD_ID, {'status': 'idle'}])
+
+    # —— 6d) FIRST-192：三种混排（无 said 有字、无 said 无字、非本人有 said、本人有 said）次序不乱、总数算全、只给本人画撤回 ——
+    ctl(clearHeld=CODEX_ID)
+    now_ms = round(time.time() * 1000)
+    ctl(injectQueued=[CODEX_ID, [
+        {'text': '窗里手打的第一句', 'at': now_ms - 3000},
+        {'at': now_ms - 2000},
+        {'said': 'other-person-said-9', 'at': now_ms - 1000},
+    ]])
+    open_session(pg, CODEX_ID)
+    report(pg, CODEX_ID, state='working', can=['read', 'say', 'steer', 'queue', 'stop', 'recall'], cannot=None)
+    if picked(pg) != '排在后面':
+        how(pg).get_by_text('排在后面', exact=True).click()
+    MSG_MIX_OWN = send_text(pg, '本人排在第四句')
+    check('FIRST-192：三种混排折叠标题数进全部 4 句',
+          until(pg, lambda: any('排着 4 句' in t for t in T(pg, 'seat-conversation-queue-toggle').all_inner_texts())),
+          T(pg, 'seat-conversation-queue-toggle').all_inner_texts())
+    T(pg, 'seat-conversation-queue-toggle').click()
+    check('FIRST-192：三种混排按次序显示，无 said/非本人不画撤回且不露他人原话，仅本人有撤回',
+          until(pg, lambda: q_texts(pg) == ['窗里手打的第一句', '在它窗口里打的一句', '别人说的一句', MSG_MIX_OWN] and rec_btns(pg).count() == 1),
+          [q_texts(pg), rec_btns(pg).count()])
+    ctl(clearHeld=CODEX_ID)
+
     # —— 7) 两档视口 + 减少动效 + 浅深色对比度 + 鼠标可点面积 + 零横滚 ——
     WIDE = "() => [...document.querySelectorAll('.wm-main, .wm-ss-chat, [data-composer-card], [data-queue-dock]')].every((e) => e.scrollWidth <= e.clientWidth)"
     for w, h, red in [(1366, 768, False), (1093, 614, True)]:

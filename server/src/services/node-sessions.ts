@@ -459,14 +459,28 @@ export class NodeSessionService extends NodeDelegateService {
         // 能不能撤只认会话行的 can.recall 与宿主版本，某一页没有 queued 不改这个判断
         const isRecallable = known === true || (known !== false && versionAtLeast(node.card.version, RECALL));
         if (Array.isArray(result.queued)) {
-          const queuedIds = (result.queued as JsonObject[]).map((item) => String(item.said ?? '')).filter(Boolean);
+          const queuedIds = (result.queued as JsonObject[])
+            .map((item) => (typeof item.said === 'string' ? item.said : typeof item.request_id === 'string' ? item.request_id : ''))
+            .filter(Boolean);
           if (isRecallable) this.markQueuedRecallable(principal, peerId, session, queuedIds);
           this.pruneNonQueuedOwnerSayTexts(principal, peerId, session, queuedIds);
           result.queued = (result.queued as JsonObject[]).map((item) => {
-            const mine = this.findOwnerSay(String(item.said), principal, peerId, session);
-            return mine && mine.recalled_at === null
-              ? { ...item, ...(item.at === undefined ? { at: mine.created_at } : {}), ...(mine.text ? { text: mine.text } : {}), mine: true }
-              : item;
+            const id = typeof item.said === 'string' ? item.said : typeof item.request_id === 'string' ? item.request_id : undefined;
+            if (!id) return item;
+            const mine = this.findOwnerSay(id, principal, peerId, session);
+            if (mine && mine.recalled_at === null) {
+              const { request_id: _dropReq, cut: nodeCut, ...rest } = item;
+              return {
+                ...rest,
+                said: id,
+                ...(item.at === undefined ? { at: mine.created_at } : {}),
+                ...(mine.text ? { text: mine.text } : nodeCut === true ? { cut: true } : {}),
+                mine: true,
+              };
+            }
+            // 有 said/request_id 但不是本人的：照次序留位，绝不露原话
+            const { text: _dropText, cut: _dropCut, request_id: _dropReq, ...rest } = item;
+            return { ...rest, said: id };
           });
         } else if (!isRecallable && op.page?.before === undefined) {
           this.pruneNonQueuedOwnerSayTexts(principal, peerId, session, []);

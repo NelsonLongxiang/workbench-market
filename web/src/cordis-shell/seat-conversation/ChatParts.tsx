@@ -200,19 +200,20 @@ export function QueueLine({ useSession, recall, putDraft, clearRecall }: {
       </button>}
       <ul className="wm-chat-queue-list" hidden={!listVisible}>
         {listVisible && items.map((item) => {
-          const busyThis = recallingId === item.requestId, busyAny = recallingId !== null;
+          const busyThis = item.requestId !== undefined && recallingId === item.requestId, busyAny = recallingId !== null;
           const lost = item.lost ? lostMessageText(item.lost) : null;
-          return <li key={item.requestId} className={lost ? 'wm-chat-queue-row is-lost' : 'wm-chat-queue-row'} data-testid="seat-conversation-queued-item" data-said={item.requestId} data-lost={item.lost ?? undefined}>
-            <div className="wm-chat-queue-text" title={item.text || '原话没留下'}>{item.text || '原话没留下'}</div>
+          const label = item.text || (item.kind === 'other' ? '别人说的一句' : item.kind === 'window' ? '在它窗口里打的一句' : '原话没留下');
+          return <li key={item.key} className={lost ? 'wm-chat-queue-row is-lost' : 'wm-chat-queue-row'} data-testid="seat-conversation-queued-item" data-said={item.requestId ?? undefined} data-lost={item.lost ?? undefined}>
+            <div className="wm-chat-queue-text" title={label}>{label}</div>
             <div className="wm-chat-queue-meta">
               <span className={lost ? 'wm-chat-queue-status is-lost' : 'wm-chat-queue-status'} data-unsure={lost?.unsure ? '1' : undefined} role="status">
                 {lost ? lost.label : item.serverBacked ? '排着' : '已加入队列'}
               </span>
               {lost ? <span className="wm-chat-queue-acts">
-                {item.text && <button type="button" className="wm-chat-more" data-testid="seat-conversation-lost-put" disabled={busyAny} onClick={() => putDraft(item.text)}>放回输入框</button>}
-                {canRecall && item.serverBacked && item.mine && <button type="button" className="wm-chat-more" data-testid="seat-conversation-lost-drop" disabled={busyAny} onClick={() => { void recall(item.requestId); }}>{busyThis ? '处理中…' : '不要了'}</button>}
-              </span> : canRecall && item.serverBacked && item.mine ? <span className="wm-chat-queue-acts">
-                <button type="button" className="wm-chat-more wm-chat-recall-btn" data-testid="seat-conversation-recall" disabled={busyAny} onClick={() => { void recall(item.requestId); }}>{busyThis ? '撤回中…' : '撤回'}</button>
+                {item.text && item.mine && <button type="button" className="wm-chat-more" data-testid="seat-conversation-lost-put" disabled={busyAny} onClick={() => putDraft(item.text)}>放回输入框</button>}
+                {canRecall && item.serverBacked && item.mine && item.requestId && <button type="button" className="wm-chat-more" data-testid="seat-conversation-lost-drop" disabled={busyAny} onClick={() => { void recall(item.requestId!); }}>{busyThis ? '处理中…' : '不要了'}</button>}
+              </span> : canRecall && item.serverBacked && item.mine && item.requestId ? <span className="wm-chat-queue-acts">
+                <button type="button" className="wm-chat-more wm-chat-recall-btn" data-testid="seat-conversation-recall" disabled={busyAny} onClick={() => { void recall(item.requestId!); }}>{busyThis ? '撤回中…' : '撤回'}</button>
               </span> : null}
             </div>
           </li>;

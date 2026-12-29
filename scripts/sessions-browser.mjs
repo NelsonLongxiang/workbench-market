@@ -213,8 +213,8 @@ const barred = ({ id }) => {
   if (!browsers.has(id) && allow !== null) { browsers.set(id, allow); allow = null; }
   return !browsers.has(id) ? [409, 'browser-asks', { confirm: 'HKMQ' }] : browsers.get(id) ? null : [403, 'browser-refused'];
 };
-/** 撤回测试：recalls 排脚本化应答；recalledIds 记幂等；recallOn 为 true 时读页返回 queued */
-const recalls = [], recalledIds = new Map();
+/** 撤回测试：recalls 排脚本化应答；recalledIds 记幂等；recallOn 为 true 时读页返回 queued；legacyQueued 按会话覆盖 queued 形态（'0.8.42' 或 'none'） */
+const recalls = [], recalledIds = new Map(), legacyQueued = new Map();
 let recallOn = false;
 function typeInto(row, { id, text, mode, speaker, browser, request_id: ask }, now) {
   const no = (status, code, more) => [status, { ok: false, code, error: 'nothing was typed', ...more }];
@@ -392,8 +392,24 @@ const answers = (name) => ({
     if (down.has(name) || mute.has(query.id)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
     const row = LISTS[name].find((s) => s.id === query.id);
     const list = held.get(query.id) ?? [];
-    const wantQueued = name === '甲' && !query.before && (recallOn || row?.can?.includes('recall') || list.some((e) => e._lost));
-    const queued = wantQueued ? list.filter((e) => e._said).map((e) => ({ said: e._said, at: e._at ?? e.time, ...(e._lost ? { lost: e._lost } : {}) })) : undefined;
+    const legacy = legacyQueued.get(query.id);
+    let queued;
+    if (legacy === 'none' || query.before) {
+      queued = undefined;
+    } else if (legacy === '0.8.42') {
+      // 0.8.42 真实宿主形态：{ text, at, request_id }，没有 said 字段
+      queued = list.map((e) => ({
+        ...(typeof e._rawText === 'string' ? { text: e._rawText } : words(e) ? { text: words(e) } : {}),
+        at: e._at ?? e.time ?? Date.now() + ahead,
+        ...(e._said ? { request_id: e._said } : {}),
+      }));
+    } else if (name === '甲' && (recallOn || row?.can?.includes('recall') || list.some((e) => e._lost || e._rawQueued))) {
+      queued = list.flatMap((e) => (e._rawQueued
+        ? [e._rawQueued]
+        : e._said
+          ? [{ said: e._said, at: e._at ?? e.time, ...(e._lost ? { lost: e._lost } : {}) }]
+          : []));
+    }
     return [200, { ok: true, id: query.id, ...(name === '乙' ? wordsPage : eventsPage)(short(query.id), { ...query, limit: Number(query.limit), chars: Number(query.chars) }), ...(name === '乙' || query.before ? {} : { now: doing(query.id) }), ...(queued !== undefined ? { queued } : {}) }];
   },
   '/__dsh_a2a/user/session/prompt': ({ body, by }) => {
@@ -416,9 +432,9 @@ const answers = (name) => ({
       return [200, { ok: true, delivered: 'command', speaker: body.speaker, result: goal ? { kind: 'success', text: 'Goal resumed\nStatus: active' } : { kind: 'error', text: 'The goal command is not valid for the current state. Run /goal to view available commands.' } }];
     }
     if (body.mode === 'trigger' && row.status === 'running') return [409, { ok: false, code: 'busy', error: 'trigger requires an idle session' }];
-    const said = Object.assign(own ? they(body.text, now, { kind: 'user', speaker: body.speaker }) : they(mark('WorkBench Market seat sessions', '合成属主', body.mode) + body.text, now), { _said: body.request_id, _at: now });
-    // 停在提问里的，或者撤回模式下正忙并选排队的：先排着
-    if (all.at(-1)?.data.message?.content.some((b) => `${b.name} ${b.arguments}`.includes('ask_user_question')) || (recallOn && row.status === 'running' && body.mode === 'queue')) held.set(body.id, [...held.get(body.id) ?? [], said]);
+    const said = Object.assign(own ? they(body.text, now, { kind: 'user', speaker: body.speaker }) : they(mark('WorkBench Market seat sessions', '合成属主', body.mode) + body.text, now), { _said: body.request_id, _at: now, _rawText: body.text });
+    // 停在提问里的，或者撤回/老宿主排队模式下正忙并选排队的：先排着
+    if (all.at(-1)?.data.message?.content.some((b) => `${b.name} ${b.arguments}`.includes('ask_user_question')) || ((recallOn || legacyQueued.has(body.id)) && row.status === 'running' && body.mode === 'queue')) held.set(body.id, [...held.get(body.id) ?? [], said]);
     else { add(all, said); row.mtimeMs = now; }
     return [200, { ok: true, ...(own ? { speaker: body.speaker } : {}), ...(body.mode === 'trigger' ? { delivered: 'steered', woken: true } : { delivered: body.mode === 'steer' ? 'steered' : 'queued' }) }];
   },
@@ -517,6 +533,15 @@ const ctl = createServer(async (req, res) => {
   if (ask.voice !== undefined) { heeds = ask.voice; if (heeds) await pairVoice(); }
   if (ask.renames) { renames.splice(0, renames.length, ...ask.renames); }
   if (ask.recallOn !== undefined) recallOn = !!ask.recallOn;
+  if (ask.legacyQueued) {
+    const [n, mode] = ask.legacyQueued, id = numbered(n);
+    if (mode) legacyQueued.set(id, mode); else legacyQueued.delete(id);
+  }
+  if (ask.clearHeld) { held.delete(numbered(ask.clearHeld)); }
+  if (ask.injectQueued) {
+    const [n, items] = ask.injectQueued, id = numbered(n);
+    held.set(id, [...held.get(id) ?? [], ...items.map((raw) => ({ _rawQueued: raw }))]);
+  }
   if (ask.recalls) { recalls.splice(0, recalls.length, ...ask.recalls); }
   if (ask.markLost) {
     const [n, targetSaid, why] = ask.markLost, id = numbered(n);

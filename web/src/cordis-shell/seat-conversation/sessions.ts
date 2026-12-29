@@ -32,8 +32,10 @@ export interface SentMessage {
 }
 /** 排在后面（或没送进去）的一句，画在输入框上方队列区 */
 export interface QueuedItem {
-  readonly requestId: string;
+  readonly key: string;
+  readonly requestId?: string;
   readonly text: string;
+  readonly kind: 'owner' | 'window' | 'other';
   readonly time: number;
   readonly mine: boolean;
   /** 节点在 queued 里明说它还在排着（或没送进去） */
@@ -330,24 +332,37 @@ export function createSeatSessions<Scope>(options: {
     if (serverQueued !== null) {
       const items: QueuedItem[] = [];
       const seen = new Set<string>();
+      let anon = 0;
       for (const q of serverQueued) {
-        const local = waiting.get(q.said);
-        const text = typeof q.text === 'string' && q.text !== '' ? q.text : (local?.text ?? '');
-        const mine = q.mine === true || !!local;
-        if (!mine) continue;
-        seen.add(q.said);
-        items.push({ requestId: q.said, text, time: q.at ?? local?.time ?? Date.now(), mine: true, serverBacked: true, ...(q.lost ? { lost: q.lost } : {}) });
+        const id = q.said;
+        if (id) {
+          const local = waiting.get(id);
+          const mine = q.mine === true || !!local;
+          seen.add(id);
+          if (mine) {
+            const text = q.cut && local?.text ? local.text : (typeof q.text === 'string' && q.text !== '' ? q.text : (local?.text ?? ''));
+            items.push({ key: id, requestId: id, text, kind: 'owner', time: q.at ?? local?.time ?? Date.now(), mine: true, serverBacked: true, ...(q.lost ? { lost: q.lost } : {}) });
+          } else {
+            // 有 said 但不是本人的：照次序列出来、不给撤、不显示原话
+            items.push({ key: id, requestId: id, text: '', kind: 'other', time: q.at ?? Date.now(), mine: false, serverBacked: true, ...(q.lost ? { lost: q.lost } : {}) });
+          }
+        } else {
+          // 没有 said / request_id：在窗口里打的或别人说的，照次序列出、不画撤回；节点给了原话就显示
+          const kind = q.by === 'other' ? 'other' : 'window';
+          const text = typeof q.text === 'string' ? q.text : '';
+          items.push({ key: `anon-${anon++}-${q.at ?? 0}`, text, kind, time: q.at ?? Date.now(), mine: false, serverBacked: true, ...(q.lost ? { lost: q.lost } : {}) });
+        }
       }
       for (const said of waiting.values()) {
         if (said.placement === 'queued' && said.known && !said.missed && !seen.has(said.id) && said.time >= lastReadBegan) {
-          items.push({ requestId: said.id, text: said.text, time: said.time, mine: true, serverBacked: false });
+          items.push({ key: said.id, requestId: said.id, text: said.text, kind: 'owner', time: said.time, mine: true, serverBacked: false });
         }
       }
       return items;
     }
     return [...waiting.values()]
       .filter((said) => said.placement === 'queued' && said.known && !said.missed)
-      .map((said) => ({ requestId: said.id, text: said.text, time: said.time, mine: true, serverBacked: false }));
+      .map((said) => ({ key: said.id, requestId: said.id, text: said.text, kind: 'owner', time: said.time, mine: true, serverBacked: false }));
   };
   /** 列出来的就是还没看到的那几句。看到了的晚一帧撤：等真的那一条先画出来，中间不空一下。启用 QueueLine 时 queued 不重复放进上游 QueueDock */
   const retire = () => {
@@ -358,7 +373,7 @@ export function createSeatSessions<Scope>(options: {
     const queued = buildQueuedItems();
     const missed = () => [...waiting.values()].filter((said) => said.missed).map(({ text }) => text).join('\n') || null;
     const { pendingSubmissions: was, queuedItems: wasQ, missed: told } = snapshot.getSnapshot();
-    const sameQ = queued.length === wasQ.length && queued.every((a, i) => a.requestId === wasQ[i].requestId && a.lost === wasQ[i].lost && a.serverBacked === wasQ[i].serverBacked && a.text === wasQ[i].text);
+    const sameQ = queued.length === wasQ.length && queued.every((a, i) => a.key === wasQ[i].key && a.requestId === wasQ[i].requestId && a.kind === wasQ[i].kind && a.mine === wasQ[i].mine && a.lost === wasQ[i].lost && a.serverBacked === wasQ[i].serverBacked && a.text === wasQ[i].text);
     if (sameQ && missed() === told && listed().map(({ id }) => id).join() === was.map((m) => m.requestId).join()) return;
     nextFrame(() => {
       if (disposed) return;
@@ -443,10 +458,10 @@ export function createSeatSessions<Scope>(options: {
     // 节点明确报回 queued 时，按节点为准同步本地排队集合（支持换电脑打开与已送出/已撤回同步）
     if (page.queued !== undefined) {
       serverQueued = page.queued;
-      const liveIds = new Set(page.queued.map((q) => q.said));
+      const liveIds = new Set(page.queued.map((q) => q.said).filter((id): id is string => typeof id === 'string' && id !== ''));
       let changed = false;
       for (const q of page.queued) {
-        if (q.mine && typeof q.text === 'string' && !waiting.has(q.said)) {
+        if (q.said && q.mine && typeof q.text === 'string' && q.text !== '' && !waiting.has(q.said)) {
           waiting.set(q.said, { id: q.said, placement: 'queued', time: q.at ?? Date.now(), text: q.text, after: held.at(-1)?.seq ?? -1, known: true });
           changed = true;
         }
@@ -659,7 +674,7 @@ export function createSeatSessions<Scope>(options: {
     /** 撤回排着（或没送进去）的那一句：先问节点，没问到不提前拿掉，重读一遍 queued 再下结论 */
     async recall(said: string, readDraft: () => string, writeDraft: (text: string) => void): Promise<void> {
       if (disposed || !datasource.recall || snapshot.getSnapshot().recallingId !== null) return;
-      const item = snapshot.getSnapshot().queuedItems.find((x) => x.requestId === said);
+      const item = snapshot.getSnapshot().queuedItems.find((x) => x.mine && x.requestId === said);
       if (!item) return;
       const isLost = !!item.lost;
       const hand = byHand(snapshot.getSnapshot().voice ?? true);
