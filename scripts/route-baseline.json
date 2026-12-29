@@ -161,6 +161,13 @@
       "title": "知识树 · 工作台市场",
       "heading": "知识树",
       "testids": [
+        "kt-front-actions",
+        "kt-front-clock",
+        "kt-front-empty",
+        "kt-front-hud",
+        "kt-front-stage",
+        "kt-speed-select",
+        "kt-weather-select",
         "nav-/",
         "nav-/access",
         "nav-/areas",
