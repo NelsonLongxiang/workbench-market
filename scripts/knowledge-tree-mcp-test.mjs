@@ -227,10 +227,12 @@ async function main() {
         !m.isError && r.status === 200 && JSON.stringify(m.payload) === JSON.stringify(r.json),
         `${m.isError},${r.status}`);
       const ov = m.payload;
-      ok('总览含深度、年轮、领域数、名词数、6 类元领域和第 1 层领域（不含已撤回）',
+      ok('总览含深度、实长年轮、按层数算的圈数与口径说明、领域数、名词数、生效系统元领域和第 1 层领域（不含已撤回）',
         ov.scope === 'overview'
         && ov.max_depth === 2
-        && Number(ov.rings_total) > 0
+        && ov.real_rings === '23'
+        && ov.rings_total === '68'
+        && typeof ov.rings_note === 'string' && ov.rings_note.includes('实长年轮') && ov.rings_note.includes('按层数算的圈数')
         && ov.domains_count === 2
         && ov.knowledge_count === 2
         && ov.meta_domains.length === 6
@@ -447,6 +449,114 @@ async function main() {
         && sBigMcp.payload.items.length === 50
         && typeof sBigMcp.payload.next_cursor === 'string'
         && sBigMcp.bytes < 65536 && sBigRest.bytes < 65536);
+
+      // 50 条接近上限带大量引号与换行的长解释：get 与 search 走 /mcp 与 /api/mcp-rest 两路，含外壳均严格 < 64 KB 且能翻完
+      console.log('四·二、50 条接近上限带引号与换行的长解释（含外壳严格 < 64 KB 且能翻完）');
+      const longDomName = '超长引号换行压测专域-含多级业务口径边界与异常转义校验场景示例目录';
+      const headChunk = '"长解释引号换行压测"\n"口径\\"核对\\""\n"边界\\"规则\\""\n'.repeat(8); // 前 300 字塞满中文+引号+换行
+      const tailChunk = '"细则\\"条目\\""\n"复核\\"说明\\""\n"异常\\"兜底\\""\n'.repeat(115);
+      const longDefBase = (headChunk + tailChunk).slice(0, 3920);
+      assert.ok(longDefBase.length >= 3800 && longDefBase.length <= 3950);
+
+      // 创建该领域并写入 50 条长解释（直走真实 REST API，顺带验证 4000 字上限）
+      const createLongDom = await fetch(`${srv2.base}/api/knowledge-tree/branches`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Token': ADMIN_TOKEN },
+        body: JSON.stringify({
+          parent_id: 0,
+          name: longDomName,
+          meta_domain_id: 'meta-evidence',
+          initial_knowledge: [{ term: '长解释引号换行压测-01', definition: `${longDefBase}#01` }],
+        }),
+      });
+      assert.equal(createLongDom.status, 201);
+      const longDomId = (await createLongDom.json()).domain.id;
+      for (let i = 2; i <= 50; i++) {
+        const tag = String(i).padStart(2, '0');
+        const rAdd = await fetch(`${srv2.base}/api/knowledge-tree/knowledge`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Admin-Token': ADMIN_TOKEN },
+          body: JSON.stringify({
+            domain_id: longDomId,
+            term: `长解释引号换行压测-${tag}`,
+            definition: `${longDefBase}#${tag}`,
+          }),
+        });
+        assert.equal(rAdd.status, 201, `写入第 ${i} 条长词条失败：${rAdd.status}`);
+      }
+
+      // 1) knowledge_tree_get 走 /mcp 与 /api/mcp-rest 翻完 50 条长解释
+      let gCurMcp = undefined, gPagesMcp = 0, gMaxMcp = 0;
+      const gSeenMcp = new Map();
+      while (gPagesMcp < 50) {
+        const rm = await c2.mcpCall(bare.token, 'knowledge_tree_get', gCurMcp ? { domain_id: longDomId, cursor: gCurMcp } : { domain_id: longDomId });
+        assert.ok(!rm.isError, `get(/mcp) 第 ${gPagesMcp + 1} 页失败：${rm.text}`);
+        assert.ok(rm.bytes < 65536, `get(/mcp) 第 ${gPagesMcp + 1} 页超 64 KB：${rm.bytes}B`);
+        gMaxMcp = Math.max(gMaxMcp, rm.bytes);
+        for (const k of rm.payload.knowledge) {
+          assert.ok(!gSeenMcp.has(k.id), `get(/mcp) 重复返回词条 ${k.id}`);
+          gSeenMcp.set(k.id, k.definition);
+        }
+        gPagesMcp++;
+        gCurMcp = rm.payload.next_cursor;
+        if (!gCurMcp) break;
+      }
+      let gCurRest = undefined, gPagesRest = 0, gMaxRest = 0;
+      const gSeenRest = new Map();
+      while (gPagesRest < 50) {
+        const rr = await c2.restCall(bare.token, 'knowledge_tree_get', gCurRest ? { domain_id: longDomId, cursor: gCurRest } : { domain_id: longDomId });
+        assert.equal(rr.status, 200);
+        assert.ok(rr.bytes < 65536, `get(/api/mcp-rest) 第 ${gPagesRest + 1} 页超 64 KB：${rr.bytes}B`);
+        gMaxRest = Math.max(gMaxRest, rr.bytes);
+        for (const k of rr.json.knowledge) {
+          assert.ok(!gSeenRest.has(k.id), `get(/api/mcp-rest) 重复返回词条 ${k.id}`);
+          gSeenRest.set(k.id, k.definition);
+        }
+        gPagesRest++;
+        gCurRest = rr.json.next_cursor;
+        if (!gCurRest) break;
+      }
+      const defsIntact = [...gSeenMcp.values()].every((d) => d.includes('"长解释引号换行压测"\n') && d.length >= 3800);
+      ok(`50 条超长带引号换行解释 knowledge_tree_get 双路翻完（/mcp=${gPagesMcp}页最大${gMaxMcp}B, /rest=${gPagesRest}页最大${gMaxRest}B < 64 KB，50/50 完整无重）`,
+        gSeenMcp.size === 50 && gSeenRest.size === 50 && gPagesMcp > 1 && gPagesRest > 1
+        && !gCurMcp && !gCurRest && gMaxMcp < 65536 && gMaxRest < 65536 && defsIntact);
+
+      // 2) knowledge_tree_search（limit=50）走 /mcp 与 /api/mcp-rest 翻完 50 条长解释
+      let sCurMcp = undefined, sPagesMcp = 0, sMaxMcp = 0;
+      const sSeenMcp = new Set();
+      while (sPagesMcp < 30) {
+        const sm = await c2.mcpCall(bare.token, 'knowledge_tree_search', sCurMcp ? { query: '长解释引号换行压测', limit: 50, cursor: sCurMcp } : { query: '长解释引号换行压测', limit: 50 });
+        assert.ok(!sm.isError, `search(/mcp) 第 ${sPagesMcp + 1} 页失败：${sm.text}`);
+        assert.ok(sm.bytes < 65536, `search(/mcp) 第 ${sPagesMcp + 1} 页超 64 KB：${sm.bytes}B`);
+        sMaxMcp = Math.max(sMaxMcp, sm.bytes);
+        for (const it of sm.payload.items) {
+          const key = `${it.kind}:${it.id}`;
+          assert.ok(!sSeenMcp.has(key), `search(/mcp) 重复返回 ${key}`);
+          sSeenMcp.add(key);
+        }
+        sPagesMcp++;
+        sCurMcp = sm.payload.next_cursor;
+        if (!sCurMcp) break;
+      }
+      let sCurRest = undefined, sPagesRest = 0, sMaxRest = 0;
+      const sSeenRest = new Set();
+      while (sPagesRest < 30) {
+        const sr = await c2.restCall(bare.token, 'knowledge_tree_search', sCurRest ? { query: '长解释引号换行压测', limit: 50, cursor: sCurRest } : { query: '长解释引号换行压测', limit: 50 });
+        assert.equal(sr.status, 200);
+        assert.ok(sr.bytes < 65536, `search(/api/mcp-rest) 第 ${sPagesRest + 1} 页超 64 KB：${sr.bytes}B`);
+        sMaxRest = Math.max(sMaxRest, sr.bytes);
+        for (const it of sr.json.items) {
+          const key = `${it.kind}:${it.id}`;
+          assert.ok(!sSeenRest.has(key), `search(/api/mcp-rest) 重复返回 ${key}`);
+          sSeenRest.add(key);
+        }
+        sPagesRest++;
+        sCurRest = sr.json.next_cursor;
+        if (!sCurRest) break;
+      }
+      ok(`50 条超长带引号换行解释 knowledge_tree_search 双路翻完（/mcp=${sPagesMcp}页最大${sMaxMcp}B, /rest=${sPagesRest}页最大${sMaxRest}B < 64 KB，50/50 无重）`,
+        sSeenMcp.size === 50 && sSeenRest.size === 50 && sPagesMcp > 1 && sPagesRest > 1
+        && !sCurMcp && !sCurRest && sMaxMcp < 65536 && sMaxRest < 65536);
     } finally {
       await srv2.stop();
     }

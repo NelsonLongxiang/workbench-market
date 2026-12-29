@@ -204,13 +204,15 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "963", "etag": "W/\"3c3-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "1356", "etag": "W/\"54c-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "bench": "knowledge-tree",
               "max_depth": 0,
               "formula": { "depth": 0, "domain_count": "12", "knowledge_count": 7, "meta_count": "55", "meta_knowledge_count": 10, "sum_value": "84", "rings_total": "23", "rings_added": "23", "last_prime": "83", "next_prime": "89", "exact": true },
+              "real_rings": { "base": 84, "written_total": 0, "sum_value": 84, "rings_total": "23", "last_prime": "83", "next_prime": "89", "exact": true },
               "next_depth_preview": { "depth": 1, "domain_count": "36", "knowledge_count": 7, "meta_count": "110", "meta_knowledge_count": 10, "sum_value": "163", "rings_total": "38", "rings_added": "15", "last_prime": "163", "next_prime": "167", "exact": true },
               "milestone": { "current": { "rings": 23, "name": "幼苗萌发", "subtitle": "初始 12 领域 × 55 元领域扎根", "era": "萌芽期" }, "next": { "rings": 100, "name": "百年红杉", "subtitle": "知识枝干初具雏形", "era": "成长期" }, "rings_to_next": "77", "ratio": 0 },
+              "formula_milestone": { "current": { "rings": 23, "name": "幼苗萌发", "subtitle": "初始 12 领域 × 55 元领域扎根", "era": "萌芽期" }, "next": { "rings": 100, "name": "百年红杉", "subtitle": "知识枝干初具雏形", "era": "成长期" }, "rings_to_next": "77", "ratio": 0 },
               "totals": { "meta_active": 6, "domains": 0, "knowledge": 0, "contributors": 0, "growth_events": 1 },
               "updated_at": 1893456000000,
               "actor_by": "user:alpha",
@@ -267,10 +269,11 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "1298", "etag": "W/\"512-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "1424", "etag": "W/\"590-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "max_depth": 0,
               "formula": { "depth": 0, "domain_count": "12", "knowledge_count": 7, "meta_count": "55", "meta_knowledge_count": 10, "sum_value": "84", "rings_total": "23", "rings_added": "23", "last_prime": "83", "next_prime": "89", "exact": true },
+              "real_rings": { "base": 84, "written_total": 0, "sum_value": 84, "rings_total": "23", "last_prime": "83", "next_prime": "89", "exact": true },
               "milestone": { "current": { "rings": 23, "name": "幼苗萌发", "subtitle": "初始 12 领域 × 55 元领域扎根", "era": "萌芽期" }, "next": { "rings": 100, "name": "百年红杉", "subtitle": "知识枝干初具雏形", "era": "成长期" }, "rings_to_next": "77", "ratio": 0 },
               "events": [
                 { "id": 1, "event_type": "breakthrough", "depth": 0, "domain_count": "12", "knowledge_count": 7, "meta_count": "55", "meta_knowledge_count": 10, "sum_value": "84", "rings_total": "23", "rings_added": "23", "last_prime": "83", "next_prime": "89", "breaker_domain_id": 0, "breaker_domain_name": "元领域（系统根）", "breaker_by": "system:knowledge-tree", "breaker_by_name": "系统", "created_at": 1893456000000 }
@@ -373,7 +376,7 @@
           "response": {
             "status": 201,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "1844", "etag": "W/\"734-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "2258", "etag": "W/\"8d2-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "domain": { "id": 1, "parent_id": 0, "depth": 1, "name": "回放验证领域", "meta_domain_id": "meta-ontology", "is_depth_breaker": true, "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "created_at": 1893456000000, "status": "active", "withdrawn_by": "", "withdrawn_at": 0, "request_id": "" },
@@ -385,11 +388,14 @@
                 "bench": "knowledge-tree",
                 "max_depth": 1,
                 "formula": { "depth": 1, "domain_count": "36", "knowledge_count": 7, "meta_count": "110", "meta_knowledge_count": 10, "sum_value": "163", "rings_total": "38", "rings_added": "15", "last_prime": "163", "next_prime": "167", "exact": true },
+                "real_rings": { "base": 84, "written_total": 2, "sum_value": 86, "rings_total": "23", "last_prime": "83", "next_prime": "89", "exact": true },
                 "next_depth_preview": { "depth": 2, "domain_count": "108", "knowledge_count": 7, "meta_count": "220", "meta_knowledge_count": 10, "sum_value": "345", "rings_total": "68", "rings_added": "30", "last_prime": "337", "next_prime": "347", "exact": true },
-                "milestone": { "current": { "rings": 23, "name": "幼苗萌发", "subtitle": "初始 12 领域 × 55 元领域扎根", "era": "萌芽期" }, "next": { "rings": 100, "name": "百年红杉", "subtitle": "知识枝干初具雏形", "era": "成长期" }, "rings_to_next": "62", "ratio": 0.1948 },
+                "milestone": { "current": { "rings": 23, "name": "幼苗萌发", "subtitle": "初始 12 领域 × 55 元领域扎根", "era": "萌芽期" }, "next": { "rings": 100, "name": "百年红杉", "subtitle": "知识枝干初具雏形", "era": "成长期" }, "rings_to_next": "77", "ratio": 0 },
+                "formula_milestone": { "current": { "rings": 23, "name": "幼苗萌发", "subtitle": "初始 12 领域 × 55 元领域扎根", "era": "萌芽期" }, "next": { "rings": 100, "name": "百年红杉", "subtitle": "知识枝干初具雏形", "era": "成长期" }, "rings_to_next": "62", "ratio": 0.1948 },
                 "totals": { "meta_active": 6, "domains": 1, "knowledge": 1, "contributors": 1, "growth_events": 2 },
                 "updated_at": 1893456000000
-              }
+              },
+              "real_rings_added": 0
             }
           }
         },
@@ -426,10 +432,12 @@
           "response": {
             "status": 201,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "284", "etag": "W/\"11c-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "431", "etag": "W/\"1af-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
-              "entry": { "id": 2, "domain_id": 1, "term": "补充词条", "definition": "验证同节点补充知识写入。", "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "updated_by": "user:alpha", "updated_at": 1893456000000, "status": "active", "withdrawn_by": "", "withdrawn_at": 0 }
+              "entry": { "id": 2, "domain_id": 1, "term": "补充词条", "definition": "验证同节点补充知识写入。", "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "updated_by": "user:alpha", "updated_at": 1893456000000, "status": "active", "withdrawn_by": "", "withdrawn_at": 0 },
+              "real_rings": { "base": 84, "written_total": 3, "sum_value": 87, "rings_total": "23", "last_prime": "83", "next_prime": "89", "exact": true },
+              "real_rings_added": 0
             }
           }
         },
@@ -516,7 +524,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "1594", "etag": "W/\"63a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "1987", "etag": "W/\"7c3-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "domain": { "id": 1, "parent_id": 0, "depth": 1, "name": "回放验证领域", "meta_domain_id": "meta-ontology", "is_depth_breaker": false, "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "created_at": 1893456000000, "status": "withdrawn", "withdrawn_by": "user:alpha", "withdrawn_at": 1893456000000, "request_id": "" },
@@ -526,8 +534,10 @@
                 "bench": "knowledge-tree",
                 "max_depth": 0,
                 "formula": { "depth": 0, "domain_count": "12", "knowledge_count": 7, "meta_count": "55", "meta_knowledge_count": 10, "sum_value": "84", "rings_total": "23", "rings_added": "23", "last_prime": "83", "next_prime": "89", "exact": true },
+                "real_rings": { "base": 84, "written_total": 0, "sum_value": 84, "rings_total": "23", "last_prime": "83", "next_prime": "89", "exact": true },
                 "next_depth_preview": { "depth": 1, "domain_count": "36", "knowledge_count": 7, "meta_count": "110", "meta_knowledge_count": 10, "sum_value": "163", "rings_total": "38", "rings_added": "15", "last_prime": "163", "next_prime": "167", "exact": true },
                 "milestone": { "current": { "rings": 23, "name": "幼苗萌发", "subtitle": "初始 12 领域 × 55 元领域扎根", "era": "萌芽期" }, "next": { "rings": 100, "name": "百年红杉", "subtitle": "知识枝干初具雏形", "era": "成长期" }, "rings_to_next": "77", "ratio": 0 },
+                "formula_milestone": { "current": { "rings": 23, "name": "幼苗萌发", "subtitle": "初始 12 领域 × 55 元领域扎根", "era": "萌芽期" }, "next": { "rings": 100, "name": "百年红杉", "subtitle": "知识枝干初具雏形", "era": "成长期" }, "rings_to_next": "77", "ratio": 0 },
                 "totals": { "meta_active": 6, "domains": 0, "knowledge": 0, "contributors": 0, "growth_events": 3 },
                 "updated_at": 1893456000000
               }
@@ -557,7 +567,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "1550", "etag": "W/\"60e-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "1943", "etag": "W/\"797-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "domain": { "id": 1, "parent_id": 0, "depth": 1, "name": "回放验证领域", "meta_domain_id": "meta-ontology", "is_depth_breaker": false, "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "created_at": 1893456000000, "status": "active", "withdrawn_by": "", "withdrawn_at": 0, "request_id": "" },
@@ -566,8 +576,10 @@
                 "bench": "knowledge-tree",
                 "max_depth": 1,
                 "formula": { "depth": 1, "domain_count": "36", "knowledge_count": 7, "meta_count": "110", "meta_knowledge_count": 10, "sum_value": "163", "rings_total": "38", "rings_added": "15", "last_prime": "163", "next_prime": "167", "exact": true },
+                "real_rings": { "base": 84, "written_total": 3, "sum_value": 87, "rings_total": "23", "last_prime": "83", "next_prime": "89", "exact": true },
                 "next_depth_preview": { "depth": 2, "domain_count": "108", "knowledge_count": 7, "meta_count": "220", "meta_knowledge_count": 10, "sum_value": "345", "rings_total": "68", "rings_added": "30", "last_prime": "337", "next_prime": "347", "exact": true },
-                "milestone": { "current": { "rings": 23, "name": "幼苗萌发", "subtitle": "初始 12 领域 × 55 元领域扎根", "era": "萌芽期" }, "next": { "rings": 100, "name": "百年红杉", "subtitle": "知识枝干初具雏形", "era": "成长期" }, "rings_to_next": "62", "ratio": 0.1948 },
+                "milestone": { "current": { "rings": 23, "name": "幼苗萌发", "subtitle": "初始 12 领域 × 55 元领域扎根", "era": "萌芽期" }, "next": { "rings": 100, "name": "百年红杉", "subtitle": "知识枝干初具雏形", "era": "成长期" }, "rings_to_next": "77", "ratio": 0 },
+                "formula_milestone": { "current": { "rings": 23, "name": "幼苗萌发", "subtitle": "初始 12 领域 × 55 元领域扎根", "era": "萌芽期" }, "next": { "rings": 100, "name": "百年红杉", "subtitle": "知识枝干初具雏形", "era": "成长期" }, "rings_to_next": "62", "ratio": 0.1948 },
                 "totals": { "meta_active": 6, "domains": 1, "knowledge": 2, "contributors": 1, "growth_events": 4 },
                 "updated_at": 1893456000000
               }

@@ -19,10 +19,12 @@ import {
   type BranchPreview, type DomainTreeNode, type GrowthEvent, type KnowledgeRingsResponse, type KnowledgeTreeResponse, type KnowledgeTreeStateResponse, type MetaDomain,
 } from '../../knowledge-tree-api';
 import TreeCanvas, { type TreeLayoutMode } from './TreeCanvas';
+import FrontTreeCanvas from './FrontTreeCanvas';
 import RingsCanvas from './RingsCanvas';
 import './knowledge-tree.css';
 
 type MainTab = 'tree' | 'rings' | 'meta';
+type TreeViewMode = 'front' | TreeLayoutMode;
 
 function formatRings(rings: string, exact: boolean): string {
   return `${exact ? '' : '约 '}${fmtBig(rings)} 圈`;
@@ -37,7 +39,7 @@ export default function KnowledgeTree() {
   const [rings, setRings] = useState<KnowledgeRingsResponse | null>(null);
 
   const [tab, setTab] = useState<MainTab>('tree');
-  const [layout, setLayout] = useState<TreeLayoutMode>('orthogonal');
+  const [layout, setLayout] = useState<TreeViewMode>('front');
   const [query, setQuery] = useState('');
   const [depthFilter, setDepthFilter] = useState<number | undefined>(undefined);
   const [metaFilter, setMetaFilter] = useState<string | undefined>(undefined);
@@ -62,8 +64,8 @@ export default function KnowledgeTree() {
   const [knowForm] = Form.useForm();
   const termInputRef = useRef<InputRef>(null);
 
-  // 新建破层时的年轮卡短暂回报（两秒内收住；减少动态效果时直接换数）
-  const [ringsCelebration, setRingsCelebration] = useState<{ depth: number; ringsAdded: string; exact: boolean } | null>(null);
+  // 跨过质数时的年轮卡短暂回报（两秒内收住；减少动态效果时直接换数）
+  const [ringsCelebration, setRingsCelebration] = useState<{ ringsAfter: string; ringsAdded: number; exact: boolean } | null>(null);
   const [animatedRings, setAnimatedRings] = useState<string | null>(null);
   const celebrateRafRef = useRef<number | null>(null);
   const celebrateTimerRef = useRef<number | null>(null);
@@ -90,12 +92,11 @@ export default function KnowledgeTree() {
   const triggerRingsCelebration = useCallback((
     prevRings: string,
     nextRings: string,
-    depth: number,
-    ringsAdded: string,
+    ringsAdded: number,
     exact: boolean,
   ) => {
     stopCelebration();
-    setRingsCelebration({ depth, ringsAdded, exact });
+    setRingsCelebration({ ringsAfter: nextRings, ringsAdded, exact });
 
     const reducedMotion = typeof window !== 'undefined'
       && typeof window.matchMedia === 'function'
@@ -240,7 +241,7 @@ export default function KnowledgeTree() {
   const handleCreateBranch = async () => {
     try {
       const vals = await branchForm.validateFields();
-      const prevRings = state?.formula.rings_total ?? '23';
+      const prevRings = state?.real_rings.rings_total ?? '23';
       const chosenParentId = typeof vals.parent_id === 'number' ? vals.parent_id : branchParentId;
       setBranchSubmitting(true);
       const res = await knowledgeTreeApi.createBranch({
@@ -251,15 +252,20 @@ export default function KnowledgeTree() {
       });
       setBranchModalOpen(false);
       await loadAll();
+      const added = res.real_rings_added ?? 0;
+      const ringMsg = added > 0
+        ? (added === 1
+          ? `树干多了一圈，现在 ${fmtBig(res.state.real_rings.rings_total)} 圈`
+          : `树干多了 ${added} 圈，现在 ${fmtBig(res.state.real_rings.rings_total)} 圈`)
+        : '';
+      if (added > 0) {
+        triggerRingsCelebration(prevRings, res.state.real_rings.rings_total, added, res.state.real_rings.exact);
+      }
       if (res.growth_event) {
-        triggerRingsCelebration(
-          prevRings,
-          res.state.formula.rings_total,
-          res.growth_event.depth,
-          res.growth_event.rings_added,
-          res.state.formula.exact,
-        );
-        void message.success(`树长到第 ${res.growth_event.depth} 层，多了 ${res.state.formula.exact ? '' : '约 '}${fmtBig(res.growth_event.rings_added)} 圈年轮`);
+        const layerMsg = `树长到第 ${res.growth_event.depth} 层：枝变 ${fmtBig(res.growth_event.domain_count)}，根变 ${fmtBig(res.growth_event.meta_count)}`;
+        void message.success(ringMsg ? `${layerMsg}；${ringMsg}` : layerMsg);
+      } else if (ringMsg) {
+        void message.success(`已创建领域「${res.domain.name}」，${ringMsg}`);
       } else {
         void message.success(`已创建领域「${res.domain.name}」`);
       }
@@ -278,14 +284,20 @@ export default function KnowledgeTree() {
     if (!selectedDomain) return;
     try {
       const vals = await knowForm.validateFields();
+      const prevRings = state?.real_rings.rings_total ?? '23';
       setKnowSubmitting(true);
-      await knowledgeTreeApi.addKnowledge({
+      const res = await knowledgeTreeApi.addKnowledge({
         domain_id: selectedDomain.id,
         term: vals.term,
         definition: vals.definition,
       });
       knowForm.resetFields();
-      void message.success(`已为「${selectedDomain.name}」写入词条`);
+      if ((res.real_rings_added ?? 0) > 0) {
+        triggerRingsCelebration(prevRings, res.real_rings.rings_total, res.real_rings_added, res.real_rings.exact);
+        void message.success(`树干多了一圈，现在 ${fmtBig(res.real_rings.rings_total)} 圈`);
+      } else {
+        void message.success(`已为「${selectedDomain.name}」写入词条`);
+      }
       await loadAll();
       requestAnimationFrame(() => termInputRef.current?.focus());
     } catch (e) {
@@ -435,9 +447,21 @@ export default function KnowledgeTree() {
   );
   const withdrawnDomains = tree?.withdrawn?.domains ?? [];
   const withdrawnKnowledge = tree?.withdrawn?.knowledge ?? [];
+  const isFrontView = tab === 'tree' && layout === 'front';
+  const nextRingGap = state
+    ? (() => {
+      try {
+        const diff = BigInt(state.real_rings.next_prime) - BigInt(state.real_rings.sum_value);
+        return diff > 0n ? diff.toString() : '1';
+      } catch {
+        return '1';
+      }
+    })()
+    : '1';
 
   return (
     <WmPage
+      className={isFrontView ? 'wm-kt-page-front' : undefined}
       extra={(
         <Space size={8}>
           <Button size="small" icon={<QuestionCircleOutlined />} onClick={() => setRulesOpen(true)}>玩法</Button>
@@ -450,12 +474,14 @@ export default function KnowledgeTree() {
         </Space>
       )}
     >
-      <Space direction="vertical" size={10} className="wm-w-full">
-        <div className="wm-kt-intro-bar">
-          <Typography.Paragraph className="wm-page-intro wm-kt-intro">
-            大家一起养的知识树：往下分叉、写名词解释，树每长深一层，年轮就多一批。
-          </Typography.Paragraph>
-        </div>
+      <div className={isFrontView ? 'wm-kt-body-front' : 'wm-kt-body-stack'}>
+        {!isFrontView && (
+          <div className="wm-kt-intro-bar">
+            <Typography.Paragraph className="wm-page-intro wm-kt-intro">
+              大家一起养的知识树：往下分叉，树长高；写得越多，树干越粗。
+            </Typography.Paragraph>
+          </div>
+        )}
 
         {error && (
           <Alert
@@ -470,77 +496,79 @@ export default function KnowledgeTree() {
           <Card><Skeleton active paragraph={{ rows: 6 }} /></Card>
         ) : state && tree && rings ? (
           <>
-            {/* 顶部 4 格等高总账卡片 */}
-            <Row gutter={12} className="wm-kt-stat-row">
-              <Col span={6} className="wm-kt-stat-col">
-                <Card size="small" className="wm-kt-stat-card">
-                  <div className="wm-stat-label">树长到第几层</div>
-                  <div className="wm-num wm-display wm-kt-stat-value wm-kt-stat-primary">
-                    第 {state.max_depth} 层
-                  </div>
-                  <Typography.Text type="secondary" className="wm-caption">
-                    下一层（第 {state.max_depth + 1} 层）将多 <span className="wm-num">{state.next_depth_preview.exact ? '' : '约 '}+{fmtBig(state.next_depth_preview.rings_added)}</span> 圈
-                  </Typography.Text>
-                </Card>
-              </Col>
-              <Col span={6} className="wm-kt-stat-col">
-                <Card
-                  size="small"
-                  className={ringsCelebration ? 'wm-kt-stat-card wm-kt-stat-card-celebrate' : 'wm-kt-stat-card'}
-                >
-                  <div className="wm-stat-label">年轮</div>
-                  <div className="wm-num wm-display wm-kt-stat-value wm-kt-stat-success">
-                    {formatRings(animatedRings ?? state.formula.rings_total, state.formula.exact)}
-                  </div>
-                  {ringsCelebration ? (
-                    <Typography.Text className="wm-caption wm-kt-celebrate-note">
-                      树长到第 {ringsCelebration.depth} 层，多了 <span className="wm-num">{ringsCelebration.exact ? '' : '约 '}{fmtBig(ringsCelebration.ringsAdded)}</span> 圈
+            {/* 顶部 4 格等高总账卡片：选「正面看」时收起把高度让给整棵树，其余视图照旧 */}
+            {!isFrontView && (
+              <Row gutter={12} className="wm-kt-stat-row">
+                <Col span={6} className="wm-kt-stat-col">
+                  <Card size="small" className="wm-kt-stat-card">
+                    <div className="wm-stat-label">树长到第几层</div>
+                    <div className="wm-num wm-display wm-kt-stat-value wm-kt-stat-primary">
+                      第 {state.max_depth} 层
+                    </div>
+                    <Typography.Text type="secondary" className="wm-caption">
+                      下一层：枝 <span className="wm-num">{fmtBig(state.next_depth_preview.domain_count)}</span> · 根 <span className="wm-num">{fmtBig(state.next_depth_preview.meta_count)}</span>
                     </Typography.Text>
-                  ) : (
-                    <Typography.Text type="secondary" className="wm-caption wm-kt-prime-caption">
-                      已跨质数 <span className="wm-num">{fmtBig(state.formula.last_prime)}</span> · 下一质数 <span className="wm-num">{fmtBig(state.formula.next_prime)}</span>
-                    </Typography.Text>
-                  )}
-                </Card>
-              </Col>
-              <Col span={6} className="wm-kt-stat-col">
-                <Card size="small" className="wm-kt-stat-card">
-                  <div className="wm-stat-label">合值</div>
-                  <div className="wm-num wm-display wm-kt-stat-value wm-kt-stat-text">
-                    {fmtBig(state.formula.sum_value)}
-                  </div>
-                  <Typography.Text type="secondary" className="wm-caption">
-                    领域 {fmtBig(state.formula.domain_count)} + 知识 {state.formula.knowledge_count} + 元领域 {fmtBig(state.formula.meta_count)} + 元领域知识 {state.formula.meta_knowledge_count}
-                  </Typography.Text>
-                </Card>
-              </Col>
-              <Col span={6} className="wm-kt-stat-col">
-                <Card size="small" className="wm-kt-stat-card">
-                  <div className="wm-stat-label">
-                    里程碑 · {state.milestone.current.name}
-                  </div>
-                  <Progress
-                    percent={Math.round(state.milestone.ratio * 100)}
+                  </Card>
+                </Col>
+                <Col span={6} className="wm-kt-stat-col">
+                  <Card
                     size="small"
-                    status="normal"
-                    className="wm-kt-progress"
-                  />
-                  <Typography.Text type="secondary" className="wm-caption">
-                    距「{state.milestone.next.name}」（{fmtBig(state.milestone.next.rings)} 圈）还差 <span className="wm-num">{fmtBig(state.milestone.rings_to_next)}</span> 圈
-                  </Typography.Text>
-                </Card>
-              </Col>
-            </Row>
+                    className={ringsCelebration ? 'wm-kt-stat-card wm-kt-stat-card-celebrate' : 'wm-kt-stat-card'}
+                  >
+                    <div className="wm-stat-label">年轮（实长）</div>
+                    <div className="wm-num wm-display wm-kt-stat-value wm-kt-stat-success">
+                      {formatRings(animatedRings ?? state.real_rings.rings_total, state.real_rings.exact)}
+                    </div>
+                    {ringsCelebration ? (
+                      <Typography.Text className="wm-caption wm-kt-celebrate-note">
+                        树干多了 <span className="wm-num">{ringsCelebration.ringsAdded}</span> 圈，现在 <span className="wm-num">{fmtBig(ringsCelebration.ringsAfter)}</span> 圈
+                      </Typography.Text>
+                    ) : (
+                      <Typography.Text type="secondary" className="wm-caption wm-kt-prime-caption">
+                        已跨质数 <span className="wm-num">{fmtBig(state.real_rings.last_prime)}</span> · 下一质数 <span className="wm-num">{fmtBig(state.real_rings.next_prime)}</span>
+                      </Typography.Text>
+                    )}
+                  </Card>
+                </Col>
+                <Col span={6} className="wm-kt-stat-col">
+                  <Card size="small" className="wm-kt-stat-card">
+                    <div className="wm-stat-label">真写了</div>
+                    <div className="wm-num wm-display wm-kt-stat-value wm-kt-stat-text">
+                      {fmtBig(state.real_rings.written_total)}
+                    </div>
+                    <Typography.Text type="secondary" className="wm-caption">
+                      {fmtBig(state.totals.domains)} 个领域、{fmtBig(state.totals.knowledge)} 条词，下一圈还差 <span className="wm-num">{fmtBig(nextRingGap)}</span> 条
+                    </Typography.Text>
+                  </Card>
+                </Col>
+                <Col span={6} className="wm-kt-stat-col">
+                  <Card size="small" className="wm-kt-stat-card">
+                    <div className="wm-stat-label">
+                      里程碑 · {state.milestone.current.name}
+                    </div>
+                    <Progress
+                      percent={Math.round(state.milestone.ratio * 100)}
+                      size="small"
+                      status="normal"
+                      className="wm-kt-progress"
+                    />
+                    <Typography.Text type="secondary" className="wm-caption">
+                      距「{state.milestone.next.name}」（{fmtBig(state.milestone.next.rings)} 圈）还差 <span className="wm-num">{fmtBig(state.milestone.rings_to_next)}</span> 圈
+                    </Typography.Text>
+                  </Card>
+                </Col>
+              </Row>
+            )}
 
             {/* 视图切换栏 */}
-            <Card size="small">
+            <Card size="small" className={isFrontView ? 'wm-kt-main-card wm-kt-main-card-front' : 'wm-kt-main-card'}>
               <Space wrap className="wm-kt-toolbar">
                 <Segmented<MainTab>
                   value={tab}
                   onChange={setTab}
                   options={[
                     { label: `知识树视图 (${state.totals.domains})`, value: 'tree', icon: <ApartmentOutlined /> },
-                    { label: `年轮生长视图 (${formatRings(state.formula.rings_total, state.formula.exact)})`, value: 'rings', icon: <CompassOutlined /> },
+                    { label: `年轮生长视图 (${formatRings(state.real_rings.rings_total, state.real_rings.exact)})`, value: 'rings', icon: <CompassOutlined /> },
                     { label: `系统元领域 (${state.totals.meta_active})`, value: 'meta', icon: <LockOutlined /> },
                   ]}
                 />
@@ -574,10 +602,12 @@ export default function KnowledgeTree() {
                       onChange={setMetaFilter}
                       options={tree.meta_domains.map((m) => ({ value: m.id, label: m.name }))}
                     />
-                    <Segmented<TreeLayoutMode>
+                    <Segmented<TreeViewMode>
+                      aria-label="知识树查看方式"
                       value={layout}
                       onChange={setLayout}
                       options={[
+                        { label: '正面看', value: 'front', icon: <BranchesOutlined /> },
                         { label: '横着看', value: 'orthogonal', icon: <ApartmentOutlined /> },
                         { label: '圆着看', value: 'radial', icon: <CompassOutlined /> },
                         { label: '大纲', value: 'outline', icon: <UnorderedListOutlined /> },
@@ -595,17 +625,36 @@ export default function KnowledgeTree() {
 
               {/* 主内容区 */}
               {tab === 'tree' && (
-                <TreeCanvas
-                  mode={layout}
-                  domains={tree.domains}
-                  metaDomains={tree.meta_domains}
-                  maxDepth={tree.max_depth}
-                  matchedIds={tree.matched_ids}
-                  selectedId={selectedId}
-                  canContribute={canContribute}
-                  onSelect={openNode}
-                  onBranchFrom={(pid) => void openBranchModal(pid)}
-                />
+                layout === 'front' ? (
+                  <FrontTreeCanvas
+                    domains={tree.domains}
+                    metaDomains={tree.meta_domains}
+                    maxDepth={state.max_depth}
+                    formula={state.formula}
+                    realRings={state.real_rings}
+                    knowledgeCount={state.totals.knowledge}
+                    milestoneName={state.milestone.current.name}
+                    activeBands={rings.active_bands ?? rings.events}
+                    matchedIds={tree.matched_ids}
+                    selectedId={selectedId}
+                    canContribute={canContribute}
+                    onSelect={openNode}
+                    onBranchFrom={(pid) => void openBranchModal(pid)}
+                    onOpenMetaTab={() => setTab('meta')}
+                  />
+                ) : (
+                  <TreeCanvas
+                    mode={layout}
+                    domains={tree.domains}
+                    metaDomains={tree.meta_domains}
+                    maxDepth={tree.max_depth}
+                    matchedIds={tree.matched_ids}
+                    selectedId={selectedId}
+                    canContribute={canContribute}
+                    onSelect={openNode}
+                    onBranchFrom={(pid) => void openBranchModal(pid)}
+                  />
+                )
               )}
 
               {tab === 'rings' && (
@@ -621,7 +670,12 @@ export default function KnowledgeTree() {
                   </Col>
                   <Col span={13}>
                     <Space direction="vertical" size={10} className="wm-w-full">
-                      <Card size="small" title="年轮流水（点击任一行跳回对应层）">
+                      <Alert
+                        type="info"
+                        showIcon
+                        message={`实长年轮 ${formatRings(state.real_rings.rings_total, state.real_rings.exact)}（84 + ${fmtBig(state.totals.domains)} 领域 + ${fmtBig(state.totals.knowledge)} 词条 = ${fmtBig(state.real_rings.sum_value)}） · 按层数算的圈数 ${formatRings(state.formula.rings_total, state.formula.exact)}（合值 ${fmtBig(state.formula.sum_value)}）`}
+                      />
+                      <Card size="small" title="按层数算的圈数流水（点击任一行跳回对应层）">
                         <Table<GrowthEvent>
                           rowKey={(e) => `${e.id}-${e.depth}-${e.event_type}`}
                           size="small"
@@ -803,7 +857,7 @@ export default function KnowledgeTree() {
             </Card>
           </>
         ) : null}
-      </Space>
+      </div>
 
       {/* 玩法说明弹窗 */}
       <Modal
@@ -814,9 +868,10 @@ export default function KnowledgeTree() {
       >
         <ul className="wm-kt-rules-list">
           <li><strong>大家共养</strong>：每位成员都可以从任意已有领域往下新建分叉，也可以随时往已有领域补充名词解释；系统元领域由管理员统一维护。</li>
-          <li><strong>按树长到第几层结算</strong>：树每突破新的一层，各层计数按固定规则增长——领域 12×3^层 + 知识 7 + 元领域 55×2^层 + 元领域知识 10，合值每跨过一个质数就多 1 圈年轮，不设上限（第 0～24 层精确计算，第 25 层起显示「约」）。</li>
-          <li><strong>横向扩展与纵向破层</strong>：在现有层内横向新增分叉不改年轮，只在突破更深一层时触发整树年轮跃迁。</li>
-          <li><strong>撤回与恢复</strong>：本人可以撤回自己写的词条，以及自己新建且下面还没有子分叉的领域；撤回后 5 分钟内可点提示条上的「撤销」自己恢复，超时后管理员仍可在「系统元领域」页恢复。撤回唯一最深的领域时，树的层数与年轮会自动退回并在流水里记一行「撤回」；同层若还有别的领域，最早的那个会自动顶上。</li>
+          <li><strong>正面看操作与景色</strong>：拖动可绕着树看，指向枝条看领域名，点击打开详情；键盘和读屏请切换上方「大纲」标签。右上可切换天气与时间倍速，天气与昼夜只是景色，不改变领域、词条和年轮数。</li>
+          <li><strong>实长年轮（管树干粗细与里程碑）</strong>：从 84 起，每写一个生效领域或生效词条加 1，合值（84 + 领域数 + 词条数）以内有几个质数就是几圈（0 条 23 圈、100 条 42 圈、300 条 76 圈、1,000 条 180 圈），撤回即减、恢复即加。</li>
+          <li><strong>按层数算的圈数与架子（管长高、分枝、生根）</strong>：每长深一层，枝位按 12×3^层一分为三、根按 55×2^层一分为二，合值（12×3^层 + 55×2^层 + 17）以内的质数个数为「按层数算的圈数」（当前第 {state?.max_depth ?? 0} 层为 {state ? formatRings(state.formula.rings_total, state.formula.exact) : '23 圈'}）。实长年轮与按层数算的圈数各自独立，谁大谁小都有可能。</li>
+          <li><strong>撤回与恢复</strong>：本人可以撤回自己写的词条，以及自己新建且下面还没有子分叉的领域；撤回后 5 分钟内可点提示条上的「撤销」自己恢复，超时后管理员仍可在「系统元领域」页恢复。撤回唯一最深的领域时，树的层数会自动退回并在流水里记一行「撤回」；同层若还有别的领域，最早的那个会自动顶上。</li>
         </ul>
       </Modal>
 

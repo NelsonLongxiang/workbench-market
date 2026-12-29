@@ -15,6 +15,16 @@ export interface DepthFormula {
   exact: boolean;
 }
 
+export interface RealRingsFormula {
+  base: number;
+  written_total: number;
+  sum_value: number;
+  rings_total: string;
+  last_prime: string;
+  next_prime: string;
+  exact: boolean;
+}
+
 export interface Milestone {
   rings: number;
   name: string;
@@ -95,8 +105,10 @@ export interface KnowledgeTreeStateResponse {
   bench: string;
   max_depth: number;
   formula: DepthFormula;
+  real_rings: RealRingsFormula;
   next_depth_preview: DepthFormula;
   milestone: MilestoneProgress;
+  formula_milestone?: MilestoneProgress;
   totals: {
     meta_active: number;
     domains: number;
@@ -120,6 +132,7 @@ export interface KnowledgeTreeResponse {
 export interface KnowledgeRingsResponse {
   max_depth: number;
   formula: DepthFormula;
+  real_rings: RealRingsFormula;
   milestone: MilestoneProgress;
   events: GrowthEvent[];
   active_bands: GrowthEvent[];
@@ -165,12 +178,12 @@ export const knowledgeTreeApi = {
     meta_domain_id: string;
     initial_knowledge: { term: string; definition: string }[];
     request_id?: string;
-  }) => kreq<{ ok: true; domain: DomainTreeNode; knowledge: KnowledgeEntry[]; growth_event: GrowthEvent | null; state: KnowledgeTreeStateResponse }>(
+  }) => kreq<{ ok: true; domain: DomainTreeNode; knowledge: KnowledgeEntry[]; growth_event: GrowthEvent | null; state: KnowledgeTreeStateResponse; real_rings_added: number }>(
     '/api/knowledge-tree/branches',
     { method: 'POST', body: JSON.stringify(payload) },
   ),
   addKnowledge: (payload: { domain_id: number; term: string; definition: string }) =>
-    kreq<{ ok: true; entry: KnowledgeEntry }>('/api/knowledge-tree/knowledge', { method: 'POST', body: JSON.stringify(payload) }),
+    kreq<{ ok: true; entry: KnowledgeEntry; real_rings: RealRingsFormula; real_rings_added: number }>('/api/knowledge-tree/knowledge', { method: 'POST', body: JSON.stringify(payload) }),
   withdrawDomain: (domainId: number) =>
     kreq<{ ok: true; state: KnowledgeTreeStateResponse; rollback_event: GrowthEvent | null }>(`/api/knowledge-tree/domains/${domainId}/withdraw`, { method: 'POST', body: '{}' }),
   restoreDomain: (domainId: number) =>
