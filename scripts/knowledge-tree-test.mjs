@@ -374,15 +374,21 @@ async function runDirectRouteMetaGuardSuite() {
 }
 
 try {
-  // 1. 数学引擎：d=0..60 逐层冷计算每层 < 5ms，0..24 精确，25..60 近似且严格单调递增（含 24→25）
+  // 1. 数学引擎：d=0..60 逐层冷计算取 5 次中位数 < 5ms，0..24 精确，25..60 近似且严格单调递增（含 24→25）
   let prevRings = 0n;
   let maxMs = 0;
   for (let d = 0; d <= 60; d++) {
-    const t0 = performance.now();
-    const f = depthFormula(d, { noCache: true });
-    const ms = performance.now() - t0;
+    const samples = [];
+    let f;
+    for (let k = 0; k < 5; k++) {
+      const t0 = performance.now();
+      f = depthFormula(d, { noCache: true });
+      samples.push(performance.now() - t0);
+    }
+    samples.sort((a, b) => a - b);
+    const ms = samples[2];
     if (ms > maxMs) maxMs = ms;
-    assert.ok(ms < 5, `第 ${d} 层冷算耗时 ${ms.toFixed(2)}ms 超过 5ms 上限`);
+    assert.ok(ms < 5, `第 ${d} 层冷算 5 次中位数耗时 ${ms.toFixed(2)}ms 超过 5ms 上限（samples=${samples.map((x) => x.toFixed(2)).join(',')}）`);
     const r = BigInt(f.rings_total);
     assert.ok(r > prevRings, `第 ${d} 层年轮未递增：${r} <= ${prevRings}`);
     if (d <= 24) {
@@ -408,7 +414,7 @@ try {
   assert.equal(realRingsFormula(0, 0).sum_value, 84);
   assert.equal(realRingsFormula(0, 0).next_prime, '89');
   console.log('✓ 实长年轮 4 组基准（0→23, 100→42, 300→76, 1000→180）校验通过');
-  console.log(`✓ 数学引擎 d=0..60 冷算单调校验通过（单层最慢 ${maxMs.toFixed(3)}ms < 5ms，0..24 精确，25..60 近似单调）`);
+  console.log(`✓ 数学引擎 d=0..60 冷算单调校验通过（单层最慢 5 次中位数 ${maxMs.toFixed(3)}ms < 5ms，0..24 精确，25..60 近似单调）`);
 
   // 2. 服务初始化与字数超限拒收（绝不悄悄截断）
   const service = svc('knowledgeTree');

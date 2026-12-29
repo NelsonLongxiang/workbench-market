@@ -36,7 +36,8 @@ const vite = await createServer({
 });
 let components;
 try {
-  ({ builtinDialogComponents: components } = await vite.ssrLoadModule('/src/cordis-shell/builtin-dialogs.ts'));
+  const { builtinDialogLoaders } = await vite.ssrLoadModule('/src/cordis-shell/builtin-dialogs.ts');
+  components = new Map(await Promise.all([...builtinDialogLoaders].map(async ([id, load]) => [id, await load()])));
 } finally {
   await vite.close();
 }

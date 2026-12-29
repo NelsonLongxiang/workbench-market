@@ -8,10 +8,9 @@ import 'dayjs/locale/zh-cn';
 import App from './App';
 import PageBoundary from './components/PageBoundary';
 import { installAdminTokenLeaveGuard } from './admin-token';
-import { attentionChanged } from './api';
+import { attentionChanged, clearShared, getAuthMe } from './api';
 import { installIdentityWatch } from './identity-status';
 import { installSessionWatch } from './session-watch';
-import { clearShared } from './api';
 import { useThemeMode, useTokens } from './theme';
 import './tokens.css';
 import './tokens-dark.css';
@@ -22,7 +21,8 @@ import { shellBoot } from './cordis-shell/boot-browser';
 dayjs.locale('zh-cn');
 installAdminTokenLeaveGuard(); // #292 M4
 installIdentityWatch(attentionChanged); // #639：身份服务连不上时挂提示、自动重试，连上后页面重读
-installSessionWatch(clearShared); // 身份变了（没登录了、换了人）：清共用缓存，外壳按世代号重挂页面
+// 直接进入市场时，沿用启动检查的用户资料。换人或退出仍清共用缓存、重挂页面。
+installSessionWatch(clearShared, /^\/market\/?$/.test(window.location.pathname) ? getAuthMe : undefined);
 
 /** antd 的深色算法会把给它的主色、状态色再压暗一遍；这几样我们自己配好了，照原值用 */
 const NIGHT: NonNullable<ThemeConfig['algorithm']> = [antd.darkAlgorithm, (seed, map) => ({ ...map!, colorPrimary: seed.colorPrimary, colorLink: seed.colorLink, colorSuccess: seed.colorSuccess, colorWarning: seed.colorWarning, colorError: seed.colorError, colorInfo: seed.colorInfo })];

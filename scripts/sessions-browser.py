@@ -304,6 +304,33 @@ def walk(p):
     check('全程没有脚本错误，也没有往外面取过东西', not pg.errors and not outside, [pg.errors, outside])
     pg.context.close()
 
+    # 打了字、还没点发出。跨版跳到另一页后，返回同一个会话时原输入仍在，不能附带发送。
+    pg = page(cfg['owner'])
+    pg.add_init_script("Object.defineProperty(navigator,'connection',{value:{saveData:true}})")
+    pg.goto(M + '/sessions?s=' + urllib.request.quote(cfg['talk']))
+    editor = pg.locator('[data-composer-input]')
+    editor.wait_for()
+    original = pg.url
+    phrase, sent_before = '合成：留给下次再写。', len(ctl()['got'])
+    editor.fill(phrase)
+    docs, misses = [], []
+    pg.route(M + '/', lambda r: r.fulfill(content_type='text/html', body='<script type="module" src="/assets/index-NEXT.js"></script>'))
+    def missing(r):
+        if misses: return r.continue_()
+        misses.append(r.request.url)
+        r.fulfill(status=404, body='')
+    pg.route('**/assets/Team-*.js', missing)
+    pg.on('request', lambda r: docs.append(r.url) if r.is_navigation_request() else None)
+    pg.locator('[data-testid=wm-side] a[href="/team"]').click()
+    recovered = until(pg, lambda: docs == [M + '/team'])
+    if recovered: pg.wait_for_function("() => performance.getEntriesByType('navigation')[0].type === 'reload' && document.querySelector('[data-testid=wm-side]')")
+    pg.go_back()
+    editor.wait_for()
+    check('换版自动恢复后返回同一会话，没发出的字还在，也没代发', recovered and len(misses) == 1 and pg.url == original
+          and until(pg, lambda: editor.inner_text().strip() == phrase) and len(ctl()['got']) == sent_before,
+          [recovered, len(misses), editor.inner_text().strip(), len(ctl()['got']) - sent_before])
+    pg.context.close()
+
     # —— 说完了你还没看、都看过了、钉住：记在这个浏览器里 ——
     ctl(row=['甲', 1, {'status': 'running'}]); pg = page(cfg['owner'], clock=True); pg.goto(M + '/sessions')
     fresh = lambda: in_part(pg, 'unread')

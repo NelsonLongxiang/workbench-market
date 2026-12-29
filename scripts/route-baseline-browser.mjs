@@ -880,7 +880,7 @@ export async function auditRuntimeAppRoutes(
             // The route audit uses esbuild without Vite transforms. Dialog registration is covered separately by the Vite dialog contract test.
             build.onResolve({ filter: /^\.\/builtin-dialogs\.ts$/ }, (args) => basename(dirname(args.importer)) === 'cordis-shell'
               ? { path: 'builtin-dialogs', namespace: 'shim' } : null);
-            build.onLoad({ filter: /^builtin-dialogs$/, namespace: 'shim' }, () => ({ contents: 'export const builtinDialogComponents = new Map();', loader: 'js' }));
+            build.onLoad({ filter: /^builtin-dialogs$/, namespace: 'shim' }, () => ({ contents: 'export const builtinDialogLoaders = new Map();', loader: 'js' }));
             build.onResolve({ filter: /\.css$/ }, () => ({ path: 'empty-css', namespace: 'empty' }));
             build.onLoad({ filter: /.*/, namespace: 'empty' }, () => ({ contents: 'module.exports = {};', loader: 'js' }));
             build.onResolve({ filter: /^(?:antd(?:\/.*)?|@ant-design\/.*|echarts(?:\/.*)?)$/ }, (args) => ({ path: args.path, namespace: 'ui-stub' }));

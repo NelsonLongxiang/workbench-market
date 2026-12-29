@@ -1757,6 +1757,10 @@ button.wm-ss-row { cursor: pointer; }
 .wm-ss-pad { margin: 0; padding: var(--wm-space-4); }
 /* 过程还没取来，先摆着清单上带的最后一句 */
 .wm-ss-first { flex: none; max-height: 45vh; overflow: auto; }
+/* 选择题先到、对话还在加载时，预览和加载提示共用对话区的高度，保留题目和操作按钮。 */
+.wm-ss-todo:not([hidden]):has(.wm-choose) ~ .wm-ss-first { max-height: 12vh; padding-block: var(--wm-space-1); }
+.wm-ss-todo:not([hidden]):has(.wm-choose) ~ .wm-ss-pad[role="status"] { padding-block: var(--wm-space-1); }
+.wm-ss-todo:not([hidden]):has(.wm-choose) ~ :is(.wm-ss-first, .wm-ss-pad[role="status"]) ~ .wm-ss-chat { flex-basis: 128px; min-height: 128px; }
 .wm-ss-chat { flex: 1; min-height: 0; padding: 0 var(--wm-space-4); container-type: size; }
 /* 上游的对话面板按「有确定高度的盒子」排：自己滚动消息，输入框贴底 */
 .wm-ss-chat > div, .wm-ss-chat [data-testid=seat-conversation-frame] { height: 100%; }
