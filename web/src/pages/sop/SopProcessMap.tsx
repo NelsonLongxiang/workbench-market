@@ -5,6 +5,7 @@ import { processColumns, type ProcessNode, type SopProcess } from '../../../../s
 import type { SopApp, SopDefinition } from '../../types';
 import { ProcessDiagram, type DiagramLane, type Lane, type ProcessItem } from './ProcessDiagram';
 import ProcessTerms from './ProcessTerms';
+import ProcessDelivery from './ProcessDelivery';
 import './sop-process.css';
 
 function diagram(map: SopProcess) {
@@ -34,7 +35,7 @@ function diagram(map: SopProcess) {
   return { lanes, items };
 }
 
-function ProcessView({ map, steps }: { map: SopProcess; steps: SopDefinition['steps'] }) {
+function ProcessView({ map, steps, version }: { map: SopProcess; steps: SopDefinition['steps']; version: string }) {
   const [params, setParams] = useSearchParams();
   const { state } = useLocation();
   const { lanes, items } = useMemo(() => diagram(map), [map]);
@@ -63,6 +64,7 @@ function ProcessView({ map, steps }: { map: SopProcess; steps: SopDefinition['st
     <div className="wm-proc-summary">
       <strong>{titles?.length ? titles.join('、') + ' · ' : ''}{map.goal}</strong>
       <span>箭头为依赖，虚线为对应</span>
+      <ProcessDelivery graph={map} version={version} locate={(kind, node) => choose(items.get(kind + '.' + node.key)!)} />
       <ProcessTerms />
     </div>
     {map.note && <div className="wm-proc-note">{map.note}</div>}
@@ -114,7 +116,8 @@ export default function SopProcessMap({ sop, definition, error, retry }: Props) 
   const mismatch = definition && (definition.slug !== sop.slug || definition.version !== sop.active_version
     || definition.active_version !== sop.active_version || definition.status !== sop.status);
   if (definition?.process_map && !mismatch && !error) {
-    return <ProcessView key={sop.slug + ':' + definition.version} map={definition.process_map} steps={definition.steps} />;
+    return <ProcessView key={sop.slug + ':' + definition.version} map={definition.process_map} steps={definition.steps}
+      version={sop.title + ' · 第 ' + definition.version + ' 版'} />;
   }
   const reason = error || (mismatch ? '流程版本已变化，请重新读取当前定义。' : definition?.process_map_error);
   return <Alert type={reason ? 'warning' : 'info'} showIcon message={reason || '本版仅提供步骤，未声明业务与工作的依赖关系。'}

@@ -58,11 +58,32 @@ with sync_playwright() as p:
     ])
     source = dict(id=33, parent_id=0, meta_domain_id='meta-methodology', name='核对办法', knowledge=[
         dict(id=55, domain_id=33, term='读数 <b>按原件</b>', definition='逐项对照原始记录', version=4),
+        dict(id=56, domain_id=33, term='分项核对', definition='依次核对各项要求，并保存核对记录。', version=2),
     ])
     tree = dict(meta_domains=[dict(id='meta-ontology', name='概念与本体', status='active'),
                               dict(id='meta-methodology', name='方法论', status='active')], domains=[source,
         dict(domain, parent_id=12, id=29, knowledge=[dict(id=40, domain_id=29, term='业务流程', definition='同名子领域')]), domain])
     pg.route(tree_url, lambda r: r.fulfill(json=tree))
+    combined = b.new_page(viewport={'width': 1366, 'height': 768})
+    combined.set_default_timeout(10000)
+    combined.goto(M + '/market')
+    combined.locator('.wm-mkt-paired').first.wait_for()
+    combined.locator('.wm-mkt-loading').wait_for(state='hidden')
+    paired = combined.locator('.wm-mkt-cell', has_text='机柜验收')
+    expect(paired).to_have_count(1)
+    expect(paired.get_by_test_id('mkt-card')).to_have_attribute('href', f'/sops/{SLUG}?tab=process')
+    expect(paired.get_by_test_id('mkt-detail')).to_have_text('工作台详情')
+    for width, height in [(1366, 768), (1093, 614)]:
+        combined.set_viewport_size({'width': width, 'height': height})
+        check(f'{width} 合并后看图和工作台详情都可点到', paired.evaluate("""el => {
+          const detail = el.querySelector('.wm-mkt-detail'), a = detail.getBoundingClientRect();
+          const b = el.querySelector('.wm-mkt-go').getBoundingClientRect();
+          return a.width>=32 && a.height>=32 && b.right<a.left && document.documentElement.scrollWidth <= innerWidth+1
+            && detail.contains(document.elementFromPoint(a.left+a.width/2, a.top+a.height/2));
+        }"""))
+        if os.environ.get('WM_SHOT'):
+            combined.screenshot(animations='disabled', path=os.environ['WM_SHOT'] + f'/combined-{width}.png')
+    combined.close()
     for width, height in [(1366, 768), (1093, 614)]:
         pg.set_viewport_size({'width': width, 'height': height})
         pg.goto(M + '/market?k=流程')
@@ -77,6 +98,30 @@ with sync_playwright() as p:
               directory.get_by_test_id('mkt-card').count() == 1 and '1 项工作流程暂未关联业务' in directory.inner_text())
         if os.environ.get('WM_SHOT'):
             pg.screenshot(animations='disabled', path=os.environ['WM_SHOT'] + f'/catalog-{width}.png')
+        cell.get_by_test_id('flow-delivery').click()
+        sheet = pg.get_by_test_id('delivery-sheet')
+        expect(sheet).to_contain_text('待确认 2 项')
+        check(f'{width} 交付说明分清输入、结果和验收规则，待确认事项可追溯',
+              all(s in sheet.inner_text() for s in ['使用方提交', '安装班组', '自检记录', '签收凭据', '使用方核对', '检查单采用哪个版本'])
+              and sheet.evaluate('e => e.scrollWidth <= e.clientWidth + 1') and not no_private(sheet.inner_text()))
+        if os.environ.get('WM_SHOT'):
+            pg.screenshot(animations='disabled', path=os.environ['WM_SHOT'] + f'/delivery-{width}.png')
+        sheet.locator('.wm-delivery-questions button', has_text='通电自检').click()
+        expect(pg.locator('[data-flow-id="work.selftest"]')).to_have_attribute('aria-pressed', 'true')
+        pg.get_by_test_id('sop-process').get_by_test_id('flow-delivery').click()
+        sheet.locator('.wm-delivery-questions button', has_text='接收确认').click()
+        expect(pg.locator('[data-flow-id="business.accept"]')).to_have_attribute('aria-pressed', 'true')
+        pg.get_by_text('返回流程目录', exact=True).click()
+        directory.get_by_test_id('flow-view-pending').click()
+        issues = directory.get_by_test_id('flow-questions').get_by_role('link')
+        expect(issues).to_have_count(2)
+        if os.environ.get('WM_SHOT'):
+            pg.screenshot(animations='disabled', path=os.environ['WM_SHOT'] + f'/questions-{width}.png')
+        issues.filter(has_text='接收人待确认').click()
+        expect(pg.locator('[data-flow-id="business.accept"]')).to_have_attribute('aria-pressed', 'true')
+        pg.get_by_text('返回流程目录', exact=True).click()
+        expect(directory.get_by_test_id('flow-view-pending')).to_have_attribute('aria-pressed', 'true')
+        check(f'{width} 两处交付说明、待确认列表都能定位并返回', issues.count() == 2)
         pg.get_by_test_id('flow-view-work').click()
         expect(directory.get_by_test_id('mkt-card')).to_have_count(2)
         expect(cell.get_by_test_id('flow-peer')).to_contain_text('设备交付与接收')
@@ -129,7 +174,7 @@ with sync_playwright() as p:
             check('点击方法名才读有效解释，带来源和词条版本', '方法论 / 核对办法' in dialog.inner_text()
                   and '词条第 4 版' in dialog.inner_text() and '<b>按原件</b>' in dialog.inner_text())
             escape_dialog(pg)
-            duplicate = dict(source, id=34, name='另一个领域', knowledge=[dict(source['knowledge'][0], domain_id=34, id=56)])
+            duplicate = dict(source, id=34, name='另一个领域', knowledge=[dict(source['knowledge'][0], domain_id=34, id=57)])
             pg.route(tree_url, lambda r: r.fulfill(json=dict(tree, domains=[source, duplicate])), times=1)
             flow.get_by_test_id('process-method').click()
             expect(dialog).to_contain_text('未找到唯一有效的词条')
@@ -167,6 +212,73 @@ with sync_playwright() as p:
     box.fill('通电自检')
     expect(directory.get_by_test_id('flow-peer')).to_have_attribute('href', re.compile(r'node=business\.power&v=1'))
     check('从步骤跳到关联业务时定位对应环节', '匹配步骤' in process.inner_text())
+    before_menu = sum('/knowledge-tree/tree' in u for u in reqs)
+    directory.get_by_test_id('flow-method-menu').click()
+    pg.get_by_role('menuitem', name='分项核对').click()
+    expect(box).to_have_value('分项核对')
+    expect(directory.get_by_test_id('flow-hits').get_by_role('link')).to_have_count(2)
+    check('鼠标点选本版方法，无须额外读取知识树', before_menu == sum('/knowledge-tree/tree' in u for u in reqs))
+    for term, key in [('安装班组', 'work.pos'), ('自检结果并归档', 'work.selftest'), ('设备主管', 'business.scope'),
+                      ('检查单采用', 'work.selftest'), ('分项核对', 'business.mount')]:
+        box.fill(term)
+        expect(directory.locator(f'.wm-dir-hits a[href*="node={key}&"]')).to_have_count(1)
+    check('输入、规则、角色、待确认、方法都能搜索，一个流程列出两层命中',
+          directory.get_by_test_id('flow-hits').get_by_role('link').count() == 2 and directory.get_by_test_id('mkt-card').count() == 1)
+    # 词条前还有其他词，直达时应滚到要核对的那一条。关闭和反查都不需要写权限。
+    state = json.loads(Path(sys.argv[1]).with_name('tree-state.json').read_text(encoding='utf-8'))
+    pg.route(M + '/api/knowledge-tree/state', lambda r: r.fulfill(json=state))
+    pg.route(M + '/api/knowledge-tree/rings', lambda r: r.fulfill(json=dict(events=[], contributors=[])))
+    words = [dict(id=i, term=t, domain_id=33, definition=d, version=1) for i, t, d in [
+        (51, '交叉检查', '由另一位检查员复核记录。'), (52, '取样检查', '按计划从每批选取样本。'), (53, '交接记录', '留下交接时间与对应的清单。')]]
+    words.append(source['knowledge'][1])
+    topic = dict(source, depth=1, knowledge_count=4, created_by_name='设备组', created_at=1735000000000,
+                 knowledge=[dict(k, created_by_name='设备组') for k in words])
+    full_tree = dict(max_depth=1, meta_domains=[dict(tree['meta_domains'][1], meta_term='检查方法', meta_def='检查时采用的办法。')],
+                     domains=[topic], matched_ids=None)
+    def tree_page(r):
+        r.fulfill(json=full_tree)
+    pg.route(tree_url, tree_page)
+    pg.add_init_script('window.__WM_KT_FORCE_NO_WEBGL__ = true')
+    for width, height in [(1366, 768), (1093, 614)]:
+        pg.set_viewport_size({'width': width, 'height': height})
+        pg.goto(M + '/market?k=流程&q=分项核对')
+        hits = directory.get_by_test_id('flow-hits').get_by_role('link')
+        expect(hits).to_have_count(2)
+        hits.filter(has_text='检查安装').click()
+        expect(node('business.mount')).to_have_attribute('aria-pressed', 'true')
+        flow.get_by_test_id('process-method').click()
+        expect(dialog).to_contain_text('依次核对各项要求')
+        dialog.get_by_role('link', name='打开知识树').click()
+        target = pg.get_by_test_id('kt-flow-56')
+        expect(target).to_be_in_viewport()
+        expect(pg.locator('.wm-kt-linked')).to_contain_text('分项核对')
+        check(f'{width} 从方法直达对应词条，不改变知识树', 'entry=56' in pg.url and not pg.locator('.wm-kt-linked button').count())
+        if os.environ.get('WM_SHOT'):
+            pg.screenshot(animations='disabled', path=os.environ['WM_SHOT'] + f'/entry-{width}.png')
+        target.click()
+        expect(pg.get_by_test_id('method-filter')).to_contain_text('分项核对')
+        expect(hits).to_have_count(2)
+        check(f'{width} 从词条只查精确方法引用，目录不溢出，两层各一处',
+              'method=56' in pg.url and pg.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+              and hits.evaluate_all('els => els.every(e=>e.offsetHeight >= 32 && e.offsetWidth >= 32)'))
+        if os.environ.get('WM_SHOT'):
+            pg.screenshot(animations='disabled', path=os.environ['WM_SHOT'] + f'/references-{width}.png')
+        hits.filter(has_text='机位确认').click()
+        expect(node('work.pos')).to_have_attribute('aria-pressed', 'true')
+        pg.get_by_text('返回流程目录', exact=True).click()
+        expect(hits).to_have_count(2)
+        expect(pg.get_by_test_id('method-filter')).to_contain_text('分项核对')
+    pg.route(tree_url, lambda r: r.fulfill(json=dict(full_tree, domains=[topic, dict(topic, id=45,
+             knowledge=[dict(words[-1], id=72, domain_id=45)])])), times=1)
+    pg.reload()
+    expect(pg.get_by_text('未找到唯一有效的词条', exact=False)).to_be_visible()
+    check('重名时反查不显示错误的全量结果', not directory.count())
+    pg.get_by_role('button', name='重新读取').click()
+    expect(hits).to_have_count(2)
+    pg.unroute(tree_url, tree_page)
+    pg.get_by_role('button', name='清除条件').click()
+    expect(pg.get_by_test_id('method-filter')).to_have_count(0)
+    check('清除反查条件回到普通目录', 'method=' not in pg.url)
     box.fill('')
     pg.get_by_test_id('flow-view-business').click()
     expect(process).to_contain_text('设备交付与接收')

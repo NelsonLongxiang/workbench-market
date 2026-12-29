@@ -5,7 +5,8 @@ import { AimOutlined, ApartmentOutlined, ArrowRightOutlined, InboxOutlined, Link
 import { api } from '../../api';
 import type { SopDefinition } from '../../types';
 import { NO_DESCRIPTION, type MarketCard } from '../../market-view';
-import { flowDirectory, findFlows, flowLink, type FlowKind, type Listing } from '../../process-directory';
+import { flowDirectory, findFlows, flowHit, flowLink, flowQuestions, nodeLink, type FlowKind, type Listing } from '../../process-directory';
+import { FlowExtras, MethodFilter, MethodMenu, laneLabel } from './FlowReferences';
 import ProcessTerms from '../sop/ProcessTerms';
 import './process-directory.css';
 
@@ -13,7 +14,7 @@ interface Props {
   cards: MarketCard[];
   query: string;
   view: string | null;
-  switchView: (view: FlowKind) => void;
+  switchView: (view: FlowKind | 'pending') => void;
   page: number;
   turn: (page: number) => void;
   filters: ReactNode;
@@ -84,8 +85,7 @@ function FlowLink({ item, matches, from }: {
   const peer = !!from;
   const location = useLocation();
   const business = item.kind === 'business';
-  const match = matches.get(item.id);
-  const hit = from?.kind === 'work' && match?.source.card.key !== from.id ? undefined : match?.node;
+  const hit = flowHit(item, matches, from)?.node;
   const summary = meta(item);
   return <Link className={`wm-dir-link wm-dir-${item.kind} ${peer ? 'wm-dir-peer' : 'wm-dir-main'}`}
     to={flowLink(item, matches, from)} state={{ flowDirectory: location.search }}
@@ -110,33 +110,67 @@ function FlowLink({ item, matches, from }: {
   </Link>;
 }
 
-export default function ProcessDirectory({ cards, query, view, switchView, page, turn, filters, empty, retry }: Props) {
-  const loaded = useDirectory(cards);
-  const entries = loaded?.entries;
-  const result = useMemo(() => entries && findFlows(entries, query), [entries, query]);
-  if (!loaded || !entries || !result) return <Skeleton active paragraph={{ rows: 4 }} />;
-  const mode: FlowKind = view === 'business' || view === 'work' ? view : result.business.length || loaded.waitingForMap ? 'business' : 'work';
+export default function ProcessDirectory(props: Props) {
+  const loaded = useDirectory(props.cards);
+  return <MethodFilter>{method => loaded ? <DirectoryResults {...props} loaded={loaded} method={method} />
+    : <Skeleton active paragraph={{ rows: 4 }} />}</MethodFilter>;
+}
+
+function DirectoryResults({ loaded, method, cards, query, view, switchView, page, turn, filters, empty, retry }: Props & {
+  loaded: NonNullable<ReturnType<typeof useDirectory>>; method?: string;
+}) {
+  const { entries } = loaded;
+  const { search } = useLocation();
+  const result = useMemo(() => findFlows(entries, query, method), [entries, query, method]);
+  const pending = useMemo(() => {
+    const questions = flowQuestions(entries);
+    if (!method && !query.trim()) return questions;
+    const nodes = new Set([...result.matches.values()].flat().map(m => m.node));
+    const sources = new Set([...result.matches].flatMap(([id, hits]) => hits.some(h => !h.node)
+      ? entries.get(id)!.sources.map(s => s.card.key) : []));
+    return questions.filter(q => nodes.has(q.node) || sources.has(q.source.card.key));
+  }, [entries, result, query, method]);
+  const directWork = method && result.work.length && !result.business.some(e => result.matches.has(e.id));
+  const mode: FlowKind = view === 'business' || view === 'work' ? view
+    : !directWork && (result.business.length || loaded.waitingForMap) ? 'business' : 'work';
   const business = mode === 'business';
+  const asking = view === 'pending';
   const list = result[mode], relatedLabel = business ? '支撑该业务的工作流程' : '关联的业务流程';
   const loose = result.work.filter(item => !item.related.length && !item.unavailable);
   const unavailable = [...entries.values()].filter(e => e.unavailable).length;
-  const current = Math.min(page, Math.max(1, Math.ceil(list.length / pageSize)));
-  const subtitle = loaded.pending ? '' : !cards.length ? empty : query.trim() ? '没找到匹配的' + labels[mode]
+  const total = asking ? pending.length : list.length;
+  const current = Math.min(page, Math.max(1, Math.ceil(total / pageSize)));
+  const subtitle = loaded.pending ? '' : !cards.length ? empty
+    : asking ? '当前范围内没有标注待确认的事项。'
+    : method && !result.matches.size ? '当前可见流程中没有匹配的引用。'
+    : query.trim() || method ? '没找到匹配的' + labels[mode]
     : '暂未登记业务流程，可以切换到工作流程查看步骤。';
   return <section className="wm-dir" data-testid="flow-directory" aria-label="流程目录">
     <div className="wm-dir-toolbar">
       <div role="group" aria-label="切换流程视角" className="wm-dir-switch">
         {kinds.map(kind => <button type="button" key={kind} className={'wm-dir-' + kind}
-          data-testid={'flow-view-' + kind} aria-pressed={mode === kind} onClick={() => switchView(kind)}>
+          data-testid={'flow-view-' + kind} aria-pressed={!asking && mode === kind} onClick={() => switchView(kind)}>
           {labels[kind]} <span>{result[kind].length}</span>
         </button>)}
+        <button type="button" className="wm-dir-pending" data-testid="flow-view-pending"
+          aria-pressed={asking} onClick={() => switchView('pending')}>待确认 <span>{pending.length}</span></button>
       </div>
-      <div className="wm-dir-options">{filters}<ProcessTerms /></div>
+      <div className="wm-dir-options">{!method && <MethodMenu entries={entries} />}{filters}<ProcessTerms /></div>
     </div>
     {loaded.pending > 0 && <div className="wm-mkt-loading" role="status">还有 {loaded.pending} 项流程正在读取…</div>}
     {unavailable > 0 && <Alert type="warning" showIcon message={`${unavailable} 项流程的定义或关联暂不可用，仍可查看其余流程。`}
       action={<Button size="small" onClick={retry}>重新读取</Button>} />}
-    {list.length > 0 ? <>
+    {asking && total > 0 ? <div className="wm-dir-questions" data-testid="flow-questions">
+      {pending.slice((current - 1) * pageSize, current * pageSize).map(({ kind, source, node }) => {
+        const href = nodeLink(kind, { source, node });
+        return <Link className={'wm-dir-question wm-dir-' + kind} key={href} to={href} state={{ flowDirectory: search }}>
+          <span>{laneLabel[kind]} · {node.title}</span>
+          <b>{node.pending}</b>
+          <span>{[source.card.name, source.card.caption, node.owner && '负责 · ' + node.owner].filter(Boolean).join(' · ')}</span>
+          <ArrowRightOutlined />
+        </Link>;
+      })}
+    </div> : !asking && list.length > 0 ? <>
       <div className="wm-dir-labels">
         <span>{business ? <AimOutlined /> : <ApartmentOutlined />} {business ? '业务目标与交付物' : '工作任务与结果'}</span>
         <span><LinkOutlined /> {relatedLabel}</span>
@@ -150,14 +184,15 @@ export default function ProcessDirectory({ cards, query, view, switchView, page,
             {item.related.map(id => <FlowLink key={id} item={entries.get(id)!} matches={result.matches} from={item} />)}
           </> : <span className="wm-dir-plain">{item.unavailable ? '关联暂不可用' : '暂未关联业务流程'}</span>}
         </div>
+        <FlowExtras item={item} entries={entries} matches={result.matches} />
       </section>)}
     </> : subtitle && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={subtitle} />}
-    {business && loose.length > 0 && <div className="wm-dir-loose">
+    {!asking && business && loose.length > 0 && <div className="wm-dir-loose">
       <span>{loose.length} 项工作流程暂未关联业务</span>
       <Button type="link" onClick={() => switchView('work')}>查看工作流程 <ArrowRightOutlined /></Button>
     </div>}
-    {list.length > pageSize && <div className="wm-mkt-pager" data-testid="mkt-pager">
-      <Pagination current={current} pageSize={pageSize} total={list.length} showSizeChanger={false} onChange={turn} />
+    {total > pageSize && <div className="wm-mkt-pager" data-testid="mkt-pager">
+      <Pagination current={current} pageSize={pageSize} total={total} showSizeChanger={false} onChange={turn} />
     </div>}
   </section>;
 }

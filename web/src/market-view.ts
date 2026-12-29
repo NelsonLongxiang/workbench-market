@@ -68,7 +68,11 @@ export interface MarketCard {
   /** 卡片底部右边的去处 */
   href: string;
   /** 市场只索引当前发布版。任务入口留在交付空间的执行记录。 */
-  sop?: { slug: string; version: number };
+  sop?: { slug: string; version: number; workbenchId?: number };
+  /** 只记录核对过的本站规程标识，卡片和链接不携带原始登记地址。 */
+  registeredSop?: string;
+  /** 仅在「全部」合并展示，保留工作台原名、搜索线索和详情入口。 */
+  workbench?: MarketCard;
   /** 有同版流程图时直达双层图，旧版仍可查步骤。 */
   processMap?: boolean;
   action: '打开' | '查看';
@@ -93,6 +97,11 @@ export function usableIcon(icon: unknown): string | null {
 
 /** 没开定期巡检时不用这里的说法：管理页和详情页写上次什么时候测的、通不通（StatusBadge 的 lastCheck） */
 const HEALTH: Record<string, string> = { up: '在线', down: '离线', unknown: '还没检查过', pending: '待对应' };
+function registeredSop(url: string, origin: string) {
+  if (!origin || typeof url !== 'string' || !(url.startsWith('/sop/') || url.startsWith(origin + '/sop/'))) return;
+  const path = url.startsWith('/') ? url : url.slice(origin.length);
+  return /^\/sop\/([a-zA-Z0-9_-]+)\/$/.exec(path)?.[1];
+}
 export function healthLabel(status: unknown): string {
   return HEALTH[String(status)] ?? '还没检查过';
 }
@@ -111,6 +120,7 @@ export function workbenchCards(list: unknown, origin = '', patrolOff = false): M
       const checkedAt = usage && typeof w.last_checked_at === 'string' && w.last_checked_at.trim() ? w.last_checked_at.trim() : '';
       return {
         key: `wb-${w.id}`, kind: '工作台' as const,
+        registeredSop: registeredSop(w.url, origin),
         icon: icon ?? initialOf(w.name), initial: !icon,
         testDemo: isTestOrDemo(w.name, String(w.description ?? ''), Array.isArray(w.tags) ? w.tags : []),
         name: w.name, caption: String(w.category ?? '').trim(),
@@ -154,9 +164,24 @@ export function sopCards(list: unknown, running: Map<string, number> | null): Ma
         // 有在办的才写；没有、读不到都不写
         usage: n > 0 ? `在办 ${n} 件` : '',
         href: `/sops/${encodeURIComponent(s.slug)}`, action: '查看' as const,
-        sop: { slug: s.slug, version: s.active_version },
+        sop: { slug: s.slug, version: s.active_version, ...(s.workbench_id && Number.isSafeInteger(s.workbench_id) && s.workbench_id > 0
+          ? { workbenchId: s.workbench_id } : {}) },
       };
     });
+}
+
+/** 只整合两份清单中都可见且绑定、登记目标一致的入口。单侧慢或不可见时保持另一侧可用。 */
+export function combineEntrances(cards: MarketCard[]): MarketCard[] {
+  const benches = new Map(cards.filter(c => c.kind === '工作台' && c.registeredSop).map(c => [c.key, c]));
+  if (!benches.size) return cards;
+  const paired = new Set<MarketCard>();
+  const merged = cards.map(card => {
+    const bench = card.sop?.workbenchId && benches.get('wb-' + card.sop.workbenchId);
+    if (!bench || bench.registeredSop !== card.sop?.slug) return card;
+    paired.add(bench);
+    return { ...card, workbench: bench };
+  });
+  return merged.filter(card => !paired.has(card));
 }
 
 /** 只列有版本的技能（没有版本的拿不到、装不上） */
@@ -203,7 +228,7 @@ export function sectionsOf(cards: MarketCard[], every: boolean, row: number): Ma
 const TOPICS = ['财务', '采购', '产品', '库存', '物流', '运营', '销售', '多平台', '工厂', '客服', '人事', '报告', '看板', '任务', '运维'];
 export const TOPICS_MAX = 6;
 export function inTopic(c: MarketCard, word: string): boolean {
-  return [c.name, c.caption, ...c.tags].some((s) => s.includes(word));
+  return [c.name, c.caption, ...c.tags].some((s) => s.includes(word)) || !!c.workbench && inTopic(c.workbench, word);
 }
 export function topicsOf(cards: MarketCard[], row: number): { word: string; n: number }[] {
   if (cards.length <= row * PAGE_ROWS) return []; // 一屏看得完，不用筛
@@ -215,7 +240,8 @@ export function topicsOf(cards: MarketCard[], row: number): { word: string; n: n
 export function filterCards(cards: MarketCard[], query: string | null | undefined): MarketCard[] {
   const q = String(query ?? '').trim().toLowerCase();
   if (!q) return cards;
-  return cards.filter((c) => [c.name, c.caption, c.description, ...c.tags].some((s) => s.toLowerCase().includes(q)));
+  const hit = (c: MarketCard) => [c.name, c.caption, c.description, ...c.tags].some((s) => s.toLowerCase().includes(q));
+  return cards.filter(c => hit(c) || !!c.workbench && hit(c.workbench));
 }
 
 /** 搜索词没命中的空状态说明 */

@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /** 工作台市场页的纯函数单测（web/src/market-view.ts）：三个来源合成卡片、分类计数、读不到和空着时怎么说。数据都是合成的。 */
 import { readFileSync } from 'node:fs'
-import { flowDirectory, findFlows, flowLink } from '../web/src/process-directory.ts';
+import { flowDirectory, findFlows, flowLink, nodeLink, flowQuestions, deliveryPoints } from '../web/src/process-directory.ts';
+import { combineEntrances } from '../web/src/market-view.ts';
+import { methodEntry } from '../web/src/process-terms.ts';
 import { TOPICS_MAX, inTopic, topicsOf, COPY_PURPOSE_EXTRA, copyWorkbenchInitial, PURPOSE_PLACEHOLDER, PURPOSE_REQUIRED, purposeProblem, purposeRules, directoryCards, menuCockpits, isTestOrDemo, needsDescription, workbenchListParams, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillFileOf, skillHref, skillLink, skillOf, skillProblem, skillSlugs, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, PAGE_ROWS, sectionsOf, connectorCards, detailProblem, filterCards, findViews, viewIndexOf, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
 import { PAGE_SIZE, PAGING, paging } from '../web/src/paging.ts'
 
@@ -83,6 +85,55 @@ ok('只有明确提供流程图的版本显示图入口', sopCards([sop('a', { h
   const plain = findFlows(items, '数量检查');
   ok('没有图的流程也能定位同版步骤', plain.business.length === 0 && plain.work.length === 1
     && flowLink(plain.work[0], plain.matches) === '/sops/plain?tab=definition&step=count&v=1');
+}
+
+// 两侧都可见且确实指向同一规程时才整合。保留工作台分类的独立入口。
+{
+  const origin = 'https://market.example';
+  const bench = (url, more) => workbenchCards([wb(9, '工具别名', { url, tags: ['装箱'], ...more })], origin);
+  const flow = sopCards([sop('pack', { title: '包装', workbench_id: 9 })], null);
+  const correct = bench('/sop/pack/');
+  const one = combineEntrances([...correct, ...flow]);
+  ok('整合入口，保留流程与原工作台详情，分类数据不变', one.length === 1 && one[0].href === '/sops/pack'
+    && one[0].workbench?.href === '/use/9' && !flow[0].workbench && correct[0].kind === '工作台');
+  ok('工作台原名、主题与标签仍能查到同一流程', filterCards(one, '工具别名').length === 1
+    && filterCards(one, '装箱').length === 1 && inTopic(one[0], '装箱'));
+  ok('本站完整地址与路径都能核对', combineEntrances([...flow, ...bench(origin + '/sop/pack/')]).length === 1);
+  ok('同名异址、非本站、带参数、台号不同都保留', ['/sop/other/', 'https://other.example/sop/pack/', '/sop/pack/?run=1', '/use/9']
+    .every(url => combineEntrances([...bench(url, { name: '包装' }), ...flow]).length === 2)
+    && combineEntrances([...correct, ...sopCards([sop('pack', { workbench_id: 10 })], null)]).length === 2);
+  ok('过滤掉演示或停用项，单边入口不消失', combineEntrances(directoryCards([...correct, { ...flow[0], testDemo: true }], false, false))[0] === correct[0]
+    && !combineEntrances([...bench('/sop/pack/', { enabled: false }), ...flow])[0].workbench);
+}
+{
+  const node = (key, after = [], more = {}) => ({ key, title: key, after, input: '领用单', rule: '成对核对',
+    output: '清单' + key, method: '分件核验', owner: '装配岗', ...more });
+  const graph = { goal: '按时组装', business: [node('order'), node('approve', ['order'], { pending: '由谁签收' })],
+    work: [node('parts', [], { business: ['order'] }), node('one', ['parts'], { pending: '图纸版本', business: ['approve'] }),
+      node('two', ['parts'], { business: ['approve'], method: '分件核验细则' })] };
+  const cards = sopCards([sop('kit', { has_process_map: true })], null);
+  const data = { process_map: graph, steps: [], slug: 'kit', version: 1, active_version: 1, status: 'published' };
+  const entries = flowDirectory(cards, new Map([['sop-kit', data]]));
+  const exact = findFlows(entries, '', '分件核验');
+  const workHits = exact.matches.get('sop-kit');
+  ok('反查方法只认完整引用，保留全部命中和同版定位', exact.business.length === 1 && exact.work.length === 1
+    && workHits.length === 2 && nodeLink('work', workHits[1]).endsWith('node=work.one&v=1'));
+  ok('按输入、责任人、规则、方法、待确认文字查找，普通关键词允许部分匹配',
+    ['领用单', '装配岗', '成对核对', '分件', '待确认', '图纸版本'].every(q => findFlows(entries, q).work.length === 1)
+    && findFlows(entries, '分件').matches.get('sop-kit').length === 3
+    && !findFlows(entries, '', '分件').work.length);
+  const points = deliveryPoints(graph.work);
+  ok('并行末端分别列结果，来源由依赖确定，与数组顺序无关', points.start[0].key === 'parts'
+    && J(points.end.map(n => n.key)) === J(['one', 'two']) && deliveryPoints(graph.work.slice().reverse()).start[0].key === 'parts');
+  ok('待确认按版本和节点汇总，两层分别可追溯', J(flowQuestions(entries).map(x => x.node.pending).sort()) === J(['图纸版本', '由谁签收'].sort())
+    && !flowQuestions(flowDirectory(cards, new Map([['sop-kit', { ...data, active_version: 2 }]]))).length);
+  const term = { term: '分件核验', id: 9, domain_id: 3, definition: '逐件与清单比对' };
+  const tree = entries => ({ meta_domains: [{ id: 'meta', status: 'active' }],
+    domains: [{ meta_domain_id: 'meta', id: 3, knowledge: entries }] });
+  ok('从词条编号反查时核对有效范围，同名歧义或已撤回均不引用',
+    methodEntry(tree([term]), 9)?.term === term.term && !methodEntry(tree([term]), 2)
+    && !methodEntry(tree([term, { ...term, id: 10 }]), 9)
+    && !methodEntry(tree([{ ...term, status: 'withdrawn' }]), 9));
 }
 
 // 技能

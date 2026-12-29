@@ -22,7 +22,7 @@ import { isPatrolOff } from '../../bench-link-view';
 import FoundViews from './FoundViews';
 import ProcessDirectory from './ProcessDirectory';
 import { MissingDescriptionCard } from './MissingDescription';
-import { NO_DESCRIPTION, PAGE_ROWS, inTopic, shouldWarnMissingDescription, cardsOf, connectorCards, directoryCards, emptyText, filterCards, findViews, needsDescription, runningBySlug, searchEmptyText, sectionsOf, skillCards, sopCards, sourceProblem, tabFromQuery, tabsFor, topicsOf, viewIndexOf, workbenchCards } from '../../market-view';
+import { NO_DESCRIPTION, PAGE_ROWS, inTopic, shouldWarnMissingDescription, cardsOf, combineEntrances, connectorCards, directoryCards, emptyText, filterCards, findViews, needsDescription, runningBySlug, searchEmptyText, sectionsOf, skillCards, sopCards, sourceProblem, tabFromQuery, tabsFor, topicsOf, viewIndexOf, workbenchCards } from '../../market-view';
 import type { MarketCard, MarketKind, MarketSection, MarketTab, SourceResult, ViewIndex } from '../../market-view';
 
 const ok = (r: SourceResult | null): r is SourceResult => !!r && r.status >= 200 && r.status < 300;
@@ -48,16 +48,17 @@ const RECENT = '最近用过';
 const detailHref = (c: MarketCard): string | null => (c.kind === '工作台' && c.key.startsWith('wb-') ? `/market/wb/${c.key.slice(3)}` : null);
 
 function Card({ c }: { c: MarketCard }) {
-  const detail = detailHref(c);
+  const detail = detailHref(c.workbench ?? c);
   const href = c.sop ? c.href + (c.processMap ? '?tab=process' : '?tab=definition') : c.href;
   return (
-    <div className="wm-mkt-cell">
+    <div className={c.workbench ? 'wm-mkt-cell wm-mkt-paired' : 'wm-mkt-cell'}>
     <Link to={href} className="wm-mkt-card" data-testid="mkt-card" data-kind={c.kind}>
       <div className="wm-mkt-card-head">
         <span className={c.initial ? 'wm-mkt-ic wm-mkt-ic-initial' : 'wm-mkt-ic'} aria-hidden>{c.icon}</span>
         <span className="wm-mkt-name-box">
           <b className="wm-mkt-name" title={c.name}>{c.name}</b>
           {c.caption && <span className="wm-mkt-caption">{c.caption}{c.processMap && <span className="wm-mkt-layers">业务流程 · 工作流程</span>}</span>}
+          {c.workbench && c.workbench.name !== c.name && <span className="wm-mkt-caption" title={c.workbench.name}>工作台 · {c.workbench.name}</span>}
         </span>
       </div>
       {shouldWarnMissingDescription(c)
@@ -70,7 +71,8 @@ function Card({ c }: { c: MarketCard }) {
         <span className="wm-mkt-go">{c.sop ? (c.processMap ? '看流程' : '看步骤') : c.action} →</span>
       </div>
     </Link>
-    {detail && <Link to={detail} className="wm-mkt-detail" aria-label={`${c.name}的详情`} data-testid="mkt-detail">详情</Link>}
+    {detail && <Link to={detail} className="wm-mkt-detail" aria-label={c.workbench ? c.workbench.name + '的工作台详情' : c.name + '的详情'}
+      data-testid="mkt-detail">{c.workbench ? '工作台详情' : '详情'}</Link>}
     </div>
   );
 }
@@ -173,12 +175,14 @@ function Catalog({ admin }: { admin: boolean }) {
   ], [wb, sop, skill, conn, patrolOff, counts]);
   const byTab = useMemo(() => cardsOf(cards, tab), [cards, tab]);
   const listed = useMemo(() => directoryCards(byTab, showTestDemo, onlyNeedsDescription), [byTab, showTestDemo, onlyNeedsDescription]);
+  const catalog = useMemo(() => all ? combineEntrances(listed) : listed, [all, listed]);
   // 最近用过、主题：点一下筛，再点一下放开；记在地址里（?t=），刷新、从台里回来都还在
   const recent = useRecent(), recentHrefs = (recent ?? []).map((r) => r.path.split('/').slice(0, 3).join('/'));
-  const mine = recentHrefs.map((h) => listed.find((c) => c.href === h)).filter((c): c is MarketCard => !!c);
+  const mine = [...new Set(recentHrefs.map(h => catalog.find(c => c.href === h || c.workbench?.href === h))
+    .filter((c): c is MarketCard => !!c))];
   const topics = topicsOf(listed.filter((c) => c.kind === '工作台'), row);
   const t = params.get('t') ?? '', topic = t === RECENT ? (mine.length > 0 ? t : '') : topics.some((x) => x.word === t) ? t : '';
-  const narrowed = topic === RECENT ? mine : topic ? listed.filter((c) => inTopic(c, topic)) : listed;
+  const narrowed = topic === RECENT ? mine : topic ? catalog.filter(c => inTopic(c, topic)) : catalog;
   const shown = filterCards(narrowed, q);
   const page = Math.max(1, Number.parseInt(params.get('p') ?? '1', 10) || 1);
   /** 改地址里的一项；换了筛选从第一页看起 */
@@ -200,6 +204,7 @@ function Catalog({ admin }: { admin: boolean }) {
     .map(([k, r]) => ({ k, p: sourceProblem(k, r) }))
     .filter((x) => x.p);
   const pick = (t: MarketTab) => {
+    if (t === tab) return;
     const next = new URLSearchParams();
     if (t !== '全部') next.set('k', t);
     if (t === '流程') {
@@ -231,7 +236,7 @@ function Catalog({ admin }: { admin: boolean }) {
         <input
           type="search"
           className="wm-input wm-mkt-search"
-          placeholder={viewsHere ? '搜名称、说明、标签、数据视图…' : tab === '流程' ? '搜索流程、交付物或步骤…' : '搜索名称、说明或标签…'}
+          placeholder={viewsHere ? '搜名称、说明、标签、数据视图…' : tab === '流程' ? '搜流程、方法、规则、交付物…' : '搜索名称、说明或标签…'}
           aria-label="搜索市场"
           data-testid="mkt-search"
           value={q}
