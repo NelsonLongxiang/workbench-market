@@ -48,12 +48,13 @@ def walk(p):
     box = lambda pg: pg.locator('[data-composer-input]').first
     send_btn = lambda pg: pg.locator('[data-composer-card] [aria-label*=发送]:visible')
     dock = lambda pg: pg.locator('[data-queue-dock]')
+    dock_text = lambda pg: '\n'.join(dock(pg).all_inner_texts())
     q_items = lambda pg: T(pg, 'seat-conversation-queued-item')
-    q_texts = lambda pg: [el.locator('.wm-chat-queue-text').inner_text().strip() for el in q_items(pg).all()]
+    q_texts = lambda pg: [t.strip() for t in pg.locator('[data-testid="seat-conversation-queued-item"] .wm-chat-queue-text').all_inner_texts()]
     rec_btns = lambda pg: T(pg, 'seat-conversation-recall')
     rec_status = lambda pg: T(pg, 'seat-conversation-recall-status').all_inner_texts()
     how = lambda pg: T(pg, 'session-how')
-    picked = lambda pg: how(pg).locator('.ant-segmented-item-selected').inner_text()
+    picked = lambda pg: (lambda a: a[0] if len(a) == 1 else None)(how(pg).locator('.ant-segmented-item-selected').all_inner_texts())
     said_el = lambda pg: pg.locator('[data-chat-flow-kind=user], [data-chat-flow-kind=assistant-step]')
 
     def report(pg, sid, state='working', **more):
@@ -95,8 +96,8 @@ def walk(p):
 
     MSG1 = send_text(pg, '第一句待撤回')
     check('发出排队消息后显示「排着」与「撤回」按钮',
-          until(pg, lambda: q_texts(pg) == [MSG1] and rec_btns(pg).count() == 1 and '排着' in dock(pg).inner_text()),
-          [q_texts(pg), rec_btns(pg).count(), dock(pg).inner_text() if dock(pg).count() else ''])
+          until(pg, lambda: q_texts(pg) == [MSG1] and rec_btns(pg).count() == 1 and '排着' in dock_text(pg)),
+          [q_texts(pg), rec_btns(pg).count(), dock_text(pg)])
     shot(pg, 'recall-queued_1366x768.png')
 
     # 空输入框点撤回 -> 拿走、写撤回了、原文自动回输入框
@@ -124,7 +125,7 @@ def walk(p):
     # —— 3) 排着 3 句 → 展开只撤中间一句 → 其余次序不变；刷新与换电脑（新 context 零 localStorage）仍看得到、停下以后仍能撤 ——
     A = send_text(pg, '排队甲-第一'); until(pg, lambda: q_items(pg).count() == 1)
     B = send_text(pg, '排队乙-第二'); until(pg, lambda: T(pg, 'seat-conversation-queue-toggle').count() == 1)
-    C = send_text(pg, '排队丙-第三'); until(pg, lambda: '3' in T(pg, 'seat-conversation-queue-toggle').inner_text())
+    C = send_text(pg, '排队丙-第三'); until(pg, lambda: any('3' in t for t in T(pg, 'seat-conversation-queue-toggle').all_inner_texts()))
     T(pg, 'seat-conversation-queue-toggle').click()
     check('排着 3 句时展开按次序列出甲→乙→丙', until(pg, lambda: q_texts(pg) == [A, B, C]), q_texts(pg))
     shot(pg, 'recall-multi3_1366x768.png')
@@ -184,7 +185,7 @@ def walk(p):
     # 那台做不到（cannot.recall: no-server）-> 不给撤回按钮，写原因
     report(pg, CODEX_ID, state='working', can=['read', 'say', 'queue'], cannot={'steer': 'no-server', 'stop': 'no-server', 'recall': 'no-server'})
     check('那台做不到时收起「撤回」按钮并写明原因，不给点了没用的按钮',
-          until(pg, lambda: rec_btns(pg).count() == 0 and T(pg, 'seat-conversation-no-recall').count() == 1 and '共用服务' in T(pg, 'seat-conversation-no-recall').inner_text()),
+          until(pg, lambda: rec_btns(pg).count() == 0 and (lambda a: len(a) == 1 and '共用服务' in a[0])(T(pg, 'seat-conversation-no-recall').all_inner_texts())),
           [rec_btns(pg).count(), T(pg, 'seat-conversation-no-recall').all_inner_texts()])
     shot(pg, 'recall-cannot_1366x768.png')
 
@@ -195,8 +196,8 @@ def walk(p):
     ctl(markLost=[CODEX_ID, c_said, 'unsure'])
     pg.clock.fast_forward(6_000); pg.wait_for_timeout(400)
     check('FIRST-175：lost=unsure 写「说不准」且不写「没送进去」，给「放回输入框」与「不要了」',
-          until(pg, lambda: '说不准' in dock(pg).inner_text() and '没送进去' not in dock(pg).inner_text() and T(pg, 'seat-conversation-lost-put').count() == 1 and T(pg, 'seat-conversation-lost-drop').count() == 1),
-          dock(pg).inner_text())
+          until(pg, lambda: '说不准' in dock_text(pg) and '没送进去' not in dock_text(pg) and T(pg, 'seat-conversation-lost-put').count() == 1 and T(pg, 'seat-conversation-lost-drop').count() == 1),
+          dock_text(pg))
     shot(pg, 'recall-lost-unsure_1366x768.png')
     T(pg, 'seat-conversation-lost-put').click()
     check('lost 项点「放回输入框」把原文放进框里', until(pg, lambda: C in box(pg).inner_text()), box(pg).inner_text())
@@ -204,8 +205,8 @@ def walk(p):
     ctl(markLost=[CODEX_ID, c_said, 'busy'])
     pg.clock.fast_forward(6_000); pg.wait_for_timeout(400)
     check('FIRST-175：lost=busy 写「没送进去：等了一天，它一直没歇下来」',
-          until(pg, lambda: '没送进去：等了一天，它一直没歇下来' in dock(pg).inner_text()),
-          dock(pg).inner_text())
+          until(pg, lambda: '没送进去：等了一天，它一直没歇下来' in dock_text(pg)),
+          dock_text(pg))
     T(pg, 'seat-conversation-lost-drop').click()
     check('lost 项点「不要了」走同一个 recall 清掉', until(pg, lambda: q_items(pg).count() == 0), q_items(pg).count())
 
