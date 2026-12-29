@@ -2596,7 +2596,7 @@ export class KnowledgeTreeService extends Service {
         idemKey: idem('ktree-approve-prop'),
         note: `同意待审分叉 #${prop.id}「${prop.name}」→ 领域 #${created.domain.id}`,
       });
-      return { ok: true as const, proposal: decided, ...created };
+      return { ...created, proposal: decided };
     });
   }
 

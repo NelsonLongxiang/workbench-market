@@ -5,18 +5,20 @@
  *   · 节点右侧抽屉：绑定元领域、名词解释、补充词条（带字数统计）、向下分叉、本人/管理员撤回。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Alert, App, Button, Card, Col, Divider, Drawer, Dropdown, Empty, Form, Input, List, Modal, Popconfirm, Progress, Row, Segmented, Select, Skeleton, Space, Table, Tag, Typography,
 } from 'antd';
 import type { InputRef } from 'antd';
 import {
-  ApartmentOutlined, BranchesOutlined, CompassOutlined, DownOutlined, EditOutlined, LockOutlined, MoreOutlined, PlusOutlined, QuestionCircleOutlined, ReloadOutlined, RightOutlined, RollbackOutlined, SearchOutlined, StarFilled, UndoOutlined, UnorderedListOutlined,
+  ApartmentOutlined, BranchesOutlined, CompassOutlined, DownOutlined, EditOutlined, HistoryOutlined, LockOutlined, MoreOutlined, PlusOutlined, QuestionCircleOutlined, ReloadOutlined, RightOutlined, RollbackOutlined, SearchOutlined, StarFilled, UndoOutlined, UnlockOutlined, UnorderedListOutlined,
 } from '@ant-design/icons';
 import WmPage from '../../components/WmPage';
 import RelTime from '../../components/RelTime';
+import { attentionChanged } from '../../api';
 import {
   fmtBig, knowledgeTreeApi,
-  type BranchPreview, type DomainTreeNode, type GrowthEvent, type KnowledgeRingsResponse, type KnowledgeTreeResponse, type KnowledgeTreeStateResponse, type MetaDomain,
+  type BranchPreview, type DomainTreeNode, type EnrichedBranchProposal, type GrowthEvent, type KnowledgeEntry, type KnowledgeRevision, type KnowledgeRingsResponse, type KnowledgeTreeResponse, type KnowledgeTreeStateResponse, type MetaDomain,
 } from '../../knowledge-tree-api';
 import TreeCanvas, { type TreeLayoutMode } from './TreeCanvas';
 import FrontTreeCanvas from './FrontTreeCanvas';
@@ -76,6 +78,28 @@ export default function KnowledgeTree() {
   const [metaEditing, setMetaEditing] = useState<MetaDomain | null>(null);
   const [metaSubmitting, setMetaSubmitting] = useState(false);
   const [metaForm] = Form.useForm();
+
+  // 待审分叉弹窗（支持 ?proposal=<id> 直达）
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [proposalModalOpen, setProposalModalOpen] = useState(false);
+  const [activeProposal, setActiveProposal] = useState<EnrichedBranchProposal | null>(null);
+  const [proposalBusy, setProposalBusy] = useState(false);
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
+
+  // 修改词条 / 改领域名弹窗
+  const [editEntryTarget, setEditEntryTarget] = useState<KnowledgeEntry | null>(null);
+  const [editEntryBusy, setEditEntryBusy] = useState(false);
+  const [editEntryForm] = Form.useForm();
+  const [renameDomainOpen, setRenameDomainOpen] = useState(false);
+  const [renameDomainBusy, setRenameDomainBusy] = useState(false);
+  const [renameDomainForm] = Form.useForm();
+
+  // 留底对比弹窗（改过几次 + 管理员退回这一版）
+  const [revisionsTarget, setRevisionsTarget] = useState<{ kind: 'knowledge' | 'domain'; id: number; title: string } | null>(null);
+  const [revisionsList, setRevisionsList] = useState<KnowledgeRevision[]>([]);
+  const [revisionsLoading, setRevisionsLoading] = useState(false);
+  const [revertingId, setRevertingId] = useState<number | null>(null);
 
   const stopCelebration = useCallback(() => {
     if (celebrateRafRef.current !== null) {
@@ -225,6 +249,7 @@ export default function KnowledgeTree() {
       parent_id: parentId,
       meta_domain_id: defaultMetaForParent(parentId),
       initial_knowledge: [{ term: '', definition: '' }],
+      why: '',
     });
     await fetchBranchPreview(parentId);
   };
@@ -237,12 +262,216 @@ export default function KnowledgeTree() {
     void fetchBranchPreview(nextParentId);
   };
 
+  const openProposalModal = useCallback(async (proposalId: number) => {
+    const localHit = (tree?.proposals ?? []).find((p) => p.id === proposalId);
+    setRejectOpen(false);
+    setRejectReason('');
+    if (localHit) {
+      setActiveProposal(localHit);
+      setProposalModalOpen(true);
+      return;
+    }
+    try {
+      const res = await knowledgeTreeApi.getProposal(proposalId);
+      setActiveProposal(res.proposal);
+      setProposalModalOpen(true);
+    } catch (e) {
+      void message.error((e as Error).message || '读取分叉申请失败');
+    }
+  }, [tree, message]);
+
+  const queryProposalId = searchParams.get('proposal');
+  useEffect(() => {
+    if (!queryProposalId || loading) return;
+    const n = Number(queryProposalId);
+    if (Number.isInteger(n) && n > 0) {
+      void openProposalModal(n);
+    }
+  }, [queryProposalId, loading, openProposalModal]);
+
+  const closeProposalModal = () => {
+    setProposalModalOpen(false);
+    setRejectOpen(false);
+    setRejectReason('');
+    if (searchParams.has('proposal')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('proposal');
+      setSearchParams(next, { replace: true });
+    }
+  };
+
+  const handleApproveProposal = async (proposal: EnrichedBranchProposal) => {
+    try {
+      const prevRings = state?.real_rings.rings_total ?? '23';
+      setProposalBusy(true);
+      const res = await knowledgeTreeApi.approveProposal(proposal.id);
+      closeProposalModal();
+      await loadAll();
+      attentionChanged();
+      if ((res.real_rings_added ?? 0) > 0) {
+        triggerRingsCelebration(prevRings, res.state.real_rings.rings_total, res.real_rings_added, res.state.real_rings.exact);
+      }
+      void message.success(`已同意分叉「${res.domain.name}」，已长出到知识树`);
+      setSelectedId(res.domain.id);
+      setDrawerMetaExpanded(false);
+      setDrawerOpen(true);
+    } catch (e) {
+      void message.error((e as Error).message || '同意分叉失败');
+      await loadAll();
+    } finally {
+      setProposalBusy(false);
+    }
+  };
+
+  const handleRejectProposal = async (proposal: EnrichedBranchProposal) => {
+    const trimmed = rejectReason.trim();
+    if (!trimmed) {
+      void message.warning('请写一句不同意的原因');
+      return;
+    }
+    try {
+      setProposalBusy(true);
+      await knowledgeTreeApi.rejectProposal(proposal.id, trimmed);
+      closeProposalModal();
+      await loadAll();
+      attentionChanged();
+      void message.success(`已退回分叉申请「${proposal.name}」`);
+    } catch (e) {
+      void message.error((e as Error).message || '退回分叉失败');
+    } finally {
+      setProposalBusy(false);
+    }
+  };
+
+  const handleToggleDomainLock = async (domain: DomainTreeNode) => {
+    try {
+      const nextLocked = !domain.locked;
+      await knowledgeTreeApi.setDomainLock(domain.id, nextLocked);
+      void message.success(nextLocked ? `已锁上领域「${domain.name}」` : `已解开领域「${domain.name}」`);
+      await loadAll();
+    } catch (e) {
+      void message.error((e as Error).message);
+    }
+  };
+
+  const handleToggleKnowledgeLock = async (entry: KnowledgeEntry) => {
+    try {
+      const nextLocked = !entry.locked;
+      await knowledgeTreeApi.setKnowledgeLock(entry.id, nextLocked);
+      void message.success(nextLocked ? `已锁上词条「${entry.term}」` : `已解开词条「${entry.term}」`);
+      await loadAll();
+    } catch (e) {
+      void message.error((e as Error).message);
+    }
+  };
+
+  const openEditEntryModal = (entry: KnowledgeEntry) => {
+    setEditEntryTarget(entry);
+    editEntryForm.resetFields();
+    editEntryForm.setFieldsValue({ term: entry.term, definition: entry.definition, why: '' });
+  };
+
+  const handleSaveEditEntry = async () => {
+    if (!editEntryTarget) return;
+    try {
+      const vals = await editEntryForm.validateFields();
+      setEditEntryBusy(true);
+      await knowledgeTreeApi.updateKnowledge(editEntryTarget.id, {
+        version: editEntryTarget.version ?? 1,
+        term: vals.term,
+        definition: vals.definition,
+        why: vals.why,
+      });
+      setEditEntryTarget(null);
+      void message.success('词条已更新并留底');
+      await loadAll();
+    } catch (e) {
+      if ((e as { errorFields?: unknown }).errorFields) return;
+      void message.error((e as Error).message);
+      await loadAll();
+    } finally {
+      setEditEntryBusy(false);
+    }
+  };
+
+  const openRenameDomainModal = (domain: DomainTreeNode) => {
+    setRenameDomainOpen(true);
+    renameDomainForm.resetFields();
+    renameDomainForm.setFieldsValue({ name: domain.name, why: '' });
+  };
+
+  const handleSaveRenameDomain = async () => {
+    if (!selectedDomain) return;
+    try {
+      const vals = await renameDomainForm.validateFields();
+      setRenameDomainBusy(true);
+      await knowledgeTreeApi.renameDomain(selectedDomain.id, {
+        version: selectedDomain.version ?? 1,
+        name: vals.name,
+        why: vals.why,
+      });
+      setRenameDomainOpen(false);
+      void message.success('领域名已更新并留底');
+      await loadAll();
+    } catch (e) {
+      if ((e as { errorFields?: unknown }).errorFields) return;
+      void message.error((e as Error).message);
+      await loadAll();
+    } finally {
+      setRenameDomainBusy(false);
+    }
+  };
+
+  const openRevisionsModal = async (kind: 'knowledge' | 'domain', id: number, title: string) => {
+    setRevisionsTarget({ kind, id, title });
+    setRevisionsLoading(true);
+    setRevisionsList([]);
+    try {
+      const res = await knowledgeTreeApi.listRevisions(kind, id);
+      setRevisionsList(res.revisions);
+    } catch (e) {
+      void message.error((e as Error).message || '读取修改留底失败');
+    } finally {
+      setRevisionsLoading(false);
+    }
+  };
+
+  const handleRevertRevision = async (rev: KnowledgeRevision) => {
+    if (!revisionsTarget) return;
+    try {
+      setRevertingId(rev.id);
+      await knowledgeTreeApi.revertRevision(rev.id);
+      void message.success(`已退回到第 ${rev.from_version} 版（已记为新一次改动）`);
+      const res = await knowledgeTreeApi.listRevisions(revisionsTarget.kind, revisionsTarget.id);
+      setRevisionsList(res.revisions);
+      await loadAll();
+    } catch (e) {
+      void message.error((e as Error).message || '退回失败');
+    } finally {
+      setRevertingId(null);
+    }
+  };
+
   const handleCreateBranch = async () => {
     try {
       const vals = await branchForm.validateFields();
       const prevRings = state?.real_rings.rings_total ?? '23';
       const chosenParentId = typeof vals.parent_id === 'number' ? vals.parent_id : branchParentId;
       setBranchSubmitting(true);
+      if (!(state?.can.direct_branch ?? state?.can.manage_meta)) {
+        const res = await knowledgeTreeApi.proposeBranch({
+          parent_id: chosenParentId,
+          name: vals.name,
+          meta_domain_id: vals.meta_domain_id,
+          initial_knowledge: vals.initial_knowledge,
+          why: vals.why,
+        });
+        setBranchModalOpen(false);
+        await loadAll();
+        attentionChanged();
+        void message.success(`已提交分叉「${res.proposal.name}」，待管理员确认后长出`);
+        return;
+      }
       const res = await knowledgeTreeApi.createBranch({
         parent_id: chosenParentId,
         name: vals.name,
@@ -438,9 +667,17 @@ export default function KnowledgeTree() {
 
   const canContribute = state?.can.contribute ?? false;
   const canManageMeta = state?.can.manage_meta ?? false;
+  const canDirectBranch = state?.can.direct_branch ?? canManageMeta;
+  const canLock = state?.can.lock ?? canManageMeta;
+  const canApproveProposals = state?.can.approve_proposals ?? canManageMeta;
   const actorBy = state?.actor_by ?? '';
+  const pendingProposals = useMemo(
+    () => (tree?.proposals ?? []).filter((p) => p.status === 'pending'),
+    [tree],
+  );
   const canWithdrawSelectedDomain = Boolean(
     selectedDomain
+    && !selectedDomain.locked
     && selectedChildren.length === 0
     && (canManageMeta || (canContribute && selectedDomain.created_by === actorBy)),
   );
@@ -463,11 +700,21 @@ export default function KnowledgeTree() {
       className={isFrontView ? 'wm-kt-page-front' : undefined}
       extra={(
         <Space size={8}>
+          {pendingProposals.length > 0 && (
+            <Button
+              size="small"
+              type="dashed"
+              data-testid="kt-pending-proposals-btn"
+              onClick={() => void openProposalModal(pendingProposals[0].id)}
+            >
+              待审分叉 ({pendingProposals.length})
+            </Button>
+          )}
           <Button size="small" icon={<QuestionCircleOutlined />} onClick={() => setRulesOpen(true)}>玩法</Button>
           <Button size="small" icon={<ReloadOutlined />} onClick={() => void loadAll()}>刷新</Button>
           {canContribute && (
-            <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => void openBranchModal(selectedDomain?.id ?? 0)}>
-              新增分叉
+            <Button size="small" type="primary" icon={<PlusOutlined />} data-testid="kt-branch-trigger" onClick={() => void openBranchModal(selectedDomain?.id ?? 0)}>
+              {canDirectBranch ? '新增分叉' : '提交分叉'}
             </Button>
           )}
         </Space>
@@ -628,6 +875,7 @@ export default function KnowledgeTree() {
                   <FrontTreeCanvas
                     domains={tree.domains}
                     metaDomains={tree.meta_domains}
+                    proposals={pendingProposals}
                     maxDepth={state.max_depth}
                     formula={state.formula}
                     realRings={state.real_rings}
@@ -637,7 +885,9 @@ export default function KnowledgeTree() {
                     matchedIds={tree.matched_ids}
                     selectedId={selectedId}
                     canContribute={canContribute}
+                    canDirectBranch={canDirectBranch}
                     onSelect={openNode}
+                    onSelectProposal={(pid) => void openProposalModal(pid)}
                     onBranchFrom={(pid) => void openBranchModal(pid)}
                     onOpenMetaTab={() => setTab('meta')}
                   />
@@ -646,11 +896,14 @@ export default function KnowledgeTree() {
                     mode={layout}
                     domains={tree.domains}
                     metaDomains={tree.meta_domains}
+                    proposals={pendingProposals}
                     maxDepth={tree.max_depth}
                     matchedIds={tree.matched_ids}
                     selectedId={selectedId}
                     canContribute={canContribute}
+                    canDirectBranch={canDirectBranch}
                     onSelect={openNode}
+                    onSelectProposal={(pid) => void openProposalModal(pid)}
                     onBranchFrom={(pid) => void openBranchModal(pid)}
                   />
                 )
@@ -760,6 +1013,17 @@ export default function KnowledgeTree() {
 
               {tab === 'meta' && (
                 <Space direction="vertical" size={12} className="wm-w-full">
+                  <Alert
+                    type="warning"
+                    showIcon
+                    data-testid="kt-meta-root-hint"
+                    message="这里种的是树根，一般不用加。想让树长枝，请点「新增分叉」。"
+                    action={canContribute ? (
+                      <Button size="small" type="primary" onClick={() => void openBranchModal(0)}>
+                        去新增分叉
+                      </Button>
+                    ) : undefined}
+                  />
                   <Alert
                     type="info"
                     showIcon
@@ -877,19 +1141,41 @@ export default function KnowledgeTree() {
       {/* 节点详情与知识词条抽屉 */}
       <Drawer
         open={drawerOpen}
-        width={480}
+        width={520}
         onClose={() => setDrawerOpen(false)}
         title={selectedDomain ? (
-          <Space size={8}>
+          <Space size={6} wrap>
+            {selectedDomain.locked && <LockOutlined className="wm-kt-lock-icon" />}
             <span>{selectedDomain.name}</span>
             <Tag color={selectedDomain.is_depth_breaker ? 'success' : 'processing'}>第 {selectedDomain.depth} 层</Tag>
+            {selectedDomain.locked && <Tag color="warning" data-testid="kt-domain-locked-tag">已锁定</Tag>}
             {selectedDomain.is_depth_breaker && <Tag color="warning"><StarFilled /> 破层节点</Tag>}
           </Space>
         ) : (
           <Space size={8}><LockOutlined /><span>元领域（第 0 层 · 系统根）</span></Space>
         )}
         extra={(
-          <Space size={8}>
+          <Space size={6}>
+            {selectedDomain && canLock && (
+              <Button
+                size="small"
+                icon={selectedDomain.locked ? <UnlockOutlined /> : <LockOutlined />}
+                data-testid="kt-domain-lock-btn"
+                onClick={() => void handleToggleDomainLock(selectedDomain)}
+              >
+                {selectedDomain.locked ? '解开' : '锁上'}
+              </Button>
+            )}
+            {selectedDomain && canContribute && !selectedDomain.locked && (
+              <Button
+                size="small"
+                icon={<EditOutlined />}
+                data-testid="kt-domain-rename-btn"
+                onClick={() => openRenameDomainModal(selectedDomain)}
+              >
+                改名
+              </Button>
+            )}
             {canWithdrawSelectedDomain && selectedDomain && (
               <Dropdown
                 trigger={['click']}
@@ -908,7 +1194,7 @@ export default function KnowledgeTree() {
             )}
             {canContribute && (
               <Button size="small" type="primary" icon={<BranchesOutlined />} onClick={() => void openBranchModal(selectedDomain?.id ?? 0)}>
-                向下分叉
+                {canDirectBranch ? '向下分叉' : '提交分叉'}
               </Button>
             )}
           </Space>
@@ -918,9 +1204,30 @@ export default function KnowledgeTree() {
           <Space direction="vertical" size={10} className="wm-w-full">
             <div className="wm-kt-drawer-meta">
               <span>{selectedDomain.created_by_name} 建于 <RelTime value={new Date(selectedDomain.created_at).toISOString()} /></span>
+              <span>· v{selectedDomain.version ?? 1}</span>
               <span>· {selectedChildren.length} 个子分叉</span>
               <span>· {selectedDomain.knowledge_count} 条词</span>
+              {(selectedDomain.revision_count ?? 0) > 0 && (
+                <Button
+                  size="small"
+                  type="link"
+                  icon={<HistoryOutlined />}
+                  data-testid="kt-domain-revisions-btn"
+                  onClick={() => void openRevisionsModal('domain', selectedDomain.id, `领域「${selectedDomain.name}」`)}
+                >
+                  改过 {selectedDomain.revision_count} 次
+                </Button>
+              )}
             </div>
+
+            {selectedDomain.locked && (
+              <Alert
+                type="warning"
+                showIcon
+                data-testid="kt-domain-locked-alert"
+                message="该领域已锁定：领域名与直接词条不可修改、不可新增或撤回；下级子领域不受影响。"
+              />
+            )}
 
             {/* 绑定分类折叠条（默认收起一行，不挤占词条与写词区） */}
             {(() => {
@@ -957,25 +1264,77 @@ export default function KnowledgeTree() {
                 dataSource={selectedDomain.knowledge}
                 locale={{ emptyText: '暂无词条' }}
                 renderItem={(k) => {
-                  const canWithdrawEntry = canManageMeta || (canContribute && k.created_by === actorBy);
+                  const lockedAny = Boolean(k.locked || selectedDomain.locked);
+                  const canWithdrawEntry = !lockedAny && (canManageMeta || (canContribute && k.created_by === actorBy));
+                  const canEditEntry = canContribute && !lockedAny;
+                  const actions = [];
+                  if ((k.revision_count ?? 0) > 0) {
+                    actions.push(
+                      <Button
+                        key="revs"
+                        size="small"
+                        type="link"
+                        icon={<HistoryOutlined />}
+                        data-testid={`kt-entry-revisions-btn-${k.id}`}
+                        onClick={() => void openRevisionsModal('knowledge', k.id, `词条「${k.term}」`)}
+                      >
+                        改过 {k.revision_count} 次
+                      </Button>,
+                    );
+                  }
+                  if (canEditEntry) {
+                    actions.push(
+                      <Button
+                        key="edit"
+                        size="small"
+                        type="link"
+                        data-testid={`kt-entry-edit-btn-${k.id}`}
+                        onClick={() => openEditEntryModal(k)}
+                      >
+                        修改
+                      </Button>,
+                    );
+                  }
+                  if (canLock) {
+                    actions.push(
+                      <Button
+                        key="lock"
+                        size="small"
+                        type="link"
+                        data-testid={`kt-entry-lock-btn-${k.id}`}
+                        onClick={() => void handleToggleKnowledgeLock(k)}
+                      >
+                        {k.locked ? '解开' : '锁上'}
+                      </Button>,
+                    );
+                  }
+                  if (canWithdrawEntry) {
+                    actions.push(
+                      <Popconfirm
+                        key="withdraw"
+                        title={`撤回词条「${k.term}」？`}
+                        description="撤回后别人看不到，5 分钟内可点提示条上的「撤销」恢复。"
+                        okText="撤回"
+                        cancelText="取消"
+                        onConfirm={() => void handleWithdrawKnowledge(k.id, k.term)}
+                      >
+                        <Button size="small" type="link" danger>撤回</Button>
+                      </Popconfirm>,
+                    );
+                  }
                   return (
-                    <List.Item
-                      className="wm-kt-list-flush wm-kt-drawer-item"
-                      actions={canWithdrawEntry ? [
-                        <Popconfirm
-                          key="withdraw"
-                          title={`撤回词条「${k.term}」？`}
-                          description="撤回后别人看不到，5 分钟内可点提示条上的「撤销」恢复。"
-                          okText="撤回"
-                          cancelText="取消"
-                          onConfirm={() => void handleWithdrawKnowledge(k.id, k.term)}
-                        >
-                          <Button size="small" type="link" danger>撤回</Button>
-                        </Popconfirm>,
-                      ] : []}
-                    >
+                    <List.Item className="wm-kt-list-flush wm-kt-drawer-item" actions={actions}>
                       <List.Item.Meta
-                        title={<Space size={8}><Typography.Text strong>{k.term}</Typography.Text><Typography.Text type="secondary" className="wm-caption">{k.created_by_name}</Typography.Text></Space>}
+                        title={(
+                          <Space size={6} wrap>
+                            {k.locked && <LockOutlined className="wm-kt-lock-icon" />}
+                            <Typography.Text strong>{k.term}</Typography.Text>
+                            {k.locked && <Tag color="warning">已锁</Tag>}
+                            <Typography.Text type="secondary" className="wm-caption">
+                              v{k.version ?? 1} · {k.created_by_name}
+                            </Typography.Text>
+                          </Space>
+                        )}
                         description={k.definition}
                       />
                     </List.Item>
@@ -984,7 +1343,7 @@ export default function KnowledgeTree() {
               />
             </div>
 
-            {canContribute && (
+            {canContribute && !selectedDomain.locked && (
               <>
                 <Divider className="wm-kt-divider" />
                 <div>
@@ -1026,13 +1385,13 @@ export default function KnowledgeTree() {
         )}
       </Drawer>
 
-      {/* 新建分叉领域弹窗 */}
+      {/* 新建 / 提交分叉领域弹窗 */}
       <Modal
         open={branchModalOpen}
         centered
         className="wm-kt-branch-modal"
-        title="新建分叉领域"
-        okText="创建领域"
+        title={canDirectBranch ? '新建分叉领域' : '提交分叉申请（需管理员确认）'}
+        okText={canDirectBranch ? '创建领域' : '提交分叉'}
         cancelText="取消"
         width={600}
         confirmLoading={branchSubmitting}
@@ -1119,8 +1478,201 @@ export default function KnowledgeTree() {
                 </div>
               )}
             </Form.List>
+            {!canDirectBranch && (
+              <Form.Item name="why" label="为什么需要新建这根分叉（最多 200 字，管理员审批时查看）" rules={[{ required: true, message: '请写一句原因' }]}>
+                <Input placeholder="例如：把跨境履约单独拆成一枝，沉淀签收与清关词条" maxLength={200} showCount />
+              </Form.Item>
+            )}
           </Form>
         </Space>
+      </Modal>
+
+      {/* 待审分叉审批弹窗 */}
+      <Modal
+        open={proposalModalOpen && Boolean(activeProposal)}
+        title={activeProposal ? `待审分叉 · 「${activeProposal.name}」` : '待审分叉'}
+        width={580}
+        onCancel={closeProposalModal}
+        footer={activeProposal && activeProposal.status === 'pending' && canApproveProposals ? (
+          <Space>
+            <Button onClick={closeProposalModal} disabled={proposalBusy}>关闭</Button>
+            {rejectOpen ? (
+              <Button
+                danger
+                loading={proposalBusy}
+                data-testid="kt-proposal-reject-confirm"
+                onClick={() => void handleRejectProposal(activeProposal)}
+              >
+                确认不同意
+              </Button>
+            ) : (
+              <Button
+                danger
+                disabled={proposalBusy}
+                data-testid="kt-proposal-reject"
+                onClick={() => setRejectOpen(true)}
+              >
+                不同意
+              </Button>
+            )}
+            <Button
+              type="primary"
+              loading={proposalBusy}
+              data-testid="kt-proposal-approve"
+              onClick={() => void handleApproveProposal(activeProposal)}
+            >
+              同意，长出来
+            </Button>
+          </Space>
+        ) : (
+          <Button onClick={closeProposalModal}>关闭</Button>
+        )}
+      >
+        {activeProposal && (
+          <Space direction="vertical" size={10} className="wm-w-full" data-testid="kt-proposal-modal">
+            <Alert
+              type={activeProposal.status === 'approved' ? 'success' : activeProposal.status === 'rejected' ? 'warning' : 'info'}
+              showIcon
+              message={activeProposal.status === 'pending'
+                ? '待管理员确认：批准后会重新核对父领域还在、未锁且无同名，再正式长出到知识树并计入年轮。'
+                : activeProposal.status === 'approved'
+                  ? `已于 ${activeProposal.decided_by_name || '管理员'} 同意并长出`
+                  : `未同意：${activeProposal.reject_reason || '无说明'}`}
+            />
+            <div><Typography.Text type="secondary">提议人：</Typography.Text><Typography.Text strong>{activeProposal.proposed_by_name}</Typography.Text></div>
+            <div><Typography.Text type="secondary">长在路径：</Typography.Text><Typography.Text strong>{(Array.isArray(activeProposal.parent_path) ? activeProposal.parent_path.join(' → ') : activeProposal.parent_path) || '元领域（系统根）'} → {activeProposal.name}</Typography.Text></div>
+            <div><Typography.Text type="secondary">绑定元领域：</Typography.Text><Tag>{activeProposal.meta_domain_name || activeProposal.meta_domain_id}</Tag></div>
+            <div><Typography.Text type="secondary">为什么：</Typography.Text><Typography.Text>{activeProposal.why}</Typography.Text></div>
+            <Divider className="wm-kt-divider" />
+            <Typography.Text strong>首批名词解释（{activeProposal.initial_knowledge.length} 条）</Typography.Text>
+            <List
+              size="small"
+              dataSource={activeProposal.initial_knowledge}
+              renderItem={(k) => (
+                <List.Item className="wm-kt-list-flush">
+                  <List.Item.Meta title={k.term} description={k.definition} />
+                </List.Item>
+              )}
+            />
+            {rejectOpen && activeProposal.status === 'pending' && canApproveProposals && (
+              <Input.TextArea
+                rows={2}
+                maxLength={500}
+                showCount
+                placeholder="请写一句不同意的原因（必填，提议方可见）"
+                data-testid="kt-proposal-reject-reason"
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+              />
+            )}
+          </Space>
+        )}
+      </Modal>
+
+      {/* 修改词条弹窗 */}
+      <Modal
+        open={Boolean(editEntryTarget)}
+        title={editEntryTarget ? `修改词条 · ${editEntryTarget.term}（v${editEntryTarget.version ?? 1}）` : '修改词条'}
+        okText="保存修改"
+        cancelText="取消"
+        confirmLoading={editEntryBusy}
+        onCancel={() => setEditEntryTarget(null)}
+        onOk={() => void handleSaveEditEntry()}
+      >
+        <Form form={editEntryForm} layout="vertical" data-testid="kt-edit-entry-form">
+          <Form.Item name="term" label="名词（最多 120 字）" rules={[{ required: true, message: '请输入名词' }]}>
+            <Input maxLength={120} showCount />
+          </Form.Item>
+          <Form.Item name="definition" label="名词解释（最多 4000 字）" rules={[{ required: true, message: '请输入解释' }]}>
+            <Input.TextArea rows={4} maxLength={4000} showCount />
+          </Form.Item>
+          <Form.Item name="why" label="为什么改（一句，最多 200 字，会留底）" rules={[{ required: true, message: '请写修改原因' }]}>
+            <Input maxLength={200} showCount placeholder="例如：补充最新口径与适用边界" />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* 改领域名弹窗 */}
+      <Modal
+        open={renameDomainOpen}
+        title={selectedDomain ? `修改领域名 · ${selectedDomain.name}（v${selectedDomain.version ?? 1}）` : '修改领域名'}
+        okText="保存修改"
+        cancelText="取消"
+        confirmLoading={renameDomainBusy}
+        onCancel={() => setRenameDomainOpen(false)}
+        onOk={() => void handleSaveRenameDomain()}
+      >
+        <Form form={renameDomainForm} layout="vertical" data-testid="kt-rename-domain-form">
+          <Form.Item name="name" label="领域新名称（最多 80 字）" rules={[{ required: true, message: '请输入名称' }]}>
+            <Input maxLength={80} showCount />
+          </Form.Item>
+          <Form.Item name="why" label="为什么改（一句，最多 200 字，会留底）" rules={[{ required: true, message: '请写修改原因' }]}>
+            <Input maxLength={200} showCount placeholder="例如：与团队最新业务划分保持一致" />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* 修改留底对比弹窗（改过几次 + 管理员退回这一版） */}
+      <Modal
+        open={Boolean(revisionsTarget)}
+        title={revisionsTarget ? `修改留底 · ${revisionsTarget.title}` : '修改留底'}
+        width={680}
+        footer={<Button onClick={() => setRevisionsTarget(null)}>关闭</Button>}
+        onCancel={() => setRevisionsTarget(null)}
+      >
+        <div data-testid="kt-revisions-modal">
+          {revisionsLoading ? (
+            <Skeleton active paragraph={{ rows: 4 }} />
+          ) : revisionsList.length === 0 ? (
+            <Empty description="暂无修改留底" />
+          ) : (
+            <List
+              size="small"
+              dataSource={revisionsList}
+              renderItem={(rev) => (
+                <List.Item className="wm-kt-list-flush" data-testid={`kt-rev-row-${rev.id}`}>
+                  <Space direction="vertical" size={4} className="wm-w-full">
+                    <Space className="wm-kt-space-between" wrap>
+                      <Space size={6} wrap>
+                        <Tag color="processing">v{rev.from_version} → v{rev.to_version}</Tag>
+                        <Typography.Text strong>{rev.actor_name}</Typography.Text>
+                        <Typography.Text type="secondary" className="wm-caption">
+                          <RelTime value={new Date(rev.created_at).toISOString()} />
+                        </Typography.Text>
+                        {rev.reverted_from_revision_id ? <Tag color="warning">退回生成</Tag> : null}
+                      </Space>
+                      {canLock && (
+                        <Button
+                          size="small"
+                          type="link"
+                          icon={<RollbackOutlined />}
+                          loading={revertingId === rev.id}
+                          data-testid={`kt-revision-revert-btn-${rev.id}`}
+                          onClick={() => void handleRevertRevision(rev)}
+                        >
+                          退回这一版
+                        </Button>
+                      )}
+                    </Space>
+                    <Typography.Text type="secondary">原因：{rev.why}</Typography.Text>
+                    <div className="wm-kt-rev-diff">
+                      <div className="wm-kt-rev-box wm-kt-rev-before">
+                        <div className="wm-kt-rev-label">改前（v{rev.from_version}）</div>
+                        <div><strong>{rev.before_term}</strong></div>
+                        {rev.before_definition && <div>{rev.before_definition}</div>}
+                      </div>
+                      <div className="wm-kt-rev-box wm-kt-rev-after">
+                        <div className="wm-kt-rev-label">改后（v{rev.to_version}）</div>
+                        <div><strong>{rev.after_term}</strong></div>
+                        {rev.after_definition && <div>{rev.after_definition}</div>}
+                      </div>
+                    </div>
+                  </Space>
+                </List.Item>
+              )}
+            />
+          )}
+        </div>
       </Modal>
 
       {/* 系统维护元领域弹窗（仅管理员/属主） */}
@@ -1133,6 +1685,27 @@ export default function KnowledgeTree() {
         onCancel={() => setMetaModalOpen(false)}
         onOk={() => void handleSaveMeta()}
       >
+        {!metaEditing && (
+          <Alert
+            type="warning"
+            showIcon
+            className="wm-mb-3"
+            data-testid="kt-meta-modal-root-hint"
+            message="这里种的是树根，一般不用加。想让树长枝，请点「新增分叉」。"
+            action={canContribute ? (
+              <Button
+                size="small"
+                type="primary"
+                onClick={() => {
+                  setMetaModalOpen(false);
+                  void openBranchModal(0);
+                }}
+              >
+                去新增分叉
+              </Button>
+            ) : undefined}
+          />
+        )}
         <Form form={metaForm} layout="vertical">
           <Form.Item name="id" label="元领域标识（小写字母/数字/连字符，最多 48 字）" rules={[{ required: true, message: '请输入标识，如 meta-security' }]}>
             <Input disabled={Boolean(metaEditing)} placeholder="例如：meta-security" maxLength={48} showCount />

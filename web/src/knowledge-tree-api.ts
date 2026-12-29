@@ -62,6 +62,12 @@ export interface KnowledgeEntry {
   status?: 'active' | 'withdrawn';
   withdrawn_by?: string;
   withdrawn_at?: number;
+  version?: number;
+  locked?: boolean;
+  locked_by?: string;
+  locked_by_name?: string;
+  locked_at?: number;
+  revision_count?: number;
 }
 
 export interface DomainTreeNode {
@@ -77,8 +83,54 @@ export interface DomainTreeNode {
   status?: 'active' | 'withdrawn';
   withdrawn_by?: string;
   withdrawn_at?: number;
+  version?: number;
+  locked?: boolean;
+  locked_by?: string;
+  locked_by_name?: string;
+  locked_at?: number;
+  revision_count?: number;
   knowledge_count: number;
   knowledge: KnowledgeEntry[];
+}
+
+export interface KnowledgeRevision {
+  id: number;
+  target_kind: 'knowledge' | 'domain';
+  target_id: number;
+  domain_id: number;
+  from_version: number;
+  to_version: number;
+  before_term: string;
+  before_definition: string;
+  after_term: string;
+  after_definition: string;
+  why: string;
+  actor_by: string;
+  actor_name: string;
+  created_at: number;
+  request_id?: string;
+  reverted_from_revision_id?: number;
+}
+
+export interface EnrichedBranchProposal {
+  id: number;
+  parent_id: number;
+  parent_path: string[] | string;
+  depth: number;
+  name: string;
+  meta_domain_id: string;
+  meta_domain_name: string;
+  initial_knowledge: { term: string; definition: string }[];
+  why: string;
+  proposed_by: string;
+  proposed_by_name: string;
+  proposed_at: number;
+  status: 'pending' | 'approved' | 'rejected';
+  decided_by?: string;
+  decided_by_name?: string;
+  decided_at?: number;
+  reject_reason?: string;
+  created_domain_id?: number;
 }
 
 export interface GrowthEvent {
@@ -115,16 +167,26 @@ export interface KnowledgeTreeStateResponse {
     knowledge: number;
     contributors: number;
     growth_events: number;
+    pending_proposals?: number;
   };
   updated_at: number;
   actor_by?: string;
-  can: { contribute: boolean; manage_meta: boolean };
+  can: {
+    contribute: boolean;
+    branch_create?: boolean;
+    knowledge_write?: boolean;
+    manage_meta: boolean;
+    direct_branch?: boolean;
+    lock?: boolean;
+    approve_proposals?: boolean;
+  };
 }
 
 export interface KnowledgeTreeResponse {
   max_depth: number;
   meta_domains: MetaDomain[];
   domains: DomainTreeNode[];
+  proposals?: EnrichedBranchProposal[];
   matched_ids: number[] | null;
   withdrawn?: { domains: Omit<DomainTreeNode, 'knowledge_count' | 'knowledge'>[]; knowledge: KnowledgeEntry[] };
 }
@@ -194,4 +256,53 @@ export const knowledgeTreeApi = {
     kreq<{ ok: true; entry: KnowledgeEntry }>(`/api/knowledge-tree/knowledge/${entryId}/restore`, { method: 'POST', body: '{}' }),
   upsertMeta: (payload: { id: string; name: string; category: string; meta_term: string; meta_def: string; status: 'active' | 'archived' }) =>
     kreq<{ ok: true; meta: MetaDomain; created: boolean }>('/api/knowledge-tree/meta', { method: 'PUT', body: JSON.stringify(payload) }),
+  proposeBranch: (payload: {
+    parent_id: number;
+    name: string;
+    meta_domain_id: string;
+    initial_knowledge: { term: string; definition: string }[];
+    why: string;
+    request_id?: string;
+  }) => kreq<{ ok: true; proposal: EnrichedBranchProposal; deduped?: boolean }>('/api/knowledge-tree/proposals', { method: 'POST', body: JSON.stringify(payload) }),
+  listProposals: (status: 'pending' | 'all' = 'pending') =>
+    kreq<{ proposals: EnrichedBranchProposal[] }>(`/api/knowledge-tree/proposals?status=${encodeURIComponent(status)}`),
+  getProposal: (id: number) =>
+    kreq<{ ok: true; proposal: EnrichedBranchProposal }>(`/api/knowledge-tree/proposals/${id}`),
+  approveProposal: (id: number) =>
+    kreq<{ ok: true; proposal: EnrichedBranchProposal; domain: DomainTreeNode; knowledge: KnowledgeEntry[]; growth_event: GrowthEvent | null; state: KnowledgeTreeStateResponse; real_rings_added: number }>(
+      `/api/knowledge-tree/proposals/${id}/approve`,
+      { method: 'POST', body: '{}' },
+    ),
+  rejectProposal: (id: number, reason: string) =>
+    kreq<{ ok: true; proposal: EnrichedBranchProposal }>(
+      `/api/knowledge-tree/proposals/${id}/reject`,
+      { method: 'POST', body: JSON.stringify({ reason }) },
+    ),
+  updateKnowledge: (id: number, payload: { version: number; term?: string; definition?: string; why: string }) =>
+    kreq<{ ok: true; entry: KnowledgeEntry; revision: KnowledgeRevision }>(
+      `/api/knowledge-tree/knowledge/${id}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+    ),
+  renameDomain: (id: number, payload: { version: number; name: string; why: string }) =>
+    kreq<{ ok: true; domain: DomainTreeNode; revision: KnowledgeRevision }>(
+      `/api/knowledge-tree/domains/${id}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+    ),
+  setDomainLock: (id: number, locked: boolean) =>
+    kreq<{ ok: true; domain: DomainTreeNode }>(
+      `/api/knowledge-tree/domains/${id}/lock`,
+      { method: 'POST', body: JSON.stringify({ locked }) },
+    ),
+  setKnowledgeLock: (id: number, locked: boolean) =>
+    kreq<{ ok: true; entry: KnowledgeEntry }>(
+      `/api/knowledge-tree/knowledge/${id}/lock`,
+      { method: 'POST', body: JSON.stringify({ locked }) },
+    ),
+  listRevisions: (kind: 'knowledge' | 'domain', targetId: number) =>
+    kreq<{ revisions: KnowledgeRevision[] }>(`/api/knowledge-tree/revisions?kind=${encodeURIComponent(kind)}&target_id=${encodeURIComponent(String(targetId))}`),
+  revertRevision: (revisionId: number, why?: string) =>
+    kreq<{ ok: true; kind: 'knowledge' | 'domain'; entry?: KnowledgeEntry; domain?: DomainTreeNode; revision: KnowledgeRevision }>(
+      `/api/knowledge-tree/revisions/${revisionId}/revert`,
+      { method: 'POST', body: JSON.stringify(why ? { why } : {}) },
+    ),
 };

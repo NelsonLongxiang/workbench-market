@@ -35,7 +35,7 @@ function resolveKnowledgeTreeMcpActor(sess: { id: number; name: string } | null)
   }
   const display: KnowledgeTreeActor = {
     by: `mcp:session:${sess.id}`,
-    name: formatAgentDisplayName(row.name || sess.name),
+    name: formatAgentDisplayName(mcp.callerName({ id: sess.id, name: row.name || sess.name })),
   };
   const principalId = mcp.areaAccessPrincipal(sess.id);
   if (principalId) {

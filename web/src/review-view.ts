@@ -51,9 +51,10 @@ export function changeCard(d: ChangeDetail): { title: string; lines: string[]; w
   };
 }
 
-/** 答法的叫法：变更申请叫「通过 / 不通过」；别的来源用卡片通用的叫法（返回 null） */
+/** 答法的叫法：变更申请叫「通过 / 不通过」，知识树待审分叉叫「同意，长出来 / 不同意」；别的来源用卡片通用的叫法（返回 null） */
 export function reviewAnswerLabel(source: string, answer: string, item?: { source: string; detail?: unknown }): string | null {
   if (source === 'sop-runs') return answer === 'finish' ? '验收通过' : null;
+  if (source === 'knowledge-tree-proposals') return answer === 'approve' ? '同意，长出来' : answer === 'reject' ? '不同意' : null;
   if (source !== 'change-requests') return null;
   if (answer === 'reject') return '不通过';
   if (answer !== 'approve') return null;
@@ -218,5 +219,61 @@ export function hostDecisionCard(d: HostDecision, teamName: (t: string) => strin
       d.files.length ? `附件 ${d.files.length} 个：${d.files.slice(0, 3).map((f) => `${f.name}（${fileSize(f.size)}）`).join('、')}${d.files.length > 3 ? ' 等' : ''}` : '',
     ].filter(Boolean),
     where: d.decideAt ? '' : '宿主没给拍板的地址：到宿主上找这张卡拍板',
+  };
+}
+
+/** 知识树待审分叉（「关注」来源 knowledge-tree-proposals）：卡片写清谁提的、长在哪条路径下、带哪几条解释、为什么 */
+export type BranchProposalDetail = {
+  id: number;
+  name: string;
+  parent_path: string;
+  meta_domain_name: string;
+  initial_knowledge: { term: string; definition: string }[];
+  why: string;
+  proposed_by_name: string;
+};
+
+export function branchProposalDetailOf(item: Pick<AttentionItem, 'source'> & { detail?: unknown }): BranchProposalDetail | null {
+  if (item.source !== 'knowledge-tree-proposals' || !item.detail || typeof item.detail !== 'object') return null;
+  const d = item.detail as Record<string, unknown>;
+  const id = num(d.id);
+  const name = str(d.name).trim();
+  if (!id || !name) return null;
+  const rawInit = Array.isArray(d.initial_knowledge) ? d.initial_knowledge : [];
+  const initial_knowledge = rawInit
+    .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
+    .map((x) => ({ term: str(x.term).trim(), definition: str(x.definition).trim() }))
+    .filter((x) => x.term);
+  const rawPath = d.parent_path;
+  const parentPath = Array.isArray(rawPath)
+    ? rawPath.filter((x): x is string => typeof x === 'string' && !!x.trim()).join(' → ')
+    : str(rawPath).trim();
+  return {
+    id,
+    name,
+    parent_path: parentPath,
+    meta_domain_name: str(d.meta_domain_name).trim() || str(d.meta_domain_id).trim(),
+    initial_knowledge,
+    why: str(d.why).trim(),
+    proposed_by_name: str(d.proposed_by_name).trim() || '成员',
+  };
+}
+
+export function branchProposalCard(d: BranchProposalDetail): { title: string; who: string; lines: string[]; link: string } {
+  const pathText = d.parent_path ? `${d.parent_path} → ${d.name}` : `元领域（系统根） → ${d.name}`;
+  const preview = d.initial_knowledge.slice(0, 3).map((k) => {
+    const def = k.definition.length > 36 ? `${k.definition.slice(0, 36)}…` : k.definition;
+    return def ? `${k.term}（${def}）` : k.term;
+  }).join('；');
+  const moreCount = d.initial_knowledge.length > 3 ? ` 等共 ${d.initial_knowledge.length} 条` : '';
+  return {
+    title: `知识树待审分叉「${d.name}」`,
+    who: `${d.proposed_by_name} 提议`,
+    lines: [
+      `长在路径：${pathText}${d.meta_domain_name ? ` · 归属「${d.meta_domain_name}」` : ''}`,
+      d.initial_knowledge.length ? `首批解释：${preview}${moreCount}` : '',
+      d.why ? `为什么：${d.why}` : '',
+    ].filter(Boolean),
+    link: `/knowledge-tree?proposal=${d.id}`,
   };
 }
