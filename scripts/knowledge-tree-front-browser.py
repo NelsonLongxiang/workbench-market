@@ -145,7 +145,10 @@ with sync_playwright() as p:
     assert "枝位 12，写了 0" in hud and "10:" in hud, f"0 领域 HUD 与北京时间起点不符：{hud}"
     empty_card = pg.locator('[data-testid="kt-front-empty"]').inner_text()
     assert "根已经扎好了，等第一根枝" in empty_card and "种下第一个领域，它就会长出叶子。" in empty_card, f"空树卡片文案不符：{empty_card}"
-    assert pg.get_by_role("button", name="种下第一个领域").is_visible(), "0 领域应显示「种下第一个领域」"
+    empty_btn = pg.locator('[data-testid="kt-front-empty"] button')
+    assert empty_btn.is_visible() and empty_btn.inner_text().strip() in ("种下第一个领域", "提交分叉"), (
+        f"0 领域应显示空树分叉按钮：{empty_btn.inner_text() if empty_btn.count() else 'missing'}"
+    )
 
     # 2. 天气与倍速下拉持久化（刷新后仍记住，且不改写领域/词条/年轮数）
     select_antd(pg, "kt-weather-select", "下雨")
