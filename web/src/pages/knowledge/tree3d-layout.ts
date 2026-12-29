@@ -92,11 +92,19 @@ export function decideQualityAfterProbe(
 ): { action: 'keep' | 'degrade' | 'fallback_2d'; next: Tree3DQuality } {
   if (!Number.isFinite(fps) || fps <= 0) return { action: 'keep', next: current };
   if (current === 'low' && fps < 20) return { action: 'fallback_2d', next: 'low' };
+  // 高档极低帧（如软件渲染 / 无独显 < 18 FPS）直接跨中档降到低档，保证 6 秒内完成降档退回而不卡死
+  if (current === 'high' && fps < 18) return { action: 'degrade', next: 'low' };
   if (fps < 40) {
     const lower = stepDownQuality(current);
     if (lower) return { action: 'degrade', next: lower };
   }
   return { action: 'keep', next: current };
+}
+
+/** 识别常见软件 WebGL 渲染器（SwiftShader / llvmpipe / WARP / Microsoft Basic Render Driver） */
+export function isSoftwareWebGLRenderer(rendererName: string | null | undefined): boolean {
+  if (!rendererName) return false;
+  return /swiftshader|llvmpipe|software|microsoft basic render driver|warp|mesa offscreen/i.test(rendererName);
 }
 
 /** 确定性 32 位整型哈希（无状态、与输入顺序无关） */
@@ -954,6 +962,209 @@ export function buildTree3DLayout(opts: BuildTree3DOptions): Tree3DLayout {
   };
 }
 
+export interface Tree3DBounds {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
+export interface Tree3DCameraFrame {
+  readonly camY: number;
+  readonly camDist: number;
+  readonly eyeYOffset: number;
+}
+
+export interface ProjectedBounds2D {
+  /** 树顶离画面上边的比例（0 = 顶边，0.06 = 距顶 6%） */
+  readonly topFrac: number;
+  /** 根尖离画面上边的比例（1 = 底边，<= 1 表示根尖在画面内） */
+  readonly bottomFrac: number;
+  readonly leftFrac: number;
+  readonly rightFrac: number;
+}
+
+/** 计算整棵立体树（树干、所有枝、待审嫩枝、叶冠与地下根系）的实际 3D 包围盒（含世界 z 偏移与风摆安全余量） */
+export function computeTree3DBounds(layout: Tree3DLayout): Tree3DBounds {
+  const treeZ = 0.55 - layout.trunkRadius * 0.55;
+  let minX = -layout.trunkRadius;
+  let maxX = layout.trunkRadius;
+  let minY = -1.2;
+  let maxY = Math.max(2.6, layout.height);
+  let minZ = treeZ - layout.trunkRadius;
+  let maxZ = treeZ + layout.trunkRadius;
+
+  const expand = (x: number, y: number, z: number, pad = 0) => {
+    if (x - pad < minX) minX = x - pad;
+    if (x + pad > maxX) maxX = x + pad;
+    if (y - pad < minY) minY = y - pad;
+    if (y + pad > maxY) maxY = y + pad;
+    if (z - pad < minZ) minZ = z - pad;
+    if (z + pad > maxZ) maxZ = z + pad;
+  };
+
+  for (const list of [layout.woodTubes, layout.pendingTubes, layout.rootTubes]) {
+    for (const tube of list) {
+      for (let i = 0; i < tube.points.length; i++) {
+        const p = tube.points[i];
+        const r = tube.radii[i] ?? 0.05;
+        expand(p.x, p.y, p.z + treeZ, r);
+      }
+    }
+  }
+  for (const l of layout.leaves) {
+    // 叶片平面有 1.0 单位高度并随风轻摆，留出 1.15 倍尺度包住最外侧叶尖
+    expand(l.position.x, l.position.y, l.position.z + treeZ, l.scale * 1.15);
+  }
+  for (const rt of layout.rootTips) {
+    expand(rt.position.x, rt.position.y, rt.position.z + treeZ, 0.35);
+  }
+
+  return {
+    minX: minX - 0.3,
+    maxX: maxX + 0.3,
+    minY: minY - 0.18,
+    maxY: maxY + 0.35,
+    minZ: minZ - 0.25,
+    maxZ: maxZ + 0.25,
+  };
+}
+
+/** 纯数学透视投影：将 3D 包围盒 8 个顶点按与 Three.js PerspectiveCamera 一致的相机矩阵投影到视口 [0..1] */
+export function projectTree3DBounds(
+  bounds: Tree3DBounds,
+  frame: Tree3DCameraFrame,
+  aspect: number,
+  fovDeg = 34,
+): ProjectedBounds2D {
+  const safeAspect = Math.max(0.5, aspect);
+  const ex = 0;
+  const ey = frame.camY + frame.eyeYOffset;
+  const ez = frame.camDist;
+  const fx = -ex;
+  const fy = frame.camY - ey;
+  const fz = -ez;
+  const fl = Math.hypot(fx, fy, fz) || 1;
+  const fwdX = fx / fl;
+  const fwdY = fy / fl;
+  const fwdZ = fz / fl;
+  // right = normalize(cross(fwd, (0,1,0))) -> (1, 0, 0) since fwdX === 0 and fwdZ < 0
+  const rightX = 1;
+  const upY = -fwdZ;
+  const upZ = fwdY;
+
+  const tanHalfV = Math.tan(((fovDeg * Math.PI) / 180) / 2);
+  const tanHalfH = tanHalfV * safeAspect;
+
+  let topFrac = Infinity;
+  let bottomFrac = -Infinity;
+  let leftFrac = Infinity;
+  let rightFrac = -Infinity;
+
+  for (const x of [bounds.minX, bounds.maxX]) {
+    for (const y of [bounds.minY, bounds.maxY]) {
+      for (const z of [bounds.minZ, bounds.maxZ]) {
+        const dx = x - ex;
+        const dy = y - ey;
+        const dz = z - ez;
+        const cz = dx * fwdX + dy * fwdY + dz * fwdZ;
+        if (cz <= 0.1) {
+          topFrac = -1;
+          bottomFrac = 2;
+          leftFrac = -1;
+          rightFrac = 2;
+          continue;
+        }
+        const cx = dx * rightX;
+        const cy = dy * upY + dz * upZ;
+        const ndcX = cx / (cz * tanHalfH);
+        const ndcY = cy / (cz * tanHalfV);
+        const sx = 0.5 + ndcX * 0.5;
+        const sy = 0.5 - ndcY * 0.5;
+        if (sy < topFrac) topFrac = sy;
+        if (sy > bottomFrac) bottomFrac = sy;
+        if (sx < leftFrac) leftFrac = sx;
+        if (sx > rightFrac) rightFrac = sx;
+      }
+    }
+  }
+  return { topFrac, bottomFrac, leftFrac, rightFrac };
+}
+
+/**
+ * 照整棵树的实际 3D 包围盒定镜头（FIRST-163）：
+ *   · 树顶离画面上边严格 >= 8%（留出右上角控制条与风摆余量，始终 >= 6% 红线）；
+ *   · 根尖严格落在画面内（bottomFrac <= 0.97）；
+ *   · 树冠左右不裁边（leftFrac >= 0.04, rightFrac <= 0.96）；
+ *   · 适配 1366×768、1093×614 及第 0～10 层全规模。
+ */
+export function computeTree3DCameraFrame(
+  bounds: Tree3DBounds,
+  aspect: number,
+  fovDeg = 34,
+  opts?: { topMargin?: number; bottomMargin?: number; sideMargin?: number },
+): Tree3DCameraFrame {
+  const safeAspect = Math.max(0.5, aspect);
+  const topMargin = opts?.topMargin ?? 0.085;
+  const bottomMargin = opts?.bottomMargin ?? 0.035;
+  const sideMargin = opts?.sideMargin ?? 0.05;
+  const eyeYOffset = 0.35;
+  const tanHalfV = Math.tan(((fovDeg * Math.PI) / 180) / 2);
+  const tanHalfH = tanHalfV * safeAspect;
+
+  const spanY = Math.max(4, bounds.maxY - bounds.minY);
+  const midY = (bounds.minY + bounds.maxY) * 0.5;
+  const maxAbsX = Math.max(Math.abs(bounds.minX), Math.abs(bounds.maxX), 2.5);
+  const frontZ = Math.max(0, bounds.maxZ);
+
+  const availV = Math.max(0.5, 1 - topMargin - bottomMargin);
+  const availH = Math.max(0.5, 1 - 2 * sideMargin);
+  const distV = (spanY * 0.5) / (availV * tanHalfV) + frontZ + 0.6;
+  const distH = maxAbsX / (availH * tanHalfH) + frontZ + 0.6;
+  let camDist = Math.max(18.5, distV, distH);
+
+  // 让包围盒上下两端分别贴合 topMargin 与 1 - bottomMargin
+  const biasV = (topMargin - bottomMargin) * 0.5;
+  let camY = midY + biasV * (2 * Math.max(8, camDist - frontZ * 0.5) * tanHalfV);
+
+  // 迭代精调，确保透视畸变下 8 个角点全部严格满足边距
+  for (let iter = 0; iter < 6; iter++) {
+    const proj = projectTree3DBounds(bounds, { camY, camDist, eyeYOffset }, safeAspect, fovDeg);
+    const needTop = topMargin - proj.topFrac;
+    const needBot = proj.bottomFrac - (1 - bottomMargin);
+    const needSide = Math.max(sideMargin - proj.leftFrac, proj.rightFrac - (1 - sideMargin));
+
+    if (needTop <= 0.002 && needBot <= 0.002 && needSide <= 0.002) break;
+
+    const effH = 2 * Math.max(8, camDist - frontZ * 0.5) * tanHalfV;
+    if (needTop > 0 && needBot <= 0) {
+      // 树顶偏高、底部尚有余量：轻微抬高镜头中心把树往下移
+      const shift = Math.min(needTop + 0.005, (1 - bottomMargin - proj.bottomFrac) * 0.65);
+      if (shift > 0.001) camY += shift * effH;
+    }
+    const projAfterShift = projectTree3DBounds(bounds, { camY, camDist, eyeYOffset }, safeAspect, fovDeg);
+    const vSpanActual = projAfterShift.bottomFrac - projAfterShift.topFrac;
+    const hSpanActual = projAfterShift.rightFrac - projAfterShift.leftFrac;
+    const scaleV = vSpanActual > availV ? vSpanActual / availV : 1;
+    const scaleH = hSpanActual > availH ? hSpanActual / availH : 1;
+    const grow = Math.max(scaleV, scaleH);
+    if (grow > 1.001) {
+      camDist = frontZ + (camDist - frontZ) * (grow + 0.015);
+      // 重置垂直偏置以对称贴合上下边距
+      const p2 = projectTree3DBounds(bounds, { camY, camDist, eyeYOffset }, safeAspect, fovDeg);
+      const centerErr = ((p2.topFrac + p2.bottomFrac) * 0.5) - ((topMargin + (1 - bottomMargin)) * 0.5);
+      camY -= centerErr * (2 * Math.max(8, camDist - frontZ * 0.5) * tanHalfV);
+    } else {
+      const centerErr = ((projAfterShift.topFrac + projAfterShift.bottomFrac) * 0.5) - ((topMargin + (1 - bottomMargin)) * 0.5);
+      camY -= centerErr * (2 * Math.max(8, camDist - frontZ * 0.5) * tanHalfV);
+    }
+  }
+
+  return { camY, camDist, eyeYOffset };
+}
+
 export interface ScreenLabelInput {
   readonly key: string;
   readonly domainId: number | null;
@@ -963,6 +1174,7 @@ export interface ScreenLabelInput {
   readonly isHighlighted: boolean;
   readonly isHovered: boolean;
   readonly isPending: boolean;
+  readonly isNearPointer?: boolean;
   readonly x: number;
   readonly y: number;
   readonly z: number; // NDC z，越小越靠前
@@ -973,6 +1185,49 @@ export interface ScreenLabelInput {
 export interface PlacedScreenLabel extends ScreenLabelInput {
   readonly left: number;
   readonly top: number;
+  readonly leaderDistance: number;
+  readonly needsLeader: boolean;
+}
+
+export const LEADER_LINE_THRESHOLD_PX = 24;
+export const ZOOM_IN_LABEL_THRESHOLD = 0.78;
+export const POINTER_NEAR_RADIUS_PX = 128;
+
+/**
+ * 枝多时避免名字飘在树外（FIRST-163）：
+ *   · 默认（未放大、未搜索）只标第 1 层的枝、待审分叉、当前悬停/选中以及鼠标附近（128px 内）的枝；
+ *   · 滚轮放大（zoomScale <= 0.78）或搜索命中时，才把更深层的枝放进候选池。
+ */
+export function filterVisible3DLabels(
+  items: readonly ScreenLabelInput[],
+  opts: {
+    zoomScale: number;
+    hasSearch: boolean;
+    pointerX: number | null;
+    pointerY: number | null;
+    nearRadiusPx?: number;
+  },
+): ScreenLabelInput[] {
+  const zoomedIn = opts.zoomScale <= ZOOM_IN_LABEL_THRESHOLD;
+  const nearR = opts.nearRadiusPx ?? POINTER_NEAR_RADIUS_PX;
+  const hasPtr = opts.pointerX !== null && opts.pointerY !== null;
+  const out: ScreenLabelInput[] = [];
+  for (const item of items) {
+    const isNear = hasPtr
+      ? Math.hypot(item.x - opts.pointerX!, item.y - opts.pointerY!) <= nearR
+      : Boolean(item.isNearPointer);
+    const keep = item.depth <= 1
+      || item.isPending
+      || item.isHovered
+      || item.isHighlighted
+      || isNear
+      || zoomedIn;
+    if (!keep) continue;
+    // 搜索态下优先聚焦命中项与第 1 层/悬停项，不让未命中的深层枝抢位
+    if (opts.hasSearch && item.depth > 1 && !item.isHighlighted && !item.isHovered && !isNear && !zoomedIn) continue;
+    out.push(isNear === Boolean(item.isNearPointer) ? item : { ...item, isNearPointer: isNear });
+  }
+  return out;
 }
 
 /**
@@ -980,7 +1235,8 @@ export interface PlacedScreenLabel extends ScreenLabelInput {
  *   · 最多同时标 24 个；
  *   · 互不重叠；
  *   · 不盖在树干正中带（[trunkX - trunkHalfW, trunkX + trunkHalfW] × [trunkTopY, groundY]）；
- *   · 优先展示悬停/搜索命中/待审/第 1 层领域，其余指上去才出。
+ *   · 优先展示悬停/搜索命中/待审/鼠标附近/第 1 层领域；
+ *   · 计算标签中心到枝锚点的距离，超过 24px 标记 needsLeader 供细引线绘制。
  */
 export function layout3DDomainLabels(
   items: readonly ScreenLabelInput[],
@@ -995,6 +1251,7 @@ export function layout3DDomainLabels(
       (x.isHovered ? 4000 : 0)
       + (x.isHighlighted ? 2000 : 0)
       + (x.isPending ? 1500 : 0)
+      + (x.isNearPointer ? 1100 : 0)
       + (x.depth <= 1 ? 800 : Math.max(0, 600 - x.depth * 80))
       - x.z * 50;
     return score(b) - score(a);
@@ -1003,7 +1260,7 @@ export function layout3DDomainLabels(
   const placed: PlacedScreenLabel[] = [];
   const padX = 6;
   const padY = 4;
-  const minTop = 64;
+  const minTop = 58;
   const maxBottom = Math.max(minTop + 40, trunkBand.bottomY - 12);
 
   const hitsTrunk = (l: number, t: number, w: number, h: number) => {
@@ -1035,13 +1292,12 @@ export function layout3DDomainLabels(
 
     let okSpot = !overlapsAny(left, top, item.width, item.height) && !hitsTrunk(left, top, item.width, item.height);
     if (!okSpot) {
-      // 尝试 24 个上下左右错开偏移位，确保窄视口（1093×614）下 7 根枝也全标出
+      // 尝试由近到远的错开偏移位，确保窄视口下 7 根枝全标出同时尽量贴近所属枝条
       const shifts = [
         [0, -26], [0, 26], [-48, -22], [48, -22], [-48, 22], [48, 22],
         [0, -52], [0, 52], [-86, 0], [86, 0], [-86, -30], [86, -30],
         [-86, 30], [86, 30], [0, -78], [0, 78],
         [118, -16], [118, 16], [-118, -16], [-118, 16],
-        [146, 0], [-146, 0], [0, -104], [0, 104],
       ];
       for (const [dx, dy] of shifts) {
         const cl = clamp(left + dx, 8, Math.max(8, viewportW - item.width - 8));
@@ -1055,7 +1311,16 @@ export function layout3DDomainLabels(
       }
     }
     if (okSpot) {
-      placed.push({ ...item, left, top });
+      const cx = left + item.width * 0.5;
+      const cy = top + item.height * 0.5;
+      const leaderDistance = Math.hypot(cx - item.x, cy - item.y);
+      placed.push({
+        ...item,
+        left,
+        top,
+        leaderDistance,
+        needsLeader: leaderDistance > LEADER_LINE_THRESHOLD_PX,
+      });
     }
   }
   return placed;

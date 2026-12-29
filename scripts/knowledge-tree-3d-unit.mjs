@@ -13,12 +13,18 @@
  */
 import assert from 'node:assert/strict';
 import {
+  LEADER_LINE_THRESHOLD_PX,
   MAX_BARE_TWIGS,
   MAX_LEAF_CLUSTERS,
   MAX_VISIBLE_DOMAIN_LABELS,
   buildTree3DLayout,
+  computeTree3DBounds,
+  computeTree3DCameraFrame,
   decideQualityAfterProbe,
+  filterVisible3DLabels,
+  isSoftwareWebGLRenderer,
   layout3DDomainLabels,
+  projectTree3DBounds,
   treeHeightForDepth,
   trunkRadiusForRings,
 } from '../web/src/pages/knowledge/tree3d-layout.ts';
@@ -213,9 +219,93 @@ console.log('五、三档画质与自动降档/退回平面树裁定');
 {
   ok('高档 55 FPS 保持高档', decideQualityAfterProbe('high', 55).action === 'keep');
   ok('高档 32 FPS 自动降到中档', decideQualityAfterProbe('high', 32).next === 'medium' && decideQualityAfterProbe('high', 32).action === 'degrade');
+  ok('高档 < 18 FPS（无独显/软件渲染）直接跨档降到低档以保证 6 秒内退回', decideQualityAfterProbe('high', 11).next === 'low' && decideQualityAfterProbe('high', 11).action === 'degrade');
   ok('中档 28 FPS 自动降到低档', decideQualityAfterProbe('medium', 28).next === 'low' && decideQualityAfterProbe('medium', 28).action === 'degrade');
   ok('低档 16 FPS 自动退回平面树', decideQualityAfterProbe('low', 16).action === 'fallback_2d');
   ok('低档 25 FPS 维持低档不误退', decideQualityAfterProbe('low', 25).action === 'keep');
+  ok('软件 WebGL 渲染器识别（SwiftShader / llvmpipe / WARP vs Apple M4）',
+    isSoftwareWebGLRenderer('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)')
+    && isSoftwareWebGLRenderer('Microsoft Basic Render Driver')
+    && !isSoftwareWebGLRenderer('ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)'));
+}
+
+console.log('六、镜头按整棵树实际包围盒取景（两档视口 × 第 0～10 层，树顶 >= 6% 且根尖在画面内）');
+{
+  const metas = makeMetas(7);
+  // 实际舞台视口比例：1366×768 页面画布约 1100×520 (aspect≈2.12)，1093×614 约 840×400 (aspect≈2.10) 与标准 16:9 (1.78)
+  const aspects = [
+    ['1366×768 舞台(2.12)', 1100 / 520],
+    ['1093×614 舞台(2.10)', 840 / 400],
+    ['16:9(1.78)', 1366 / 768],
+  ];
+  let allInside = true;
+  let worstTop = 1;
+  let worstBot = 0;
+  let worstDetail = '';
+  for (const [depth, count] of [[0, 0], [1, 7], [2, 20], [3, 40], [6, 60], [10, 80]]) {
+    const lay = buildTree3DLayout({
+      domains: makeDomains(count, { depth6: depth >= 3 }),
+      metaDomains: metas,
+      realRingsCount: 27 + depth * 15,
+      maxDepth: depth,
+    });
+    const bounds = computeTree3DBounds(lay);
+    for (const [aname, aspect] of aspects) {
+      const frame = computeTree3DCameraFrame(bounds, aspect, 34);
+      const proj = projectTree3DBounds(bounds, frame, aspect, 34);
+      if (proj.topFrac < worstTop) worstTop = proj.topFrac;
+      if (proj.bottomFrac > worstBot) worstBot = proj.bottomFrac;
+      if (proj.topFrac < 0.06 || proj.bottomFrac > 0.995 || proj.leftFrac < 0.02 || proj.rightFrac > 0.98) {
+        allInside = false;
+        worstDetail = `depth=${depth} ${aname}: top=${(proj.topFrac * 100).toFixed(1)}% bot=${(proj.bottomFrac * 100).toFixed(1)}% left=${(proj.leftFrac * 100).toFixed(1)}% right=${(proj.rightFrac * 100).toFixed(1)}%`;
+      }
+    }
+  }
+  ok(`第 0～10 层 × 两档视口整树包围盒全在画面内（最窄顶距 ${(worstTop * 100).toFixed(1)}% >= 6%，最深根尖 ${(worstBot * 100).toFixed(1)}% <= 99.5%）`, allInside, worstDetail);
+}
+
+console.log('七、枝多时标签分级过滤（默认只标第 1 层与鼠标附近，放大或搜到才标其余）与 >24px 引线标记');
+{
+  const items = [
+    ...Array.from({ length: 7 }, (_, i) => ({
+      key: `d1-${i}`, domainId: i + 1, proposalId: null, text: `一层${i + 1}`, depth: 1,
+      isHighlighted: false, isHovered: false, isPending: false,
+      x: 500 + i * 45, y: 260, z: 0.2, width: 70, height: 24,
+    })),
+    ...Array.from({ length: 60 }, (_, i) => ({
+      key: `d2-${i}`, domainId: 100 + i, proposalId: null, text: `子域${i + 1}`, depth: 2 + (i % 3),
+      isHighlighted: i === 5, isHovered: false, isPending: false,
+      x: 320 + (i % 10) * 60, y: 140 + Math.floor(i / 10) * 35, z: 0.3, width: 70, height: 24,
+    })),
+  ];
+  const defNoSearch = filterVisible3DLabels(items.map((x) => ({ ...x, isHighlighted: false })), {
+    zoomScale: 1.0, hasSearch: false, pointerX: null, pointerY: null,
+  });
+  ok('默认视角（未放大、未搜索、无鼠标）仅保留第 1 层 7 枝，不把 60 个深层子域飘在树外',
+    defNoSearch.length === 7 && defNoSearch.every((x) => x.depth === 1), `got=${defNoSearch.length}`);
+
+  const nearMouse = filterVisible3DLabels(items.map((x) => ({ ...x, isHighlighted: false })), {
+    zoomScale: 1.0, hasSearch: false, pointerX: 320, pointerY: 140,
+  });
+  ok('鼠标移到深层枝附近时，额外显示鼠标附近的深层枝（且不展示远处深层枝）',
+    nearMouse.some((x) => x.key === 'd2-0') && !nearMouse.some((x) => x.key === 'd2-59'));
+
+  const searched = filterVisible3DLabels(items, { zoomScale: 1.0, hasSearch: true, pointerX: null, pointerY: null });
+  ok('搜索命中深层枝时，命中项（d2-5）自动进入可见集合', searched.some((x) => x.key === 'd2-5'));
+
+  const zoomed = filterVisible3DLabels(items.map((x) => ({ ...x, isHighlighted: false })), {
+    zoomScale: 0.72, hasSearch: false, pointerX: null, pointerY: null,
+  });
+  ok('滚轮放大（zoomScale <= 0.78）后深层枝自动解锁展示', zoomed.length > 7);
+
+  // 引线判定：两个标签同锚点挤开后，偏离锚点 > 24px 的标签必须标记 needsLeader=true
+  const crowded = [
+    { key: 'a', domainId: 1, proposalId: null, text: '枝甲', depth: 1, isHighlighted: false, isHovered: false, isPending: false, x: 520, y: 260, z: 0.1, width: 80, height: 24 },
+    { key: 'b', domainId: 2, proposalId: null, text: '枝乙', depth: 1, isHighlighted: false, isHovered: false, isPending: false, x: 520, y: 260, z: 0.2, width: 80, height: 24 },
+  ];
+  const placedCrowded = layout3DDomainLabels(crowded, 1366, 768, { centerX: 683, halfW: 34, topY: 320, bottomY: 540 });
+  const displaced = placedCrowded.find((p) => p.leaderDistance > LEADER_LINE_THRESHOLD_PX);
+  ok(`标签被错开超过 ${LEADER_LINE_THRESHOLD_PX}px 时准确标记 needsLeader=true`, Boolean(displaced && displaced.needsLeader), JSON.stringify(placedCrowded.map((p) => [p.key, Math.round(p.leaderDistance), p.needsLeader])));
 }
 
 console.log(`\nknowledge-tree-3d-unit: ${pass} 过 / ${fail} 败`);

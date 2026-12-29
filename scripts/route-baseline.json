@@ -162,6 +162,7 @@
       "heading": "知识树",
       "testids": [
         "kt-3d-label-layer",
+        "kt-3d-leader-layer",
         "kt-3d-quality-select",
         "kt-3d-rings-badge",
         "kt-3d-root-meta-architecture",

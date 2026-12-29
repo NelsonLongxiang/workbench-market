@@ -38,10 +38,15 @@ import {
   TREE3D_QUALITY_CONFIGS,
   VISUAL_MAX_DEPTH_3D,
   buildTree3DLayout,
+  computeTree3DBounds,
+  computeTree3DCameraFrame,
   decideQualityAfterProbe,
+  filterVisible3DLabels,
+  isSoftwareWebGLRenderer,
   layout3DDomainLabels,
   mulberry32,
   type ScreenLabelInput,
+  type Tree3DBounds,
   type Tree3DQuality,
   type Tree3DTube,
 } from './tree3d-layout';
@@ -496,8 +501,10 @@ export default function FrontTree3DCanvas(props: FrontTree3DCanvasProps) {
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
+  const leaderSvgRef = useRef<SVGSVGElement | null>(null);
   const labelLayerRef = useRef<HTMLDivElement | null>(null);
   const ringsCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const manualQualityRef = useRef(false);
 
   const [weatherSel, setWeatherSel] = useState<WeatherSelection>(readStoredWeather);
   const [timeSpeed, setTimeSpeed] = useState<TimeSpeed>(readStoredSpeed);
@@ -631,6 +638,7 @@ export default function FrontTree3DCanvas(props: FrontTree3DCanvasProps) {
   };
 
   const handleQualityChange = (v: Tree3DQuality) => {
+    manualQualityRef.current = true;
     setQuality(v);
     try { window.localStorage.setItem(STORAGE_3D_QUALITY_KEY, v); } catch { /* ignore */ }
     setStatusNote(`已切换到${TREE3D_QUALITY_CONFIGS[v].label}画质`);
@@ -663,9 +671,11 @@ export default function FrontTree3DCanvas(props: FrontTree3DCanvasProps) {
   useEffect(() => {
     const stageEl = stageRef.current;
     const hostEl = canvasHostRef.current;
+    const leaderSvgEl = leaderSvgRef.current;
     const labelLayerEl = labelLayerRef.current;
-    if (!stageEl || !hostEl || !labelLayerEl) return;
+    if (!stageEl || !hostEl || !leaderSvgEl || !labelLayerEl) return;
 
+    const mountStartMs = performance.now();
     const wGlobal = window as unknown as Record<string, unknown>;
     if (wGlobal.__WM_KT_FORCE_NO_WEBGL__) {
       propsRef.current.onFallback2D('这台电脑带不动立体树，先看平面的');
@@ -677,6 +687,25 @@ export default function FrontTree3DCanvas(props: FrontTree3DCanvasProps) {
       renderer = new T.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
     } catch {
       propsRef.current.onFallback2D('这台电脑带不动立体树，先看平面的');
+      return;
+    }
+
+    // 探测是否为软件 WebGL（无独显 SwiftShader / llvmpipe / WARP）：若未手动指定档位，立刻切低档省去高档阴影/辉光卡顿
+    let glRendererName = '';
+    try {
+      const gl = renderer.getContext();
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      glRendererName = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) ?? '') : String(gl.getParameter(gl.RENDERER) ?? '');
+    } catch { /* ignore */ }
+    const isSoftwareGl = isSoftwareWebGLRenderer(glRendererName);
+    stageEl.dataset.tree3dRenderer = glRendererName;
+    stageEl.dataset.tree3dSoftware = isSoftwareGl ? '1' : '0';
+    if (isSoftwareGl && quality !== 'low' && !manualQualityRef.current && !wGlobal.__WM_KT_DISABLE_AUTO_DEGRADE__) {
+      const loseExt = renderer.getContext()?.getExtension('WEBGL_lose_context');
+      renderer.dispose();
+      loseExt?.loseContext();
+      try { window.localStorage.setItem(STORAGE_3D_QUALITY_KEY, 'low'); } catch { /* ignore */ }
+      setQuality('low');
       return;
     }
 
@@ -714,6 +743,7 @@ export default function FrontTree3DCanvas(props: FrontTree3DCanvasProps) {
       zen: { value: new T.Color() },
       hor: { value: new T.Color() },
       star: { value: 0 },
+      night: { value: 0 },
     };
 
     const patchMat = <M extends T.Material>(
@@ -732,6 +762,7 @@ export default function FrontTree3DCanvas(props: FrontTree3DCanvasProps) {
         s.uniforms.glow = U.glow;
         s.uniforms.sunW = U.sun;
         s.uniforms.sunC = U.sunC;
+        s.uniforms.night = U.night;
         s.vertexShader = `${vsHead}\n${s.vertexShader}`;
         for (const [a, b] of vs) s.vertexShader = s.vertexShader.replace(a, b);
         s.fragmentShader = `${fsHead}\n${s.fragmentShader}`;
@@ -792,28 +823,37 @@ void main(){vec3 v=normalize(d);float y=max(v.y,0.);vec3 c=mix(hor,zen,pow(smoot
         map: textures.barkC,
         bumpMap: textures.barkH,
         bumpScale: isRoot ? 2 : 5,
-        roughness: 0.92,
+        roughness: isPending ? 0.65 : 0.92,
         color: col,
         fog: !isRoot,
         transparent: isPending,
-        opacity: isPending ? 0.62 : 1,
+        opacity: isPending ? 0.84 : 1,
       }),
       `attribute vec3 aC;attribute float aB,aD,aHi;varying float vD,vUp,vHi;varying vec3 vN2;${SWAY}`,
       [['#include <begin_vertex>', 'float g=smoothstep(aB,aB+.12,grow);vec3 transformed=mix(aC,position,g);vD=aD;vN2=normal;vUp=position.y;vHi=aHi;transformed+=sway(transformed);']],
-      'varying float vD,vUp,vHi;varying vec3 vN2;uniform float time,snow,glow,wet;',
+      'varying float vD,vUp,vHi;varying vec3 vN2;uniform float time,snow,glow,wet,night;',
       [
         ['#include <color_fragment>', `#include <color_fragment>
 ${isRoot ? '' : `float moss=smoothstep(2.6,.2,vUp)*smoothstep(-.2,.7,vN2.x*-.5+vN2.y*.6+.25);diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.12,.2,.05),moss*.55);
 diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.86,.9,.95),snow*smoothstep(.25,.75,vN2.y));`}diffuseColor.rgb*=1.-wet*.35;
-diffuseColor.rgb*=mix(.32,1.,clamp(vHi,0.,1.));`],
+diffuseColor.rgb*=mix(.32,1.,clamp(vHi,0.,1.));
+${isPending ? 'float dash=step(.42,fract(vD*2.8));diffuseColor.a*=mix(.14,.92,dash);' : ''}`],
         ['#include <emissivemap_fragment>', `float w=fract(vD*.11-time*.1);float pu=pow(.5+.5*cos((w-.5)*6.2832),16.)+.05;totalEmissiveRadiance+=vec3(1.,.62,.2)*pu*glow*${isRoot ? '1.2' : '.3'};
-totalEmissiveRadiance+=vec3(.95,.82,.35)*max(vHi-1.,0.)*.55;`],
+totalEmissiveRadiance+=vec3(.95,.82,.35)*max(vHi-1.,0.)*.55;
+${isPending ? 'totalEmissiveRadiance+=vec3(.24,.88,.54)*step(.42,fract(vD*2.8))*(.32+night*.35);' : 'totalEmissiveRadiance+=vec3(.18,.28,.48)*night*.14;'}`],
       ],
     );
 
     const woodMat = makeWoodMat(0xffffff, false, false);
     const rootMat = makeWoodMat(0xffdcae, true, false);
-    const pendingMat = makeWoodMat(0x88dca0, false, true);
+    const pendingMat = makeWoodMat(0x52e096, false, true);
+    const pendingDashLineMat = new T.LineDashedMaterial({
+      color: 0x7df5b6,
+      dashSize: 0.24,
+      gapSize: 0.16,
+      transparent: true,
+      opacity: 0.95,
+    });
 
     const woodDepthMat = patchMat(
       new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking }),
@@ -831,13 +871,15 @@ totalEmissiveRadiance+=vec3(.95,.82,.35)*max(vHi-1.,0.)*.55;`],
         ['#include <defaultnormal_vertex>', 'vec3 transformedNormal=normalize(normalMatrix*aN);'],
         ['#include <project_vertex>', 'vec4 wp=instanceMatrix*vec4(transformed,1.);wp.xyz+=sway(wp.xyz);vW=wp.xyz;vec4 mvPosition=modelViewMatrix*wp;gl_Position=projectionMatrix*mvPosition;'],
       ],
-      'varying float vT,vHi;varying vec3 vW;uniform vec3 sunW,sunC;uniform float snow,wet;',
+      'varying float vT,vHi;varying vec3 vW;uniform vec3 sunW,sunC;uniform float snow,wet,night;',
       [
         ['#include <normal_fragment_begin>', 'vec3 normal=normalize(vNormal);vec3 nonPerturbedNormal=normal;'],
         ['#include <color_fragment>', `#include <color_fragment>
 diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.9,.94,1.),snow*smoothstep(.25,.8,vT)*.85);
 diffuseColor.rgb*=mix(.28,1.,clamp(vHi,0.,1.));`],
         ['#include <emissivemap_fragment>', `vec3 vd=normalize(vW-cameraPosition);float tr=pow(max(dot(vd,normalize(sunW)),0.),2.5);totalEmissiveRadiance+=diffuseColor.rgb*sunC*vec3(1.25,1.15,.45)*(tr*.95+.1);
+float moonRim=pow(1.-abs(dot(normalize(vNormal),normalize(-vd))),2.05);
+totalEmissiveRadiance+=vec3(.38,.60,.94)*(moonRim*.62+.16*smoothstep(.15,.85,vT))*night*clamp(vHi,.25,1.45);
 totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
       ],
     );
@@ -1082,6 +1124,9 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
     let leafOwners: Int32Array = new Int32Array(0);
     let leafBaseBirth: Float32Array = new Float32Array(0);
     let hoveredDomainId: number | null = null;
+    let pointerStageX: number | null = null;
+    let pointerStageY: number | null = null;
+    let treeBounds: Tree3DBounds = computeTree3DBounds(propsRef.current.layout);
 
     // HTML 标签池
     let domLabelEls: { tipIdx: number; el: HTMLButtonElement; w: number; h: number }[] = [];
@@ -1150,6 +1195,16 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
         pendingTriOwner = pBuild.triOwnerId;
         pendingMesh = new T.Mesh(pBuild.geometry, pendingMat);
         treeGroup.add(pendingMesh);
+        // 叠加虚线嫩枝轮廓线，使待审分叉在远近视角下都有清晰虚线质感
+        for (const ptube of lay.pendingTubes) {
+          if (ptube.points.length < 2) continue;
+          const lineGeo = new T.BufferGeometry().setFromPoints(
+            ptube.points.map((p) => new T.Vector3(p.x, p.y, p.z)),
+          );
+          const dashLine = new T.Line(lineGeo, pendingDashLineMat);
+          dashLine.computeLineDistances();
+          treeGroup.add(dashLine);
+        }
       } else {
         pendingTriOwner = new Int32Array(0);
       }
@@ -1229,13 +1284,18 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
 
       treeGroup.position.z = 0.55 - lay.trunkRadius * 0.55;
       treeGroup.updateMatrixWorld(true);
+      treeBounds = computeTree3DBounds(lay);
 
       // 重建 HTML 标签层（领域最多同时展示 24 个 + 生效元领域最多 12 个含「还有 N 个」）
       labelLayerEl.textContent = '';
       domLabelEls = lay.branchTips.map((tip, tipIdx) => {
         const el = document.createElement('button');
         el.type = 'button';
-        el.className = tip.isPending ? 'wm-kt-3d-pill wm-kt-3d-pill-pending' : 'wm-kt-3d-pill';
+        el.className = tip.isPending
+          ? 'wm-kt-3d-pill wm-kt-3d-pill-pending'
+          : tip.locked
+            ? 'wm-kt-3d-pill wm-kt-3d-pill-locked'
+            : 'wm-kt-3d-pill';
         const shortName = [...tip.name].length > 12 ? `${[...tip.name].slice(0, 11).join('')}…` : tip.name;
         el.textContent = tip.isPending ? `待审·${shortName}` : (tip.locked ? `🔒 ${shortName}` : shortName);
         el.dataset.testid = tip.isPending ? `kt-3d-prop-${tip.proposalId}` : `kt-3d-label-${tip.domainId}`;
@@ -1386,6 +1446,9 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
       try { renderer.domElement.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     };
     const onPointerMove = (e: PointerEvent) => {
+      const stageRect = stageEl.getBoundingClientRect();
+      pointerStageX = e.clientX - stageRect.left;
+      pointerStageY = e.clientY - stageRect.top;
       if (dragStartX !== null) {
         const dx = e.clientX - dragStartX;
         dragMoved = Math.max(dragMoved, Math.abs(dx));
@@ -1399,8 +1462,8 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
       renderer.domElement.style.cursor = picked.domainId || picked.proposalId ? 'pointer' : 'grab';
       if (prevHover !== hoveredDomainId) {
         applyHighlights();
-        requestStaticFrame();
       }
+      requestStaticFrame();
       if (picked.proposalId) {
         const tip = propsRef.current.layout.branchTips.find((t) => t.proposalId === picked.proposalId);
         if (tip) setHoveredTip({ domainId: null, proposalId: tip.proposalId, name: tip.name, depth: tip.depth, knowledgeCount: tip.knowledgeCount, locked: false });
@@ -1421,12 +1484,14 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
     };
     const onPointerLeave = () => {
       dragStartX = null;
+      pointerStageX = null;
+      pointerStageY = null;
       if (hoveredDomainId !== null) {
         hoveredDomainId = null;
         applyHighlights();
         setHoveredTip(null);
-        requestStaticFrame();
       }
+      requestStaticFrame();
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -1509,18 +1574,20 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
       sun.position.copy(sv).multiplyScalar(32).add(new T.Vector3(0, 3, 0));
       sun.target.position.set(0, 3, 0);
 
-      hemi.color.copy(U.zen.value).lerp(U.hor.value, 0.55);
+      hemi.color.copy(U.zen.value).lerp(U.hor.value, 0.55).lerp(grey.set(0x7ca4df), night * 0.35);
       hemi.groundColor.set(0x5a4a2a).multiplyScalar(0.35 + day * 0.65);
-      hemi.intensity = T.MathUtils.lerp(a[5], b[5], t) * 1.55;
-      front.intensity = 0.55 + day * 1.15;
-      front.color.copy(colA).lerp(grey.set(0xffffff), 0.6);
+      hemi.intensity = Math.max(0.42 * night, T.MathUtils.lerp(a[5], b[5], t) * 1.55);
+      front.intensity = 0.68 + day * 1.05;
+      front.color.copy(colA).lerp(grey.set(0xffffff), 0.6).lerp(colB.set(0x9ec4f8), night * 0.62);
 
+      U.night.value = night;
       U.star.value = night * (1 - T.MathUtils.smoothstep(curWx.c, 0.3, 0.8));
       U.cloud.value = curWx.c;
       U.wind.value = curWx.w;
       U.snow.value = snowAccum;
       U.wet.value += (curWx.r - U.wet.value) * Math.min(1, dt * 0.5);
       U.glow.value = 0.3 + night * 0.45;
+      stageEl.classList.toggle('wm-kt-3d-night', night > 0.45);
 
       (scene.fog as T.FogExp2).density = curWx.f;
       (scene.fog as T.FogExp2).color.copy(U.hor.value).lerp(U.zen.value, 0.12);
@@ -1543,17 +1610,14 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
     };
 
     const updateCamera = (instant = false) => {
-      const lay = propsRef.current.layout;
-      const baseDist = T.MathUtils.lerp(18.8, 26.8, clamp(lay.maxDepth / VISUAL_MAX_DEPTH_3D, 0, 1));
-      const baseY = T.MathUtils.lerp(2.55, 4.35, clamp(lay.maxDepth / VISUAL_MAX_DEPTH_3D, 0, 1));
-      const aspectBoost = Math.max(1, 1.25 / camera.aspect);
-      const wantDist = baseDist * aspectBoost * targetZoom;
+      const frame = computeTree3DCameraFrame(treeBounds, camera.aspect, 34);
+      const wantDist = frame.camDist * targetZoom;
       const k = instant ? 1 : 0.08;
       camDist += (wantDist - camDist) * k;
-      camY += (baseY - camY) * k;
+      camY += (frame.camY - camY) * k;
       ang += (targetAng - ang) * (instant ? 1 : 0.12);
       zoomScale += (targetZoom - zoomScale) * k;
-      camera.position.set(Math.sin(ang) * camDist, camY + 0.35, Math.cos(ang) * camDist);
+      camera.position.set(Math.sin(ang) * camDist, camY + frame.eyeYOffset, Math.cos(ang) * camDist);
       camera.lookAt(0, camY, 0);
       camera.updateMatrixWorld();
     };
@@ -1599,13 +1663,21 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
         });
       }
 
-      const placed = layout3DDomainLabels(inputs, VW, VH, {
+      const candidates = filterVisible3DLabels(inputs, {
+        zoomScale,
+        hasSearch: Boolean(matchSet && matchSet.size > 0),
+        pointerX: pointerStageX,
+        pointerY: pointerStageY,
+      });
+
+      const placed = layout3DDomainLabels(candidates, VW, VH, {
         centerX: trunkCenterX,
         halfW: 34,
         topY: trunkTopY,
         bottomY: groundScreenY,
       });
       const placedByKey = new Map(placed.map((p) => [p.key, p]));
+      const leaderParts: string[] = [];
       for (const item of domLabelEls) {
         const p = placedByKey.get(String(item.tipIdx));
         const tip = lay.branchTips[item.tipIdx];
@@ -1614,11 +1686,21 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
           item.el.style.opacity = '1';
           item.el.style.pointerEvents = 'auto';
           item.el.classList.toggle('wm-kt-3d-pill-hi', p.isHighlighted || p.isHovered);
+          if (p.needsLeader) {
+            const lx = clamp(p.x, p.left, p.left + p.width);
+            const ly = clamp(p.y, p.top, p.top + p.height);
+            leaderParts.push(
+              `<line class="wm-kt-3d-leader-line" x1="${p.x.toFixed(1)}" y1="${p.y.toFixed(1)}" x2="${lx.toFixed(1)}" y2="${ly.toFixed(1)}" />`
+              + `<circle class="wm-kt-3d-leader-dot" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2.2" />`,
+            );
+          }
         } else {
           item.el.style.opacity = '0';
           item.el.style.pointerEvents = 'none';
         }
       }
+      leaderSvgEl.setAttribute('viewBox', `0 0 ${VW} ${VH}`);
+      leaderSvgEl.innerHTML = leaderParts.join('');
 
       // 根部标签（贴在地面以下土层，互不重叠）
       const rootBoxes: [number, number, number, number][] = [];
@@ -1727,8 +1809,16 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
       }
       fallMesh.instanceMatrix.needsUpdate = true;
 
+      const tRenderStart = performance.now();
       if (composer) composer.render();
       else renderer.render(scene, camera);
+      const renderElapsedMs = performance.now() - tRenderStart;
+
+      // 无显卡 + 减少动效只画单帧静图：若单帧即超 2.5 秒直接退回平面树，保证 6 秒内必有一棵树可看
+      if (isStatic && isSoftwareGl && renderElapsedMs > 2500 && !wGlobal.__WM_KT_DISABLE_AUTO_DEGRADE__) {
+        propsRef.current.onFallback2D('这台电脑带不动立体树，先看平面的');
+        return;
+      }
 
       projectLabels();
 
@@ -1738,8 +1828,11 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
         setClockText(stamp);
       }
 
-      // 诊断数据（显存对象数与实时帧率）
+      // 诊断数据（显存对象数、首屏出画时间与实时帧率）
       const mem = renderer.info.memory;
+      if (!stageEl.dataset.tree3dFirstFrameMs) {
+        stageEl.dataset.tree3dFirstFrameMs = String(Math.round(performance.now() - mountStartMs));
+      }
       stageEl.dataset.tree3dReady = '1';
       stageEl.dataset.tree3dQuality = quality;
       stageEl.dataset.tree3dGeo = String(mem.geometries);
@@ -1754,12 +1847,13 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
           fpsFrames = 0;
           fpsSince = nowMs;
         }
-        // 开头 2 秒量帧数，低于 40 自动降一档，低档仍低于 20 切回平面树
+        // 开头 2 秒量帧数（软件渲染直入低档后量 2 秒；非软件高档极低帧 1.8 秒后直跨低档，确保 6 秒内完成退回且不卡死）
         if (!probed && !propsRef.current.reduced && !wGlobal.__WM_KT_DISABLE_AUTO_DEGRADE__) {
           if (probeStartTs === null) probeStartTs = nowMs;
           probeFrames++;
           const elapsed = nowMs - probeStartTs;
-          if (elapsed >= 2000 && probeFrames >= 4) {
+          const windowMs = quality === 'low' || isSoftwareGl ? 2000 : 1800;
+          if (elapsed >= windowMs && (probeFrames >= 2 || elapsed >= windowMs + 300)) {
             probed = true;
             const measuredFps = (probeFrames * 1000) / elapsed;
             stageEl.dataset.tree3dProbeFps = measuredFps.toFixed(1);
@@ -1918,6 +2012,7 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
       woodMat.dispose();
       rootMat.dispose();
       pendingMat.dispose();
+      pendingDashLineMat.dispose();
       woodDepthMat.dispose();
       leafMat.dispose();
       leafDepthMat.dispose();
@@ -1929,12 +2024,15 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
       bloomPass?.dispose();
       composer?.dispose();
       renderTarget?.dispose();
+      const loseExt = renderer.getContext()?.getExtension('WEBGL_lose_context');
       renderer.dispose();
 
-      // 记录释放后的显存对象数供内存泄漏验证
+      // 记录释放后的显存对象数供内存泄漏验证，并立刻归还浏览器 WebGL 上下文槽位避免反复切换触顶（Chromium 16 上下文上限）
       wGlobal.__wmTree3dLastDisposedMem = { ...renderer.info.memory };
+      loseExt?.loseContext();
       delete wGlobal.__wmTree3dScene;
       if (hostEl.contains(renderer.domElement)) hostEl.removeChild(renderer.domElement);
+      leaderSvgEl.innerHTML = '';
       labelLayerEl.textContent = '';
     };
   }, [quality]);
@@ -1960,6 +2058,7 @@ totalEmissiveRadiance+=vec3(.78,.95,.42)*max(vHi-1.,0.)*.65;`],
   return (
     <div ref={stageRef} className="wm-kt-front-stage wm-kt-front-stage-3d" data-testid="kt-front-stage" aria-label={ariaLabel}>
       <div ref={canvasHostRef} className="wm-kt-3d-canvas-host" />
+      <svg ref={leaderSvgRef} className="wm-kt-3d-leader-layer" data-testid="kt-3d-leader-layer" aria-hidden="true" />
       <div ref={labelLayerRef} className="wm-kt-3d-label-layer" data-testid="kt-3d-label-layer" />
 
       {/* 左上：服务端公式数字、实长年轮与当前景色时刻（照模板主题色） */}
