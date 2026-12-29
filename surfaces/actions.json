@@ -254,6 +254,7 @@
       "POST /api/a2a/decision-cards/decide  -> a2a.decision-card-decide  decide  （状态码不代表授权：只认同源登录的本人：属主，或卡出自自己的助理；节点也会拒绝）",
       "POST /api/a2a/decision-cards/pair  -> a2a.decision-card-pair  admin  （状态码不代表授权：由路由判市场属主，并核当前对端登记与配对状态）",
       "GET /api/node-sessions  -> node-session.list  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "GET /api/node-sessions/machines  -> node-session.machines  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/messages  -> node-session.read  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/messages  -> node-session.write  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/drafts  -> node-session.draft-list  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",

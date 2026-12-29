@@ -2,6 +2,7 @@
  * 属主的会话页（只给市场属主）。
  *   GET  /api/node-sessions                       登记着的节点，和接没接通
  *   GET  /api/node-sessions?node=<节点>           这个节点上的会话。一个节点一个请求，哪台没应答不拖住别的
+ *   GET  /api/node-sessions/machines              各台机器最近采样与近 24 小时 CPU/内存走势（保留 7 天，只给市场属主）
  *   GET  /api/node-sessions/messages?node&session&before&after&limit&chars&steps   一个会话的最近过程，before 往前翻页，after 只要那一件之后的；steps=none 只要两边说的话
  *   POST /api/node-sessions/messages              说一句（steer 插进当前轮 / queue 排到下一轮；own 是本人在页面上亲手发的，别的电脑上开着的窗口只收这种；draft 是照哪份草稿发的）或停当前轮（stop）
  *   GET  /api/node-sessions/drafts                智能体放给他的：拟好、等他发的话，请他办的事（services/session-drafts.ts）
@@ -91,6 +92,8 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
 
   app.get('/api/node-sessions', { action: 'node-session.list', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => (
     req.query.node === undefined ? sessions().nodes(person) : sessions().sessions(person, nodeOf(req.query.node)))));
+
+  app.get('/api/node-sessions/machines', { action: 'node-session.machines', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((_req, person) => sessions().machines(person)));
 
   app.get('/api/node-sessions/messages', { action: 'node-session.read', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => {
     const before = page(req.query.before, 'before', 0, MAX_PLACE), after = page(req.query.after, 'after', 0, MAX_PLACE);

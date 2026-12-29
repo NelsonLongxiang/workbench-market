@@ -270,6 +270,7 @@
       "POST /api/a2a/decision-cards/decide  <- <anonymous>",
       "POST /api/a2a/decision-cards/pair  <- <anonymous>",
       "GET /api/node-sessions  <- <anonymous>",
+      "GET /api/node-sessions/machines  <- <anonymous>",
       "GET /api/node-sessions/messages  <- <anonymous>",
       "POST /api/node-sessions/messages  <- <anonymous>",
       "GET /api/node-sessions/drafts  <- <anonymous>",

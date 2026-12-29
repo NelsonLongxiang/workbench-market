@@ -14,7 +14,7 @@
  * 会话停下来让他选一个的：排在「等你」最前，写着还剩几分钟；题目和选项摆在输入框上面，点一个写进输入框。过了时间没人选的，留到他看过。
  * 怎么分、怎么排、一句话是谁说的，判断在 web/src/sessions-view.ts；是不是属主、能不能读能不能说，每次由服务端判。
  */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MutableRefObject, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MutableRefObject, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import { Alert, App, Button, Input, Popconfirm, Segmented, Select, Skeleton, type InputRef } from 'antd';
@@ -26,6 +26,7 @@ import OpenHands from '../components/OpenHands';
 import OpenSession, { TakeUp, type Landing } from '../components/OpenSession';
 import PermitCard from '../components/PermitCard';
 import SessionOrigin, { HarnessLabel } from '../components/SessionOrigin';
+import MachinePanel, { MachinePanelButton } from './sessions/MachinePanel';
 import SessionReportDrawer from './sessions/SessionReportDrawer';
 import RelTime from '../components/RelTime';
 import Sign, { Count } from '../components/Sign';
@@ -40,7 +41,8 @@ import type { FileAsked } from '../cordis-shell/conversation-host';
 import { createDesk, keptIn } from '../cordis-shell/seat-conversation/drafts';
 import { nameOf, type Choice } from '../choice-view';
 import { DONE } from '../closing-view';
-import { decideDraft, sessionChannel } from '../node-session';
+import { buildMachineCards, type MachineHistoryPoint, type MachineStat } from '../machine-panel-view';
+import { decideDraft, getMachinesHistory, sessionChannel } from '../node-session';
 import { askFor, opening as handsAsked, toOpen, type Use } from '../open-hands';
 import { noteSaid } from '../owner-asks';
 import { AS_PEER, byHand, newerIn, type Doing, type SessionEvent, type SessionResult } from '../seat-session';
@@ -96,7 +98,37 @@ export default function Sessions() {
   const [undo, setUndo] = useState<{ text: string; seen: Marks['seen'] } | null>(null);
   /** 右边打开着的文件，是哪个会话的；换一个会话就收起来。hold：对话就要变宽变窄了，眼前那一句留在原处 */
   const [file, setFile] = useState<(FileOpened & { row: string }) | null>(null), hold = useRef<() => void>(() => {});
-  const openFile = useCallback((r: Row, asked: FileAsked) => setFile((was) => ({ row: r.key, asked, n: (was?.n ?? 0) + 1 })), []);
+  const [machinesOpen, setMachinesOpen] = useState(false);
+  const [machineHistory, setMachineHistory] = useState<{ machines: MachineStat[]; history: Record<string, MachineHistoryPoint[]> }>({ machines: [], history: {} });
+  const [machinesLoading, setMachinesLoading] = useState(false);
+  const refreshMachines = useCallback(async () => {
+    setMachinesLoading(true);
+    try {
+      const data = await getMachinesHistory();
+      if (data.ok) setMachineHistory({ machines: data.data.machines, history: data.data.history });
+    } catch {
+      // 机器历史库读不到时退回列表实时带回的采样，不阻断会话页
+    } finally {
+      setMachinesLoading(false);
+    }
+  }, []);
+  useEffect(() => { if (lists && !problem?.unavailable) void refreshMachines(); }, [lists, problem?.unavailable, refreshMachines]);
+  const machineCards = useMemo(
+    () => buildMachineCards(lists ?? [], rows, machineHistory.machines, machineHistory.history),
+    [lists, rows, machineHistory],
+  );
+  const toggleMachines = useCallback(() => {
+    hold.current();
+    setMachinesOpen((was) => {
+      const next = !was;
+      if (next) setFile(null);
+      return next;
+    });
+  }, []);
+  const openFile = useCallback((r: Row, asked: FileAsked) => {
+    setMachinesOpen(false);
+    setFile((was) => ({ row: r.key, asked, n: (was?.n ?? 0) + 1 }));
+  }, []);
   useEffect(() => { setFile((f) => (f?.row === row?.key ? f : null)); }, [row?.key]);
   /** 清单上点的「就按这个」「改」、窗口最上面点的回答（was 是上一次点的，换掉它）、开新会话时先写好没说成的第一句（why 是为什么）：打开那个会话，窗口好了就放进输入框，由他自己点「发出」 */
   const [ready, setReady] = useState<{ id: string; words: string; was?: string; why?: string } | null>(null);
@@ -157,6 +189,7 @@ export default function Sessions() {
       {(sources.some((s) => s !== 'dsh') || sift.source) && <Select allowClear placeholder="全部来源" aria-label="会话来源"
         value={sift.source} onChange={(source?: string) => setSift((s) => ({ ...s, source }))} data-testid="sessions-source"
         options={sources.map((value) => ({ value, label: <HarnessLabel source={value} />, title: harnessText(value) }))} />}
+      <MachinePanelButton cards={machineCards} open={machinesOpen} onToggle={toggleMachines} />
       <SessionReportDrawer lists={lists} refresh={again} />
       {lists.some((l) => l.node.paired && l.node.voice) && <Button type="primary" disabled={opening} onClick={() => { setUndo(null); setParams({ new: '1', ...here }, { replace: true }); }} data-testid="session-new">开一个新会话</Button>}
     </>}>
@@ -178,6 +211,7 @@ export default function Sessions() {
                 : '没有会话在等你，说完的你也都看过了。点左边一个，看它最近做了什么。'}</p>}
       </section>
       {!opening && row && file?.row === row.key && <FilePane node={row.node} session={row.id} folder={row.folder} file={file} onOpen={openHands} hold={() => hold.current()} onClose={() => { hold.current(); setFile(null); }} />}
+      {machinesOpen && <MachinePanel cards={machineCards} pickedSessionKey={row?.key} loading={machinesLoading} onPickSession={(r) => pick(r)} onRefresh={() => { nodesAgain(); void refreshMachines(); }} onClose={() => { hold.current(); setMachinesOpen(false); }} />}
     </div>}
     {handsOf && <OpenHands {...handsOf} onClose={() => setHandsOf(null)} />}
   </WmPage>;

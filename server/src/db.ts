@@ -2702,6 +2702,26 @@ CREATE TABLE IF NOT EXISTS session_recall_audit (
 CREATE INDEX IF NOT EXISTS idx_session_recall_audit_said ON session_recall_audit (said, at);
 `);
 
+// 各台机器的 CPU / 内存 / DSH 服务内存采样（留 7 天，只给「机器」面板画 24 小时细线与失联提示）。
+db.exec(`
+CREATE TABLE IF NOT EXISTS machine_stats_samples (
+  machine_id TEXT NOT NULL CHECK (machine_id <> ''),
+  sampled_at INTEGER NOT NULL,
+  machine_name TEXT NOT NULL CHECK (machine_name <> ''),
+  system TEXT NOT NULL CHECK (system <> ''),
+  cpu_pct REAL,
+  cpu_cores INTEGER,
+  cpu_minutes INTEGER,
+  mem_used_mib REAL,
+  mem_total_mib REAL,
+  hosts_json TEXT NOT NULL DEFAULT '[]',
+  recorded_at INTEGER NOT NULL,
+  PRIMARY KEY (machine_id, sampled_at)
+);
+CREATE INDEX IF NOT EXISTS idx_machine_stats_samples_sampled ON machine_stats_samples (sampled_at);
+CREATE INDEX IF NOT EXISTS idx_machine_stats_samples_recorded ON machine_stats_samples (recorded_at);
+`);
+
 // 只读存档（清退旧对象时用）：一次清退一行，subject 写清退的是什么，payload 是清退前那几张表的全部行（JSON，代码生成），
 //   payload_sha256 是 payload 的摘要，row_counts 是各表行数。只增不改（下面三条触发器；启动自检核对它们在，见 APPEND_ONLY_TRIGGERS），
 //   删不掉，编号也就不会被重用（所以不用 AUTOINCREMENT）。

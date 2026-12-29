@@ -25,6 +25,7 @@ import type { GrantService } from './grant.ts';
 import type { PrincipalService } from './principal.ts';
 import { acceptsIndexedText, indexedReport } from '../session-sources.ts';
 import { besidesTask } from '../task-lines.ts';
+import { machineStatsOf, readMachineStatsHistory, recordMachineStats, sessionMemoryOf } from './machine-stats.ts';
 
 /** 别家 harness 报来的会话：前面是哪一家 */
 const REPORTED_ID = /^[a-z0-9][a-z0-9-]{0,31}:[A-Za-z0-9._:-]{1,128}$/;
@@ -126,7 +127,7 @@ const OWNER_SAY_OLD_HOST_TEXT_MS = 60 * 60 * 1000;
 const MUTE = ['off', 'window', 'exited', 'access', 'dialog'];
 
 /** 节点给的一行收成页面要的样子。认不出编号的、归档了的不要。tells：那台说得出目标走到哪，没写就是没有目标（null） */
-function rowOf(raw: unknown, tells = false): JsonObject | null {
+function rowOf(raw: unknown, tells = false, withStats = false): JsonObject | null {
   if (!object(raw) || typeof raw.id !== 'string' || !/^[\x21-\x7e]{1,300}$/.test(raw.id) || raw.archived === true) return null;
   // 节点自己的 DSH 会话，编号是这种写法。它在哪台机器，清单开头写了；0.8.28 起行里也写，不重复交出去
   const own = SESSION_ID.test(raw.id), machine = own ? undefined : machineOf(raw.machine), permits = own ? [] : permitsOf(raw.asks);
@@ -148,12 +149,15 @@ function rowOf(raw: unknown, tells = false): JsonObject | null {
   const last = object(raw.said) ? raw.said.text : undefined, opens = can.includes('read');
   const said = clip(opens && !chat && typeof last === 'string' ? besidesTask(last) : last, opens && !chat && !machine?.seen_at ? 300 : 2000);
   const cannot = cannotOf(raw.cannot, can, own ? ['recall'] : ['steer', 'stop', 'recall']);
+  const memory = sessionMemoryOf(raw.memory);
   return {
     id: raw.id,
     name: clip(raw.name, 200) ?? raw.id,
     harness: chat ? raw.id.split(':', 1)[0] : clip(raw.harness, 40) ?? 'dsh',
     // 在干活的会话一定在内存里；收起来的（live 为 false）一叫就醒，等于空着
     state: clip(raw.state, 40) ?? (raw.live === true && raw.status === 'running' ? 'working' : 'idle'),
+    ...(withStats && own && raw.live === false && !memory ? { asleep: true } : {}),
+    ...(memory ? { memory } : {}),
     // here 只给第 76 批上线前就开着、一直没刷新的页面看：没有它，那种页面会说哪个都打不开。2026-12-29 起去掉
     can, here: own, why: clip(raw.why, 40), machine, ...(waiting.length ? { waiting } : {}),
     // 上一轮是怎么断的，只给代号；宿主的原话节点也不给
@@ -243,15 +247,38 @@ export class NodeSessionService extends NodeDelegateService {
     this.sweepOwnerSays();
     const off = this.off();
     if (off) return off;
-    const found = this.peers.list({ status: 'active' }).flatMap((p) => {
+    const activePeers = this.peers.list({ status: 'active' });
+    // 市场里他起的名字：优先找同源的已启用工作台名；再退回对端登记表里互不重复的非空名。
+    const wbNamesByOrigin = new Map<string, Set<string>>();
+    for (const wb of db.prepare('SELECT name, url FROM workbenches WHERE enabled = 1').all() as { name: string; url: string }[]) {
+      const clean = clip(wb.name, 120);
+      if (!clean) continue;
+      try {
+        const origin = new URL(wb.url).origin;
+        const set = wbNamesByOrigin.get(origin) ?? new Set<string>();
+        set.add(clean);
+        wbNamesByOrigin.set(origin, set);
+      } catch { /* ignore invalid workbench url */ }
+    }
+    const peerNameCounts = new Map<string, number>();
+    for (const p of activePeers) {
+      const clean = clip(p.name, 120);
+      if (clean) peerNameCounts.set(clean, (peerNameCounts.get(clean) ?? 0) + 1);
+    }
+    const found = activePeers.flatMap((p) => {
       const node = this.pin({ peer_root: p.root_url, key_fingerprint: p.key_fingerprint });
-      return node ? [node] : [];
+      if (!node) return [];
+      const wbSet = wbNamesByOrigin.get(new URL(node.root_url).origin);
+      const wbName = wbSet && wbSet.size === 1 ? [...wbSet][0] : undefined;
+      const peerName = clip(p.name, 120);
+      const uniquePeerName = peerName && (peerNameCounts.get(peerName) ?? 0) === 1 ? peerName : undefined;
+      return [{ node, marketName: wbName ?? uniquePeerName }];
     });
     const voice = this.ctx.get('ownerVoice') as OwnerVoiceService, hands = this.ctx.get('ownerHands') as OwnerHandsService, files = this.ctx.get('sessionFiles') as SessionFilesService;
-    const nodes = await Promise.all(found.map(async (node) => {
+    const nodes = await Promise.all(found.map(async ({ node, marketName }) => {
       const until = await this.lasts(node);
       return {
-        id: node.id, address: new URL(node.root_url).host, url: node.root_url, voice: await voice.heard(node, principal), hands: await hands.holds(node, principal), files: await files.holds(node, principal),
+        id: node.id, address: new URL(node.root_url).host, url: node.root_url, ...(marketName ? { name: marketName } : {}), voice: await voice.heard(node, principal), hands: await hands.holds(node, principal), files: await files.holds(node, principal),
         paired: until !== undefined, until,
       };
     }));
@@ -317,8 +344,10 @@ export class NodeSessionService extends NodeDelegateService {
         if (seen.has(row.id)) repeated.add(row.id);
         seen.add(row.id);
       }
+      const machineStats = machineStatsOf((listed as unknown as JsonObject).machineStats);
+      const withStats = machineStats.length > 0;
       const sessions = rows.slice(0, MAX_ROWS).flatMap((raw) => {
-        const row = rowOf(raw, tells);
+        const row = rowOf(raw, tells, withStats);
         if (!row) return [];
         const ambiguous = repeated.has(String(row.id)) || (object(raw) && raw.ambiguous === true);
         if (ambiguous) return [{ ...row, can: [], as_peer: undefined, cannot: undefined, ambiguous: true }];
@@ -329,12 +358,24 @@ export class NodeSessionService extends NodeDelegateService {
       });
       this.sweepOwnerSays();
       for (const row of sessions) this.rememberRecall(peerId, String(row.id), (row.can as string[]).includes('recall'));
+      if (withStats) {
+        try { recordMachineStats(machineStats); } catch { /* 采样入库失败不影响会话清单返回 */ }
+      }
       return {
         ok: true, sessions, truncated: listed.truncated === true || rows.length > MAX_ROWS,
-        machine: machineOf(machine), ...(Array.isArray(clicks) ? { clicks: clicksOf(clicks) } : {}), ...(unjoined.length ? { outside: unjoined } : {}), ...(reached(version, DIRECT) ? { direct: true } : {}),
+        machine: machineOf(machine), ...(machineStats.length ? { machine_stats: machineStats } : {}), ...(Array.isArray(clicks) ? { clicks: clicksOf(clicks) } : {}), ...(unjoined.length ? { outside: unjoined } : {}), ...(reached(version, DIRECT) ? { direct: true } : {}),
       };
     };
     return this.audit(principal, peerId, 'list', null, await list());
+  }
+
+  /** 各台机器近 24 小时走势与最新采样快照（7 天保留，过期清扫；只给属主本人看）。 */
+  async machines(principal: string): Promise<UserResult<JsonObject>> {
+    const may = this.permit(principal);
+    if ('ok' in may) return may;
+    const now = Date.now();
+    const data = readMachineStatsHistory(now);
+    return { ok: true, machines: data.machines, history: data.history, now };
   }
 
   /** 送进别的电脑上的会话：没有「先叫醒」。mode 是他选的插话还是排着；那台做不到的那种照做得到的送（0.8.41 起），再早的只有一种送法，不看它。回执说的是真发生的：steered 是它读到了，queued 是它在忙；

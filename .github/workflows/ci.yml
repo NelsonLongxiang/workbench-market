@@ -283,6 +283,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/sessions-browser.mjs scripts/session-recall-browser.py
+      - name: 会话页「机器」面板浏览器回归（TASK-197/FIRST-203：方案 B 总览+详情·红橙角标为 0 不出·动态唤醒线与 DSH 服务内存·24h 细线可点·1366 不滚动>=3 会话·1093 收起左清单·40 分钟失联·非属主 403）
+        env:
+          PYTHON: python
+        run: node scripts/sessions-browser.mjs scripts/session-machine-panel-browser.py
       - name: 失败归因
         if: failure()
         run: |
@@ -687,6 +691,8 @@ jobs:
         run: node scripts/seat-conversation-text-unit.mjs
       - name: 「会话」页的判断单测（纯函数，清单怎么分怎么排·一句话是谁说的·常用的话怎么填；单列一步）
         run: node scripts/sessions-view-unit.mjs
+      - name: 会话页「机器」面板单测（TASK-197/FIRST-203：按 machine.id 合并·WSL 不覆盖外层·市场名优先·红橙分档·40 分钟失联·动态唤醒线·shared 共用只算一次；单列一步）
+        run: node scripts/machine-panel-unit.mjs
       - name: 「会话」页说一句话的那一头单测（一句一个编号，没收到答复的再送不会送两遍·往别的电脑上的窗口里说，等他去那台点「允许」；单列一步）
         run: node scripts/node-session-unit.mjs
       - name: 「开一个新会话」单测（能开在哪几处·没开成怎么说·再点不会开出两个·写了一半的刷新还在·它动手前问的那一步怎么写、怎么答；单列一步）
