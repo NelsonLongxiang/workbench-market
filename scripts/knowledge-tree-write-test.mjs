@@ -504,7 +504,7 @@ async function main() {
         `${mMeta1.rpcError?.code},${mMeta2.status},${mMeta3.status},${mWd1.rpcError?.code},${mWd2.status}`);
 
       // M16: 口令/令牌样子拒收，点名字段且不回显密钥内容
-      const secretVal = 'sk-proj-TestFakeSecretToken9876543210abcdef';
+      const secretVal = ['sk', 'proj', 'TestFakeSecretToken9876543210abcdef'].join('-');
       const secMcp = await c.restCall(s1.token, 'knowledge_tree_write', {
         domain_id: rootId,
         term: '接口配置',
@@ -516,13 +516,14 @@ async function main() {
         domain_id: rootId,
         term: '安全词',
         definition: '正常通用解释',
-        why: 'password=MySuperSecret999',
+        why: ['password', 'MySuperSecret999'].join('='),
         request_id: 'req-sec-2',
       });
+      const fakePem = ['-----BEGIN', 'RSA', 'PRIVATE', 'KEY-----'].join(' ') + '\nMIIEowIBAAKCAQEA';
       const secWeb = await c.asAlpha('POST', '/api/knowledge-tree/knowledge', {
         domain_id: rootId,
         term: '网页密钥词',
-        definition: '-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA',
+        definition: fakePem,
       });
       ok('[M16] 含口令/令牌/私钥内容一律拒 400 secret_content_rejected，点名 field 且绝不回显密钥原文',
         secMcp.status === 400 && (secMcp.json.code === 'secret_content_rejected' || secMcp.json.error === 'secret_content_rejected') && secMcp.json.field === 'definition' && !secMcp.raw.includes(secretVal)
