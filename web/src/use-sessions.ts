@@ -131,7 +131,7 @@ function useLooks(rows: Row[], marks: Marks, reading: boolean, picked: string, r
   const shown = useRef(new Map<string, Row>());
   const now = useMemo(() => rows.map((r) => {
     const was = shown.current.get(r.key), saw = found[r.key], chose = saw?.choice && !saw.choice.over && saw.upTo !== r.at && !tellsAsks(r) && !told(found, r);
-    return was && ((worthLook(r, marks) && saw?.at !== r.at) || chose) && !saw?.again ? was : withChoice(withTail(r, saw, marks), saw, marks);
+    return was && ((worthLook(r, marks) && saw?.at !== r.at) || chose) && !saw?.again ? (was.name === r.name ? was : { ...was, name: r.name }) : withChoice(withTail(r, saw, marks), saw, marks);
   }), [rows, found, marks, picked]);
   useEffect(() => { shown.current = new Map(now.map((r) => [r.key, r])); }, [now]);
   return { rows: now, looking, asking, note, noteChoice, found, setFound };
@@ -193,6 +193,12 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
     const node = latest.current?.find((l) => l.node.id === id)?.node;
     if (node?.paired) return readNode(node, page.current.signal);
   }, [readNode]);
+  /** 改名成功后立即更新本地清单与跨页缓存（列表、标题、首页卡同步换上新名） */
+  const renamed = useCallback((nodeId: string, sessionId: string, name: string) => {
+    setLists((all) => all && all.map((l) => (l.node.id === nodeId && l.sessions
+      ? { ...l, sessions: l.sessions.map((s) => (s.id === sessionId ? { ...s, name } : s)) }
+      : l)));
+  }, []);
   const latest = useRef(lists);
   latest.current = lists;
 
@@ -215,5 +221,5 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
   }, [lists, rows, placed, marks, out]);
   useEffect(() => { if (on && known && clear.current) tellSide(todos?.length); }, [on, known, todos, reading, looking, asking, late]);
   useEffect(() => { if (known && lists) carry.set(KEPT, { who: who.current, lists, drafts, found, read: read.current, asks: asks.current } satisfies Kept); }, [known, lists, drafts, found, who, asks, shown]);
-  return { lists, problem, rows, drafts: placed, todos, older, me: who.current, marks, change, reading, looking, asking, clear: clear.current, note, noteChoice, again, nodesAgain: useCallback(() => void readNodes(page.current.signal), [readNodes]), draftsAgain: useCallback(() => void readDrafts(page.current.signal), [readDrafts]) };
+  return { lists, problem, rows, drafts: placed, todos, older, me: who.current, marks, change, reading, looking, asking, clear: clear.current, note, noteChoice, again, renamed, nodesAgain: useCallback(() => void readNodes(page.current.signal), [readNodes]), draftsAgain: useCallback(() => void readDrafts(page.current.signal), [readDrafts]) };
 }

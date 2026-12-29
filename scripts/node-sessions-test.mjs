@@ -133,6 +133,26 @@ const answered = ({ node, body, by }) => {
   if (!body.id.startsWith('session-') && !/^[\w-]{32,64}$/.test(body.browser?.id ?? '')) return [400, { ok: false, code: 'browser', error: 'synthetic refusal' }];
   return node.took ?? [200, { ok: true, id: body.id, key: body.key, option: body.option, taken: true, speaker: body.speaker, request_id: body.request_id }];
 };
+/** 会话改名：只认属主本人委托（voice 或 hands）；别的电脑上的要带浏览器，同 request_id 幂等 */
+const renamed = async ({ node, body, by }) => {
+  await node.during?.();
+  if (typeof node.renaming === 'number') return (res) => { res.writeHead(node.renaming); res.end(); };
+  if (node.revoked === true || node.revoked === by) return [403, { ok: false, code: 'owner-delegate', error: 'revoked ' + node.tokens[by] }];
+  if (!his(by) || body.speaker?.kind !== 'owner') return [403, { ok: false, code: 'owner-voice-required', error: 'synthetic refusal' }];
+  if (!body.id.startsWith('session-') && (!/^[\w-]{32,64}$/.test(body.browser?.id ?? '') || typeof body.browser?.name !== 'string' || !body.browser.name)) {
+    return [400, { ok: false, code: 'browser', error: 'synthetic refusal' }];
+  }
+  const key = JSON.stringify([by, body.id, body.name]);
+  const was = node.renamedIds?.get(body.request_id);
+  if (was) return was.key === key ? [200, { ...was.told, replayed: true }] : [409, { ok: false, code: 'request-id-conflict', error: 'synthetic refusal' }];
+  if (Array.isArray(node.renaming)) return node.renaming;
+  const stored = node.renameTruncate ? body.name.slice(0, node.renameTruncate) : body.name;
+  const shows = body.id.startsWith('codex:') ? 'reopen' : 'now';
+  const told = { ok: true, id: body.id, name: stored, shows, request_id: body.request_id };
+  node.renamedCount = (node.renamedCount ?? 0) + 1;
+  node.renamedIds?.set(body.request_id, { key, told });
+  return [200, told];
+};
 /** 假节点怎么答清单、读、说、停。新的那种（A2A-NET 0.8.29）另给一份「属主本人的话」的委托，带着 speaker 的只收那一份送来的，照它的写法拒绝和执行 /goal。during：答之前插一段（等节点期间收回属主、停用节点）；busy：正忙；bad：清单不成样子；list、outside、clicks：清单上就这几行、没入网的这几个、等他点「允许」的这几个；page：读到的一页；deep：记录里就这几件，照真的节点那样一段段给；ids：记得住编号，loses：收下了、答复丢在半路；halts：停一轮怎么答，不给就是停下了；old：0.8.28 以前的，不认 format */
 const fakeNode = (name, old = false) => Object.assign(fakeDshNode(name, old ? scope : [scope, VOICE, HANDS, FILES], {
   '/__dsh_a2a/user/sessions': async ({ node }) => {
@@ -164,7 +184,8 @@ const fakeNode = (name, old = false) => Object.assign(fakeDshNode(name, old ? sc
   '/__dsh_a2a/user/session/open': opens,
   '/__dsh_a2a/user/session/answer': answered,
   '/__dsh_a2a/user/session/model': chosen,
-}), { models: undefined, opening: undefined, opened: new Map(), made: undefined, refuses: undefined, took: undefined, busy: false, wakeMs: 0, window: undefined, halts: undefined, during: undefined, bad: false, many: false, list: undefined, outside: undefined, clicks: undefined, page: PAGE, refusal: undefined, entries: undefined, asleep: undefined, revoked: false, breaks: false, mumbles: undefined, goal: { kind: 'success', text: 'Goal resumed\nStatus: active' } });
+  '/__dsh_a2a/user/session/rename': renamed,
+}), { models: undefined, renaming: undefined, renameTruncate: 0, renamedCount: 0, renamedIds: new Map(), opening: undefined, opened: new Map(), made: undefined, refuses: undefined, took: undefined, busy: false, wakeMs: 0, window: undefined, halts: undefined, during: undefined, bad: false, many: false, list: undefined, outside: undefined, clicks: undefined, page: PAGE, refusal: undefined, entries: undefined, asleep: undefined, revoked: false, breaks: false, mumbles: undefined, goal: { kind: 'success', text: 'Goal resumed\nStatus: active' } });
 const one = fakeNode('one'), two = fakeNode('two', true);
 const heard = () => one.requests.length + two.requests.length + one.cards + two.cards;
 
@@ -668,10 +689,10 @@ try {
       const chat = { id, harness, name: '合成会话', machine: { id: 'm1', seenAt: Date.now() }, state: 'idle', can: ['read', 'say'] };
       const more = ['image', 'stop', 'steer', 'queue', 'rename', 'goal', 'not-seen-before'];
       for (const row of [chat, { ...chat, delivery: 'native' }, { ...chat, can: [...more, 'say', 'read'] }]) {
-        assert.deepEqual((await list({ list: [row] })).sessions[0].can, row.can.includes('stop') ? ['read', 'say', 'stop', 'steer', 'queue'] : ['read', 'say'], '认得的几样照给，别的词不交给页面');
+        assert.deepEqual((await list({ list: [row] })).sessions[0].can, row.can.includes('stop') ? ['read', 'say', 'stop', 'rename', 'steer', 'queue'] : ['read', 'say'], '认得的几样照给，别的词不交给页面');
       }
-      assert.deepEqual((await list({ list: [{ ...chat, can: ['files', ...more, 'say', 'read'] }] })).sessions[0].can, ['read', 'say', 'stop', 'files', 'steer', 'queue'], '看文件的那一个也交');
-      assert.deepEqual((await list({ list: [{ ...chat, can: ['read', ...more] }] })).sessions[0].can, ['read'], '没写 say 的，写了再多也说不了话');
+      assert.deepEqual((await list({ list: [{ ...chat, can: ['files', ...more, 'say', 'read'] }] })).sessions[0].can, ['read', 'say', 'stop', 'files', 'rename', 'steer', 'queue'], '看文件和改名的也交');
+      assert.deepEqual((await list({ list: [{ ...chat, can: ['read', ...more] }] })).sessions[0].can, ['read', 'rename'], '没写 say 的，写了再多也说不了话（只有改名照给）');
       const message = into({ session: id, request_id: 'fixture-native-' + harness });
       try {
         for (const can of [chat.can, ['read', 'say', 'files']]) {
@@ -1848,6 +1869,89 @@ try {
         assert.equal((await act(owner)).status, 200);
       }
     } finally { one.during = one.models = undefined; status.run('active'); }
+  });
+
+  await check('会话改名（POST /api/node-sessions/rename）：只认属主本人、同源、亲手点；匿名 401/403、只读/非属主 403、跨站 403、空名/超长 400、同 request_id 只改一次、返回实存名与 shows: reopen、审计不记名原文', async () => {
+    const RENAME = '/api/node-sessions/rename';
+    const rnBody = (over = {}) => ({ node: 'peer_01', session, name: '  合成改名测试  ', request_id: 'rn-' + Math.random().toString(36).slice(2), own: true, ...over });
+    const before = heard();
+    // 匿名（含带 Origin 与不带 Origin）、管理口令、本机 CLI、普通员工（只读/非属主）、系统管理员：一律拒，0 请求发给节点
+    assert.ok([401, 403].includes((await srv.call('POST', RENAME, { body: rnBody() })).status), '匿名拒');
+    assert.equal((await srv.call('POST', RENAME, { headers: { 'x-admin-token': ADMIN }, body: rnBody() })).status, 401, '管理口令 401');
+    assert.equal((await cli('POST', RENAME, rnBody())).status, 401, '本机命令行 401');
+    for (const opts of [{ viewer: SESSIONS.alpha }, { viewer: SESSIONS.beta }]) {
+      const r = await srv.call('POST', RENAME, { ...opts, body: rnBody() });
+      assert.equal(r.status, 403, '非属主/只读用户 403');
+    }
+    // 跨站 Origin 与 sec-fetch-site: cross-site（即便是属主本人）：403
+    const crossOrigin = await srv.call('POST', RENAME, { ...owner, headers: { origin: 'https://evil.example' }, body: rnBody() });
+    assert.equal(crossOrigin.status, 403, '跨站 Origin 403');
+    const crossFetch = await srv.call('POST', RENAME, { ...owner, headers: { 'sec-fetch-site': 'cross-site' }, body: rnBody() });
+    assert.equal(crossFetch.status, 403, '跨站 sec-fetch-site 403');
+    // 属主未标 own: true（非页面亲手点）：403
+    const notByHand = await srv.call('POST', RENAME, { ...owner, body: rnBody({ own: undefined }) });
+    assert.deepEqual([notByHand.status, notByHand.json.code], [403, 'owner_voice_by_hand']);
+    // 空名、纯控制字、101 字：400 name_invalid，不发给节点
+    for (const badName of ['', '   ', '\n\r\u200b', '字'.repeat(101)]) {
+      const r = await srv.call('POST', RENAME, { ...owner, body: rnBody({ name: badName }) });
+      assert.deepEqual([r.status, r.json.code], [400, 'name_invalid']);
+    }
+    assert.equal(heard(), before, '上述全部拦截均未向节点发出请求');
+
+    // 清单里只有节点显式报了 rename 的行才透出 rename；旧节点 two 无 rename
+    one.list = [
+      { id: session, name: '原名甲', harness: 'dsh', state: 'idle', can: ['read', 'say', 'stop', 'rename'] },
+      { id: asleep, name: '原名乙', harness: 'dsh', state: 'idle', can: ['read', 'say'] },
+    ];
+    const listed1 = (await srv.call('GET', LIST + '?node=peer_01', owner)).json.sessions;
+    assert.equal(listed1.find((r) => r.id === session).can.includes('rename'), true);
+    assert.equal(listed1.find((r) => r.id === asleep).can.includes('rename'), false);
+    const listedOld = (await srv.call('GET', LIST + '?node=peer_02', owner)).json.sessions;
+    assert.equal(listedOld.every((r) => !r.can.includes('rename')), true);
+    one.list = undefined;
+
+    // 正常改名（DSH 会话，节点截断回传，回来以节点给的 name 为准）+ 同 request_id 重放只改一次 + 不同名冲突 409
+    one.renamedCount = 0; one.renamedIds.clear(); one.renameTruncate = 6;
+    const SECRET_NAME = '绝密改名原文字样不进日志';
+    const rid = 'rn-idem-001';
+    const ok1 = await srv.call('POST', RENAME, { ...owner, body: rnBody({ name: `  ${SECRET_NAME}\n `, request_id: rid }) });
+    assert.deepEqual([ok1.status, ok1.json], [200, { ok: true, id: session, name: SECRET_NAME.slice(0, 6), shows: 'now' }]);
+    assert.equal(one.renamedCount, 1);
+    const okReplay = await srv.call('POST', RENAME, { ...owner, body: rnBody({ name: SECRET_NAME, request_id: rid }) });
+    assert.deepEqual([okReplay.status, okReplay.json], [200, { ok: true, id: session, name: SECRET_NAME.slice(0, 6), shows: 'now', replayed: true }]);
+    assert.equal(one.renamedCount, 1, '重复 request_id 只改一次');
+    const conflict = await srv.call('POST', RENAME, { ...owner, body: rnBody({ name: '换成另一个名', request_id: rid }) });
+    assert.deepEqual([conflict.status, conflict.json.code], [409, 'request-id-conflict']);
+    one.renameTruncate = 0;
+
+    // 别家会话（codex）改名：自动附 browser，透出 shows: 'reopen'
+    const okCodex = await srv.call('POST', RENAME, { ...owner, body: rnBody({ session: 'codex:t-9', name: '接口补全' }) });
+    assert.deepEqual([okCodex.status, okCodex.json], [200, { ok: true, id: 'codex:t-9', name: '接口补全', shows: 'reopen' }]);
+
+    // 节点失败透传（window/draft、older、rename-unconfirmed、旧版裸 404 → 409 session_rename_node_version）
+    one.renaming = [409, { ok: false, code: 'window', why: 'draft', error: 'draft present' }];
+    const draftErr = await srv.call('POST', RENAME, { ...owner, body: rnBody({ session: other }) });
+    assert.deepEqual([draftErr.status, draftErr.json.code, draftErr.json.why], [409, 'window', 'draft']);
+    one.renaming = [409, { ok: false, code: 'older', error: 'older reporter' }];
+    assert.deepEqual(told(await srv.call('POST', RENAME, { ...owner, body: rnBody({ session: other }) })), [409, 'older']);
+    one.renaming = [503, { ok: false, code: 'rename-unconfirmed', error: 'unconfirmed' }];
+    assert.deepEqual(told(await srv.call('POST', RENAME, { ...owner, body: rnBody({ session: other }) })), [503, 'rename-unconfirmed']);
+    one.renaming = 404;
+    assert.deepEqual(told(await srv.call('POST', RENAME, { ...owner, body: rnBody() })), [409, 'session_rename_node_version']);
+    one.renaming = undefined;
+
+    // 审计日志记 action:"rename" 但绝不含新名字原文
+    assert(srv.log.includes('"action":"rename"'), '审计留一行');
+    assert(!srv.log.includes(SECRET_NAME) && !srv.log.includes(SECRET_NAME.slice(0, 6)), '审计不记改名原文');
+
+    // 等节点期间收回属主：403 且不泄露改名结果
+    const revoke = await makeOwner();
+    const pairH = await pair({ use: 'hands', action: 'start', node: 'peer_01' }, alpha);
+    assert.equal((await pair({ use: 'hands', action: 'poll', handle: pairH.json.handle }, alpha)).json.state, 'approved');
+    one.during = async () => { one.during = undefined; await revoke(); };
+    const midRevoke = await srv.call('POST', RENAME, { ...alpha, body: rnBody() });
+    assert.deepEqual([midRevoke.status, 'name' in midRevoke.json], [403, false]);
+    one.during = undefined;
   });
 
   /** 清单上 peer_01 那一行 */

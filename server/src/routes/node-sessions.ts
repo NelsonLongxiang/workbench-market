@@ -12,6 +12,7 @@
  *   POST /api/node-sessions/permits               答一个会话停下来问的：动手前问的那一步选一个（option，从网页上开的会话才有），让他选的几题一题一份（answers）。也只收亲手点的
  *   GET  /api/node-sessions/model?node&session    一个会话现在用哪个模型、能换成哪几个（services/session-model.ts）
  *   POST /api/node-sessions/model                 换一个。只收本人在页面上亲手点的
+ *   POST /api/node-sessions/rename                给会话改名（services/session-rename.ts）。只收本人在页面上亲手点的，一个 request_id 只改一次
  *   GET  /api/node-sessions/files?node&session&path&at   会话那台电脑上的一个路径是什么：文件夹列名字，文件给大小和时间（services/session-files.ts）
  *   GET  /api/node-sessions/file?node&session&path&at    一个文件的字节，一律按附件给
  *   POST /api/node-sessions/pair                  给一个节点配一份委托（use：voice 是属主本人的话，hands 是他亲手办的几样：说话、换模型、重置，files 是看会话文件夹里的文件，handed 再加上会话亲手交给他的，sessions 是看会话、替人说话那一份），start 出要对的短码和去哪点，节点上点过「允许」以后 poll 领
@@ -30,6 +31,7 @@ import type { SessionAgentService } from '../services/session-agents.ts';
 import type { SessionDraftService } from '../services/session-drafts.ts';
 import { answersOf, openWhat, type SessionOpenService } from '../services/session-open.ts';
 import { modelChoice, type SessionModelService } from '../services/session-model.ts';
+import { cleanRename, type SessionRenameService } from '../services/session-rename.ts';
 import type { OwnerHandsService } from '../services/owner-hands.ts';
 import type { FileFlow, SessionFilesService, SessionHandedService } from '../services/session-files.ts';
 import type { NodeDelegateService } from '../services/node-delegate.ts';
@@ -47,7 +49,7 @@ async function give(req: express.Request, res: express.Response, { headers, flow
 }
 
 export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (req: express.Request) => boolean): void {
-  const sessions = () => svc<NodeSessionService>('nodeSessions'), drafts = () => svc<SessionDraftService>('sessionDrafts'), opening = () => svc<SessionOpenService>('sessionOpen'), models = () => svc<SessionModelService>('sessionModel'), files = () => svc<SessionFilesService>('sessionFiles');
+  const sessions = () => svc<NodeSessionService>('nodeSessions'), drafts = () => svc<SessionDraftService>('sessionDrafts'), opening = () => svc<SessionOpenService>('sessionOpen'), models = () => svc<SessionModelService>('sessionModel'), renames = () => svc<SessionRenameService>('sessionRename'), files = () => svc<SessionFilesService>('sessionFiles');
   /** 认人：不是同源、没登录的在这里就回掉 */
   const route = (fn: (req: express.Request, person: string, res: express.Response) => Promise<{ ok: boolean; status?: number } | FileFlow>): express.RequestHandler =>
     (req, res, next) => { void (async () => {
@@ -154,6 +156,13 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
     const body = bodyOf(req), node = nodeOf(body.node), session = dshOf(body.session), requestId = requestOf(body.request_id), choice = modelChoice(body);
     byHand(req, body, '换模型');
     return models().change(person, node, session, choice, requestId);
+  }));
+
+  app.post('/api/node-sessions/rename', { action: 'node-session.rename', kind: 'write', statusNotVerdict: JUDGED_HERE }, route((req, person) => {
+    const body = bodyOf(req), node = nodeOf(body.node), session = sessionOf(body.session), requestId = requestOf(body.request_id);
+    const name = cleanRename(body.name);
+    byHand(req, body, '改名');
+    return renames().rename(person, node, session, name, requestId, SESSION_ID.test(session) ? undefined : browserOf(req, person));
   }));
 
   /** 哪台、哪个会话、哪个路径。路径照会话写的原样递过去，落在哪、给不给看由节点定；空的是会话的文件夹 */

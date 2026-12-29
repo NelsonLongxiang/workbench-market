@@ -289,7 +289,30 @@ const pour = ({ full, bytes, pace: [most, wait] = [bytes.length || 1, 0], cut })
 };
 /** 算他本人的两份委托：只管说话的，和他亲手办的几样 */
 const his = (by) => by === 1 || by === 2;
+const renames = [], renamedIds = new Map();
 const answers = (name) => ({
+  // 给会话改名：只认属主本人委托（voice 或 hands）；支持脚本排错/截断/reopen/幂等
+  '/__dsh_a2a/user/session/rename': ({ body, by }) => {
+    if (name !== '甲') return (res) => { res.writeHead(404); res.end(); };
+    if (!his(by) || body.speaker?.kind !== 'owner' || !heeds) return [403, { ok: false, code: 'owner-voice-required', error: 'synthetic refusal' }];
+    const row = LISTS[name].find((s) => s.id === body.id);
+    if (!row) return [404, { ok: false, code: 'unknown-session', error: 'not found' }];
+    if (!body.id.startsWith('session-')) {
+      const why = barred(body.browser);
+      if (why) return [why[0], { ok: false, code: why[1], error: 'synthetic refusal', ...why[2] }];
+    }
+    const key = JSON.stringify([body.id, body.name]);
+    const prev = renamedIds.get(body.request_id);
+    if (prev) return prev.key === key ? [200, { ...prev.told, replayed: true }] : [409, { ok: false, code: 'request-id-conflict', error: 'conflict' }];
+    const scripted = renames.shift();
+    if (Array.isArray(scripted)) return [scripted[0], { ok: false, ...scripted[1] }];
+    const stored = scripted?.name ?? body.name;
+    const shows = scripted?.shows ?? (body.id.startsWith('codex:') ? 'reopen' : 'now');
+    row.name = stored;
+    const told = { ok: true, id: body.id, name: stored, shows, request_id: body.request_id };
+    renamedIds.set(body.request_id, { key, told });
+    return [200, told];
+  },
   // 看有哪些能换、换成哪一个：只认他亲手办的那一份
   '/__dsh_a2a/user/session/model': ({ query, body, by }) => {
     if (by !== 2 || !heeds) return [403, { ok: false, code: 'owner-delegate-scope', error: 'synthetic refusal' }];
@@ -454,8 +477,9 @@ const ctl = createServer(async (req, res) => {
   }
   if (ask.away !== undefined) LISTS.甲 = [...LISTS.甲.filter((s) => s.id !== away.id), ...(ask.away ? [{ ...away, ...ask.away }] : [])];
   if (ask.voice !== undefined) { heeds = ask.voice; if (heeds) await pairVoice(); }
+  if (ask.renames) { renames.splice(0, renames.length, ...ask.renames); }
   if (ask.row) Object.assign(LISTS[ask.row[0]].find((s) => [ask.row[1], dsh(ask.row[1])].includes(s.id)), ask.row[2]);
-  const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body, by: r.by })));
+  const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop|rename)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body, by: r.by })));
   res.setHeader('content-type', 'application/json');
   const reads = nodes.乙.requests.filter((r) => r.path.endsWith('/user/session')).map((r) => [Number(r.query.id.slice(-12)), r.query.steps === 'none' && r.query.limit !== '100']);
   const wanted = nodes.甲.requests.filter((r) => r.path.endsWith('/pair') && r.body.action === 'start').map(({ body: { name, scope, days } }) => ({ name, scope, days }));

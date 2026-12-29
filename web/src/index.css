@@ -1649,7 +1649,14 @@ button.wm-ss-row { cursor: pointer; }
 .wm-ss-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-1) var(--wm-space-3); min-height: 36px; padding: var(--wm-space-1) var(--wm-space-4); border-bottom: 1px solid var(--wm-state); background: var(--wm-state-bg); }
 /* 标题先留出状态和右侧按钮的空间，过长的名字截断。第二行始终能核对客户端和机器。 */
 .wm-ss-who { min-width: 0; display: flex; align-items: center; gap: var(--wm-space-2); }
+.wm-ss-title { min-width: 0; display: flex; align-items: center; gap: var(--wm-space-2); }
 .wm-ss-who h2 { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--wm-font-size-subtitle); line-height: var(--wm-line-height-subtitle); }
+.wm-ss-rename-btn { flex: none; min-height: 32px; }
+.wm-ss-rename { min-width: 0; flex: 1 1 200px; display: flex; align-items: center; gap: var(--wm-space-1); }
+.wm-ss-rename .ant-input { flex: 1 1 120px; min-width: 96px; min-height: 32px; }
+.wm-ss-rename .ant-btn { flex: none; min-height: 32px; }
+.wm-ss-rename-note, .wm-ss-rename-err { flex: 1 0 100%; grid-column: 1 / -1; font-size: var(--wm-font-size-caption); line-height: var(--wm-line-height-caption); }
+.wm-ss-rename-err { color: var(--wm-color-danger-text); }
 .wm-ss-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--wm-space-2); margin-left: auto; }
 /* 窄双栏：按钮只占第一行，第二行可以一直写到右边。更窄时把状态签移到按钮下方。 */
 @media (min-width: 992px) and (max-width: 1199px) {
@@ -1659,7 +1666,7 @@ button.wm-ss-row { cursor: pointer; }
   .wm-ss-head > .wm-ss-n { grid-area: 1 / 4 / 3 / 5; }
   /* 名字旁边放不下了：状态签移到按钮下方，和更窄时一样 */
   .wm-ss-head:has(> .wm-ss-n) .wm-ss-who { display: contents; }
-  .wm-ss-head:has(> .wm-ss-n) .wm-ss-who h2 { grid-area: 1 / 2; }
+  .wm-ss-head:has(> .wm-ss-n) .wm-ss-who :is(.wm-ss-title, .wm-ss-rename) { grid-area: 1 / 2; }
   .wm-ss-head:has(> .wm-ss-n) .wm-ss-who .wm-ss-sign { grid-area: 2 / 3; justify-self: end; }
   .wm-ss-head:has(> .wm-ss-n) .wm-session-origin { margin-right: 6em; }
   .wm-ss-head .wm-session-identity { --wm-mark-size: 28px; display: contents; }
@@ -1671,7 +1678,7 @@ button.wm-ss-row { cursor: pointer; }
 }
 @media (min-width: 992px) and (max-width: 1060px) {
   .wm-ss-who { display: contents; }
-  .wm-ss-who h2 { grid-area: 1 / 2; }
+  .wm-ss-who :is(.wm-ss-title, .wm-ss-rename) { grid-area: 1 / 2; }
   .wm-ss-who .wm-ss-sign { grid-area: 2 / 3; justify-self: end; }
   .wm-ss-head .wm-session-origin { margin-right: 6em; }
 }
