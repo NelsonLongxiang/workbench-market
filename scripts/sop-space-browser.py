@@ -23,6 +23,12 @@ def crumbs(pg):
 def no_private(text):
     return [v for v in PRIV if v in text]
 
+def escape_dialog(pg):
+    # 弹窗进场结束时组件才接管键盘。等焦点真正进入，再验证 Esc 及关闭。
+    pg.wait_for_selector('[role=dialog]:focus-within')
+    pg.keyboard.press('Escape')
+    pg.get_by_role('dialog').wait_for(state='hidden')
+
 with sync_playwright() as p:
     b = p.chromium.launch()
     # ── 业务面：无读授权 ──
@@ -40,6 +46,138 @@ with sync_playwright() as p:
         check('执行记录只给元数据（#309 断言：步骤数=2、无展开、无私有值、不请求单 run）', True)
     except AssertionError as e:
         check('执行记录只给元数据（#309 断言）', False, str(e))
+    # 只通过市场的查阅入口进入双层图，不打开执行页。知识树独立加载。
+    reqs.clear()
+    writes = []
+    pg.on('request', lambda r: writes.append(r.url) if '/api/sop' in r.url and r.method != 'GET' else None)
+    tree_url = M + '/api/knowledge-tree/tree*'
+    domain = dict(id=27, parent_id=0, meta_domain_id='meta-ontology', name='流程', knowledge=[
+        dict(id=31, domain_id=27, term='业务流程', definition='业务侧验收标准', version=3),
+        dict(id=32, domain_id=27, term='工作流程', definition='已撤回版本', status='withdrawn'),
+        dict(id=39, domain_id=27, term='工作流程', definition='核对工作结果', version=2),
+    ])
+    source = dict(id=33, parent_id=0, meta_domain_id='meta-methodology', name='核对办法', knowledge=[
+        dict(id=55, domain_id=33, term='读数 <b>按原件</b>', definition='逐项对照原始记录', version=4),
+    ])
+    tree = dict(meta_domains=[dict(id='meta-ontology', name='概念与本体', status='active'),
+                              dict(id='meta-methodology', name='方法论', status='active')], domains=[source,
+        dict(domain, parent_id=12, id=29, knowledge=[dict(id=40, domain_id=29, term='业务流程', definition='同名子领域')]), domain])
+    pg.route(tree_url, lambda r: r.fulfill(json=tree))
+    for width, height in [(1366, 768), (1093, 614)]:
+        pg.set_viewport_size({'width': width, 'height': height})
+        pg.goto(M + '/market?k=流程')
+        cell = pg.locator('.wm-mkt-cell', has_text='机柜验收')
+        process = cell.get_by_test_id('mkt-process')
+        expect(process).to_have_text('流程图')
+        expect(pg.locator('.wm-mkt-cell', has_text='线缆盘点').get_by_test_id('mkt-process')).to_have_text('看步骤')
+        if width == 1366:
+            check('查市场时不预取词条', not any('/knowledge-tree/tree' in u for u in reqs))
+            pg.route(tree_url, lambda r: r.fulfill(status=503, json={'error': '暂时无法读取'}), times=1)
+            pg.get_by_test_id('process-terms').click()
+            dialog = pg.get_by_role('dialog')
+            expect(dialog).to_contain_text('知识树暂时无法读取')
+            dialog.get_by_role('button', name='重新读取').click()
+            expect(dialog).to_contain_text('业务侧验收标准')
+            check('说明按需重试，只显示知识树有效词条', '核对工作结果' in dialog.inner_text()
+                  and '第 3 版' in dialog.inner_text() and '已撤回版本' not in dialog.inner_text() and '同名子领域' not in dialog.inner_text())
+            escape_dialog(pg)
+        check(f'{width} 图和执行是两个独立链接', cell.get_by_test_id('mkt-run').get_attribute('href') == f'/sop/{SLUG}/'
+              and process.get_attribute('href') == f'/sops/{SLUG}?tab=process')
+        process.click()
+        flow = pg.get_by_test_id('sop-process')
+        flow.wait_for()
+        node = lambda name: flow.locator(f'[data-flow-id="{name}"]')
+        node('business.mount').click()
+        check(f'{width} 并行分支共用序号，汇合后继续', 'B2a' in node('business.mount').inner_text()
+              and 'B2b' in node('business.power').inner_text() and 'B3' in node('business.accept').inner_text())
+        expect(flow.locator('[data-flow-link=peer]')).to_have_count(2)
+        check(f'{width} 前置、分支、汇合和跨列依赖按声明连线', flow.locator('[data-flow-link=dependency]').count() == 7)
+        check(f'{width} 两层对应，查阅页不露出执行值、附件名和步骤正文',
+              flow.locator('[data-related=true]').count() == 2 and not no_private(flow.inner_text()) and cfg['step_body'] not in pg.content())
+        check(f'{width} 双层图和卡片不挤出整页，所有图节点点按区域足够',
+              pg.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+              and flow.locator('button').evaluate_all('els => els.every(e => e.offsetWidth>=32 && e.offsetHeight>=32)'))
+        flow.get_by_role('button', name='W2 扭矩复核', exact=True).last.click()
+        expect(node('work.torque')).to_have_attribute('aria-pressed', 'true')
+        check('方法依据始终按文字显示', '<b>按原件</b>' in flow.inner_text() and not flow.locator('.wm-proc-meta b').count())
+        if width == 1366:
+            flow.get_by_test_id('process-method').click()
+            expect(dialog).to_contain_text('逐项对照原始记录')
+            check('点击方法名才读有效解释，带来源和词条版本', '方法论 / 核对办法' in dialog.inner_text()
+                  and '词条第 4 版' in dialog.inner_text() and '<b>按原件</b>' in dialog.inner_text())
+            escape_dialog(pg)
+            duplicate = dict(source, id=34, name='另一个领域', knowledge=[dict(source['knowledge'][0], domain_id=34, id=56)])
+            pg.route(tree_url, lambda r: r.fulfill(json=dict(tree, domains=[source, duplicate])), times=1)
+            flow.get_by_test_id('process-method').click()
+            expect(dialog).to_contain_text('未找到唯一有效的词条')
+            check('方法名有歧义时保留规程原文，不擅自引用', '逐项对照原始记录' not in dialog.inner_text()
+                  and '<b>按原件</b>' in dialog.inner_text())
+            escape_dialog(pg)
+        pg.reload()
+        expect(node('work.torque')).to_have_attribute('aria-pressed', 'true')
+        expect(node('business.mount')).to_have_attribute('data-related', 'true')
+        node('work.pos').click()
+        flow.get_by_role('button', name='演示此步未通过').click()
+        expect(flow.locator('[data-state="暂缓"]')).to_have_count(2)
+        flow.get_by_role('button', name='退出演示').click()
+        expect(flow.locator('[data-state="暂缓"]')).to_have_count(0)
+        node('business.accept').click()
+        check('待确认不当成已验收，不虚构支撑步骤', '接收人待确认' in flow.inner_text() and '本版未关联工作步骤' in flow.inner_text())
+        pg.go_back()
+        process.wait_for()
+        check('后退仍在市场流程分类', pg.locator('.wm-mkt-tab.on').inner_text().strip() == '流程')
+    check('看图和推演没有写入，不拉执行记录、附件或时间线', not writes
+          and not any(re.search(r'/sop/runs(?:\?|/\d+)|/sop/rack-check/|/sops/rack-check/timeline', u) for u in reqs))
+    # 清单与定义分开返回，刷新期间任一边切版均不应展示上一版的图。
+    definition_url = M + f'/api/sops/{SLUG}/definition?process=1'
+    original = pg.request.get(definition_url).json()
+    pg.route(definition_url, lambda r: r.fulfill(json=dict(original, version=original['version'] + 1)), times=1)
+    process.click()
+    pg.get_by_text('流程版本已变化', exact=False).wait_for()
+    check('切版时不混用图和步骤', not pg.get_by_test_id('sop-process').count())
+    pg.get_by_role('button', name='重新读取').click()
+    flow.wait_for()
+    pg.route(tree_url, lambda r: r.fulfill(json=dict(tree, domains=[])), times=1)
+    flow.get_by_test_id('process-terms').click()
+    expect(dialog).to_contain_text('未找到唯一有效的词条')
+    escape_dialog(pg)
+    check('版本重试恢复，缺词条不影响流程图', node('business.mount').is_visible())
+    pg.unroute(tree_url)
+    pg.go_back()
+    pg.locator('.wm-mkt-cell', has_text='线缆盘点').get_by_test_id('mkt-process').click()
+    expect(pg.locator('.ant-tabs-tabpane-active .ant-table-row').first).to_contain_text('清点')
+    check('无图卡片的查阅入口直达步骤定义', 'tab=definition' in pg.url)
+    pg.route(M + '/api/sops', lambda r: r.fulfill(status=503, json={'error': '暂时不可用'}), times=1)
+    pg.goto(M + f'/sops/{SLUG}?tab=process')
+    pg.get_by_text('未能读取流程清单').wait_for()
+    pg.get_by_role('button', name='重新读取').click()
+    flow.wait_for()
+    check('清单临时不可用时可以重新读取流程图', node('business.scope').is_visible())
+    # 长链只在图中滚动。直接定位末端后，通过支撑关系能回到另一层。
+    chain = [dict(original['process_map']['business'][0], key=f'n{i}', title=f'节点{i}', after=[f'n{i - 1}'] if i > 1 else [])
+             for i in range(1, 49)]
+    linked = [dict(original['process_map']['work'][0], business=['n1', 'n48'])]
+    long_map = dict(original, process_map=dict(original['process_map'], business=chain, work=linked))
+    pg.route(definition_url, lambda r: r.fulfill(json=long_map), times=1)
+    pg.goto(M + f'/sops/{SLUG}?tab=process&node=business.n48')
+    expect(node('business.n48')).to_have_attribute('aria-pressed', 'true')
+    expect(flow.locator('.wm-proc-guide')).to_contain_text('左右滚动')
+    canvas = flow.locator('.wm-proc-scroll')
+    check('长图可直达末端，整页不横滚', canvas.evaluate('el => el.scrollLeft > 0 && document.documentElement.scrollWidth <= innerWidth + 1')
+          and flow.locator('[data-flow-link=dependency]').count() == 47)
+    flow.locator('.wm-proc-pairs button').first.click()
+    expect(node('work.pos')).to_have_attribute('aria-pressed', 'true')
+    flow.locator('.wm-proc-pairs button').first.click()
+    expect(node('business.n1')).to_have_attribute('aria-pressed', 'true')
+    check('从跨层对应项回到图首，所选节点可见', node('business.n1').evaluate("""el => {
+      const r = el.getBoundingClientRect(), s = el.closest('.wm-proc-scroll').getBoundingClientRect();
+      return r.left >= s.left && r.right <= s.right;
+    }"""))
+    pg.goto(M + '/sops/cable-check?tab=process')
+    pg.get_by_text('本版仅提供步骤', exact=False).wait_for()
+    pg.get_by_role('link', name='查看原定义').click()
+    expect(pg.locator('.ant-tabs-tabpane-active .ant-table-row').first).to_contain_text('清点')
+    pg.set_viewport_size({'width': 1280, 'height': 800})
     pg.goto(M + f'/sops/{SLUG}?tab=definition')
     pg.wait_for_selector('.ant-tabs-tabpane-active .ant-table-row')
     txt = pg.locator('.ant-tabs-tabpane-active').first.inner_text()

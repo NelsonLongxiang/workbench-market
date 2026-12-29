@@ -1,12 +1,12 @@
 /**
- * SOP 台的路由：/api/sops 的列表、发布、废弃（状态机），和 SOP 交付空间的定义、治理时间线。原样搬自 index.ts，一个字没改，只多了两格缩进。
+ * SOP 台的路由：/api/sops 的列表、发布、废弃（状态机），和 SOP 交付空间的定义、流程图、治理时间线。
  * 它们在 index.ts 里分在两处：列表和状态机在「SOP 台」那一节（中间夹着状态机函数 sopTransition，MCP 的 sop_publish 也用，留在 index.ts），
  * 定义和时间线在后面很远的地方（中间隔着别的路由）。所以分两个注册函数，各在原来的位置调用，和别的路由的先后不变。
  *
  * app 是 HTTP 服务，不是 Express 应用本身：注册的写法和 Express 一样，路由挂在调用那一刻的位置，注册可以撤销。
  * index.ts 里别的路由也在用、还没挪成模块的东西，经第二个参数传进来；处理函数照旧用原来的名字。
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type express from 'express';
 import type { HttpService } from '../http.ts';
@@ -16,12 +16,26 @@ import type { SopService } from '../services/sop.ts';
 import type { WorkbenchService } from '../services/workbench.ts';
 import type { AppRow } from '../db.ts';
 import { HttpError } from '../errors.ts';
+import { parseSopProcess, PROCESS_FILE, type SopProcess } from '../sop-process.ts';
 import type { renderSopRunner } from '../sop-runner.ts';
 
 type SopManifest = Parameters<typeof renderSopRunner>[0];
 
+interface ProcessDirs {
+  appsRoot: string;
+  sopMapRoot: string;
+}
+
+/** 只读指定版本。同版自带的图优先，即使损坏也不能静默换成另一张。 */
+function processFile(dirs: ProcessDirs, slug: string, version: number) {
+  const bundled = join(dirs.appsRoot, slug, `v${version}`, PROCESS_FILE);
+  if (existsSync(bundled)) return bundled;
+  const attached = join(dirs.sopMapRoot, slug, `v${version}.json`);
+  return existsSync(attached) ? attached : undefined;
+}
+
 /** 列表和状态机从 index.ts 传进来的：台的详情、取台、跨源和管理员守卫、状态机（MCP 的 sop_publish 也用）。 */
-export interface SopStateDeps {
+export interface SopStateDeps extends ProcessDirs {
   appDetail: (a: AppRow) => object;
   getApp: (slug: string) => AppRow;
   sameOriginGuard: (req: express.Request, res: express.Response) => boolean;
@@ -30,11 +44,10 @@ export interface SopStateDeps {
 }
 
 /** 定义和时间线从 index.ts 传进来的：取台、管理口令的判定、400 的快捷写法、台文件的根目录、解析 sop.yaml。 */
-export interface SopSpaceDeps {
+export interface SopSpaceDeps extends ProcessDirs {
   getApp: (slug: string) => AppRow;
   adminHeaderOk: (req: express.Request) => boolean;
   bad: (msg: string) => never;
-  appsRoot: string;
   parseSopManifest: (yamlText: string) => SopManifest;
 }
 
@@ -42,7 +55,12 @@ export function registerSopStateRoutes(app: HttpService, deps: SopStateDeps): vo
   const { appDetail, getApp, sameOriginGuard, adminGuard, sopTransition } = deps;
   app.get('/api/sops', { action: 'sop.list', kind: 'read' }, (_req, res) => {
     const rows = svc<AppService>('app').sops() as unknown as AppRow[];
-    res.json(rows.map(appDetail));
+    res.json(rows.map(a => {
+      const detail = appDetail(a);
+      if (a.status !== 'published' || !processFile(deps, a.slug, a.active_version)
+          || !existsSync(join(deps.appsRoot, a.slug, `v${a.active_version}`, 'sop.yaml'))) return detail;
+      return { ...detail, has_process_map: true };
+    }));
   });
 
   app.post('/api/sops/:slug/publish', { action: 'sop.publish', kind: 'admin', refine: [{ action: 'sop.publish-task-center', kind: 'admin', why: '任务中心这个 SOP 台的发布要管理员（别的只过写请求总门）', when: (req) => req.params.slug === 'task-center' }] }, (req, res) => {
@@ -87,7 +105,19 @@ export function registerSopSpaceRoutes(app: HttpService, deps: SopSpaceDeps): vo
     const yamlPath = join(appsRoot, a.slug, `v${version}`, 'sop.yaml');
     if (!existsSync(yamlPath)) return res.status(404).json({ error: `v${version} 未物化（冷版本），无法读取步骤定义`, code: 'version_not_materialized' });
     const m = parseSopManifest(readFileSync(yamlPath, 'utf8'));
-    res.json({ slug: a.slug, version, active_version: a.active_version, status: a.status, title: m.title, code: m.code ?? a.code ?? '', description: m.description ?? '', steps: m.steps.map(({ key, title }) => ({ key, title })) });
+    // 只在显式请求时读同版图。材料缺失或受损不应妨碍原有的步骤回放。
+    const extra: { process_map?: SopProcess; process_map_error?: string } = {};
+    if (req.query.process === '1') {
+      const file = processFile(deps, a.slug, version);
+      if (file) {
+        try {
+          const stat = lstatSync(file);
+          if (!stat.isFile() || stat.size > 512 * 1024) throw new Error('流程图文件不合规');
+          extra.process_map = parseSopProcess(readFileSync(file, 'utf8'), m.steps);
+        } catch { extra.process_map_error = '本版流程图无法读取，请联系流程负责人核对配置。'; }
+      }
+    }
+    res.json({ slug: a.slug, version, active_version: a.active_version, status: a.status, title: m.title, code: m.code ?? a.code ?? '', description: m.description ?? '', steps: m.steps.map(({ key, title }) => ({ key, title })), ...extra });
   });
 
   app.get('/api/sops/:slug/timeline', { action: 'sop.timeline', kind: 'read' }, (req, res) => {

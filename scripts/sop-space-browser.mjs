@@ -19,6 +19,7 @@ const env = { ...process.env, MCP_GATEWAY: 'off', NODE_ENV: 'test', PORT: String
 for (const k of ['WM_ODOO_URL', 'WM_EXTENSIONS_DIR', 'WM_ODOO_ORIGINS', 'WM_CONTROL_PORT']) delete env[k]; // 控制面用缺省 PORT+1
 env.WM_CONTROL_PORT = String(PORT + 1); // 控制面缺省已不开；本测试显式开一个，覆盖业务面与控制面两种页面
 const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/src/index.ts'], { stdio: ['ignore', 'ignore', 'pipe'], env });
+const stopped = new Promise(resolve => server.once('close', resolve));
 let serverErr = ''; server.stderr.on('data', (c) => (serverErr += c));
 const api = async (method, path, body, form) => {
   const r = await fetch(base + path, { method, headers: { 'x-admin-token': env.ADMIN_TOKEN, ...(form ? {} : { 'content-type': 'application/json' }) }, body: form ?? (body === undefined ? undefined : JSON.stringify(body)) });
@@ -31,9 +32,29 @@ try {
   const end = Date.now() + 40_000;
   for (;;) { try { if ((await fetch(base + '/api/health')).ok) break; } catch {} if (Date.now() > end) throw new Error('server not ready'); await new Promise((x) => setTimeout(x, 250)); }
   const yaml = 'title: 机柜验收\ncode: RK-01\nsteps:\n  - key: pos\n    title: 机位确认\n    body: <p>STEP-BODY-HTML</p>\n  - key: torque\n    title: 扭矩复核\n  - key: selftest\n    title: 通电自检\n';
-  const pub = await ghPublish(base, gh, { slug: 'rack-check', kind: 'sop', title: '机柜验收', changelog: '首版', files: [{ path: 'sop.yaml', content: yaml }] }, { 'x-admin-token': env.ADMIN_TOKEN });
+  const item = { input: '安装单', rule: '核对清单', output: '检查记录' };
+  const processMap = {
+    schema_version: 1, goal: '确认设备可以交付', note: '按同一版清单复核',
+    business: [
+      { ...item, key: 'scope', title: '明确范围', after: [] },
+      { ...item, key: 'mount', title: '检查安装', after: ['scope'] },
+      { ...item, key: 'power', title: '检查供电', after: ['scope'] },
+      { ...item, key: 'accept', title: '接收确认', after: ['mount', 'power'], pending: '接收人待确认' },
+    ],
+    work: [
+      { ...item, key: 'pos', after: [], business: ['scope', 'mount'], on_failure: '先更正机位' },
+      { ...item, key: 'torque', after: ['pos'], business: ['mount'], method: '读数 <b>按原件</b>' },
+      { ...item, key: 'selftest', after: ['pos', 'torque'], business: ['power'] },
+    ],
+  };
+  const pub = await ghPublish(base, gh, { slug: 'rack-check', kind: 'sop', title: '机柜验收', changelog: '首版', files: [
+    { path: 'sop.yaml', content: yaml },
+  ] }, { 'x-admin-token': env.ADMIN_TOKEN });
   if (!pub.ok) throw new Error(`sync rack-check → ${pub.status} ${await pub.text()}`);
   await api('POST', '/api/sops/rack-check/publish', {});
+  const mapDir = join(env.DATA_DIR, 'sop-process-maps', 'rack-check');
+  mkdirSync(mapDir, { recursive: true });
+  writeFileSync(join(mapDir, 'v1.json'), JSON.stringify(processMap));
   const run = await api('POST', '/api/sop/runs', { slug: 'rack-check', started_by: '合成·张工' });
   await api('PUT', `/api/sop/runs/${run.id}`, { stepKey: 'pos', value: { 机位: 'A-12', 备注: '<b>SECRET-POS</b>' } });
   await api('PUT', `/api/sop/runs/${run.id}`, { stepKey: 'torque', value: 'PRIVATE-TORQUE-42' });
@@ -56,9 +77,8 @@ try {
 } catch (e) {
   console.error(String(e?.stack ?? e));
 } finally {
-  server.kill(); await gh.close();
-  await new Promise((x) => setTimeout(x, 400));
+  server.kill(); await stopped; await gh.close();
   if (code && serverErr) console.log(serverErr.slice(-1500));
-  rmSync(TMP, { recursive: true, force: true });
+  rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
 }
 process.exitCode = code ? 1 : 0;

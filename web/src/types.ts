@@ -98,6 +98,7 @@ export interface SopVersion {
 }
 
 export interface SopApp {
+  has_process_map?: boolean;
   id: number;
   slug: string;
   title: string;
@@ -140,6 +141,8 @@ export interface SopRunClosureEvent {
 
 /** #318 SOP 定义（GET /api/sops/:slug/definition）：只有步骤 key / 标题，不含步骤正文 HTML。 */
 export interface SopDefinition {
+  process_map?: import('../../server/src/sop-process').SopProcess;
+  process_map_error?: string;
   slug: string;
   version: number;
   active_version: number;

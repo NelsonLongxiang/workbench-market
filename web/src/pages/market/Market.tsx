@@ -3,7 +3,7 @@
  * 原来分散的三处并进来：工作台、/sops 的已发布流程、技能；「连接器」（MCP 上游）只给管理员。原型里的「质量评级」没有数据来源，不出现。
  * 找台不用打字（属主 2026-12-24 的 OA 规范）：上面一排是最近用过的和主题，点一下就筛；一页九张、正好一屏，多了翻页，翻到哪一页写在地址里，点进去再回来还在原处。
  * 卡片点了照原型直接「打开」；右下「打开 →」旁边另有一个次要的入口（右上角是原型里质量评级那一格，不放东西）：
- *   工作台是「详情」，去 /market/wb/:id；流程是「执行」，直接开始跑一次，不用先进交付空间再点「开始执行」。
+ *   工作台是「详情」。流程查图、查步骤都进交付空间，只有「执行」打开执行页。
  * 技能卡片的「查看」去这个技能自己的页面 /market/skill/<标识>（名字、说明、历次版本）；上一版的「技能市场」总表 /skills 2026-11-14 删了，旧链接跳到「技能」分类。
  * 管理（只对管理员露出）：工作台的登记、停用、删除、检测在 /market/manage（原来的表格）；流程的发布、停用、绑定在 /sops。
  * 判断逻辑在 web/src/market-view.ts（有单测）。
@@ -20,6 +20,7 @@ import { getMarketConnectors, getMarketRunningSops, getMarketSettings, getMarket
 import { adminActive, subscribeAdminToken } from '../../admin-token';
 import { isPatrolOff } from '../../bench-link-view';
 import FoundViews from './FoundViews';
+import ProcessTerms from '../sop/ProcessTerms';
 import { MissingDescriptionCard } from './MissingDescription';
 import { NO_DESCRIPTION, PAGE_ROWS, inTopic, shouldWarnMissingDescription, cardsOf, connectorCards, directoryCards, emptyText, filterCards, findViews, needsDescription, runningBySlug, searchEmptyText, sectionsOf, skillCards, sopCards, sourceProblem, tabFromQuery, tabsFor, topicsOf, viewIndexOf, workbenchCards } from '../../market-view';
 import type { MarketCard, MarketKind, MarketSection, MarketTab, SourceResult, ViewIndex } from '../../market-view';
@@ -42,7 +43,7 @@ function Card({ c }: { c: MarketCard }) {
         <span className={c.initial ? 'wm-mkt-ic wm-mkt-ic-initial' : 'wm-mkt-ic'} aria-hidden>{c.icon}</span>
         <span className="wm-mkt-name-box">
           <b className="wm-mkt-name" title={c.name}>{c.name}</b>
-          {c.caption && <span className="wm-mkt-caption">{c.caption}</span>}
+          {c.caption && <span className="wm-mkt-caption">{c.caption}{c.processMap && <span className="wm-mkt-layers">业务流程 · 工作流程</span>}</span>}
         </span>
       </div>
       {shouldWarnMissingDescription(c)
@@ -56,6 +57,9 @@ function Card({ c }: { c: MarketCard }) {
       </div>
     </Link>
     {detail && <Link to={detail} className="wm-mkt-detail" aria-label={`${c.name}的详情`} data-testid="mkt-detail">详情</Link>}
+    {run && <Link to={`${c.href}?tab=${c.processMap ? 'process' : 'definition'}`}
+      className="wm-mkt-detail wm-mkt-process" data-testid="mkt-process"
+      aria-label={`查看${c.name}的${c.processMap ? '业务流程和工作流程图' : '步骤'}`}>{c.processMap ? '流程图' : '看步骤'}</Link>}
     {run && <a href={run} target="_blank" rel="noreferrer" className="wm-mkt-detail" aria-label={`开始执行${c.name}（开在新窗口）`} data-testid="mkt-run">执行</a>}
     </div>
   );
@@ -194,6 +198,7 @@ export default function Market() {
         </div>}
         <Checkbox checked={showTestDemo} onChange={e => setShowTestDemo(e.target.checked)}>显示测试与演示</Checkbox>
         <Checkbox checked={onlyNeedsDescription} onChange={e => setOnlyNeedsDescription(e.target.checked)}>只看待补说明</Checkbox>
+        {tab === '流程' && <ProcessTerms />}
       </div>
       {problems.map(({ k, p }) => <Alert key={k} className="wm-mkt-alert" type={p!.type} showIcon message={p!.text} />)}
       {findingViews && viewIdx && <FoundViews key={q} found={found} first={row * PAGE_ROWS} index={viewIdx} onRetry={() => setViewIdx(null)} />}

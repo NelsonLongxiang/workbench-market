@@ -4,7 +4,7 @@
  *  ?version 读指定版本 · 不存在的版本 404 · 坏 version 400 · 冷版本（目录不在）404 version_not_materialized · 非 SOP 404。 */
 import { freePort } from './lib/free-port.mjs';
 import { spawn } from 'node:child_process';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { startFakeGithub, ghPublish } from './github-fixture.mjs';
 
@@ -18,6 +18,7 @@ const ADMIN = 'synthetic-sopdef-admin';
 const gh = await startFakeGithub();
 const env = { ...process.env, MCP_GATEWAY: 'off', NODE_ENV: 'test', PORT: String(PORT), WM_CONTROL_PORT: '0', DATA_DIR: join(TMP, 'data'), ADMIN_TOKEN: ADMIN, WM_GITHUB_API: gh.api };
 const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/src/index.ts'], { stdio: ['ignore', 'ignore', 'pipe'], env });
+const stopped = new Promise(resolve => server.once('close', resolve));
 let serverErr = ''; server.stderr.on('data', (c) => (serverErr += c));
 const call = async (method, path, body, admin = true) => {
   const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...(admin ? { 'x-admin-token': ADMIN } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -51,14 +52,100 @@ try {
   await publish({ slug: 'plain-app', kind: 'app', title: 'plain', changelog: 'x', files: [{ path: 'index.html', content: '<p>x</p>' }] });
   ok('非 SOP → 404', (await call('GET', '/api/sops/plain-app/definition')).status === 404);
   ok('不存在的 slug → 404', (await call('GET', '/api/sops/nope-sop/definition')).status === 404);
+  // 流程图属于指定版本。步骤正文、附件和执行记录都不参与建图。
+  const step = { input: '材料', rule: '核对齐全', output: '已核对的材料' };
+  const business = [{ ...step, key: 'review', title: '复核', after: [] }, { ...step, key: 'accept', title: '验收', after: ['review'], pending: '待确定使用方' }];
+  const work = [{ ...step, key: 'a', after: [], business: ['review'] }, { ...step, key: 'b', after: ['a'], business: ['review'] }];
+  const map = { schema_version: 1, goal: '交付一份可复核的记录', business, work };
+  const send = (graph) => publish({ slug: 'mapped', kind: 'sop', title: '合成核查', changelog: '核查规则', files: [
+    { path: 'sop.yaml', content: yaml(2) },
+    { path: 'sop-process.json', content: typeof graph === 'string' ? graph : JSON.stringify(graph) },
+  ] });
+  const readMap = (extra = '', admin = false) => call('GET', '/api/sops/mapped/definition?process=1' + extra, undefined, admin);
+  const card = async () => (await call('GET', '/api/sops', undefined, false)).body.find(s => s.slug === 'mapped');
+  ok('同步含流程图的版本', (await send(map)).ok);
+  ok('草稿不显示流程图入口，读图沿用定义的可见范围', !(await card()).has_process_map && (await readMap()).status === 403);
+  ok('流程定义文件不作为执行附件或预览页面提供', (await call('GET', '/sop/mapped/sop-process.json')).status === 404
+    && (await call('GET', '/apps/mapped/sop-process.json')).status === 404);
+  await call('POST', '/api/sops/mapped/publish', {});
+  const summary = await card(), first = await readMap();
+  ok('清单只提示有图，原定义接口不扩充正文', summary.has_process_map === true && !JSON.stringify(summary).includes(map.goal)
+    && !('process_map' in (await call('GET', '/api/sops/mapped/definition')).body));
+  ok('按需取双层图，保留待确认条件和步骤来源，不返回正文', first.body?.process_map?.goal === map.goal
+    && first.body.process_map.business[1].pending === business[1].pending
+    && first.body.process_map.work[1].title === '第二步' && !JSON.stringify(first.body).includes('STEP-BODY-SECRET'));
+  for (const [label, bad] of [
+    ['JSON 损坏', '{'], ['格式版本不支持', { ...map, schema_version: 2 }],
+    ['缺步骤', { ...map, work: [{ ...work[0], key: 'other' }] }],
+    ['缺业务节点', { ...map, work: [{ ...work[0], business: ['absent'] }] }],
+    ['步骤无业务对应', { ...map, work: [{ ...work[0], business: [] }] }],
+    ['同层重复', { ...map, work: [work[0], work[0]] }],
+    ['缺少明确的前置关系', { ...map, work: [{ ...work[0], after: undefined }] }],
+    ['重复引用', { ...map, work: [{ ...work[0], business: ['review', 'review'] }] }],
+    ['规则为空', { ...map, business: [{ ...business[0], rule: '  ' }] }],
+    ['超长说明', { ...map, goal: '测'.repeat(601) }],
+    ['空工作层', { ...map, work: [] }],
+    ['业务节点超过上限', { ...map, business: Array.from({ length: 49 }, (_, i) => ({ ...business[0], key: i ? 'extra' + i : 'review' })) }],
+    ['缺依赖', { ...map, work: [{ ...work[0], after: ['unknown'] }] }],
+    ['跨层当依赖', { ...map, work: [{ ...work[0], after: ['review'] }] }],
+    ['自环', { ...map, work: [{ ...work[0], after: ['a'] }] }],
+    ['业务成环', { ...map, business: [{ ...business[0], after: ['accept'] }, business[1]] }],
+    ['工作成环', { ...map, work: [{ ...work[0], after: ['b'] }, work[1]] }],
+    ['混入正文', { ...map, work: [{ ...work[0], body: '多余字段' }] }],
+  ]) {
+    const res = await send(bad);
+    ok('同步拒绝' + label, !res.ok && (await res.text()).includes('sop-process.json'), String(res.status));
+  }
+  ok('错误声明不影响当前版本', (await readMap()).body?.version === 1);
+  ok('允许同层前向引用', (await send({ ...map, goal: '第二版', work: [...work].reverse() })).ok);
+  ok('历史图不跟随当前版本变化', (await readMap('&version=1')).body?.process_map?.goal === map.goal && (await readMap()).body?.process_map?.goal === '第二版');
+  writeFileSync(join(TMP, 'data', 'apps', 'mapped', 'v2', 'sop-process.json'), '{');
+  ok('图损坏仍能读原定义，不借用上一版', (await readMap()).body?.process_map_error && (await call('GET', '/api/sops/mapped/definition')).body?.steps?.length === 2);
+  // 合成步骤很短，去掉声明后体积减少一半以上。先确认原有的发布检查仍拦截，再验证有意精简的版本。
+  const stepsOnly = { slug: 'mapped', kind: 'sop', title: '合成核查', changelog: '只保留步骤', files: [{ path: 'sop.yaml', content: yaml(2) }] };
+  const shrink = await publish(stepsOnly);
+  ok('未确认精简时原发布门禁仍生效', !shrink.ok && (await shrink.text()).includes('体积骤降') && (await readMap()).body?.version === 2);
+  const onlySteps = await publish({ ...stepsOnly, force: true });
+  const current = (await readMap()).body;
+  ok('新版本移除图后卡片与定义同步恢复，历史图仍可读', onlySteps.ok && current?.version === 3 && !current?.process_map
+    && !current?.process_map_error && !(await card()).has_process_map && (await readMap('&version=1')).body?.process_map?.goal === map.goal);
+  // 给已发布的规程补图，保持快照和在途任务原样。
+  const run = (await call('POST', '/api/sop/runs', { slug: 'mapped' })).body;
+  const readRun = async () => (await call('GET', '/api/sop/runs/' + run.id)).body;
+  const before = await readRun();
+  const folder = join(TMP, 'data', 'sop-process-maps', 'mapped');
+  mkdirSync(folder, { recursive: true });
+  const attach = (v, doc) => writeFileSync(join(folder, 'v' + v + '.json'), JSON.stringify(doc));
+  const supplement = { ...map, goal: '仅作本版说明' };
+  attach(1, supplement); attach(2, supplement);
+  ok('补图不跨版本，也不覆盖原版声明或掩盖损坏', !(await card()).has_process_map
+    && (await readMap('&version=1')).body?.process_map?.goal === map.goal && (await readMap('&version=2')).body?.process_map_error);
+  attach(3, { ...supplement, work: [{ ...work[0], key: 'missing' }] });
+  const badMap = await readMap();
+  ok('市场补图同样核对本版步骤，出错仍可读步骤', badMap.body?.process_map_error && !badMap.body?.process_map && badMap.body?.steps.length === 2);
+  writeFileSync(join(folder, 'v3.json'), ' '.repeat(524289));
+  ok('过大的补图不影响读取步骤', (await readMap()).body?.process_map_error && (await readMap()).body?.steps.length === 2);
+  attach(3, supplement);
+  const added = await readMap();
+  ok('市场给已发布版本补图，无须重发或重启', (await card()).has_process_map && added.body?.process_map?.goal === supplement.goal
+    && added.body?.version === 3 && added.body?.active_version === 3 && !(await call('GET', '/api/sops/mapped/definition')).body.process_map);
+  ok('补图前后执行记录与版本不变', before?.status === 'running' && before.sop_version === 3 && JSON.stringify(await readRun()) === JSON.stringify(before));
+  rmSync(join(folder, 'v3.json'));
+  ok('撤下补图后原入口自动恢复', !(await card()).has_process_map && !(await readMap()).body?.process_map);
+  attach(3, supplement);
+  await call('POST', '/api/sops/mapped/deprecate', {});
+  ok('停用后补图入口隐藏，匿名读图被拒绝', !(await card()).has_process_map && (await readMap()).status === 403);
+  ok('停用后历史图同样受限', (await readMap('&version=1')).status === 403 && (await readMap('&version=1', true)).body?.process_map?.goal === map.goal);
+  rmSync(join(TMP, 'data', 'apps', 'mapped', 'v3'), { recursive: true, force: true });
+  ok('冷存版本有补图也不能脱离定义单独读', (await readMap('', true)).body?.code === 'version_not_materialized');
 } catch (e) {
   fail++; console.error(String(e?.stack ?? e));
 } finally {
   server.kill();
-  await new Promise((x) => setTimeout(x, 300));
+  await stopped;
   if (fail && serverErr) console.log(serverErr.slice(-1200));
-  rmSync(TMP, { recursive: true, force: true });
   await gh.close();
+  rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
 }
 console.log(`sop-definition-smoke: ${pass} passed / ${fail} failed`);
 process.exit(fail ? 1 : 0);
