@@ -17,10 +17,15 @@ import { Service, type Context } from '@deepseek-ai/cordis';
 import { benchStore, type BenchStore, type DatasetInput } from './bench-store.ts';
 import { createBench, getBench } from './bench-registry.ts';
 import { depthFormula, milestoneOf, realRingsFormula, type DepthFormula, type MilestoneProgress, type RealRingsFormula } from '../knowledge-tree-math.ts';
+import { looksLikeSecret } from '../knowledge-tree-guard.ts';
 
 export const KNOWLEDGE_TREE_BENCH = 'knowledge-tree';
 /** 非管理员本人撤回后的自助撤销窗口：5 分钟 */
 export const SELF_RESTORE_WINDOW_MS = 5 * 60 * 1000;
+/** MCP 单个会话每小时最多写入次数 */
+export const MCP_HOURLY_WRITE_LIMIT = 60;
+/** 单个会话/成员最多同时挂起的待审分叉数 */
+export const MAX_PENDING_PROPOSALS = 5;
 const META_ID_RE = /^[a-z][a-z0-9-]{0,47}$/;
 const PAGE_SIZE = 5000;
 
@@ -34,6 +39,8 @@ export const TEXT_LIMITS = {
   term: 120,
   definition: 4000,
   request_id: 96,
+  why: 200,
+  reject_reason: 500,
 } as const;
 
 export interface MetaDomain {
@@ -61,6 +68,17 @@ export interface DomainNode {
   withdrawn_by: string;
   withdrawn_at: number;
   request_id: string;
+  version: number;
+  locked: boolean;
+  locked_by: string;
+  locked_at: number;
+  updated_by: string;
+  updated_by_name: string;
+  updated_at: number;
+  proposed_by: string;
+  proposed_by_name: string;
+  approved_by: string;
+  approved_by_name: string;
 }
 
 export interface KnowledgeEntry {
@@ -71,10 +89,74 @@ export interface KnowledgeEntry {
   created_by: string;
   created_by_name: string;
   updated_by: string;
+  updated_by_name: string;
   updated_at: number;
   status: 'active' | 'withdrawn';
   withdrawn_by: string;
   withdrawn_at: number;
+  version: number;
+  locked: boolean;
+  locked_by: string;
+  locked_at: number;
+  request_id: string;
+}
+
+export interface KnowledgeRevision {
+  id: number;
+  target_kind: 'knowledge' | 'domain';
+  target_id: number;
+  domain_id: number;
+  from_version: number;
+  to_version: number;
+  before_term: string;
+  before_definition: string;
+  after_term: string;
+  after_definition: string;
+  why: string;
+  actor_by: string;
+  actor_name: string;
+  created_at: number;
+  request_id: string;
+  reverted_from_revision_id: number;
+}
+
+export type ProposalStatus = 'pending' | 'approved' | 'rejected';
+
+export interface BranchProposal {
+  id: number;
+  parent_id: number;
+  name: string;
+  meta_domain_id: string;
+  initial_knowledge: { term: string; definition: string }[];
+  why: string;
+  request_id: string;
+  status: ProposalStatus;
+  proposed_by: string;
+  proposed_by_name: string;
+  proposed_at: number;
+  decided_by: string;
+  decided_by_name: string;
+  decided_at: number;
+  reject_reason: string;
+  created_domain_id: number;
+}
+
+export interface EnrichedBranchProposal extends BranchProposal {
+  parent_path: string[];
+  meta_domain_name: string;
+  depth: number;
+}
+
+interface McpWriteOp {
+  id: number;
+  session_key: string;
+  request_id: string;
+  op: string;
+  payload_digest: string;
+  target_kind: string;
+  target_id: number;
+  result_json: string;
+  created_at: number;
 }
 
 export type GrowthEventType = 'breakthrough' | 'withdraw' | 'restore';
@@ -106,11 +188,13 @@ export interface KnowledgeTreeActor {
 
 export interface KnowledgeTreeRefusal {
   ok: false;
-  http: 400 | 403 | 404 | 409 | 507;
+  http: 400 | 403 | 404 | 409 | 429 | 507;
   code: string;
   message: string;
   field?: string;
   max_length?: number;
+  current?: Record<string, unknown>;
+  existing?: Record<string, unknown>;
 }
 
 export interface KnowledgeTreeState {
@@ -127,6 +211,7 @@ export interface KnowledgeTreeState {
     knowledge: number;
     contributors: number;
     growth_events: number;
+    pending_proposals: number;
   };
   updated_at: number;
 }
@@ -175,6 +260,17 @@ const DATASETS: readonly DatasetInput[] = [
       { name: 'withdrawn_by', type: 'text', label: '撤回人' },
       { name: 'withdrawn_at', type: 'integer', label: '撤回时间' },
       { name: 'request_id', type: 'text', label: '请求幂等号' },
+      { name: 'version', type: 'integer', label: '版本号' },
+      { name: 'locked', type: 'boolean', label: '是否锁定' },
+      { name: 'locked_by', type: 'text', label: '锁定人' },
+      { name: 'locked_at', type: 'integer', label: '锁定时间' },
+      { name: 'updated_by', type: 'text', label: '最近更新人标识' },
+      { name: 'updated_by_name', type: 'text', label: '最近更新人' },
+      { name: 'updated_at', type: 'integer', label: '最近更新时间' },
+      { name: 'proposed_by', type: 'text', label: '提议人标识' },
+      { name: 'proposed_by_name', type: 'text', label: '提议人' },
+      { name: 'approved_by', type: 'text', label: '审批人标识' },
+      { name: 'approved_by_name', type: 'text', label: '审批人' },
     ],
   },
   {
@@ -193,6 +289,74 @@ const DATASETS: readonly DatasetInput[] = [
       { name: 'status', type: 'text', label: '状态' },
       { name: 'withdrawn_by', type: 'text', label: '撤回人' },
       { name: 'withdrawn_at', type: 'integer', label: '撤回时间' },
+      { name: 'version', type: 'integer', label: '版本号' },
+      { name: 'locked', type: 'boolean', label: '是否锁定' },
+      { name: 'locked_by', type: 'text', label: '锁定人' },
+      { name: 'locked_at', type: 'integer', label: '锁定时间' },
+      { name: 'updated_by_name', type: 'text', label: '最近更新人' },
+      { name: 'request_id', type: 'text', label: '请求幂等号' },
+    ],
+  },
+  {
+    name: 'knowledge_revisions',
+    title: '知识树修改留底记录',
+    key: ['id'],
+    columns: [
+      { name: 'id', type: 'integer', label: '留底编号', auto: true },
+      { name: 'target_kind', type: 'text', label: '对象类型', required: true },
+      { name: 'target_id', type: 'integer', label: '对象编号', required: true },
+      { name: 'domain_id', type: 'integer', label: '所属领域编号', required: true },
+      { name: 'from_version', type: 'integer', label: '改前版本', required: true },
+      { name: 'to_version', type: 'integer', label: '改后版本', required: true },
+      { name: 'before_term', type: 'text', label: '改前名词或领域名', required: true },
+      { name: 'before_definition', type: 'text', label: '改前解释' },
+      { name: 'after_term', type: 'text', label: '改后名词或领域名', required: true },
+      { name: 'after_definition', type: 'text', label: '改后解释' },
+      { name: 'why', type: 'text', label: '修改原因', required: true },
+      { name: 'actor_by', type: 'text', label: '操作人标识', required: true },
+      { name: 'actor_name', type: 'text', label: '操作人', required: true },
+      { name: 'created_at', type: 'integer', label: '修改时间', required: true },
+      { name: 'request_id', type: 'text', label: '请求幂等号' },
+      { name: 'reverted_from_revision_id', type: 'integer', label: '退回来源留底编号' },
+    ],
+  },
+  {
+    name: 'branch_proposals',
+    title: '知识树待审分叉申请',
+    key: ['id'],
+    columns: [
+      { name: 'id', type: 'integer', label: '申请编号', auto: true },
+      { name: 'parent_id', type: 'integer', label: '父领域编号', required: true },
+      { name: 'name', type: 'text', label: '拟建领域名', required: true },
+      { name: 'meta_domain_id', type: 'text', label: '绑定元领域标识', required: true },
+      { name: 'initial_knowledge_json', type: 'text', label: '首批名词解释 JSON', required: true },
+      { name: 'why', type: 'text', label: '申请理由', required: true },
+      { name: 'request_id', type: 'text', label: '请求幂等号' },
+      { name: 'status', type: 'text', label: '审批状态', required: true },
+      { name: 'proposed_by', type: 'text', label: '提议人标识', required: true },
+      { name: 'proposed_by_name', type: 'text', label: '提议人', required: true },
+      { name: 'proposed_at', type: 'integer', label: '提议时间', required: true },
+      { name: 'decided_by', type: 'text', label: '审批人标识' },
+      { name: 'decided_by_name', type: 'text', label: '审批人' },
+      { name: 'decided_at', type: 'integer', label: '审批时间' },
+      { name: 'reject_reason', type: 'text', label: '不同意原因' },
+      { name: 'created_domain_id', type: 'integer', label: '已长出领域编号' },
+    ],
+  },
+  {
+    name: 'mcp_write_ops',
+    title: '知识树写入幂等与频控台账',
+    key: ['id'],
+    columns: [
+      { name: 'id', type: 'integer', label: '记录编号', auto: true },
+      { name: 'session_key', type: 'text', label: '会话标识', required: true },
+      { name: 'request_id', type: 'text', label: '请求幂等号', required: true },
+      { name: 'op', type: 'text', label: '操作类型', required: true },
+      { name: 'payload_digest', type: 'text', label: '载荷摘要', required: true },
+      { name: 'target_kind', type: 'text', label: '对象类型', required: true },
+      { name: 'target_id', type: 'integer', label: '对象编号', required: true },
+      { name: 'result_json', type: 'text', label: '应答快照', required: true },
+      { name: 'created_at', type: 'integer', label: '写入时间', required: true },
     ],
   },
   {
@@ -276,8 +440,14 @@ const refuse = (
   http: KnowledgeTreeRefusal['http'],
   code: string,
   message: string,
-  extra?: { field?: string; max_length?: number },
+  extra?: { field?: string; max_length?: number; current?: Record<string, unknown>; existing?: Record<string, unknown> },
 ): KnowledgeTreeRefusal => ({ ok: false, http, code, message, ...extra });
+
+/** 拒绝包含疑似口令、令牌、密钥的写入内容：只报字段名，绝不回显内容 */
+function checkNoSecret(value: string, fieldKey: string, fieldLabel: string): KnowledgeTreeRefusal | null {
+  if (!looksLikeSecret(value)) return null;
+  return refuse(400, 'secret_content_rejected', `「${fieldLabel}」疑似包含口令、令牌或密钥，已拒绝写入；知识树只收通用说明，不存凭据`, { field: fieldKey });
+}
 
 const idem = (prefix: string) => `${prefix}-${randomUUID()}`;
 const charLen = (s: string): number => [...s].length;
@@ -326,6 +496,7 @@ function asMeta(r: Record<string, unknown>): MetaDomain {
 }
 
 function asDomain(r: Record<string, unknown>): DomainNode {
+  const ver = Number(r.version);
   return {
     id: Number(r.id),
     parent_id: Number(r.parent_id),
@@ -340,10 +511,22 @@ function asDomain(r: Record<string, unknown>): DomainNode {
     withdrawn_by: r.withdrawn_by ? String(r.withdrawn_by) : '',
     withdrawn_at: r.withdrawn_at ? Number(r.withdrawn_at) : 0,
     request_id: r.request_id ? String(r.request_id) : '',
+    version: Number.isInteger(ver) && ver >= 1 ? ver : 1,
+    locked: Boolean(r.locked),
+    locked_by: r.locked_by ? String(r.locked_by) : '',
+    locked_at: r.locked_at ? Number(r.locked_at) : 0,
+    updated_by: r.updated_by ? String(r.updated_by) : String(r.created_by),
+    updated_by_name: r.updated_by_name ? String(r.updated_by_name) : String(r.created_by_name),
+    updated_at: r.updated_at ? Number(r.updated_at) : Number(r.created_at),
+    proposed_by: r.proposed_by ? String(r.proposed_by) : '',
+    proposed_by_name: r.proposed_by_name ? String(r.proposed_by_name) : '',
+    approved_by: r.approved_by ? String(r.approved_by) : '',
+    approved_by_name: r.approved_by_name ? String(r.approved_by_name) : '',
   };
 }
 
 function asKnowledge(r: Record<string, unknown>): KnowledgeEntry {
+  const ver = Number(r.version);
   return {
     id: Number(r.id),
     domain_id: Number(r.domain_id),
@@ -352,10 +535,82 @@ function asKnowledge(r: Record<string, unknown>): KnowledgeEntry {
     created_by: String(r.created_by),
     created_by_name: String(r.created_by_name),
     updated_by: String(r.updated_by),
+    updated_by_name: r.updated_by_name ? String(r.updated_by_name) : String(r.created_by_name),
     updated_at: Number(r.updated_at),
     status: r.status === 'withdrawn' ? 'withdrawn' : 'active',
     withdrawn_by: r.withdrawn_by ? String(r.withdrawn_by) : '',
     withdrawn_at: r.withdrawn_at ? Number(r.withdrawn_at) : 0,
+    version: Number.isInteger(ver) && ver >= 1 ? ver : 1,
+    locked: Boolean(r.locked),
+    locked_by: r.locked_by ? String(r.locked_by) : '',
+    locked_at: r.locked_at ? Number(r.locked_at) : 0,
+    request_id: r.request_id ? String(r.request_id) : '',
+  };
+}
+
+function asRevision(r: Record<string, unknown>): KnowledgeRevision {
+  return {
+    id: Number(r.id ?? 0),
+    target_kind: r.target_kind === 'domain' ? 'domain' : 'knowledge',
+    target_id: Number(r.target_id),
+    domain_id: Number(r.domain_id),
+    from_version: Number(r.from_version),
+    to_version: Number(r.to_version),
+    before_term: String(r.before_term ?? ''),
+    before_definition: String(r.before_definition ?? ''),
+    after_term: String(r.after_term ?? ''),
+    after_definition: String(r.after_definition ?? ''),
+    why: String(r.why ?? ''),
+    actor_by: String(r.actor_by ?? ''),
+    actor_name: String(r.actor_name ?? ''),
+    created_at: Number(r.created_at ?? 0),
+    request_id: r.request_id ? String(r.request_id) : '',
+    reverted_from_revision_id: r.reverted_from_revision_id ? Number(r.reverted_from_revision_id) : 0,
+  };
+}
+
+function asProposal(r: Record<string, unknown>): BranchProposal {
+  let items: { term: string; definition: string }[] = [];
+  try {
+    const parsed = JSON.parse(String(r.initial_knowledge_json ?? '[]'));
+    if (Array.isArray(parsed)) {
+      items = parsed
+        .filter((x): x is { term: string; definition: string } => Boolean(x && typeof x === 'object' && typeof (x as { term?: unknown }).term === 'string'))
+        .map((x) => ({ term: String(x.term), definition: String(x.definition ?? '') }));
+    }
+  } catch { /* 坏 JSON 当空 */ }
+  const st = r.status === 'approved' || r.status === 'rejected' ? r.status : 'pending';
+  return {
+    id: Number(r.id ?? 0),
+    parent_id: Number(r.parent_id ?? 0),
+    name: String(r.name ?? ''),
+    meta_domain_id: String(r.meta_domain_id ?? ''),
+    initial_knowledge: items,
+    why: String(r.why ?? ''),
+    request_id: r.request_id ? String(r.request_id) : '',
+    status: st,
+    proposed_by: String(r.proposed_by ?? ''),
+    proposed_by_name: String(r.proposed_by_name ?? ''),
+    proposed_at: Number(r.proposed_at ?? 0),
+    decided_by: r.decided_by ? String(r.decided_by) : '',
+    decided_by_name: r.decided_by_name ? String(r.decided_by_name) : '',
+    decided_at: r.decided_at ? Number(r.decided_at) : 0,
+    reject_reason: r.reject_reason ? String(r.reject_reason) : '',
+    created_domain_id: r.created_domain_id ? Number(r.created_domain_id) : 0,
+  };
+}
+
+function asWriteOp(r: Record<string, unknown>): McpWriteOp {
+  return {
+    id: Number(r.id ?? 0),
+    session_key: String(r.session_key ?? ''),
+    request_id: String(r.request_id ?? ''),
+    op: String(r.op ?? ''),
+    payload_digest: String(r.payload_digest ?? ''),
+    target_kind: String(r.target_kind ?? ''),
+    target_id: Number(r.target_id ?? 0),
+    result_json: String(r.result_json ?? '{}'),
+    created_at: Number(r.created_at ?? 0),
   };
 }
 
@@ -397,6 +652,17 @@ function domainRow(d: DomainNode): Record<string, unknown> {
     withdrawn_by: d.withdrawn_by,
     withdrawn_at: d.withdrawn_at,
     request_id: d.request_id,
+    version: d.version,
+    locked: d.locked,
+    locked_by: d.locked_by,
+    locked_at: d.locked_at,
+    updated_by: d.updated_by,
+    updated_by_name: d.updated_by_name,
+    updated_at: d.updated_at,
+    proposed_by: d.proposed_by,
+    proposed_by_name: d.proposed_by_name,
+    approved_by: d.approved_by,
+    approved_by_name: d.approved_by_name,
   };
 }
 
@@ -409,10 +675,37 @@ function knowledgeRow(k: KnowledgeEntry): Record<string, unknown> {
     created_by: k.created_by,
     created_by_name: k.created_by_name,
     updated_by: k.updated_by,
+    updated_by_name: k.updated_by_name,
     updated_at: k.updated_at,
     status: k.status,
     withdrawn_by: k.withdrawn_by,
     withdrawn_at: k.withdrawn_at,
+    version: k.version,
+    locked: k.locked,
+    locked_by: k.locked_by,
+    locked_at: k.locked_at,
+    request_id: k.request_id,
+  };
+}
+
+function proposalRow(p: BranchProposal): Record<string, unknown> {
+  return {
+    id: p.id,
+    parent_id: p.parent_id,
+    name: p.name,
+    meta_domain_id: p.meta_domain_id,
+    initial_knowledge_json: JSON.stringify(p.initial_knowledge),
+    why: p.why,
+    request_id: p.request_id,
+    status: p.status,
+    proposed_by: p.proposed_by,
+    proposed_by_name: p.proposed_by_name,
+    proposed_at: p.proposed_at,
+    decided_by: p.decided_by,
+    decided_by_name: p.decided_by_name,
+    decided_at: p.decided_at,
+    reject_reason: p.reject_reason,
+    created_domain_id: p.created_domain_id,
   };
 }
 
@@ -456,10 +749,26 @@ export class KnowledgeTreeService extends Service {
       }
     }
     const s = await benchStore(KNOWLEDGE_TREE_BENCH);
-    const existing = new Set((await s.datasets()).map((d) => d.name));
+    const existingList = await s.datasets();
+    const existingMap = new Map(existingList.map((d) => [d.name, d]));
     for (const def of DATASETS) {
-      if (!existing.has(def.name)) {
+      const cur = existingMap.get(def.name);
+      if (!cur) {
         await s.defineDataset(def, { actor: 'system:knowledge-tree', at: now, note: `初始化知识树数据集 ${def.name}` });
+      } else {
+        const curCols = new Set(cur.columns.map((c) => c.name));
+        const hasMissing = def.columns.some((c) => !curCols.has(c.name));
+        if (hasMissing) {
+          // 只追加缺失列，不删不改旧列，保证老数据读出来 version=1、locked=false 且回滚旧版仍可读
+          const mergedCols = [
+            ...cur.columns,
+            ...def.columns.filter((c) => !curCols.has(c.name)),
+          ];
+          await s.defineDataset(
+            { ...def, columns: mergedCols },
+            { actor: 'system:knowledge-tree', at: now, note: `升级知识树数据集 ${def.name} 新增列` },
+          );
+        }
       }
     }
 
@@ -518,6 +827,18 @@ export class KnowledgeTreeService extends Service {
 
   private allGrowth(s: BenchStore): Promise<GrowthEvent[]> {
     return this.fetchAll(s, 'growth_events', 'id', asGrowth);
+  }
+
+  private allRevisions(s: BenchStore): Promise<KnowledgeRevision[]> {
+    return this.fetchAll(s, 'knowledge_revisions', 'id', asRevision);
+  }
+
+  private allProposals(s: BenchStore): Promise<BranchProposal[]> {
+    return this.fetchAll(s, 'branch_proposals', 'id', asProposal);
+  }
+
+  private allWriteOps(s: BenchStore): Promise<McpWriteOp[]> {
+    return this.fetchAll(s, 'mcp_write_ops', 'id', asWriteOp);
   }
 
   private async upsertVar(s: BenchStore, key: string, value: string, by: string, atIso: string): Promise<void> {
@@ -680,11 +1001,12 @@ export class KnowledgeTreeService extends Service {
 
   async getState(): Promise<KnowledgeTreeState> {
     const s = await this.store();
-    const [meta, domains, knowledge, events] = await Promise.all([
+    const [meta, domains, knowledge, events, proposals] = await Promise.all([
       this.allMeta(s),
       this.allDomains(s),
       this.allKnowledge(s),
       this.allGrowth(s),
+      this.allProposals(s),
     ]);
     const { activeDomains, activeKnowledge, maxDepth } = this.computeActiveState(domains, knowledge);
     const formula = depthFormula(maxDepth);
@@ -693,6 +1015,7 @@ export class KnowledgeTreeService extends Service {
     const contributors = new Set<string>();
     for (const d of activeDomains) contributors.add(d.created_by);
     for (const k of activeKnowledge) contributors.add(k.created_by);
+    const pendingProposals = proposals.filter((p) => p.status === 'pending').length;
     const lastAt = Math.max(
       ...events.map((e) => e.created_at),
       ...activeDomains.map((d) => d.created_at),
@@ -713,6 +1036,7 @@ export class KnowledgeTreeService extends Service {
         knowledge: activeKnowledge.length,
         contributors: contributors.size,
         growth_events: events.length,
+        pending_proposals: pendingProposals,
       },
       updated_at: lastAt,
     };
@@ -792,27 +1116,41 @@ export class KnowledgeTreeService extends Service {
   async getTree(opts: { q?: string; depth?: number; meta_domain_id?: string; include_withdrawn?: boolean } = {}): Promise<{
     max_depth: number;
     meta_domains: MetaDomain[];
-    domains: (DomainNode & { knowledge_count: number; knowledge: KnowledgeEntry[] })[];
+    domains: (DomainNode & { knowledge_count: number; revision_count: number; knowledge: (KnowledgeEntry & { revision_count: number })[] })[];
+    proposals: EnrichedBranchProposal[];
     matched_ids: number[] | null;
     withdrawn?: { domains: DomainNode[]; knowledge: KnowledgeEntry[] };
   }> {
     const s = await this.store();
-    const [meta, domains, knowledge] = await Promise.all([
+    const [meta, domains, knowledge, revisions, proposals] = await Promise.all([
       this.allMeta(s),
       this.allDomains(s),
       this.allKnowledge(s),
+      this.allRevisions(s),
+      this.allProposals(s),
     ]);
     const { activeDomains, activeKnowledge, maxDepth } = this.computeActiveState(domains, knowledge);
-    const kByDomain = new Map<number, KnowledgeEntry[]>();
+    const revCountDomain = new Map<number, number>();
+    const revCountEntry = new Map<number, number>();
+    for (const rv of revisions) {
+      if (rv.target_kind === 'domain') revCountDomain.set(rv.target_id, (revCountDomain.get(rv.target_id) ?? 0) + 1);
+      else revCountEntry.set(rv.target_id, (revCountEntry.get(rv.target_id) ?? 0) + 1);
+    }
+    const kByDomain = new Map<number, (KnowledgeEntry & { revision_count: number })[]>();
     for (const k of activeKnowledge) {
+      const enriched = { ...k, revision_count: revCountEntry.get(k.id) ?? 0 };
       const arr = kByDomain.get(k.domain_id);
-      if (arr) arr.push(k); else kByDomain.set(k.domain_id, [k]);
+      if (arr) arr.push(enriched); else kByDomain.set(k.domain_id, [enriched]);
     }
     const metaMap = new Map(meta.map((m) => [m.id, m]));
     const full = activeDomains.map((d) => {
       const list = kByDomain.get(d.id) ?? [];
-      return { ...d, knowledge_count: list.length, knowledge: list };
+      return { ...d, knowledge_count: list.length, revision_count: revCountDomain.get(d.id) ?? 0, knowledge: list };
     });
+    const idx = this.buildReachableIndex(meta, domains, knowledge);
+    const pendingProposals = proposals
+      .filter((p) => p.status === 'pending')
+      .map((p) => this.enrichProposal(p, metaMap, idx));
 
     const q = (opts.q ?? '').trim().toLowerCase();
     const hasFilter = Boolean(q) || opts.depth !== undefined || Boolean(opts.meta_domain_id);
@@ -833,6 +1171,7 @@ export class KnowledgeTreeService extends Service {
       max_depth: maxDepth,
       meta_domains: meta,
       domains: full,
+      proposals: pendingProposals,
       matched_ids: matchedIds,
       ...(opts.include_withdrawn ? {
         withdrawn: {
@@ -840,6 +1179,22 @@ export class KnowledgeTreeService extends Service {
           knowledge: knowledge.filter((k) => k.status === 'withdrawn'),
         },
       } : {}),
+    };
+  }
+
+  private enrichProposal(
+    p: BranchProposal,
+    metaMap: Map<string, MetaDomain>,
+    idx: ReturnType<typeof buildReachableKnowledgeTreeIndex>,
+  ): EnrichedBranchProposal {
+    const parentNode = p.parent_id > 0 ? idx.reachableById.get(p.parent_id) : null;
+    const parentPath = p.parent_id > 0 ? idx.pathOf(p.parent_id, 64) : [];
+    const meta = metaMap.get(p.meta_domain_id);
+    return {
+      ...p,
+      parent_path: parentPath,
+      meta_domain_name: meta?.name ?? p.meta_domain_id,
+      depth: parentNode ? parentNode.depth + 1 : 1,
     };
   }
 
@@ -919,7 +1274,7 @@ export class KnowledgeTreeService extends Service {
   }
 
   /**
-   * 全团队共养：创建新分叉领域。
+   * 管理员直接种分叉，或由 approveProposal 在同一串行段内调用创建新分叉领域。
    *   · 每次写之前先 reconcile 核账，确保历史中断留下的缺失年轮/汇总已自动补齐；
    *   · 若上次同一请求在写入领域后、写词条前断开，重试同一个请求（同名同人且尚无词条，或带同一 request_id）会自动续写完成，不报重名。
    */
@@ -927,16 +1282,26 @@ export class KnowledgeTreeService extends Service {
     input: { parent_id?: unknown; name?: unknown; meta_domain_id?: unknown; initial_knowledge?: unknown; request_id?: unknown },
     actor: KnowledgeTreeActor,
     now = Date.now(),
-    internalOpts?: { failAfter?: 'domain' | 'knowledge' | 'growth' },
+    internalOpts?: { failAfter?: 'domain' | 'knowledge' | 'growth'; approval?: { proposedBy: KnowledgeTreeActor; approvedBy: KnowledgeTreeActor } },
   ): Promise<{ ok: true; domain: DomainNode; knowledge: KnowledgeEntry[]; growth_event: GrowthEvent | null; state: KnowledgeTreeState; real_rings_added: number } | KnowledgeTreeRefusal> {
+    const validated = this.validateBranchInput(input);
+    if (!validated.ok) return validated.refusal;
+    return this.serial(() => this.createBranchInSerial(validated.value, actor, now, internalOpts));
+  }
+
+  private validateBranchInput(input: { parent_id?: unknown; name?: unknown; meta_domain_id?: unknown; initial_knowledge?: unknown; request_id?: unknown }):
+    | { ok: true; value: { parentId: number; name: string; metaDomainId: string; requestId: string; parsedItems: { term: string; definition: string }[] } }
+    | { ok: false; refusal: KnowledgeTreeRefusal } {
     const parentId = typeof input.parent_id === 'number' && Number.isInteger(input.parent_id) && input.parent_id >= 0 ? input.parent_id : -1;
-    if (parentId < 0) return refuse(400, 'parent_invalid', '父领域编号须为非负整数（0 表示从元领域根分叉）', { field: 'parent_id' });
+    if (parentId < 0) return { ok: false, refusal: refuse(400, 'parent_invalid', '父领域编号须为非负整数（0 表示从元领域根分叉）', { field: 'parent_id' }) };
     const nameCheck = checkText(input.name, 'name', '领域名称', TEXT_LIMITS.domain_name, { required: true });
-    if (!nameCheck.ok) return nameCheck.refusal;
+    if (!nameCheck.ok) return nameCheck;
+    const nameSecret = checkNoSecret(nameCheck.value, 'name', '领域名称');
+    if (nameSecret) return { ok: false, refusal: nameSecret };
     const metaIdCheck = checkText(input.meta_domain_id, 'meta_domain_id', '系统元领域标识', TEXT_LIMITS.meta_id, { required: true });
-    if (!metaIdCheck.ok) return metaIdCheck.refusal;
+    if (!metaIdCheck.ok) return metaIdCheck;
     const reqIdCheck = checkText(input.request_id, 'request_id', '请求号', TEXT_LIMITS.request_id);
-    if (!reqIdCheck.ok) return reqIdCheck.refusal;
+    if (!reqIdCheck.ok) return reqIdCheck;
 
     const rawItems = Array.isArray(input.initial_knowledge) ? input.initial_knowledge : [];
     const parsedItems: { term: string; definition: string }[] = [];
@@ -945,79 +1310,80 @@ export class KnowledgeTreeService extends Service {
       if (!item || typeof item !== 'object') continue;
       const o = item as Record<string, unknown>;
       const t = checkText(o.term, `initial_knowledge[${i}].term`, `第 ${i + 1} 条知识的名词`, TEXT_LIMITS.term, { required: true });
-      if (!t.ok) return t.refusal;
+      if (!t.ok) return t;
+      const tSec = checkNoSecret(t.value, `initial_knowledge[${i}].term`, `第 ${i + 1} 条知识的名词`);
+      if (tSec) return { ok: false, refusal: tSec };
       const d = checkText(o.definition, `initial_knowledge[${i}].definition`, `第 ${i + 1} 条知识的名词解释`, TEXT_LIMITS.definition, { required: true });
-      if (!d.ok) return d.refusal;
+      if (!d.ok) return d;
+      const dSec = checkNoSecret(d.value, `initial_knowledge[${i}].definition`, `第 ${i + 1} 条知识的名词解释`);
+      if (dSec) return { ok: false, refusal: dSec };
       parsedItems.push({ term: t.value, definition: d.value });
     }
-    if (parsedItems.length === 0) return refuse(400, 'knowledge_required', '创建新分叉时至少需填写 1 条有效知识（名词 + 解释）', { field: 'initial_knowledge' });
-    if (parsedItems.length > 50) return refuse(400, 'knowledge_too_many', '单次分叉最多同时附带 50 条知识', { field: 'initial_knowledge' });
+    if (parsedItems.length === 0) return { ok: false, refusal: refuse(400, 'knowledge_required', '创建新分叉时至少需填写 1 条有效知识（名词 + 解释）', { field: 'initial_knowledge' }) };
+    if (parsedItems.length > 50) return { ok: false, refusal: refuse(400, 'knowledge_too_many', '单次分叉最多同时附带 50 条知识', { field: 'initial_knowledge' }) };
+    return {
+      ok: true,
+      value: {
+        parentId,
+        name: nameCheck.value,
+        metaDomainId: metaIdCheck.value,
+        requestId: reqIdCheck.value,
+        parsedItems,
+      },
+    };
+  }
 
-    const name = nameCheck.value;
-    const metaDomainId = metaIdCheck.value;
-    const requestId = reqIdCheck.value;
+  private async createBranchInSerial(
+    v: { parentId: number; name: string; metaDomainId: string; requestId: string; parsedItems: { term: string; definition: string }[] },
+    actor: KnowledgeTreeActor,
+    now: number,
+    internalOpts?: { failAfter?: 'domain' | 'knowledge' | 'growth'; approval?: { proposedBy: KnowledgeTreeActor; approvedBy: KnowledgeTreeActor } },
+  ): Promise<{ ok: true; domain: DomainNode; knowledge: KnowledgeEntry[]; growth_event: GrowthEvent | null; state: KnowledgeTreeState; real_rings_added: number } | KnowledgeTreeRefusal> {
+    const { parentId, name, metaDomainId, requestId, parsedItems } = v;
+    const proposedBy = internalOpts?.approval?.proposedBy;
+    const approvedBy = internalOpts?.approval?.approvedBy;
+    try {
+      const s = await this.store();
+      const { activeDomains, activeKnowledge, maxDepth: currentMaxDepth } = await this.reconcile(s, actor.by, now);
+      const beforeReal = realRingsFormula(activeDomains.length, activeKnowledge.length);
+      const meta = await this.allMeta(s);
 
-    return this.serial(async () => {
-      try {
-        const s = await this.store();
-        const { activeDomains, activeKnowledge, maxDepth: currentMaxDepth } = await this.reconcile(s, actor.by, now);
-        const beforeReal = realRingsFormula(activeDomains.length, activeKnowledge.length);
-        const meta = await this.allMeta(s);
+      const boundMeta = meta.find((m) => m.id === metaDomainId && m.status === 'active');
+      if (!boundMeta) return refuse(400, 'meta_domain_invalid', `系统元领域「${metaDomainId}」不存在或已归档`, { field: 'meta_domain_id' });
 
-        const boundMeta = meta.find((m) => m.id === metaDomainId && m.status === 'active');
-        if (!boundMeta) return refuse(400, 'meta_domain_invalid', `系统元领域「${metaDomainId}」不存在或已归档`, { field: 'meta_domain_id' });
+      let parentDepth = 0;
+      if (parentId > 0) {
+        const parent = activeDomains.find((d) => d.id === parentId);
+        if (!parent) return refuse(404, 'parent_not_found', `父领域 #${parentId} 不存在或已撤回`, { field: 'parent_id' });
+        if (parent.locked) return refuse(409, 'domain_locked', `父领域「${parent.name}」已锁定，不能在其下新建分叉`, { field: 'parent_id' });
+        parentDepth = parent.depth;
+      }
 
-        let parentDepth = 0;
-        if (parentId > 0) {
-          const parent = activeDomains.find((d) => d.id === parentId);
-          if (!parent) return refuse(404, 'parent_not_found', `父领域 #${parentId} 不存在或已撤回`, { field: 'parent_id' });
-          parentDepth = parent.depth;
+      // 检查同父节点重名与断点续写
+      const dupSibling = activeDomains.find((d) => d.parent_id === parentId && d.name.toLowerCase() === name.toLowerCase());
+      let domain: DomainNode | null = null;
+      let isBreaker = false;
+      let resuming = false;
+      const newDepth = parentDepth + 1;
+
+      if (dupSibling) {
+        const existingEntries = activeKnowledge.filter((k) => k.domain_id === dupSibling.id);
+        const sameActor = dupSibling.created_by === actor.by;
+        const sameReq = Boolean(requestId) && dupSibling.request_id === requestId;
+        if (sameActor && (existingEntries.length === 0 || sameReq)) {
+          domain = dupSibling;
+          isBreaker = dupSibling.is_depth_breaker;
+          resuming = true;
+        } else {
+          return refuse(409, 'domain_duplicate', `同父节点下已存在同名分叉领域「${name}」`, { field: 'name' });
         }
+      }
 
-        // 检查同父节点重名与断点续写
-        const dupSibling = activeDomains.find((d) => d.parent_id === parentId && d.name.toLowerCase() === name.toLowerCase());
-        let domain: DomainNode | null = null;
-        let isBreaker = false;
-        let resuming = false;
-        const newDepth = parentDepth + 1;
-
-        if (dupSibling) {
-          const existingEntries = activeKnowledge.filter((k) => k.domain_id === dupSibling.id);
-          const sameActor = dupSibling.created_by === actor.by;
-          const sameReq = Boolean(requestId) && dupSibling.request_id === requestId;
-          if (sameActor && (existingEntries.length === 0 || sameReq)) {
-            domain = dupSibling;
-            isBreaker = dupSibling.is_depth_breaker;
-            resuming = true;
-          } else {
-            return refuse(409, 'domain_duplicate', `同父节点下已存在同名分叉领域「${name}」`, { field: 'name' });
-          }
-        }
-
-        if (!domain) {
-          isBreaker = newDepth > currentMaxDepth;
-          const domainRes = await s.append(
-            'domains',
-            [{
-              parent_id: parentId,
-              depth: newDepth,
-              name,
-              meta_domain_id: boundMeta.id,
-              is_depth_breaker: isBreaker,
-              created_by: actor.by,
-              created_by_name: actor.name,
-              created_at: now,
-              status: 'active',
-              withdrawn_by: '',
-              withdrawn_at: 0,
-              request_id: requestId,
-            }],
-            { actor: actor.by, at: now, idemKey: idem('ktree-branch'), note: `新增分叉领域「${name}」（第 ${newDepth} 层）` },
-          );
-          const domainId = domainRes.ids?.[0];
-          if (!domainId) throw new Error('台库未返回新建分叉领域的编号');
-          domain = {
-            id: domainId,
+      if (!domain) {
+        isBreaker = newDepth > currentMaxDepth;
+        const domainRes = await s.append(
+          'domains',
+          [{
             parent_id: parentId,
             depth: newDepth,
             name,
@@ -1030,128 +1396,213 @@ export class KnowledgeTreeService extends Service {
             withdrawn_by: '',
             withdrawn_at: 0,
             request_id: requestId,
-          };
-          if (internalOpts?.failAfter === 'domain') throw new Error('SIMULATED_CRASH_AFTER_DOMAIN');
-        }
-
-        // 第 2 步：补齐尚不存在的初始词条（续写时跳过已写入的同名词条）
-        const already = activeKnowledge.filter((k) => k.domain_id === domain.id);
-        const alreadyTerms = new Set(already.map((k) => k.term.toLowerCase()));
-        const toInsert = parsedItems.filter((it) => !alreadyTerms.has(it.term.toLowerCase()));
-        let knowledge: KnowledgeEntry[] = [...already];
-        if (toInsert.length > 0) {
-          const knowRes = await s.append(
-            'knowledge_entries',
-            toInsert.map((it) => ({
-              domain_id: domain.id,
-              term: it.term,
-              definition: it.definition,
-              created_by: actor.by,
-              created_by_name: actor.name,
-              updated_by: actor.by,
-              updated_at: now,
-              status: 'active',
-              withdrawn_by: '',
-              withdrawn_at: 0,
-            })),
-            { actor: actor.by, at: now, idemKey: idem('ktree-know'), note: `为领域「${name}」写入 ${toInsert.length} 条知识` },
-          );
-          toInsert.forEach((it, idx) => {
-            knowledge.push({
-              id: knowRes.ids?.[idx] ?? 0,
-              domain_id: domain.id,
-              term: it.term,
-              definition: it.definition,
-              created_by: actor.by,
-              created_by_name: actor.name,
-              updated_by: actor.by,
-              updated_at: now,
-              status: 'active',
-              withdrawn_by: '',
-              withdrawn_at: 0,
-            });
-          });
-        }
-        if (internalOpts?.failAfter === 'knowledge') throw new Error('SIMULATED_CRASH_AFTER_KNOWLEDGE');
-
-        // 第 3 步：若发生破层（或续写补漏），记录年轮跃迁
-        let growthEvent: GrowthEvent | null = null;
-        const finalMaxDepth = Math.max(currentMaxDepth, domain.depth);
-        const formula = depthFormula(finalMaxDepth);
-
-        if (isBreaker && !resuming) {
-          const evBody: Omit<GrowthEvent, 'id'> = {
-            event_type: 'breakthrough',
-            depth: domain.depth,
-            domain_count: formula.domain_count,
-            knowledge_count: formula.knowledge_count,
-            meta_count: formula.meta_count,
-            meta_knowledge_count: formula.meta_knowledge_count,
-            sum_value: formula.sum_value,
-            rings_total: formula.rings_total,
-            rings_added: formula.rings_added,
-            last_prime: formula.last_prime,
-            next_prime: formula.next_prime,
-            breaker_domain_id: domain.id,
-            breaker_domain_name: name,
-            breaker_by: actor.by,
-            breaker_by_name: actor.name,
-            created_at: now,
-          };
-          const evRes = await s.append('growth_events', [evBody], {
-            actor: actor.by,
-            at: now,
-            idemKey: idem(`ktree-depth-${domain.depth}`),
-            note: `突破第 ${domain.depth} 层：合值 ${formula.sum_value}，新增 ${formula.rings_added} 圈年轮`,
-          });
-          growthEvent = { ...evBody, id: evRes.ids?.[0] ?? 0 };
-          if (internalOpts?.failAfter === 'growth') throw new Error('SIMULATED_CRASH_AFTER_GROWTH');
-        } else if (resuming) {
-          const rec = await this.reconcile(s, actor.by, now);
-          growthEvent = rec.events.find((e) => e.breaker_domain_id === domain.id && e.event_type === 'breakthrough') ?? null;
-        }
-
-        // 第 4 步：同步汇总变量
-        await this.syncVars(
-          s,
-          finalMaxDepth,
-          formula,
-          activeDomains.length + (resuming ? 0 : 1),
-          activeKnowledge.length + toInsert.length,
-          actor.by,
-          now,
+            version: 1,
+            locked: false,
+            locked_by: '',
+            locked_at: 0,
+            updated_by: actor.by,
+            updated_by_name: actor.name,
+            updated_at: now,
+            proposed_by: proposedBy?.by ?? '',
+            proposed_by_name: proposedBy?.name ?? '',
+            approved_by: approvedBy?.by ?? '',
+            approved_by_name: approvedBy?.name ?? '',
+          }],
+          { actor: actor.by, at: now, idemKey: idem('ktree-branch'), note: `新增分叉领域「${name}」（第 ${newDepth} 层）` },
         );
-        const state = await this.getState();
-        const realRingsAdded = Math.max(0, Number(BigInt(state.real_rings.rings_total) - BigInt(beforeReal.rings_total)));
-        return { ok: true as const, domain, knowledge, growth_event: growthEvent, state, real_rings_added: realRingsAdded };
-      } catch (e) {
-        if (isBenchLimitError(e)) return refuse(507, 'storage_full', '知识树台库已满了，无法继续写入');
-        throw e;
+        const domainId = domainRes.ids?.[0];
+        if (!domainId) throw new Error('台库未返回新建分叉领域的编号');
+        domain = {
+          id: domainId,
+          parent_id: parentId,
+          depth: newDepth,
+          name,
+          meta_domain_id: boundMeta.id,
+          is_depth_breaker: isBreaker,
+          created_by: actor.by,
+          created_by_name: actor.name,
+          created_at: now,
+          status: 'active',
+          withdrawn_by: '',
+          withdrawn_at: 0,
+          request_id: requestId,
+          version: 1,
+          locked: false,
+          locked_by: '',
+          locked_at: 0,
+          updated_by: actor.by,
+          updated_by_name: actor.name,
+          updated_at: now,
+          proposed_by: proposedBy?.by ?? '',
+          proposed_by_name: proposedBy?.name ?? '',
+          approved_by: approvedBy?.by ?? '',
+          approved_by_name: approvedBy?.name ?? '',
+        };
+        if (internalOpts?.failAfter === 'domain') throw new Error('SIMULATED_CRASH_AFTER_DOMAIN');
       }
-    });
+
+      // 第 2 步：补齐尚不存在的初始词条（续写时跳过已写入的同名词条）
+      const already = activeKnowledge.filter((k) => k.domain_id === domain.id);
+      const alreadyTerms = new Set(already.map((k) => k.term.toLowerCase()));
+      const toInsert = parsedItems.filter((it) => !alreadyTerms.has(it.term.toLowerCase()));
+      let knowledge: KnowledgeEntry[] = [...already];
+      if (toInsert.length > 0) {
+        const knowRes = await s.append(
+          'knowledge_entries',
+          toInsert.map((it) => ({
+            domain_id: domain.id,
+            term: it.term,
+            definition: it.definition,
+            created_by: actor.by,
+            created_by_name: actor.name,
+            updated_by: actor.by,
+            updated_by_name: actor.name,
+            updated_at: now,
+            status: 'active',
+            withdrawn_by: '',
+            withdrawn_at: 0,
+            version: 1,
+            locked: false,
+            locked_by: '',
+            locked_at: 0,
+            request_id: '',
+          })),
+          { actor: actor.by, at: now, idemKey: idem('ktree-know'), note: `为领域「${name}」写入 ${toInsert.length} 条知识` },
+        );
+        toInsert.forEach((it, idx) => {
+          knowledge.push({
+            id: knowRes.ids?.[idx] ?? 0,
+            domain_id: domain.id,
+            term: it.term,
+            definition: it.definition,
+            created_by: actor.by,
+            created_by_name: actor.name,
+            updated_by: actor.by,
+            updated_by_name: actor.name,
+            updated_at: now,
+            status: 'active',
+            withdrawn_by: '',
+            withdrawn_at: 0,
+            version: 1,
+            locked: false,
+            locked_by: '',
+            locked_at: 0,
+            request_id: '',
+          });
+        });
+      }
+      if (internalOpts?.failAfter === 'knowledge') throw new Error('SIMULATED_CRASH_AFTER_KNOWLEDGE');
+
+      // 第 3 步：若发生破层（或续写补漏），记录年轮跃迁
+      let growthEvent: GrowthEvent | null = null;
+      const finalMaxDepth = Math.max(currentMaxDepth, domain.depth);
+      const formula = depthFormula(finalMaxDepth);
+
+      if (isBreaker && !resuming) {
+        const evBody: Omit<GrowthEvent, 'id'> = {
+          event_type: 'breakthrough',
+          depth: domain.depth,
+          domain_count: formula.domain_count,
+          knowledge_count: formula.knowledge_count,
+          meta_count: formula.meta_count,
+          meta_knowledge_count: formula.meta_knowledge_count,
+          sum_value: formula.sum_value,
+          rings_total: formula.rings_total,
+          rings_added: formula.rings_added,
+          last_prime: formula.last_prime,
+          next_prime: formula.next_prime,
+          breaker_domain_id: domain.id,
+          breaker_domain_name: name,
+          breaker_by: actor.by,
+          breaker_by_name: actor.name,
+          created_at: now,
+        };
+        const evRes = await s.append('growth_events', [evBody], {
+          actor: actor.by,
+          at: now,
+          idemKey: idem(`ktree-depth-${domain.depth}`),
+          note: `突破第 ${domain.depth} 层：合值 ${formula.sum_value}，新增 ${formula.rings_added} 圈年轮`,
+        });
+        growthEvent = { ...evBody, id: evRes.ids?.[0] ?? 0 };
+        if (internalOpts?.failAfter === 'growth') throw new Error('SIMULATED_CRASH_AFTER_GROWTH');
+      } else if (resuming) {
+        const rec = await this.reconcile(s, actor.by, now);
+        growthEvent = rec.events.find((e) => e.breaker_domain_id === domain.id && e.event_type === 'breakthrough') ?? null;
+      }
+
+      // 第 4 步：同步汇总变量
+      await this.syncVars(
+        s,
+        finalMaxDepth,
+        formula,
+        activeDomains.length + (resuming ? 0 : 1),
+        activeKnowledge.length + toInsert.length,
+        actor.by,
+        now,
+      );
+      const state = await this.getState();
+      const realRingsAdded = Math.max(0, Number(BigInt(state.real_rings.rings_total) - BigInt(beforeReal.rings_total)));
+      return { ok: true as const, domain, knowledge, growth_event: growthEvent, state, real_rings_added: realRingsAdded };
+    } catch (e) {
+      if (isBenchLimitError(e)) return refuse(507, 'storage_full', '知识树台库已满了，无法继续写入');
+      throw e;
+    }
   }
 
-  /** 全团队共养：向已有领域补充知识名词解释 */
+  /** 全团队共养：向已有领域补充知识名词解释（含锁检查、口令拦截、重名返回已有条目、幂等与频控） */
   async addKnowledge(
-    input: { domain_id?: unknown; term?: unknown; definition?: unknown },
+    input: { domain_id?: unknown; term?: unknown; definition?: unknown; why?: unknown; request_id?: unknown },
     actor: KnowledgeTreeActor,
     now = Date.now(),
-  ): Promise<{ ok: true; entry: KnowledgeEntry; real_rings: RealRingsFormula; real_rings_added: number } | KnowledgeTreeRefusal> {
+    opts?: { enforceRateLimit?: boolean; requireWhy?: boolean; requireRequestId?: boolean },
+  ): Promise<{ ok: true; entry: KnowledgeEntry; real_rings: RealRingsFormula; real_rings_added: number; replayed?: boolean } | KnowledgeTreeRefusal> {
     const domainId = typeof input.domain_id === 'number' && Number.isInteger(input.domain_id) && input.domain_id > 0 ? input.domain_id : 0;
     if (!domainId) return refuse(400, 'domain_id_invalid', '所属领域编号须为正整数', { field: 'domain_id' });
     const termCheck = checkText(input.term, 'term', '名词', TEXT_LIMITS.term, { required: true });
     if (!termCheck.ok) return termCheck.refusal;
+    const termSec = checkNoSecret(termCheck.value, 'term', '名词');
+    if (termSec) return termSec;
     const defCheck = checkText(input.definition, 'definition', '名词解释', TEXT_LIMITS.definition, { required: true });
     if (!defCheck.ok) return defCheck.refusal;
+    const defSec = checkNoSecret(defCheck.value, 'definition', '名词解释');
+    if (defSec) return defSec;
+    const whyCheck = checkText(input.why, 'why', '修改原因', TEXT_LIMITS.why, { required: opts?.requireWhy });
+    if (!whyCheck.ok) return whyCheck.refusal;
+    const whySec = checkNoSecret(whyCheck.value, 'why', '修改原因');
+    if (whySec) return whySec;
+    const reqCheck = checkText(input.request_id, 'request_id', '请求号', TEXT_LIMITS.request_id, { required: opts?.requireRequestId });
+    if (!reqCheck.ok) return reqCheck.refusal;
+
+    const reqId = reqCheck.value;
+    const digest = JSON.stringify({ op: 'write_create', domain_id: domainId, term: termCheck.value, definition: defCheck.value });
 
     return this.serial(async () => {
       try {
         const s = await this.store();
+        const replay = await this.checkWriteOpIdempotency(s, actor.by, reqId, 'write_create', digest);
+        if (replay) return replay as { ok: true; entry: KnowledgeEntry; real_rings: RealRingsFormula; real_rings_added: number; replayed: true } | KnowledgeTreeRefusal;
+        if (opts?.enforceRateLimit) {
+          const limited = await this.checkHourlyWriteLimit(s, actor.by, now);
+          if (limited) return limited;
+        }
         const { activeDomains, activeKnowledge, maxDepth } = await this.reconcile(s, actor.by, now);
         const target = activeDomains.find((d) => d.id === domainId);
         if (!target) return refuse(404, 'domain_not_found', `领域 #${domainId} 不存在或已撤回`, { field: 'domain_id' });
+        if (target.locked) return refuse(409, 'domain_locked', `领域「${target.name}」已锁定，不能向其直接新增词条`, { field: 'domain_id' });
         const dup = activeKnowledge.find((k) => k.domain_id === domainId && k.term.toLowerCase() === termCheck.value.toLowerCase());
-        if (dup) return refuse(409, 'term_duplicate', `领域「${target.name}」下已存在名词「${termCheck.value}」`, { field: 'term' });
+        if (dup) {
+          return refuse(409, 'term_duplicate', `领域「${target.name}」下已存在名词「${termCheck.value}」（编号 #${dup.id}，第 ${dup.version} 版），请改为更新该词条`, {
+            field: 'term',
+            existing: {
+              knowledge_id: dup.id,
+              domain_id: dup.domain_id,
+              term: dup.term,
+              definition: dup.definition,
+              version: dup.version,
+              locked: dup.locked,
+            },
+          });
+        }
 
         const res = await s.append(
           'knowledge_entries',
@@ -1162,10 +1613,16 @@ export class KnowledgeTreeService extends Service {
             created_by: actor.by,
             created_by_name: actor.name,
             updated_by: actor.by,
+            updated_by_name: actor.name,
             updated_at: now,
             status: 'active',
             withdrawn_by: '',
             withdrawn_at: 0,
+            version: 1,
+            locked: false,
+            locked_by: '',
+            locked_at: 0,
+            request_id: reqId,
           }],
           { actor: actor.by, at: now, idemKey: idem('ktree-entry'), note: `领域「${target.name}」补充知识「${termCheck.value}」` },
         );
@@ -1177,20 +1634,30 @@ export class KnowledgeTreeService extends Service {
           created_by: actor.by,
           created_by_name: actor.name,
           updated_by: actor.by,
+          updated_by_name: actor.name,
           updated_at: now,
           status: 'active',
           withdrawn_by: '',
           withdrawn_at: 0,
+          version: 1,
+          locked: false,
+          locked_by: '',
+          locked_at: 0,
+          request_id: reqId,
         };
         const beforeReal = realRingsFormula(activeDomains.length, activeKnowledge.length);
         const afterReal = realRingsFormula(activeDomains.length, activeKnowledge.length + 1);
         await this.syncVars(s, maxDepth, depthFormula(maxDepth), activeDomains.length, activeKnowledge.length + 1, actor.by, now);
-        return {
+        const out = {
           ok: true as const,
           entry,
           real_rings: afterReal,
           real_rings_added: Math.max(0, Number(BigInt(afterReal.rings_total) - BigInt(beforeReal.rings_total))),
         };
+        if (reqId || opts?.enforceRateLimit) {
+          await this.recordWriteOp(s, actor.by, reqId || idem('ktree-op'), 'write_create', digest, 'knowledge', entry.id, out, now);
+        }
+        return out;
       } catch (e) {
         if (isBenchLimitError(e)) return refuse(507, 'storage_full', '知识树台库已满了，无法继续写入');
         throw e;
@@ -1217,6 +1684,7 @@ export class KnowledgeTreeService extends Service {
       const { activeDomains, activeKnowledge, maxDepth: prevMaxDepth } = await this.reconcile(s, actor.by, now);
       const target = activeDomains.find((d) => d.id === domainId);
       if (!target) return refuse(404, 'domain_not_found', `领域 #${domainId} 不存在或已撤回`);
+      if (target.locked) return refuse(409, 'domain_locked', `领域「${target.name}」已锁定，需管理员先解锁再撤回`);
       if (!isAdmin && target.created_by !== actor.by) {
         return refuse(403, 'withdraw_forbidden', '只能撤回自己新建的领域（管理员可撤回任意领域）');
       }
@@ -1375,6 +1843,9 @@ export class KnowledgeTreeService extends Service {
       const { activeDomains, activeKnowledge, maxDepth } = await this.reconcile(s, actor.by, now);
       const target = activeKnowledge.find((k) => k.id === entryId);
       if (!target) return refuse(404, 'entry_not_found', `知识词条 #${entryId} 不存在或已撤回`);
+      const parentDomain = activeDomains.find((d) => d.id === target.domain_id);
+      if (target.locked) return refuse(409, 'entry_locked', `词条「${target.term}」已锁定，不能撤回`);
+      if (parentDomain?.locked) return refuse(409, 'domain_locked', `所属领域「${parentDomain.name}」已锁定，其下词条不能撤回`);
       if (!isAdmin && target.created_by !== actor.by) {
         return refuse(403, 'withdraw_forbidden', '只能撤回自己填写的知识词条（管理员可撤回任意词条）');
       }
@@ -1413,8 +1884,12 @@ export class KnowledgeTreeService extends Service {
           return refuse(403, 'restore_window_expired', '已超过 5 分钟撤销时限，请联系管理员恢复');
         }
       }
-      if (!activeDomains.some((d) => d.id === target.domain_id)) {
+      const parentDomain = activeDomains.find((d) => d.id === target.domain_id);
+      if (!parentDomain) {
         return refuse(409, 'domain_withdrawn', `所属领域 #${target.domain_id} 已撤回，请先恢复该领域`);
+      }
+      if (parentDomain.locked) {
+        return refuse(409, 'domain_locked', `所属领域「${parentDomain.name}」已锁定，不能恢复其下词条`);
       }
       const dup = activeKnowledge.find((k) => k.domain_id === target.domain_id && k.term.toLowerCase() === target.term.toLowerCase());
       if (dup) return refuse(409, 'term_duplicate', `该领域下已存在同名生效词条「${target.term}」，无法恢复`);
@@ -1425,12 +1900,906 @@ export class KnowledgeTreeService extends Service {
         withdrawn_by: '',
         withdrawn_at: 0,
         updated_by: actor.by,
+        updated_by_name: actor.name,
         updated_at: now,
       };
       await s.upsert('knowledge_entries', [knowledgeRow(restored)], { actor: actor.by, at: now, idemKey: idem('ktree-restore-entry'), note: `恢复知识词条「${target.term}」` });
       await this.syncVars(s, maxDepth, depthFormula(maxDepth), activeDomains.length, activeKnowledge.length + 1, actor.by, now);
       return { ok: true as const, entry: restored };
     });
+  }
+
+  // ── 幂等、每小时上限、锁定、修订留底、退回与待审分叉审批（网页与 MCP 共用同一处串行判定） ──
+
+  private async checkWriteOpIdempotency(
+    s: BenchStore,
+    sessionKey: string,
+    requestId: string,
+    op: string,
+    payloadDigest: string,
+  ): Promise<Record<string, unknown> | KnowledgeTreeRefusal | null> {
+    if (!requestId) return null;
+    const ops = await this.allWriteOps(s);
+    const hit = ops.find((o) => o.session_key === sessionKey && o.request_id === requestId);
+    if (!hit) return null;
+    if (hit.op !== op || hit.payload_digest !== payloadDigest) {
+      return refuse(409, 'request_id_conflict', '同一个 request_id 不能用于不同的修改内容，请换一个新的 request_id', { field: 'request_id' });
+    }
+    try {
+      const parsed = JSON.parse(hit.result_json) as Record<string, unknown>;
+      return { ...parsed, replayed: true };
+    } catch {
+      return refuse(409, 'request_id_conflict', '请求幂等记录不可读，请换一个新的 request_id', { field: 'request_id' });
+    }
+  }
+
+  private async checkHourlyWriteLimit(s: BenchStore, sessionKey: string, now: number): Promise<KnowledgeTreeRefusal | null> {
+    const ops = await this.allWriteOps(s);
+    const cutoff = now - 3_600_000;
+    let count = 0;
+    for (const o of ops) {
+      if (o.session_key === sessionKey && o.created_at > cutoff) count++;
+    }
+    if (count >= MCP_HOURLY_WRITE_LIMIT) {
+      return refuse(429, 'rate_limited', `当前会话最近 1 小时写入已达上限（${MCP_HOURLY_WRITE_LIMIT} 次），请稍后再试`);
+    }
+    return null;
+  }
+
+  private async recordWriteOp(
+    s: BenchStore,
+    sessionKey: string,
+    requestId: string,
+    op: string,
+    payloadDigest: string,
+    targetKind: string,
+    targetId: number,
+    result: unknown,
+    now: number,
+  ): Promise<void> {
+    await s.append('mcp_write_ops', [{
+      session_key: sessionKey,
+      request_id: requestId,
+      op,
+      payload_digest: payloadDigest,
+      target_kind: targetKind,
+      target_id: targetId,
+      result_json: JSON.stringify(result),
+      created_at: now,
+    }], { actor: sessionKey, at: now, idemKey: idem('ktree-wop'), note: `记录知识树写操作 ${op}` });
+  }
+
+  /** 管理员锁定或解锁领域（锁检查与写入在同一串行段内） */
+  async setDomainLock(
+    domainId: number,
+    locked: boolean,
+    actor: KnowledgeTreeActor,
+    isAdmin: boolean,
+    now = Date.now(),
+  ): Promise<{ ok: true; domain: DomainNode } | KnowledgeTreeRefusal> {
+    if (!isAdmin) return refuse(403, 'lock_admin_only', '只有管理员可以锁定或解锁领域');
+    if (!Number.isInteger(domainId) || domainId <= 0) return refuse(400, 'domain_id_invalid', '领域编号须为正整数', { field: 'domain_id' });
+    return this.serial(async () => {
+      const s = await this.store();
+      const domains = await this.allDomains(s);
+      const target = domains.find((d) => d.id === domainId && d.status !== 'withdrawn');
+      if (!target) return refuse(404, 'domain_not_found', `领域 #${domainId} 不存在或已撤回`);
+      const next: DomainNode = {
+        ...target,
+        locked,
+        locked_by: locked ? actor.by : '',
+        locked_at: locked ? now : 0,
+      };
+      await s.upsert('domains', [domainRow(next)], { actor: actor.by, at: now, idemKey: idem('ktree-lock-domain'), note: `${locked ? '锁定' : '解锁'}领域「${target.name}」` });
+      return { ok: true as const, domain: next };
+    });
+  }
+
+  /** 管理员锁定或解锁词条（锁检查与写入在同一串行段内） */
+  async setKnowledgeLock(
+    entryId: number,
+    locked: boolean,
+    actor: KnowledgeTreeActor,
+    isAdmin: boolean,
+    now = Date.now(),
+  ): Promise<{ ok: true; entry: KnowledgeEntry } | KnowledgeTreeRefusal> {
+    if (!isAdmin) return refuse(403, 'lock_admin_only', '只有管理员可以锁定或解锁词条');
+    if (!Number.isInteger(entryId) || entryId <= 0) return refuse(400, 'entry_id_invalid', '词条编号须为正整数', { field: 'knowledge_id' });
+    return this.serial(async () => {
+      const s = await this.store();
+      const entries = await this.allKnowledge(s);
+      const target = entries.find((k) => k.id === entryId && k.status !== 'withdrawn');
+      if (!target) return refuse(404, 'entry_not_found', `知识词条 #${entryId} 不存在或已撤回`);
+      const next: KnowledgeEntry = {
+        ...target,
+        locked,
+        locked_by: locked ? actor.by : '',
+        locked_at: locked ? now : 0,
+      };
+      await s.upsert('knowledge_entries', [knowledgeRow(next)], { actor: actor.by, at: now, idemKey: idem('ktree-lock-entry'), note: `${locked ? '锁定' : '解锁'}词条「${target.term}」` });
+      return { ok: true as const, entry: next };
+    });
+  }
+
+  /** 修改已有知识词条（乐观锁 version、锁检查、口令拦截、修改留底、幂等与每小时上限） */
+  async updateKnowledge(
+    input: { id?: unknown; version?: unknown; term?: unknown; definition?: unknown; why?: unknown; request_id?: unknown },
+    actor: KnowledgeTreeActor,
+    now = Date.now(),
+    opts?: { enforceRateLimit?: boolean; requireRequestId?: boolean },
+  ): Promise<{ ok: true; entry: KnowledgeEntry; revision: KnowledgeRevision; replayed?: boolean } | KnowledgeTreeRefusal> {
+    const entryId = typeof input.id === 'number' && Number.isInteger(input.id) && input.id > 0 ? input.id : 0;
+    if (!entryId) return refuse(400, 'entry_id_invalid', '词条编号须为正整数', { field: 'knowledge_id' });
+    const expectedVersion = typeof input.version === 'number' && Number.isInteger(input.version) && input.version >= 1 ? input.version : 0;
+    if (!expectedVersion) return refuse(400, 'version_invalid', 'version 须为大于等于 1 的整数（填读到的版本号）', { field: 'version' });
+
+    const hasTerm = input.term !== undefined;
+    const hasDef = input.definition !== undefined;
+    if (!hasTerm && !hasDef) return refuse(400, 'nothing_to_update', '至少需提供 term 或 definition 之一');
+
+    let nextTermVal: string | undefined;
+    if (hasTerm) {
+      const tc = checkText(input.term, 'term', '名词', TEXT_LIMITS.term, { required: true });
+      if (!tc.ok) return tc.refusal;
+      const sec = checkNoSecret(tc.value, 'term', '名词');
+      if (sec) return sec;
+      nextTermVal = tc.value;
+    }
+    let nextDefVal: string | undefined;
+    if (hasDef) {
+      const dc = checkText(input.definition, 'definition', '名词解释', TEXT_LIMITS.definition, { required: true });
+      if (!dc.ok) return dc.refusal;
+      const sec = checkNoSecret(dc.value, 'definition', '名词解释');
+      if (sec) return sec;
+      nextDefVal = dc.value;
+    }
+    const whyCheck = checkText(input.why, 'why', '修改原因', TEXT_LIMITS.why, { required: true });
+    if (!whyCheck.ok) return whyCheck.refusal;
+    const whySec = checkNoSecret(whyCheck.value, 'why', '修改原因');
+    if (whySec) return whySec;
+    const reqCheck = checkText(input.request_id, 'request_id', '请求号', TEXT_LIMITS.request_id, { required: opts?.requireRequestId });
+    if (!reqCheck.ok) return reqCheck.refusal;
+
+    const reqId = reqCheck.value;
+    const digest = JSON.stringify({ op: 'write_update_entry', id: entryId, version: expectedVersion, term: nextTermVal ?? null, definition: nextDefVal ?? null, why: whyCheck.value });
+
+    return this.serial(async () => {
+      try {
+        const s = await this.store();
+        const replay = await this.checkWriteOpIdempotency(s, actor.by, reqId, 'write_update_entry', digest);
+        if (replay) return replay as { ok: true; entry: KnowledgeEntry; revision: KnowledgeRevision; replayed: true } | KnowledgeTreeRefusal;
+        if (opts?.enforceRateLimit) {
+          const limited = await this.checkHourlyWriteLimit(s, actor.by, now);
+          if (limited) return limited;
+        }
+        const { activeDomains, activeKnowledge } = await this.reconcile(s, actor.by, now);
+        const target = activeKnowledge.find((k) => k.id === entryId);
+        if (!target) return refuse(404, 'entry_not_found', `知识词条 #${entryId} 不存在或已撤回`, { field: 'knowledge_id' });
+        const domain = activeDomains.find((d) => d.id === target.domain_id);
+        if (!domain) return refuse(404, 'domain_not_found', `所属领域 #${target.domain_id} 不存在或已撤回`);
+        if (target.locked) return refuse(409, 'entry_locked', `词条「${target.term}」已锁定，不能修改`, { field: 'knowledge_id' });
+        if (domain.locked) return refuse(409, 'domain_locked', `所属领域「${domain.name}」已锁定，其下词条不能修改`, { field: 'domain_id' });
+        if (target.version !== expectedVersion) {
+          return refuse(409, 'version_conflict', `词条「${target.term}」版本已变为第 ${target.version} 版（你传入的是第 ${expectedVersion} 版），请先看当前内容再改`, {
+            field: 'version',
+            current: {
+              knowledge_id: target.id,
+              domain_id: target.domain_id,
+              term: target.term,
+              definition: target.definition,
+              version: target.version,
+              locked: target.locked,
+              updated_by_name: target.updated_by_name,
+              updated_at: target.updated_at,
+            },
+          });
+        }
+
+        const finalTerm = nextTermVal ?? target.term;
+        const finalDef = nextDefVal ?? target.definition;
+        if (finalTerm === target.term && finalDef === target.definition) {
+          return refuse(400, 'no_changes', '新内容与当前内容完全相同，无需修改');
+        }
+        const dup = activeKnowledge.find((k) => k.domain_id === target.domain_id && k.id !== target.id && k.term.toLowerCase() === finalTerm.toLowerCase());
+        if (dup) {
+          return refuse(409, 'term_duplicate', `领域「${domain.name}」下已存在同名名词「${finalTerm}」（编号 #${dup.id}，第 ${dup.version} 版）`, {
+            field: 'term',
+            existing: { knowledge_id: dup.id, domain_id: dup.domain_id, term: dup.term, definition: dup.definition, version: dup.version, locked: dup.locked },
+          });
+        }
+
+        const nextVersion = target.version + 1;
+        const revBody: Omit<KnowledgeRevision, 'id'> = {
+          target_kind: 'knowledge',
+          target_id: target.id,
+          domain_id: target.domain_id,
+          from_version: target.version,
+          to_version: nextVersion,
+          before_term: target.term,
+          before_definition: target.definition,
+          after_term: finalTerm,
+          after_definition: finalDef,
+          why: whyCheck.value,
+          actor_by: actor.by,
+          actor_name: actor.name,
+          created_at: now,
+          request_id: reqId,
+          reverted_from_revision_id: 0,
+        };
+        const revRes = await s.append('knowledge_revisions', [revBody], {
+          actor: actor.by,
+          at: now,
+          idemKey: idem('ktree-rev-entry'),
+          note: `词条 #${target.id} 修订 v${target.version}→v${nextVersion}`,
+        });
+        const revision: KnowledgeRevision = { ...revBody, id: revRes.ids?.[0] ?? 0 };
+
+        const updated: KnowledgeEntry = {
+          ...target,
+          term: finalTerm,
+          definition: finalDef,
+          version: nextVersion,
+          updated_by: actor.by,
+          updated_by_name: actor.name,
+          updated_at: now,
+        };
+        await s.upsert('knowledge_entries', [knowledgeRow(updated)], {
+          actor: actor.by,
+          at: now,
+          idemKey: idem('ktree-upd-entry'),
+          note: `更新词条「${finalTerm}」（v${nextVersion}）`,
+        });
+
+        const out = { ok: true as const, entry: updated, revision };
+        if (reqId || opts?.enforceRateLimit) {
+          await this.recordWriteOp(s, actor.by, reqId || idem('ktree-op'), 'write_update_entry', digest, 'knowledge', updated.id, out, now);
+        }
+        return out;
+      } catch (e) {
+        if (isBenchLimitError(e)) return refuse(507, 'storage_full', '知识树台库已满了，无法继续写入');
+        throw e;
+      }
+    });
+  }
+
+  /** 修改已有领域名（乐观锁 version、锁检查、口令拦截、修改留底、幂等与每小时上限） */
+  async renameDomain(
+    input: { id?: unknown; version?: unknown; name?: unknown; why?: unknown; request_id?: unknown },
+    actor: KnowledgeTreeActor,
+    now = Date.now(),
+    opts?: { enforceRateLimit?: boolean; requireRequestId?: boolean },
+  ): Promise<{ ok: true; domain: DomainNode; revision: KnowledgeRevision; replayed?: boolean } | KnowledgeTreeRefusal> {
+    const domainId = typeof input.id === 'number' && Number.isInteger(input.id) && input.id > 0 ? input.id : 0;
+    if (!domainId) return refuse(400, 'domain_id_invalid', '领域编号须为正整数', { field: 'domain_id' });
+    const expectedVersion = typeof input.version === 'number' && Number.isInteger(input.version) && input.version >= 1 ? input.version : 0;
+    if (!expectedVersion) return refuse(400, 'version_invalid', 'version 须为大于等于 1 的整数（填读到的版本号）', { field: 'version' });
+    const nameCheck = checkText(input.name, 'name', '领域名称', TEXT_LIMITS.domain_name, { required: true });
+    if (!nameCheck.ok) return nameCheck.refusal;
+    const nameSec = checkNoSecret(nameCheck.value, 'name', '领域名称');
+    if (nameSec) return nameSec;
+    const whyCheck = checkText(input.why, 'why', '修改原因', TEXT_LIMITS.why, { required: true });
+    if (!whyCheck.ok) return whyCheck.refusal;
+    const whySec = checkNoSecret(whyCheck.value, 'why', '修改原因');
+    if (whySec) return whySec;
+    const reqCheck = checkText(input.request_id, 'request_id', '请求号', TEXT_LIMITS.request_id, { required: opts?.requireRequestId });
+    if (!reqCheck.ok) return reqCheck.refusal;
+
+    const reqId = reqCheck.value;
+    const digest = JSON.stringify({ op: 'write_rename_domain', id: domainId, version: expectedVersion, name: nameCheck.value, why: whyCheck.value });
+
+    return this.serial(async () => {
+      try {
+        const s = await this.store();
+        const replay = await this.checkWriteOpIdempotency(s, actor.by, reqId, 'write_rename_domain', digest);
+        if (replay) return replay as { ok: true; domain: DomainNode; revision: KnowledgeRevision; replayed: true } | KnowledgeTreeRefusal;
+        if (opts?.enforceRateLimit) {
+          const limited = await this.checkHourlyWriteLimit(s, actor.by, now);
+          if (limited) return limited;
+        }
+        const { activeDomains } = await this.reconcile(s, actor.by, now);
+        const target = activeDomains.find((d) => d.id === domainId);
+        if (!target) return refuse(404, 'domain_not_found', `领域 #${domainId} 不存在或已撤回`, { field: 'domain_id' });
+        if (target.locked) return refuse(409, 'domain_locked', `领域「${target.name}」已锁定，不能修改名称`, { field: 'domain_id' });
+        if (target.version !== expectedVersion) {
+          return refuse(409, 'version_conflict', `领域「${target.name}」版本已变为第 ${target.version} 版（你传入的是第 ${expectedVersion} 版），请先看当前内容再改`, {
+            field: 'version',
+            current: {
+              domain_id: target.id,
+              name: target.name,
+              version: target.version,
+              locked: target.locked,
+              updated_by_name: target.updated_by_name,
+              updated_at: target.updated_at,
+            },
+          });
+        }
+        if (nameCheck.value === target.name) return refuse(400, 'no_changes', '新领域名与当前名称相同，无需修改');
+        const dup = activeDomains.find((d) => d.parent_id === target.parent_id && d.id !== target.id && d.name.toLowerCase() === nameCheck.value.toLowerCase());
+        if (dup) return refuse(409, 'domain_duplicate', `同父节点下已存在同名领域「${nameCheck.value}」`, { field: 'name' });
+
+        const nextVersion = target.version + 1;
+        const revBody: Omit<KnowledgeRevision, 'id'> = {
+          target_kind: 'domain',
+          target_id: target.id,
+          domain_id: target.id,
+          from_version: target.version,
+          to_version: nextVersion,
+          before_term: target.name,
+          before_definition: '',
+          after_term: nameCheck.value,
+          after_definition: '',
+          why: whyCheck.value,
+          actor_by: actor.by,
+          actor_name: actor.name,
+          created_at: now,
+          request_id: reqId,
+          reverted_from_revision_id: 0,
+        };
+        const revRes = await s.append('knowledge_revisions', [revBody], {
+          actor: actor.by,
+          at: now,
+          idemKey: idem('ktree-rev-domain'),
+          note: `领域 #${target.id} 改名 v${target.version}→v${nextVersion}`,
+        });
+        const revision: KnowledgeRevision = { ...revBody, id: revRes.ids?.[0] ?? 0 };
+
+        const updated: DomainNode = {
+          ...target,
+          name: nameCheck.value,
+          version: nextVersion,
+          updated_by: actor.by,
+          updated_by_name: actor.name,
+          updated_at: now,
+        };
+        await s.upsert('domains', [domainRow(updated)], {
+          actor: actor.by,
+          at: now,
+          idemKey: idem('ktree-rename-domain'),
+          note: `领域改名「${target.name}」→「${nameCheck.value}」（v${nextVersion}）`,
+        });
+
+        const out = { ok: true as const, domain: updated, revision };
+        if (reqId || opts?.enforceRateLimit) {
+          await this.recordWriteOp(s, actor.by, reqId || idem('ktree-op'), 'write_rename_domain', digest, 'domain', updated.id, out, now);
+        }
+        return out;
+      } catch (e) {
+        if (isBenchLimitError(e)) return refuse(507, 'storage_full', '知识树台库已满了，无法继续写入');
+        throw e;
+      }
+    });
+  }
+
+  /** 查看某个词条或领域的留底历史（最新在前） */
+  async listRevisions(targetKind: 'knowledge' | 'domain', targetId: number): Promise<KnowledgeRevision[]> {
+    if (!Number.isInteger(targetId) || targetId <= 0) return [];
+    const s = await this.store();
+    const all = await this.allRevisions(s);
+    return all.filter((r) => r.target_kind === targetKind && r.target_id === targetId).sort((a, b) => b.id - a.id);
+  }
+
+  /** 管理员退回到某次改动前的那一版：作为一次新的改动写入，不删历史留底 */
+  async revertRevision(
+    revisionId: number,
+    actor: KnowledgeTreeActor,
+    isAdmin: boolean,
+    rawWhy: unknown,
+    now = Date.now(),
+  ): Promise<{ ok: true; revision: KnowledgeRevision; entry?: KnowledgeEntry; domain?: DomainNode } | KnowledgeTreeRefusal> {
+    if (!isAdmin) return refuse(403, 'revert_admin_only', '只有管理员可以退回历史版本');
+    if (!Number.isInteger(revisionId) || revisionId <= 0) return refuse(400, 'revision_id_invalid', '留底编号须为正整数');
+    const whyCheck = checkText(rawWhy, 'why', '退回原因', TEXT_LIMITS.why, { fallback: `退回到留底 #${revisionId} 改前版本` });
+    if (!whyCheck.ok) return whyCheck.refusal;
+
+    return this.serial(async () => {
+      const s = await this.store();
+      const revisions = await this.allRevisions(s);
+      const rev = revisions.find((r) => r.id === revisionId);
+      if (!rev) return refuse(404, 'revision_not_found', `留底记录 #${revisionId} 不存在`);
+
+      const { activeDomains, activeKnowledge } = await this.reconcile(s, actor.by, now);
+      if (rev.target_kind === 'knowledge') {
+        const target = activeKnowledge.find((k) => k.id === rev.target_id);
+        if (!target) return refuse(404, 'entry_not_found', `知识词条 #${rev.target_id} 不存在或已撤回`);
+        const domain = activeDomains.find((d) => d.id === target.domain_id);
+        if (!domain) return refuse(404, 'domain_not_found', `所属领域 #${target.domain_id} 不存在或已撤回`);
+        if (target.locked) return refuse(409, 'entry_locked', `词条「${target.term}」已锁定，请先解锁再退回`);
+        if (domain.locked) return refuse(409, 'domain_locked', `所属领域「${domain.name}」已锁定，请先解锁再退回`);
+        const dup = activeKnowledge.find((k) => k.domain_id === target.domain_id && k.id !== target.id && k.term.toLowerCase() === rev.before_term.toLowerCase());
+        if (dup) return refuse(409, 'term_duplicate', `该领域下已存在同名名词「${rev.before_term}」，无法直接退回`);
+
+        const nextVersion = target.version + 1;
+        const newRevBody: Omit<KnowledgeRevision, 'id'> = {
+          target_kind: 'knowledge',
+          target_id: target.id,
+          domain_id: target.domain_id,
+          from_version: target.version,
+          to_version: nextVersion,
+          before_term: target.term,
+          before_definition: target.definition,
+          after_term: rev.before_term,
+          after_definition: rev.before_definition,
+          why: whyCheck.value,
+          actor_by: actor.by,
+          actor_name: actor.name,
+          created_at: now,
+          request_id: '',
+          reverted_from_revision_id: rev.id,
+        };
+        const revRes = await s.append('knowledge_revisions', [newRevBody], { actor: actor.by, at: now, idemKey: idem('ktree-revert-entry'), note: `退回词条 #${target.id} 至 v${rev.from_version}` });
+        const newRev: KnowledgeRevision = { ...newRevBody, id: revRes.ids?.[0] ?? 0 };
+        const updated: KnowledgeEntry = {
+          ...target,
+          term: rev.before_term,
+          definition: rev.before_definition,
+          version: nextVersion,
+          updated_by: actor.by,
+          updated_by_name: actor.name,
+          updated_at: now,
+        };
+        await s.upsert('knowledge_entries', [knowledgeRow(updated)], { actor: actor.by, at: now, idemKey: idem('ktree-revert-entry-row'), note: `退回词条「${updated.term}」（v${nextVersion}）` });
+        return { ok: true as const, revision: newRev, entry: updated };
+      }
+
+      const target = activeDomains.find((d) => d.id === rev.target_id);
+      if (!target) return refuse(404, 'domain_not_found', `领域 #${rev.target_id} 不存在或已撤回`);
+      if (target.locked) return refuse(409, 'domain_locked', `领域「${target.name}」已锁定，请先解锁再退回`);
+      const dup = activeDomains.find((d) => d.parent_id === target.parent_id && d.id !== target.id && d.name.toLowerCase() === rev.before_term.toLowerCase());
+      if (dup) return refuse(409, 'domain_duplicate', `同父节点下已存在同名领域「${rev.before_term}」，无法直接退回`);
+
+      const nextVersion = target.version + 1;
+      const newRevBody: Omit<KnowledgeRevision, 'id'> = {
+        target_kind: 'domain',
+        target_id: target.id,
+        domain_id: target.id,
+        from_version: target.version,
+        to_version: nextVersion,
+        before_term: target.name,
+        before_definition: '',
+        after_term: rev.before_term,
+        after_definition: '',
+        why: whyCheck.value,
+        actor_by: actor.by,
+        actor_name: actor.name,
+        created_at: now,
+        request_id: '',
+        reverted_from_revision_id: rev.id,
+      };
+      const revRes = await s.append('knowledge_revisions', [newRevBody], { actor: actor.by, at: now, idemKey: idem('ktree-revert-domain'), note: `退回领域 #${target.id} 名称至 v${rev.from_version}` });
+      const newRev: KnowledgeRevision = { ...newRevBody, id: revRes.ids?.[0] ?? 0 };
+      const updated: DomainNode = {
+        ...target,
+        name: rev.before_term,
+        version: nextVersion,
+        updated_by: actor.by,
+        updated_by_name: actor.name,
+        updated_at: now,
+      };
+      await s.upsert('domains', [domainRow(updated)], { actor: actor.by, at: now, idemKey: idem('ktree-revert-domain-row'), note: `退回领域名「${updated.name}」（v${nextVersion}）` });
+      return { ok: true as const, revision: newRev, domain: updated };
+    });
+  }
+
+  /** 提交待审分叉（普通成员网页与 MCP 共用）：只进待审，不长枝、不进年轮、不进搜索 */
+  async proposeBranch(
+    input: { parent_id?: unknown; name?: unknown; meta_domain_id?: unknown; initial_knowledge?: unknown; why?: unknown; request_id?: unknown },
+    actor: KnowledgeTreeActor,
+    now = Date.now(),
+    opts?: { enforceRateLimit?: boolean; requireRequestId?: boolean },
+  ): Promise<{ ok: true; proposal: EnrichedBranchProposal; replayed?: boolean } | KnowledgeTreeRefusal> {
+    const validated = this.validateBranchInput(input);
+    if (!validated.ok) return validated.refusal;
+    const whyCheck = checkText(input.why, 'why', '申请理由', TEXT_LIMITS.why, { required: true });
+    if (!whyCheck.ok) return whyCheck.refusal;
+    const whySec = checkNoSecret(whyCheck.value, 'why', '申请理由');
+    if (whySec) return whySec;
+    if (opts?.requireRequestId && !validated.value.requestId) {
+      return refuse(400, 'request_id_required', '「请求号」不能为空', { field: 'request_id', max_length: TEXT_LIMITS.request_id });
+    }
+
+    const { parentId, name, metaDomainId, requestId, parsedItems } = validated.value;
+    const digest = JSON.stringify({ op: 'propose_branch', parent_id: parentId, name, meta_domain_id: metaDomainId, initial_knowledge: parsedItems, why: whyCheck.value });
+
+    return this.serial(async () => {
+      try {
+        const s = await this.store();
+        const replay = await this.checkWriteOpIdempotency(s, actor.by, requestId, 'propose_branch', digest);
+        if (replay) return replay as { ok: true; proposal: EnrichedBranchProposal; replayed: true } | KnowledgeTreeRefusal;
+        if (opts?.enforceRateLimit) {
+          const limited = await this.checkHourlyWriteLimit(s, actor.by, now);
+          if (limited) return limited;
+        }
+
+        const [meta, domains, knowledge, proposals] = await Promise.all([
+          this.allMeta(s),
+          this.allDomains(s),
+          this.allKnowledge(s),
+          this.allProposals(s),
+        ]);
+        const activeDomains = domains.filter((d) => d.status !== 'withdrawn');
+
+        // 每个会话/成员最多 5 个待审
+        const myPending = proposals.filter((p) => p.status === 'pending' && p.proposed_by === actor.by).length;
+        if (myPending >= MAX_PENDING_PROPOSALS) {
+          return refuse(409, 'proposal_limit_reached', `最多只能同时有 ${MAX_PENDING_PROPOSALS} 个待审分叉，请等管理员处理后再提`);
+        }
+
+        const boundMeta = meta.find((m) => m.id === metaDomainId && m.status === 'active');
+        if (!boundMeta) return refuse(400, 'meta_domain_invalid', `系统元领域「${metaDomainId}」不存在或已归档`, { field: 'meta_domain_id' });
+
+        if (parentId > 0) {
+          const parent = activeDomains.find((d) => d.id === parentId);
+          if (!parent) return refuse(404, 'parent_not_found', `父领域 #${parentId} 不存在或已撤回`, { field: 'parent_id' });
+          if (parent.locked) return refuse(409, 'domain_locked', `父领域「${parent.name}」已锁定，不能在其下申请新分叉`, { field: 'parent_id' });
+        }
+        const dupActive = activeDomains.find((d) => d.parent_id === parentId && d.name.toLowerCase() === name.toLowerCase());
+        if (dupActive) return refuse(409, 'domain_duplicate', `同父节点下已存在同名分叉领域「${name}」`, { field: 'name' });
+        const dupPending = proposals.find((p) => p.status === 'pending' && p.parent_id === parentId && p.name.toLowerCase() === name.toLowerCase());
+        if (dupPending) return refuse(409, 'proposal_duplicate', `同父节点下已有待审的同名分叉「${name}」（申请 #${dupPending.id}）`, { field: 'name' });
+
+        const propBody = {
+          parent_id: parentId,
+          name,
+          meta_domain_id: boundMeta.id,
+          initial_knowledge_json: JSON.stringify(parsedItems),
+          why: whyCheck.value,
+          request_id: requestId,
+          status: 'pending' as ProposalStatus,
+          proposed_by: actor.by,
+          proposed_by_name: actor.name,
+          proposed_at: now,
+          decided_by: '',
+          decided_by_name: '',
+          decided_at: 0,
+          reject_reason: '',
+          created_domain_id: 0,
+        };
+        const res = await s.append('branch_proposals', [propBody], {
+          actor: actor.by,
+          at: now,
+          idemKey: idem('ktree-propose'),
+          note: `提交待审分叉「${name}」`,
+        });
+        const prop: BranchProposal = {
+          id: res.ids?.[0] ?? 0,
+          parent_id: parentId,
+          name,
+          meta_domain_id: boundMeta.id,
+          initial_knowledge: parsedItems,
+          why: whyCheck.value,
+          request_id: requestId,
+          status: 'pending',
+          proposed_by: actor.by,
+          proposed_by_name: actor.name,
+          proposed_at: now,
+          decided_by: '',
+          decided_by_name: '',
+          decided_at: 0,
+          reject_reason: '',
+          created_domain_id: 0,
+        };
+        const metaMap = new Map(meta.map((m) => [m.id, m]));
+        const idx = this.buildReachableIndex(meta, domains, knowledge);
+        const enriched = this.enrichProposal(prop, metaMap, idx);
+        const out = { ok: true as const, proposal: enriched };
+        if (requestId || opts?.enforceRateLimit) {
+          await this.recordWriteOp(s, actor.by, requestId || idem('ktree-op'), 'propose_branch', digest, 'proposal', prop.id, out, now);
+        }
+        return out;
+      } catch (e) {
+        if (isBenchLimitError(e)) return refuse(507, 'storage_full', '知识树台库已满了，无法继续写入');
+        throw e;
+      }
+    });
+  }
+
+  async listProposals(status: 'pending' | 'all' = 'pending'): Promise<EnrichedBranchProposal[]> {
+    const s = await this.store();
+    const [meta, domains, knowledge, proposals] = await Promise.all([
+      this.allMeta(s),
+      this.allDomains(s),
+      this.allKnowledge(s),
+      this.allProposals(s),
+    ]);
+    const metaMap = new Map(meta.map((m) => [m.id, m]));
+    const idx = this.buildReachableIndex(meta, domains, knowledge);
+    return proposals
+      .filter((p) => status === 'all' || p.status === 'pending')
+      .sort((a, b) => b.id - a.id)
+      .map((p) => this.enrichProposal(p, metaMap, idx));
+  }
+
+  async getProposal(proposalId: number): Promise<{ ok: true; proposal: EnrichedBranchProposal } | KnowledgeTreeRefusal> {
+    if (!Number.isInteger(proposalId) || proposalId <= 0) return refuse(400, 'proposal_id_invalid', '分叉申请编号须为正整数', { field: 'proposal_id' });
+    const s = await this.store();
+    const [meta, domains, knowledge, proposals] = await Promise.all([
+      this.allMeta(s),
+      this.allDomains(s),
+      this.allKnowledge(s),
+      this.allProposals(s),
+    ]);
+    const hit = proposals.find((p) => p.id === proposalId);
+    if (!hit) return refuse(404, 'proposal_not_found', `待审分叉 #${proposalId} 不存在`, { field: 'proposal_id' });
+    const metaMap = new Map(meta.map((m) => [m.id, m]));
+    const idx = this.buildReachableIndex(meta, domains, knowledge);
+    return { ok: true as const, proposal: this.enrichProposal(hit, metaMap, idx) };
+  }
+
+  /** 管理员同意待审分叉：重核父领域存在/没锁/没同名，复用 createBranch 长出来，同一项点两次只长一根 */
+  async approveProposal(
+    proposalId: number,
+    actor: KnowledgeTreeActor,
+    isAdmin: boolean,
+    now = Date.now(),
+  ): Promise<{
+    ok: true;
+    proposal: BranchProposal;
+    domain: DomainNode;
+    knowledge: KnowledgeEntry[];
+    growth_event: GrowthEvent | null;
+    state: KnowledgeTreeState;
+    real_rings_added: number;
+  } | KnowledgeTreeRefusal> {
+    if (!isAdmin) return refuse(403, 'approve_admin_only', '只有管理员可以审批分叉申请');
+    if (!Number.isInteger(proposalId) || proposalId <= 0) return refuse(400, 'proposal_id_invalid', '分叉申请编号须为正整数', { field: 'proposal_id' });
+
+    return this.serial(async () => {
+      const s = await this.store();
+      const proposals = await this.allProposals(s);
+      const prop = proposals.find((p) => p.id === proposalId);
+      if (!prop) return refuse(404, 'proposal_not_found', `待审分叉 #${proposalId} 不存在`);
+      if (prop.status !== 'pending') {
+        return refuse(409, 'proposal_already_decided', prop.status === 'approved' ? `该分叉申请已经同意长出（领域 #${prop.created_domain_id}），不会重复长出` : '该分叉申请已经处理过了');
+      }
+
+      // 重新核一遍：父领域还在、没锁、元领域有效、没同名
+      const [meta, domains] = await Promise.all([this.allMeta(s), this.allDomains(s)]);
+      const activeDomains = domains.filter((d) => d.status !== 'withdrawn');
+      if (!meta.some((m) => m.id === prop.meta_domain_id && m.status === 'active')) {
+        return refuse(409, 'meta_domain_invalid', `系统元领域「${prop.meta_domain_id}」已不存在或已归档，无法同意`);
+      }
+      if (prop.parent_id > 0) {
+        const parent = activeDomains.find((d) => d.id === prop.parent_id);
+        if (!parent) return refuse(409, 'parent_not_found', `父领域 #${prop.parent_id} 已不存在或已撤回，无法同意`);
+        if (parent.locked) return refuse(409, 'domain_locked', `父领域「${parent.name}」已锁定，无法在其下长出分叉`);
+      }
+      if (activeDomains.some((d) => d.parent_id === prop.parent_id && d.name.toLowerCase() === prop.name.toLowerCase())) {
+        return refuse(409, 'domain_duplicate', `同父节点下已存在同名领域「${prop.name}」，无法重复长出`);
+      }
+
+      const proposerActor: KnowledgeTreeActor = { by: prop.proposed_by, name: prop.proposed_by_name };
+      const created = await this.createBranchInSerial(
+        {
+          parentId: prop.parent_id,
+          name: prop.name,
+          metaDomainId: prop.meta_domain_id,
+          requestId: prop.request_id || `proposal-${prop.id}`,
+          parsedItems: prop.initial_knowledge,
+        },
+        proposerActor,
+        now,
+        { approval: { proposedBy: proposerActor, approvedBy: actor } },
+      );
+      if (!created.ok) return created;
+
+      const decided: BranchProposal = {
+        ...prop,
+        status: 'approved',
+        decided_by: actor.by,
+        decided_by_name: actor.name,
+        decided_at: now,
+        created_domain_id: created.domain.id,
+      };
+      await s.upsert('branch_proposals', [proposalRow(decided)], {
+        actor: actor.by,
+        at: now,
+        idemKey: idem('ktree-approve-prop'),
+        note: `同意待审分叉 #${prop.id}「${prop.name}」→ 领域 #${created.domain.id}`,
+      });
+      return { ok: true as const, proposal: decided, ...created };
+    });
+  }
+
+  /** 管理员不同意待审分叉（必须写一句原因） */
+  async rejectProposal(
+    proposalId: number,
+    rawReason: unknown,
+    actor: KnowledgeTreeActor,
+    isAdmin: boolean,
+    now = Date.now(),
+  ): Promise<{ ok: true; proposal: BranchProposal } | KnowledgeTreeRefusal> {
+    if (!isAdmin) return refuse(403, 'reject_admin_only', '只有管理员可以审批分叉申请');
+    if (!Number.isInteger(proposalId) || proposalId <= 0) return refuse(400, 'proposal_id_invalid', '分叉申请编号须为正整数', { field: 'proposal_id' });
+    const reasonCheck = checkText(rawReason, 'reason', '不同意的原因', TEXT_LIMITS.reject_reason, { required: true });
+    if (!reasonCheck.ok) return reasonCheck.refusal;
+
+    return this.serial(async () => {
+      const s = await this.store();
+      const proposals = await this.allProposals(s);
+      const prop = proposals.find((p) => p.id === proposalId);
+      if (!prop) return refuse(404, 'proposal_not_found', `待审分叉 #${proposalId} 不存在`);
+      if (prop.status !== 'pending') return refuse(409, 'proposal_already_decided', '该分叉申请已经处理过了');
+
+      const decided: BranchProposal = {
+        ...prop,
+        status: 'rejected',
+        decided_by: actor.by,
+        decided_by_name: actor.name,
+        decided_at: now,
+        reject_reason: reasonCheck.value,
+      };
+      await s.upsert('branch_proposals', [proposalRow(decided)], {
+        actor: actor.by,
+        at: now,
+        idemKey: idem('ktree-reject-prop'),
+        note: `不同意待审分叉 #${prop.id}「${prop.name}」`,
+      });
+      return { ok: true as const, proposal: decided };
+    });
+  }
+
+  // ── MCP 写入与分叉提议入口（复用上述同一套服务逻辑，不露内部会话编号） ──
+
+  async mcpWrite(
+    args: Record<string, unknown>,
+    actor: KnowledgeTreeActor,
+    now = Date.now(),
+  ): Promise<{ ok: true; result: Record<string, unknown> } | KnowledgeTreeRefusal> {
+    const hasKnowId = args.knowledge_id !== undefined;
+    const hasDomId = args.domain_id !== undefined;
+    const hasName = args.name !== undefined;
+    const hasTerm = args.term !== undefined;
+    const hasDef = args.definition !== undefined;
+    const hasVer = args.version !== undefined;
+
+    if (hasKnowId && hasDomId) {
+      return refuse(400, 'ambiguous_target', '不能同时传 knowledge_id 和 domain_id：改词条传 knowledge_id + version，新写词条或改领域名传 domain_id');
+    }
+    if (hasKnowId) {
+      if (hasName) return refuse(400, 'invalid_args', '改词条用 term/definition，不传 name', { field: 'name' });
+      const out = await this.updateKnowledge(
+        { id: args.knowledge_id, version: args.version, term: args.term, definition: args.definition, why: args.why, request_id: args.request_id },
+        actor,
+        now,
+        { enforceRateLimit: true, requireRequestId: true },
+      );
+      if (!out.ok) return out;
+      return {
+        ok: true,
+        result: {
+          action: 'updated_knowledge',
+          knowledge_id: out.entry.id,
+          domain_id: out.entry.domain_id,
+          term: out.entry.term,
+          definition: out.entry.definition,
+          version: out.entry.version,
+          locked: out.entry.locked,
+          updated_by_name: out.entry.updated_by_name,
+          updated_at: out.entry.updated_at,
+          revision_id: out.revision.id,
+          ...(out.replayed ? { replayed: true } : {}),
+        },
+      };
+    }
+
+    if (hasDomId && hasName) {
+      if (hasTerm || hasDef) return refuse(400, 'invalid_args', '改领域名只需 domain_id + version + name + why + request_id，不传 term/definition');
+      const out = await this.renameDomain(
+        { id: args.domain_id, version: args.version, name: args.name, why: args.why, request_id: args.request_id },
+        actor,
+        now,
+        { enforceRateLimit: true, requireRequestId: true },
+      );
+      if (!out.ok) return out;
+      return {
+        ok: true,
+        result: {
+          action: 'renamed_domain',
+          domain_id: out.domain.id,
+          name: out.domain.name,
+          version: out.domain.version,
+          locked: out.domain.locked,
+          updated_by_name: out.domain.updated_by_name,
+          updated_at: out.domain.updated_at,
+          revision_id: out.revision.id,
+          ...(out.replayed ? { replayed: true } : {}),
+        },
+      };
+    }
+
+    if (hasDomId && (hasTerm || hasDef)) {
+      if (hasVer) return refuse(400, 'invalid_args', '新写词条不需要传 version；若要改已有词条请传 knowledge_id + version', { field: 'version' });
+      const out = await this.addKnowledge(
+        { domain_id: args.domain_id, term: args.term, definition: args.definition, why: args.why, request_id: args.request_id },
+        actor,
+        now,
+        { enforceRateLimit: true, requireWhy: true, requireRequestId: true },
+      );
+      if (!out.ok) return out;
+      return {
+        ok: true,
+        result: {
+          action: 'created_knowledge',
+          knowledge_id: out.entry.id,
+          domain_id: out.entry.domain_id,
+          term: out.entry.term,
+          definition: out.entry.definition,
+          version: out.entry.version,
+          locked: out.entry.locked,
+          created_by_name: out.entry.created_by_name,
+          real_rings: out.real_rings.rings_total,
+          real_rings_added: out.real_rings_added,
+          ...(out.replayed ? { replayed: true } : {}),
+        },
+      };
+    }
+
+    return refuse(400, 'invalid_args', '请指定一种写操作：新写词条（domain_id+term+definition）、改词条（knowledge_id+version+term/definition）或改领域名（domain_id+version+name），均需带 why 与 request_id');
+  }
+
+  async mcpProposeBranch(
+    args: Record<string, unknown>,
+    actor: KnowledgeTreeActor,
+    now = Date.now(),
+  ): Promise<{ ok: true; result: Record<string, unknown> } | KnowledgeTreeRefusal> {
+    if (args.proposal_id !== undefined) {
+      const pid = typeof args.proposal_id === 'number' && Number.isInteger(args.proposal_id) && args.proposal_id > 0 ? args.proposal_id : 0;
+      if (!pid) return refuse(400, 'proposal_id_invalid', 'proposal_id 须为正整数', { field: 'proposal_id' });
+      const out = await this.getProposal(pid);
+      if (!out.ok) return out;
+      const p = out.proposal;
+      return {
+        ok: true,
+        result: {
+          proposal_id: p.id,
+          status: p.status,
+          status_text: p.status === 'pending' ? '待审' : p.status === 'approved' ? '已长出' : '没同意',
+          name: p.name,
+          parent_id: p.parent_id,
+          parent_path: p.parent_path,
+          meta_domain_id: p.meta_domain_id,
+          meta_domain_name: p.meta_domain_name,
+          why: p.why,
+          proposed_by_name: p.proposed_by_name,
+          proposed_at: p.proposed_at,
+          ...(p.created_domain_id ? { domain_id: p.created_domain_id } : {}),
+          ...(p.decided_by_name ? { decided_by_name: p.decided_by_name, decided_at: p.decided_at } : {}),
+          ...(p.reject_reason ? { reject_reason: p.reject_reason } : {}),
+        },
+      };
+    }
+
+    const out = await this.proposeBranch(
+      {
+        parent_id: args.parent_id,
+        name: args.name,
+        meta_domain_id: args.meta_domain_id,
+        initial_knowledge: args.initial_knowledge,
+        why: args.why,
+        request_id: args.request_id,
+      },
+      actor,
+      now,
+      { enforceRateLimit: true, requireRequestId: true },
+    );
+    if (!out.ok) return out;
+    const p = out.proposal;
+    return {
+      ok: true,
+      result: {
+        proposal_id: p.id,
+        status: p.status,
+        status_text: '待审',
+        name: p.name,
+        parent_id: p.parent_id,
+        parent_path: p.parent_path,
+        meta_domain_id: p.meta_domain_id,
+        meta_domain_name: p.meta_domain_name,
+        proposed_by_name: p.proposed_by_name,
+        proposed_at: p.proposed_at,
+        ...(out.replayed ? { replayed: true } : {}),
+      },
+    };
   }
 
   // ── 只读 MCP 查询（与网页共用同一台库与同一套数据，不另写取数） ──
@@ -1454,6 +2823,8 @@ export class KnowledgeTreeService extends Service {
             name: string;
             definition: string;
             definition_remaining?: number;
+            version: number;
+            locked: boolean;
             path: string[];
             meta_domain: string;
             category: string;
@@ -1511,6 +2882,8 @@ export class KnowledgeTreeService extends Service {
         name: string;
         definition: string;
         definition_remaining?: number;
+        version: number;
+        locked: boolean;
         path: string[];
         meta_domain: string;
         category: string;
@@ -1531,6 +2904,8 @@ export class KnowledgeTreeService extends Service {
           id: r.domain.id,
           name: r.domain.name,
           definition: '',
+          version: r.domain.version,
+          locked: r.domain.locked,
           path: pathOf(r.domain.id, 128),
           meta_domain: r.metaName,
           category: r.category,
@@ -1557,6 +2932,8 @@ export class KnowledgeTreeService extends Service {
           name: k.term,
           definition: clipped.text,
           ...(clipped.remaining > 0 ? { definition_remaining: clipped.remaining } : {}),
+          version: k.version,
+          locked: k.locked || r.domain.locked,
           path: [...pathOf(r.domain.id, 128), k.term],
           meta_domain: r.metaName,
           category: r.category,
@@ -1656,6 +3033,8 @@ export class KnowledgeTreeService extends Service {
         .map((r) => ({
           id: r.domain.id,
           name: r.domain.name,
+          version: r.domain.version,
+          locked: r.domain.locked,
           meta_domain: r.metaName,
           category: r.category,
           child_count: childCount.get(r.domain.id) ?? 0,
@@ -1724,6 +3103,8 @@ export class KnowledgeTreeService extends Service {
       .map((r) => ({
         id: r.domain.id,
         name: r.domain.name,
+        version: r.domain.version,
+        locked: r.domain.locked,
         meta_domain: r.metaName,
         category: r.category,
         child_count: childCount.get(r.domain.id) ?? 0,
@@ -1734,7 +3115,10 @@ export class KnowledgeTreeService extends Service {
       id: k.id,
       term: k.term,
       definition: k.definition,
+      version: k.version,
+      locked: k.locked || target.domain.locked,
       created_by_name: k.created_by_name,
+      updated_by_name: k.updated_by_name,
       updated_at: k.updated_at,
     }));
 
@@ -1742,6 +3126,8 @@ export class KnowledgeTreeService extends Service {
       scope: 'domain',
       id: target.domain.id,
       name: target.domain.name,
+      version: target.domain.version,
+      locked: target.domain.locked,
       depth: target.depth,
       path: pathOf(target.domain.id, 256),
       meta_domain: target.metaName,
