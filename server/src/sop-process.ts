@@ -10,6 +10,8 @@ export interface ProcessNode {
   output: string;
   owner?: string;
   method?: string;
+  /** 当前部署的登记号。节点只声明它实际使用的台，名称和链接由可见目录提供。 */
+  workbench_ids?: number[];
   pending?: string;
   on_failure?: string;
 }
@@ -143,7 +145,7 @@ export function parseSopProcess(source: string, steps: { key: string; title: str
     if (!Array.isArray(list) || !list.length || list.length > 48) invalid(`${field} 应有 1 到 48 个节点`);
     return list.map((value, index) => {
       const at = `${field}[${index}]`;
-      const obj = object(value, at, ['key', 'title', 'input', 'rule', 'output', 'after', ...optional, ...(field === 'work' ? ['business'] : [])]);
+      const obj = object(value, at, ['key', 'title', 'input', 'rule', 'output', 'after', 'workbench_ids', ...optional, ...(field === 'work' ? ['business'] : [])]);
       const id = key(obj.key, at + '.key');
       if (field === 'work' && !titles.has(id)) invalid(`${at} 找不到本版步骤 ${id}`);
       const node: ProcessNode = {
@@ -155,6 +157,12 @@ export function parseSopProcess(source: string, steps: { key: string; title: str
         output: text(obj.output, at + '.output'),
       };
       for (const k of optional) if (obj[k] !== undefined) node[k] = text(obj[k], at + '.' + k);
+      const ids = obj.workbench_ids;
+      if (ids !== undefined) {
+        if (!Array.isArray(ids) || ids.length > 12 || ids.some(id => !Number.isSafeInteger(id) || id <= 0)
+          || new Set(ids).size !== ids.length) invalid(at + '.workbench_ids 应列出最多 12 个互不重复的工作台正整数编号');
+        node.workbench_ids = ids;
+      }
       return { node, obj };
     });
   }

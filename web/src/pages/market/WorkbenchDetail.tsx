@@ -4,9 +4,10 @@
  *  找不到、没权限、数据视图没开、这个台没有视图——整块不出现，不报错；不按名字去配。
  *  读不到时分「不在了 / 请先登录 / 没权限 / 读不到」各说各的；停用的台对不是管理员的人只说已停用。判断在 web/src/market-view.ts。 */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { App, Button, Card, Col, Empty, Flex, Modal, Row, Skeleton, Space, Tag, Typography } from 'antd';
 import { MissingDescriptionAlert } from './MissingDescription';
+import AssetLinks from './AssetLinks';
 import { ExportOutlined, ReloadOutlined } from '@ant-design/icons';
 import './market.css';
 import WmPage from '../../components/WmPage';
@@ -27,6 +28,9 @@ export default function WorkbenchDetail() {
   const { id: raw } = useParams();
   const id = workbenchIdOf(raw);
   const navigate = useNavigate();
+  const { state } = useLocation();
+  const directory = new URLSearchParams(typeof state?.flowDirectory === 'string' ? state.flowDirectory : '');
+  const back = directory.get('k') === '流程' ? '/market?' + directory : '/market';
   const { message } = App.useApp();
   const admin = useSyncExternalStore(subscribeAdminToken, adminActive);
   const [s, setS] = useState<State>({ phase: 'loading' });
@@ -71,7 +75,7 @@ export default function WorkbenchDetail() {
   const w = s.phase === 'ok' ? s.w : null;
   const icon = w ? usableIcon(w.icon) : null;
   const hidden = !!w && w.enabled === false && !admin;
-  return <WmPage title={w?.name ?? '工作台'} detail={w?.name ?? '工作台'} onBack={() => navigate('/market')}
+  return <WmPage title={w?.name ?? '工作台'} detail={w?.name ?? '工作台'} onBack={() => navigate(back)}
     extra={w && !hidden && w.enabled !== false ? <Button type="primary" icon={<ExportOutlined />} onClick={() => navigate(`/use/${w.id}`)} data-testid="wbd-open">打开</Button> : undefined}>
     {s.phase === 'loading' && <Card><Skeleton active avatar paragraph={{ rows: 3 }} /></Card>}
     {s.phase === 'problem' && <Card data-testid="wbd-problem" data-kind={s.kind}>
@@ -107,6 +111,7 @@ export default function WorkbenchDetail() {
             ? <MissingDescriptionAlert onFill={admin ? () => navigate(manageHref(w.name)) : undefined} />
             : <Typography.Paragraph className="wm-wbd-desc wm-m-0" data-testid="wbd-desc">{String(w.description).trim()}</Typography.Paragraph>}
           {Array.isArray(w.tags) && w.tags.length > 0 && <div className="wm-mkt-tags" data-testid="wbd-tags">{w.tags.map((t) => <span key={t} className="wm-mkt-tag">{t}</span>)}</div>}
+          {id === w.id && w.enabled && <div><AssetLinks key={w.id} title={w.name} focus={{ kind: 'bench', id: w.id }} /></div>}
         </Flex>
       </Card>
       {views.length > 0 && <Card size="small" title={`这个台的数据视图 ${views.length}`} data-testid="wbd-views">

@@ -18,6 +18,7 @@ import RelTime from '../../components/RelTime';
 import { attentionChanged, getMarketSkillFile } from '../../api';
 import { skillHref } from '../../market-view';
 import { activeEntry, methodHref } from '../../process-terms';
+import { TermAssetLinks } from '../market/AssetLinks';
 import { buildAgentGuidePrompt, copyTextWithFallback } from './agent-guide';
 import {
   fmtBig, knowledgeTreeApi,
@@ -157,6 +158,7 @@ export default function KnowledgeTree() {
     if (entryId === null) return;
     const next = new URLSearchParams(searchParams);
     next.delete('entry');
+    next.delete('links');
     setSearchParams(next, { replace: true });
   };
   const [proposalModalOpen, setProposalModalOpen] = useState(false);
@@ -1506,8 +1508,11 @@ export default function KnowledgeTree() {
                           {k.definition}
                           {activeMetaIds.has(selectedDomain.meta_domain_id) && selectedDomain.status !== 'withdrawn' &&
                             k.status !== 'withdrawn' && k.definition.trim() && k.domain_id === selectedDomain.id &&
-                            <div><Link className="wm-tap" to={methodHref(k.id)} data-testid={'kt-flow-' + k.id}
-                              aria-label={'查引用流程，' + k.term}>查引用流程 <RightOutlined /></Link></div>}
+                            <Space wrap>
+                              <Link className="wm-tap" to={methodHref(k.id)} data-testid={'kt-flow-' + k.id}
+                                aria-label={'查引用流程，' + k.term}>查引用流程 <RightOutlined /></Link>
+                              <TermAssetLinks id={k.id} term={k.term} />
+                            </Space>}
                         </div>}
                       />
                     </List.Item>

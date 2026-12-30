@@ -100,6 +100,9 @@ try {
     ['目录业务入口越界', { ...map, catalog: { business: [{ ...section, nodes: ['review'], entry: 'accept' }] } }],
     ['目录悬空业务节点', { ...map, catalog: { business: [{ ...section, nodes: ['review', 'missing'] }] } }],
     ['目录未声明的执行地址', { ...map, catalog: { ...catalog, work: { url: '/run' } } }],
+    ...[[0], [-3], [1.2], ['3'], [Number.MAX_SAFE_INTEGER + 1], [3, 3], '外部链接', null,
+      Array.from({ length: 13 }, (_, i) => i + 1)].map((ids, i) =>
+      ['非法工作台引用 ' + i, { ...map, work: [{ ...work[0], workbench_ids: ids }] }]),
   ]) {
     const res = await send(bad);
     ok('同步拒绝' + label, !res.ok && (await res.text()).includes('sop-process.json'), String(res.status));
@@ -137,6 +140,12 @@ try {
   const added = await readMap();
   ok('市场给已发布版本补图，无须重发或重启', (await card()).has_process_map && added.body?.process_map?.goal === supplement.goal
     && added.body?.version === 3 && added.body?.active_version === 3 && !(await call('GET', '/api/sops/mapped/definition')).body.process_map);
+  attach(3, { ...supplement, business: [{ ...business[0], workbench_ids: [21] }, business[1]],
+    work: [work[0], { ...work[1], workbench_ids: [21, 22] }] });
+  const linked = (await readMap()).body?.process_map;
+  ok('两层按版本读工作台编号，清单与旧版不夹带节点引用', linked?.business[0].workbench_ids?.[0] === 21
+    && linked.work[1].workbench_ids.join() === '21,22' && !linked.work[0].workbench_ids
+    && !JSON.stringify(await card()).includes('workbench_ids') && !(await readMap('&version=1')).body.process_map.business[0].workbench_ids);
   attach(3, { ...supplement, catalog });
   const listed = (await readMap()).body?.process_map?.catalog;
   ok('独立业务名称和工作入口按版本读取，目录信息不扩大清单和历史定义', listed?.business[0].title === section.title

@@ -6,6 +6,7 @@ import type { SopApp, SopDefinition } from '../../types';
 import { ProcessDiagram, type DiagramLane, type Lane, type ProcessItem } from './ProcessDiagram';
 import ProcessTerms from './ProcessTerms';
 import ProcessDelivery from './ProcessDelivery';
+import AssetLinks from '../market/AssetLinks';
 import './sop-process.css';
 
 function diagram(map: SopProcess) {
@@ -35,7 +36,8 @@ function diagram(map: SopProcess) {
   return { lanes, items };
 }
 
-function ProcessView({ map, steps, version }: { map: SopProcess; steps: SopDefinition['steps']; version: string }) {
+function ProcessView({ map, steps, sop }: { map: SopProcess; steps: SopDefinition['steps']; sop: SopApp }) {
+  const version = sop.title + ' · 第 ' + sop.active_version + ' 版';
   const [params, setParams] = useSearchParams();
   const { state } = useLocation();
   const { lanes, items } = useMemo(() => diagram(map), [map]);
@@ -91,6 +93,8 @@ function ProcessView({ map, steps, version }: { map: SopProcess; steps: SopDefin
         <div><dt>{business ? '业务输出' : '工作结果'}</dt><dd>{selected.output}</dd></div>
       </dl>
       <div className="wm-proc-meta">
+        <AssetLinks key={selected.id} title={selected.title} focus={{ kind: 'flow', lane: selected.lane,
+          sources: [{ slug: sop.slug, version: sop.active_version, keys: [selected.key] }] }} />
         {selected.method && <span>方法依据　<ProcessTerms key={selected.id} method={selected.method} /></span>}
         {original && <span>规程步骤　{original.title}</span>}
         {selected.after.length > 0 && <span>前置　{selected.after.map(k => items.get(selected.lane + '.' + k)!.title).join('、')}</span>}
@@ -116,8 +120,7 @@ export default function SopProcessMap({ sop, definition, error, retry }: Props) 
   const mismatch = definition && (definition.slug !== sop.slug || definition.version !== sop.active_version
     || definition.active_version !== sop.active_version || definition.status !== sop.status);
   if (definition?.process_map && !mismatch && !error) {
-    return <ProcessView key={sop.slug + ':' + definition.version} map={definition.process_map} steps={definition.steps}
-      version={sop.title + ' · 第 ' + definition.version + ' 版'} />;
+    return <ProcessView key={sop.slug + ':' + definition.version} map={definition.process_map} steps={definition.steps} sop={sop} />;
   }
   const reason = error || (mismatch ? '流程版本已变化，请重新读取当前定义。' : definition?.process_map_error);
   return <Alert type={reason ? 'warning' : 'info'} showIcon message={reason || '本版仅提供步骤，未声明业务与工作的依赖关系。'}

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { createDirectoryCache, flowDirectory, findFlows, flowLink, nodeLink, flowQuestions, deliveryPoints } from '../web/src/process-directory.ts';
 import { combineEntrances } from '../web/src/market-view.ts';
 import { methodEntry } from '../web/src/process-terms.ts';
+import { assetCatalog, assetLinks } from '../web/src/process-links.ts';
 import { TOPICS_MAX, inTopic, topicsOf, COPY_PURPOSE_EXTRA, copyWorkbenchInitial, PURPOSE_PLACEHOLDER, PURPOSE_REQUIRED, purposeProblem, purposeRules, directoryCards, menuCockpits, isTestOrDemo, needsDescription, workbenchListParams, shouldWarnMissingDescription, MISSING_DESCRIPTION_HINT, NO_DESCRIPTION, reviewerLabel, sizeLabel, skillFileOf, skillHref, skillLink, skillOf, skillProblem, skillSlugs, skillVersionHistory, skillVersionsOf, benchSlugFor, viewTitles, PAGE_ROWS, sectionsOf, connectorCards, detailProblem, filterCards, findViews, viewIndexOf, manageHref, searchEmptyText, tabsFor, workbenchIdOf, cardsOf, emptyText, healthLabel, initialOf, runningBySlug, skillCards, sopCards, sourceProblem, tabFromQuery, usableIcon, workbenchCards } from '../web/src/market-view.ts';
 import { PAGE_SIZE, PAGING, paging } from '../web/src/paging.ts'
 
@@ -149,6 +150,63 @@ ok('只有明确提供流程图的版本显示图入口', sopCards([sop('a', { h
     methodEntry(tree([term]), 9)?.term === term.term && !methodEntry(tree([term]), 2)
     && !methodEntry(tree([term, { ...term, id: 10 }]), 9)
     && !methodEntry(tree([{ ...term, status: 'withdrawn' }]), 9));
+  const origin = 'https://market.example';
+  const front = workbenchCards([wb(11, '登记台', { url: '/sop/kit/' }), wb(12, '核对台'), wb(13, '核对台'),
+    wb(14, '停用台', { enabled: false })], origin);
+  const flows = sopCards([sop('kit', { has_process_map: true, workbench_id: 11 }),
+    sop('retired', { status: 'deprecated', workbench_id: 12 })], null);
+  const linked = { ...data, process_map: { ...graph,
+    business: [node('order', [], { workbench_ids: [12] }), graph.business[1]],
+    work: [node('parts', [], { business: ['order'], workbench_ids: [12, 14] }), graph.work[1],
+      { ...graph.work[2], workbench_ids: [13] }] } };
+  const related = (focus, d = linked, entries = [term], benches = front) =>
+    assetLinks(focus, flows, benches, new Map([['sop-kit', d]]), tree(entries));
+  const bench = id => ({ kind: 'bench', id });
+  const knowledge = { kind: 'term', id: term.id, term: term.term };
+  const current = { kind: 'flow', lane: 'work', sources: [{ slug: 'kit', version: 1, keys: ['parts'] }] };
+  const scope = focus => assetCatalog(focus, [sop('kit'), sop('show', { title: '流程（演示）' }), sop('invalid', { active_version: 0 })],
+    [wb(11, '登记台'), wb(12, '【测试】工作台'), wb(13, '停用台', { enabled: false }), wb(14, '状态不明', { enabled: undefined })], origin);
+  ok('查询按市场默认隐藏演示，只接受已启用台和有效版本', scope(knowledge).flows.length === 1
+    && scope(knowledge).benches.length === 1 && scope(bench(12)).flows.length === 2
+    && scope({ ...current, demo: true }).benches.length === 2);
+  const row = related(current).groups[0].rows[0];
+  ok('工作节点只到该节点可见台的详情与唯一有效词条', row.href === '/sops/kit?tab=process&node=work.parts&v=1'
+    && row.knowledge.href === '/knowledge-tree?entry=9' && J(row.benches) === J([{ name: '核对台', href: '/market/wb/12' }])
+    && !J(related(current)).includes('停用台') && related(current).warnings.length === 1);
+  const support = related(bench(12)).groups;
+  const catalog = { business: [
+    { key: 'assemble', title: '组装领用', nodes: ['order'] },
+    { key: 'verify', title: '结果核实', nodes: ['approve'] },
+  ] };
+  const listed = { ...linked, process_map: { ...linked.process_map, catalog } };
+  ok('反查按节点列出所属业务流程，工作步骤只取明确支撑的业务', [bench(12), current].every(focus =>
+    related(focus, listed).groups[0].rows.every(r => J(r.business) === J(['组装领用'])))
+    && J(related(bench(13), listed).groups[0].rows[0].business) === J(['结果核实']));
+  ok('台号反查保留两层定位，不串同名台和同版其他步骤', support.length === 1 && support[0].registered.href === '/market/wb/11'
+    && J(support[0].rows.map(r => r.name)) === J(['order', 'parts']) && support[0].rows.every(r => r.knowledge.href.endsWith('=9'))
+    && !related(bench(14)).groups.length && !related(bench(17)).groups.length);
+  const refs = related(knowledge).groups[0].rows;
+  ok('词条反查只列原节点的台，不把同版其他台当作引用者', refs.length === 4
+    && refs.flatMap(r => r.benches).every(t => t.href === '/market/wb/12') && !refs.some(r => r.name === 'two'));
+  ok('登记台须同时符合登记号、同源路径与规程标识', related(bench(11)).groups[0].rows.length === 5
+    && !related(bench(11), linked, [term], workbenchCards([wb(11, '错误台', { url: '/sop/other/' })], origin)).groups.length);
+  ok('重名、改名、撤回不串联，方法保留原文而不跳转',
+    !related(knowledge, linked, [term, { ...term, id: 10 }]).groups.length
+    && !related(knowledge, linked, [{ ...term, term: '名称变化' }]).groups.length
+    && !related(knowledge, linked, [{ ...term, status: 'withdrawn' }]).groups.length
+    && !related(current, linked, []).groups[0].rows[0].knowledge && related(current, linked, []).groups[0].rows[0].method === term.term);
+  ok('旧版、隐藏、损坏或缺失的图都不反查', [{ active_version: 2 }, { version: 2 }, { slug: 'other' },
+    { status: 'draft' }, { process_map_error: 'bad' }, { process_map: undefined }].every(change => {
+    const result = related(bench(12), { ...linked, ...change });
+    return result.warnings.length && !result.groups.length;
+  }) && !related({ ...current, sources: [{ slug: 'kit', version: 2 }] }).groups.length);
+  const plain = sopCards([sop('kit', { workbench_id: 11 })], null);
+  const direct = assetLinks(bench(11), plain, front, new Map([['sop-kit', linked]]), tree([term]));
+  ok('无图仍支持登记台和原定义互查，不借旧图补方法', !direct.groups[0].rows.length
+    && direct.groups[0].href === '/sops/kit?tab=definition&v=1');
+  const failed = related(bench(11), { ...linked, process_map_error: 'bad' });
+  ok('图读取失败仍保留已核实的登记关系，并提示重试', failed.warnings.length > 0
+    && failed.groups[0]?.registered?.href === '/market/wb/11' && !failed.groups[0].rows.length);
 }
 
 // 技能

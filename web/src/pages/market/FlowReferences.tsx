@@ -6,6 +6,7 @@ import { knowledgeTreeApi } from '../../knowledge-tree-api';
 import { entryHref, methodEntry, type Reference } from '../../process-terms';
 import { counterpart, nodeLink, questions, type FlowKind, type Listing, type Matches, type Match } from '../../process-directory';
 import ProcessDelivery from '../sop/ProcessDelivery';
+import AssetLinks from './AssetLinks';
 
 type Lookup = { term?: Reference; failed?: boolean };
 
@@ -91,7 +92,12 @@ export function FlowExtras({ item, entries, matches }: {
       if (match.node && (id === item.id || counterpart(item, match))) hits.set(nodeLink(kind, match), { kind, match });
     }
   }
-  if (!sources.length && !hits.size) return null;
+  const linked = item.sources.flatMap(s => {
+    const id = s.card.sop;
+    if (!id || (!s.graph && !id.workbenchId)) return [];
+    return [{ slug: id.slug, version: id.version, keys: s.graph ? s.nodes.map(n => n.key) : undefined }];
+  });
+  if (!sources.length && !hits.size && !linked.length) return null;
   const pending = hits.size ? [] : sources.flatMap(source => questions(source.graph!).map(q => ({ ...q, source })));
   return <div className="wm-dir-extras">
     {pending.length > 0 && <div className="wm-dir-hits" data-testid="flow-open-questions">
@@ -115,5 +121,7 @@ export function FlowExtras({ item, entries, matches }: {
     {sources.map(source => <ProcessDelivery key={source.card.key} graph={source.graph!}
       version={source.card.name + ' · ' + source.card.caption} showName={sources.length > 1}
       locate={(kind, node) => navigate(nodeLink(kind, { source, node }), { state })} />)}
+    {!!linked.length && <AssetLinks title={item.name} focus={{ kind: 'flow', lane: item.kind, sources: linked,
+      demo: new URLSearchParams(search).get('demo') === '1' }} />}
   </div>;
 }
