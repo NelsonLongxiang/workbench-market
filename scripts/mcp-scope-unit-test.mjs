@@ -361,6 +361,10 @@ ok('resolveScopedGrantSlug enforces app-only vs sop-only card boundaries matchin
 const INTENTIONALLY_UNSCOPED_GLOBAL = new Set([
   'change_requests',     // lists change requests by status only (no workbench target param)
   'design_standard',     // static platform design spec
+  'owner_choice_list',   // the market owner's own choices and the lessons drawn from them, given out by the owner only (not workbench)
+  'owner_lesson_judge',
+  'owner_lesson_list',
+  'owner_lesson_write',
   'session_list',        // sessions of the registered nodes, given out by the market owner only (not workbench)
   'session_read',
   'session_say',
@@ -390,7 +394,7 @@ for (const t of MCP_TOOLS) {
 }
 ok(
   `every local MCP tool (${MCP_TOOLS.length}) belongs to exactly one scope bucket (scoped=${counts.scoped}, bench=${counts.bench}, exempt=${counts.exempt}, global=${counts.global}, delegated=${counts.delegated})`,
-  bucketIssues.length === 0 && counts.scoped === 19 && counts.bench === 25 && counts.exempt === 14 && counts.global === 16 && counts.delegated === 5,
+  bucketIssues.length === 0 && counts.scoped === 19 && counts.bench === 25 && counts.exempt === 14 && counts.global === 20 && counts.delegated === 5,
   bucketIssues.join('; '),
 );
 const forbiddenTargetParams = ['id', 'run_id', 'bench'];

@@ -132,6 +132,8 @@
       "GET /api/bench-views/:bench/log  <- <anonymous>",
       "GET /api/knowledge/choices  <- <anonymous>",
       "GET /api/knowledge/choices/:id  <- <anonymous>",
+      "GET /api/knowledge/lessons  <- <anonymous>",
+      "POST /api/knowledge/lessons/:id  <- <anonymous>",
       "GET /api/knowledge  <- <anonymous>",
       "GET /api/knowledge/status  <- <anonymous>",
       "GET /api/knowledge/project-depts  <- <anonymous>",

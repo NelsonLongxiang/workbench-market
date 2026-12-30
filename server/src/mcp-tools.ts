@@ -8,6 +8,7 @@ import { BENCH_TOOL_DEFS } from './bench-mcp-tools.ts';
 import { ASK_TOOL_DEFS, WORK_CREATE_DEF } from './ask-mcp-tools.ts';
 import { WORK_TOOL_DEFS } from './work-mcp-tools.ts';
 import { SESSION_AGENT_TOOL_DEFS } from './session-agent-mcp-tools.ts';
+import { OWNER_LESSON_TOOL_DEFS } from './owner-lesson-mcp-tools.ts';
 import { SESSION_DRAFT_TOOL_DEFS } from './session-draft-mcp-tools.ts';
 import { KNOWLEDGE_TREE_TOOL_DEFS } from './knowledge-tree-mcp-tools.ts';
 
@@ -459,6 +460,8 @@ export const MCP_TOOLS: McpToolDef[] = [
   ...SESSION_DRAFT_TOOL_DEFS,
   // ── 用自己的名字看各节点的会话、对会话说一句 ──
   ...SESSION_AGENT_TOOL_DEFS,
+  // ── 从属主的选择里总结经验、查经验 ──
+  ...OWNER_LESSON_TOOL_DEFS,
   // ── 知识树只读（免申请，登记过的会话可查名词、解释与路径） ──
   ...KNOWLEDGE_TREE_TOOL_DEFS,
 ];

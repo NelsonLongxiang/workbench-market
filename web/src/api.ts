@@ -714,6 +714,14 @@ export function getOwnerChoices(options: { q?: string; session?: string; source?
   return benchViewsGet('/api/knowledge/choices' + (q.size ? '?' + q : ''));
 }
 export const getOwnerChoice = (id: string) => benchViewsGet(`/api/knowledge/choices/${encodeURIComponent(id)}`);
+/** 经验库「我的经验」：从他的选择里总结出来的，只给市场属主本人。看全部；删掉一条，或者放回来 */
+export const getOwnerLessons = () => benchViewsGet('/api/knowledge/lessons');
+export async function setLessonRemoved(id: string, removed: boolean): Promise<{ status: number; body: unknown }> {
+  try {
+    const r = await fetch(`/api/knowledge/lessons/${encodeURIComponent(id)}`, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ removed }) });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  } catch { return { status: 0, body: null }; }
+}
 /** 「项目 → 部门」对照（#729）：读、改一行（department 给 null 是清掉）。返回状态码和应答体，让页面给说法；断网当状态码 0 */
 export const getProjectDepts = () => benchViewsGet('/api/knowledge/project-depts');
 export async function putProjectDept(project: string, department: string | null): Promise<{ status: number; body: unknown }> {

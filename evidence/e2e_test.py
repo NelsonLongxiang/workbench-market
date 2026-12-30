@@ -1108,7 +1108,8 @@ with sync_playwright() as p:
         import subprocess as _sp2, os as _os4
         gw = _sp2.run(['node', 'scripts/gateway-smoke.mjs'], capture_output=True, text=True, timeout=180,
                       cwd=_os4.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
-        assert gw.returncode == 0, f'gateway-smoke 失败:\n{gw.stdout[-500:]}\n{gw.stderr[-300:]}'
+        reds = lambda out: [x.strip()[:200] for x in out.splitlines() if '✗' in x]  # 红的那几行常在开头，只截末尾看不到
+        assert gw.returncode == 0, f'gateway-smoke 失败: {reds(gw.stdout)}\n{gw.stdout[-500:]}\n{gw.stderr[-300:]}'
         assert smoke_passed(gw.stdout, 24), f'gateway-smoke 计数异常: {gw.stdout[-200:]}'
         # C7: 网关管理页 UI（GH #20 P1 派单①——主实例无 ADMIN_TOKEN，控制面 403 但页面可渲染）
         page.goto(BASE + '/mcp-gateways')
@@ -1129,10 +1130,10 @@ with sync_playwright() as p:
             _t7 = page.request.get(BASE + '/api/mcp/tools', headers=_ah7).json()
             _l7 = _t7 if isinstance(_t7, list) else (_t7.get('tools') or [])
             assert len(_l7) > 0, '/api/mcp/tools 为空'
-            # 能给一个会话的：不用给就能用的、只凭委托用的、要到台上给的都不在这里摆；进会话的六个只有登录着的属主本人给得出去，拿口令来的也不摆
-            _own7 = {'session_list', 'session_read', 'session_say', 'session_watch_list', 'session_watch_note', 'session_watch_add_rounds'}
+            # 能给一个会话的：不用给就能用的、只凭委托用的、要到台上给的都不在这里摆；进会话的六个、读属主的选择和经验的四个，只有登录着的属主本人给得出去，拿口令来的也不摆
+            _own7 = {'session_list', 'session_read', 'session_say', 'session_watch_list', 'session_watch_note', 'session_watch_add_rounds', 'owner_choice_list', 'owner_lesson_list', 'owner_lesson_write', 'owner_lesson_judge'}
             _n7 = len([t for t in _l7 if not (t.get('always_allowed') or t.get('delegated_only') or t.get('bench_scoped') or t.get('name') in _own7)])
-            assert _own7 <= {t.get('name') for t in _l7}, '目录里没有进会话的六个工具'
+            assert _own7 <= {t.get('name') for t in _l7}, '目录里没有只有属主本人给得出去的那十个工具'
             # #375：页面接入全局管理身份——全局口令（顶栏钥匙写的就是它）在位时，不用页内口令框、不点载入就自动载入
             page.goto(BASE + '/mcp-gateways')
             page.wait_for_load_state('networkidle')
@@ -1158,7 +1159,7 @@ with sync_playwright() as p:
             # 先问清来的是不是属主本人，再把各组一起摆出来：等摆出来了再数
             try: _rows7.first.wait_for(timeout=8000)
             except Exception: raise AssertionError('授权编辑器里一组工具都没有（#371 回归）')
-            assert _m7.locator('[data-row=session]').count() == 0, '拿口令来的，授权编辑器里不该有「进会话」'
+            assert _m7.locator('[data-row=session], [data-row=lesson]').count() == 0, '拿口令来的，授权编辑器里不该有「进会话」「属主的选择和经验」'
             # 每一组都换到它最大的那一挡：加起来正好是能给的那么多
             for _r7 in _rows7.all():
                 _k7 = _r7.get_attribute('data-row')
@@ -1187,7 +1188,7 @@ with sync_playwright() as p:
         # C12: MCP 上游聚合（GH #20 P2：taste__* 并入 /mcp）——独立实例 + 假上游冒烟
         up = _sp3.run(['node', 'scripts/upstream-smoke.mjs'], capture_output=True, text=True, timeout=180,
                       cwd=_os4.path.join(_os4.path.dirname(_os4.path.abspath(__file__)), '..'))
-        assert up.returncode == 0, f'upstream-smoke 失败:\n{up.stdout[-500:]}\n{up.stderr[-300:]}'
+        assert up.returncode == 0, f'upstream-smoke 失败: {reds(up.stdout)}\n{up.stdout[-500:]}\n{up.stderr[-300:]}'
         assert smoke_passed(up.stdout, 19), f'upstream-smoke 计数异常: {up.stdout[-200:]}'
         # C13: 管理员口令安全（评审 #27：出口剔除 + 加盐存储 + 旧格式兼容）
         tk = _sp3.run(['node', 'scripts/token-smoke.mjs'], capture_output=True, text=True, timeout=180,

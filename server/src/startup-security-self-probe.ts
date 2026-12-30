@@ -212,6 +212,9 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
       { id: 'market.knowledge.anonymous-read', target: m, surface: 'market', method: 'GET', path: '/api/knowledge', headers: REMOTE_ANON, status: 401 },
       // 经验库「我的选择」：远程匿名读不到任何选择记录（路由自己认人，登录门开着时登录门先拦，都是 401）
       { id: 'market.knowledge.choices-anonymous-read', target: m, surface: 'market', method: 'GET', path: '/api/knowledge/choices', headers: REMOTE_ANON, status: 401 },
+      // 经验库「我的经验」：凭的是属主的原话，远程匿名读不到；删一条、放回来只归他本人，远程匿名来的过不了写请求总门（登录门开 401，关 403）
+      { id: 'market.knowledge.lessons-anonymous-read', target: m, surface: 'market', method: 'GET', path: '/api/knowledge/lessons', headers: REMOTE_ANON, status: 401 },
+      { id: 'market.knowledge.lesson-remove-anonymous', target: m, surface: 'market', method: 'POST', path: `/api/knowledge/lessons/ls_${'0'.repeat(24)}`, body: '{"removed":true}', origin: true, headers: REMOTE_ANON, status: loginGate === 'enforce' ? 401 : 403 },
       // 记成经验经写请求总门放行、路由内认人：远程匿名来记必须 401
       { id: 'market.knowledge.remember-anonymous', target: m, surface: 'market', method: 'POST', path: '/api/knowledge/remember', body: '{"source":"work-items","source_id":"wi_selfprobe","lesson":"x"}', origin: true, headers: REMOTE_ANON, status: 401 },
       // 经验库的「项目 → 部门」对照经写请求总门放行、路由内认人：远程匿名来改必须 401（能不能改再按拍板类问判定）
@@ -265,6 +268,8 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
       ...(gatewayOn ? [{ id: 'market.capability.anonymous-invoke', target: m, surface: 'market' as const, method: 'POST', path: '/api/mcp-rest/capabilities/probe.read', body: '{}', headers: REMOTE_ANON, status: 401 }] : []),
       ...(gatewayOn ? [{ id: 'market.node-sessions.watch-note-anonymous', target: m, surface: 'market' as const, method: 'POST', path: '/api/mcp-rest/tools/session_watch_note', body: '{"node":"peer_0","session":"session-00000000-0000-4000-8000-000000000000","action":"probe"}', headers: REMOTE_ANON, status: 401 }] : []),
       ...(gatewayOn ? [{ id: 'market.node-sessions.watch-add-rounds-anonymous', target: m, surface: 'market' as const, method: 'POST', path: '/api/mcp-rest/tools/session_watch_add_rounds', body: '{"node":"peer_0","session":"session-00000000-0000-4000-8000-000000000000","achievement":"probe","achievement_seq":1}', headers: REMOTE_ANON, status: 401 }] : []),
+      // 读属主的选择、写他的经验只给他亲手给过的登记：没带令牌的来读，必须 401
+      ...(gatewayOn ? [{ id: 'market.owner-lessons.choice-list-anonymous', target: m, surface: 'market' as const, method: 'POST', path: '/api/mcp-rest/tools/owner_choice_list', body: '{}', headers: REMOTE_ANON, status: 401 }] : []),
       { id: 'market.mcp-rest.ticket-upload-forged', target: m, surface: 'market', method: 'PUT', path: `/api/mcp-rest/uploads/${'A'.repeat(43)}`, body: '{}', headers: REMOTE_ANON, status: 404 },
       // 附件下载票的取件（GET /api/mcp-rest/downloads/<票>）同理：编出来的票必须 404、什么内容都不给。门坏了会回 200（给了文件）或 304
       { id: 'market.mcp-rest.ticket-download-forged', target: m, surface: 'market', method: 'GET', path: `/api/mcp-rest/downloads/${'A'.repeat(43)}`, headers: REMOTE_ANON, status: 404 },

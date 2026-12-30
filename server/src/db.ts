@@ -3033,6 +3033,43 @@ CREATE INDEX IF NOT EXISTS idx_owner_choices_owner_at ON owner_choices (principa
 CREATE INDEX IF NOT EXISTS idx_owner_choices_owner_session ON owner_choices (principal, session, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_owner_choices_owner_asker_cat ON owner_choices (principal, asker, category, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_owner_choices_dedupe ON owner_choices (dedupe_key);
+-- 从属主的选择里总结出来的经验（services/owner-lessons.ts）：什么情况、怎么办、出自哪几次选择。
+--   principal 是谁的选择；kind_key 是「动作＋碰什么＋取舍」去掉标点空格；use_as：do 照做，rank 只把推荐排到前面、仍由他本人点。
+--   档位不另存，由服务端从几个时刻看：stopped_at 有值是停用（stopped_by 是推翻它的那次选择），formal_at 有值是正式，都没有是试用；removed_at 是他删掉的时刻。
+CREATE TABLE IF NOT EXISTS owner_lessons (
+  id TEXT PRIMARY KEY,
+  principal TEXT NOT NULL CHECK (principal <> ''),
+  applies TEXT NOT NULL CHECK (applies <> ''),
+  advice TEXT NOT NULL CHECK (advice <> ''),
+  action TEXT NOT NULL CHECK (action <> ''),
+  touches TEXT NOT NULL CHECK (touches <> ''),
+  tradeoff TEXT NOT NULL CHECK (tradeoff <> ''),
+  kind_key TEXT NOT NULL CHECK (kind_key <> ''),
+  use_as TEXT NOT NULL CHECK (use_as IN ('do', 'rank')),
+  narrower_of TEXT NOT NULL DEFAULT '',
+  author TEXT NOT NULL CHECK (author <> ''),
+  created_at INTEGER NOT NULL,
+  formal_at INTEGER,
+  stopped_at INTEGER,
+  stopped_by TEXT NOT NULL DEFAULT '',
+  removed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_owner_lessons_owner_at ON owner_lessons (principal, created_at DESC, id DESC);
+-- 一条经验和一次选择的关系：source 出处、same 后来判一致、different 判不一样。同一次选择对同一条只有一行，出处自然不会再算进一致。
+--   matter 是哪件事（同一件事转了几个会话只算一次），quote 是凭哪一句：一定出自他选的那一项或者他写的字
+CREATE TABLE IF NOT EXISTS owner_lesson_links (
+  lesson_id TEXT NOT NULL REFERENCES owner_lessons (id),
+  choice_id TEXT NOT NULL CHECK (choice_id <> ''),
+  role TEXT NOT NULL CHECK (role IN ('source', 'same', 'different')),
+  matter TEXT NOT NULL CHECK (matter <> ''),
+  matter_key TEXT NOT NULL CHECK (matter_key <> ''),
+  question_key TEXT NOT NULL CHECK (question_key <> ''),
+  quote TEXT NOT NULL CHECK (quote <> ''),
+  author TEXT NOT NULL CHECK (author <> ''),
+  at INTEGER NOT NULL,
+  PRIMARY KEY (lesson_id, choice_id)
+);
+CREATE INDEX IF NOT EXISTS idx_owner_lesson_links_choice ON owner_lesson_links (choice_id);
 `);
 // 阶段八 8d：待对接清单的「出现序号」。同一条外部身份绑定后又出现在清单里，是新的一轮待决；「关注」的记账按它分轮，
 //   不靠时间（只到秒，同一秒里又出现就分不开）。每次新插入一行（主体服务是 upsert，只在真的新进清单时插入）取一个全局只增的号：

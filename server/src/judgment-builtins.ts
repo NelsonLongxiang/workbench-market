@@ -300,8 +300,8 @@ export const NARROWED: readonly NarrowedAction[] = [
   { action: 'node-session.open-list', only: ['owner'], why: '能在哪开会话只给属主本人看：里面有各台电脑的文件夹，和关掉的会话叫什么，那可能就是他说过的话' },
   { action: 'node-session.open', only: ['owner'], why: '开会话、把关掉的接着用只有属主本人能做：开出来的会话能在那台电脑上改文件、跑命令，节点上写的是他本人开的' },
   { action: 'node-session.permit', only: ['owner'], why: '会话停下来问的只有属主本人能答：动手前问的那一步批了，它就在那台电脑上照做；让他选的几题，答案写进会话，就是他选的' },
-  { action: 'mcp.grants-update-sessions', only: ['owner'], why: '进会话的工具（看清单、读、说一句）只有登录着的属主本人给得出去：别的管理员、管理口令自己也看不了会话，不能先给出去再借它的令牌看' },
-  { action: 'mcp.access-approve-sessions', only: ['owner'], why: '批准申请和直接给是同一条规矩：进会话的工具只有登录着的属主本人批得了' },
+  { action: 'mcp.grants-update-sessions', only: ['owner'], why: '进会话的工具（看清单、读、说一句）和读他的选择、写他的经验的工具，只有登录着的属主本人给得出去：别的管理员、管理口令自己也看不了，不能先给出去再借它的令牌看' },
+  { action: 'mcp.access-approve-sessions', only: ['owner'], why: '批准申请和直接给是同一条规矩：进会话的，和读他的选择、写他的经验的工具，只有登录着的属主本人批得了' },
   { action: 'node-session.model-look', only: ['owner'], why: '一个会话用哪个模型、能换成哪几个只给属主本人看' },
   { action: 'node-session.model', only: ['owner'], why: '换模型只有属主本人能做：换了从下一次请求起就用新的，也成了那台给新会话用的默认' },
   { action: 'node-session.reset-look', only: ['owner'], why: '一个会话能不能重置、会动到什么只给属主本人看：里面有它的目标，和没放回去的话' },
@@ -312,6 +312,9 @@ export const NARROWED: readonly NarrowedAction[] = [
   { action: 'node-session.file-list', only: ['owner'], why: '会话那台电脑上的文件只给属主本人看：是各处的业务材料，管理层、系统管理员也看不到；管理口令、本机命令行都不是属主本人' },
   { action: 'node-session.file-read', only: ['owner'], why: '一个文件的内容只给属主本人看，理由同上' },
   { action: 'node-session.pair', only: ['owner'], why: '给节点配「属主本人的话」「他亲手办的几样」「看会话的文件」，续看会话那一份，都只有属主本人能做：配的是谁，节点以后就把谁当成本人；管理口令、本机命令行都不是属主本人' },
+  // 从属主的选择里总结出来的经验（services/owner-lessons.ts）
+  { action: 'knowledge.lessons', only: ['owner'], why: '从属主的选择里总结出来的经验只给他本人看：每一条都带着他选了什么、写了什么；管理口令、本机命令行都不是属主本人' },
+  { action: 'knowledge.lesson-remove', only: ['owner'], why: '删掉一条经验、放回来只有属主本人能做：删过的那一类智能体不能再写' },
   // #1107 B-3 第三片：按人代办委托——签、列、撤都只认签的人本人（登录会话认出的启用的人）。
   // 委托是把本人的权限托给别人，口令、命令行、席位令牌谁来的都不算「本人」；列、撤也只看自己的（撤销只认签的人）。
   { action: 'person-delegations.list', only: ['person'], why: '代办委托的清单只认人：只列登录着的本人自己的委托。管理口令、本机命令行、席位都不是人，一律不能' },

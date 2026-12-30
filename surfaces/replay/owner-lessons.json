@@ -1,0 +1,442 @@
+{
+  "domain": "owner-lessons",
+  "what": "经验库「我的经验」：GET /api/knowledge/lessons 与 POST /api/knowledge/lessons/:id。只认同源登录着的市场属主本人，管理口令、跨站、别的人 403，未登录 401。写一条、判一条只有 MCP 工具能做，在 scripts/owner-lessons-test.mjs。response 由 scripts/route-replay-test.mjs --record 写入，不手改。",
+  "routes": ["GET /api/knowledge/lessons", "POST /api/knowledge/lessons/:id"],
+  "exempt": [{ "route": "GET /api/knowledge/lessons", "class": "invalid", "why": "这条路由不读任何参数，没有会被拒的输入", "shown_by": "owner/list" }],
+  "scenarios": [
+    {
+      "name": "owner",
+      "what": "root-admin 持属主授予，alpha 是普通员工；库里预置三次合成选择和一条出自前两次、后来判了一次不一样的经验。",
+      "env": { "ADMIN_TOKEN": "replay-synthetic-admin" },
+      "clock": "2030-01-01T00:00:00Z",
+      "fixtures": ["identity-fake"],
+      "seed": [
+        {
+          "table": "owner_choices",
+          "row": { "id": "ch_111111111111111111111111", "principal": "user:root-admin", "dedupe_key": "session-question:peer_01:session-11223341:k1:q1", "source": "session-question", "category": "session-question", "asker": "合成会话", "node": "peer_01", "session": "session-11223341", "session_name": "合成会话", "harness": "dsh", "question": "合成问题：点检做完一轮，接着做吗？", "detail": "", "options_json": "[{\"label\":\"接着做\"},{\"label\":\"先停下\"}]", "recommended": "", "advice": "", "selected_json": "[\"接着做\"]", "custom_text": "", "choice_action": "pick", "followed_rec": null, "delivered_status": "taken", "source_ref": "k1:q1", "created_at": 1893456001000 }
+        },
+        {
+          "table": "owner_choices",
+          "row": { "id": "ch_222222222222222222222222", "principal": "user:root-admin", "dedupe_key": "session-question:peer_01:session-11223342:k2:q1", "source": "session-question", "category": "session-question", "asker": "合成会话", "node": "peer_01", "session": "session-11223342", "session_name": "合成会话", "harness": "dsh", "question": "合成问题：台账补完了，往下吗？", "detail": "", "options_json": "[{\"label\":\"往下做\"},{\"label\":\"先停下\"}]", "recommended": "", "advice": "", "selected_json": "[\"往下做\"]", "custom_text": "", "choice_action": "pick", "followed_rec": null, "delivered_status": "taken", "source_ref": "k2:q1", "created_at": 1893456002000 }
+        },
+        {
+          "table": "owner_choices",
+          "row": { "id": "ch_333333333333333333333333", "principal": "user:root-admin", "dedupe_key": "session-question:peer_01:session-11223343:k3:q1", "source": "session-question", "category": "session-question", "asker": "合成会话", "node": "peer_01", "session": "session-11223343", "session_name": "合成会话", "harness": "dsh", "question": "合成问题：第三组也接着做吗？", "detail": "", "options_json": "[{\"label\":\"先停一停\"},{\"label\":\"先停下\"}]", "recommended": "", "advice": "", "selected_json": "[\"先停一停\"]", "custom_text": "", "choice_action": "pick", "followed_rec": null, "delivered_status": "taken", "source_ref": "k3:q1", "created_at": 1893456003000 }
+        },
+        {
+          "table": "owner_lessons",
+          "row": { "id": "ls_aaaaaaaaaaaaaaaaaaaaaaaa", "principal": "user:root-admin", "applies": "合成：做完一轮、没有新发现", "advice": "接着做下一组", "action": "推进", "touches": "内部草稿和表", "tradeoff": "停下来等他还是接着做", "kind_key": "推进|内部草稿和表|停下来等他|接着做", "use_as": "do", "narrower_of": "", "author": "合成助理", "created_at": 1893456002500, "formal_at": null, "stopped_at": 1893456003500, "stopped_by": "ch_333333333333333333333333", "removed_at": null }
+        },
+        {
+          "table": "owner_lesson_links",
+          "row": { "lesson_id": "ls_aaaaaaaaaaaaaaaaaaaaaaaa", "choice_id": "ch_111111111111111111111111", "role": "source", "matter": "点检", "matter_key": "点检", "question_key": "问1", "quote": "接着做", "author": "合成助理", "at": 1893456001500 }
+        },
+        {
+          "table": "owner_lesson_links",
+          "row": { "lesson_id": "ls_aaaaaaaaaaaaaaaaaaaaaaaa", "choice_id": "ch_222222222222222222222222", "role": "source", "matter": "台账", "matter_key": "台账", "question_key": "问2", "quote": "往下做", "author": "合成助理", "at": 1893456002500 }
+        },
+        {
+          "table": "owner_lesson_links",
+          "row": { "lesson_id": "ls_aaaaaaaaaaaaaaaaaaaaaaaa", "choice_id": "ch_333333333333333333333333", "role": "different", "matter": "第三组", "matter_key": "第三组", "question_key": "问3", "quote": "先停一停", "author": "合成助理", "at": 1893456003500 }
+        }
+      ],
+      "steps": [
+        {
+          "id": "list-anonymous",
+          "route": "GET /api/knowledge/lessons",
+          "class": "unauthorized",
+          "what": "未登录：401",
+          "request": { "method": "GET", "path": "/api/knowledge/lessons", "headers": { "x-forwarded-for": "192.0.2.10" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "65", "etag": "W/\"41-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": { "error": "owner_lessons_login_required", "message": "请先登录" }
+          }
+        },
+        {
+          "id": "list-admin-token",
+          "route": "GET /api/knowledge/lessons",
+          "class": "unauthorized",
+          "what": "管理口令：403",
+          "request": { "method": "GET", "path": "/api/knowledge/lessons", "headers": { "x-forwarded-for": "192.0.2.10", "x-admin-token": "replay-synthetic-admin", "sec-fetch-site": "same-origin" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "123", "etag": "W/\"7b-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": { "error": "owner_lessons_admin_token_denied", "message": "「我的经验」只给登录的本人看，管理口令看不了" }
+          }
+        },
+        {
+          "id": "list-cross-site",
+          "route": "GET /api/knowledge/lessons",
+          "class": "unauthorized",
+          "what": "跨站带属主的登录：403",
+          "request": { "method": "GET", "path": "/api/knowledge/lessons", "headers": { "x-forwarded-for": "192.0.2.10", "cookie": "session_id=fake-internal-admin-0001", "sec-fetch-site": "cross-site" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "76", "etag": "W/\"4c-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": { "error": "owner_lessons_cross_origin_denied", "message": "跨站请求被拒" }
+          }
+        },
+        {
+          "id": "list-staff",
+          "route": "GET /api/knowledge/lessons",
+          "class": "unauthorized",
+          "what": "登录着的别的人：403",
+          "request": { "method": "GET", "path": "/api/knowledge/lessons", "headers": { "x-forwarded-for": "192.0.2.10", "cookie": "session_id=fake-internal-alpha-0001", "sec-fetch-site": "same-origin" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "91", "etag": "W/\"5b-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": { "error": "「我的经验」只给市场属主本人看", "code": "owner_lessons_owner_only" }
+          }
+        },
+        {
+          "id": "list",
+          "route": "GET /api/knowledge/lessons",
+          "class": "normal",
+          "what": "属主本人：每一条连它的出处、判定",
+          "request": { "method": "GET", "path": "/api/knowledge/lessons", "headers": { "x-forwarded-for": "192.0.2.10", "cookie": "session_id=fake-internal-admin-0001", "sec-fetch-site": "same-origin" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "1335", "etag": "W/\"537-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": {
+              "lessons": [
+                {
+                  "id": "ls_aaaaaaaaaaaaaaaaaaaaaaaa",
+                  "stage": "stopped",
+                  "applies": "合成：做完一轮、没有新发现",
+                  "advice": "接着做下一组",
+                  "action": "推进",
+                  "touches": "内部草稿和表",
+                  "tradeoff": "停下来等他还是接着做",
+                  "use": "do",
+                  "how": "",
+                  "author": "合成助理",
+                  "agreed": 0,
+                  "needed": 2,
+                  "created_at": "YYYY-MM-DDThh:mm:ss.fffZ",
+                  "formal_at": null,
+                  "stopped_at": "YYYY-MM-DDThh:mm:ss.fffZ",
+                  "removed_at": null,
+                  "narrower_of": null,
+                  "links": [
+                    {
+                      "choice": "ch_111111111111111111111111",
+                      "role": "source",
+                      "matter": "点检",
+                      "quote": "接着做",
+                      "at": "YYYY-MM-DDThh:mm:ss.fffZ",
+                      "question": "合成问题：点检做完一轮，接着做吗？",
+                      "picked": ["接着做"],
+                      "wrote": "",
+                      "session_name": "合成会话",
+                      "chosen_at": "YYYY-MM-DDThh:mm:ss.fffZ"
+                    },
+                    {
+                      "choice": "ch_222222222222222222222222",
+                      "role": "source",
+                      "matter": "台账",
+                      "quote": "往下做",
+                      "at": "YYYY-MM-DDThh:mm:ss.fffZ",
+                      "question": "合成问题：台账补完了，往下吗？",
+                      "picked": ["往下做"],
+                      "wrote": "",
+                      "session_name": "合成会话",
+                      "chosen_at": "YYYY-MM-DDThh:mm:ss.fffZ"
+                    },
+                    {
+                      "choice": "ch_333333333333333333333333",
+                      "role": "different",
+                      "matter": "第三组",
+                      "quote": "先停一停",
+                      "at": "YYYY-MM-DDThh:mm:ss.fffZ",
+                      "question": "合成问题：第三组也接着做吗？",
+                      "picked": ["先停一停"],
+                      "wrote": "",
+                      "session_name": "合成会话",
+                      "chosen_at": "YYYY-MM-DDThh:mm:ss.fffZ"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "remove-anonymous",
+          "route": "POST /api/knowledge/lessons/:id",
+          "class": "unauthorized",
+          "what": "未登录删一条",
+          "request": { "method": "POST", "path": "/api/knowledge/lessons/ls_aaaaaaaaaaaaaaaaaaaaaaaa", "headers": { "x-forwarded-for": "192.0.2.10", "content-type": "application/json", "sec-fetch-site": "same-origin" }, "json": { "removed": true } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "remove-admin-token",
+          "route": "POST /api/knowledge/lessons/:id",
+          "class": "unauthorized",
+          "what": "管理口令删一条：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/knowledge/lessons/ls_aaaaaaaaaaaaaaaaaaaaaaaa",
+            "headers": { "x-forwarded-for": "192.0.2.10", "x-admin-token": "replay-synthetic-admin", "content-type": "application/json", "sec-fetch-site": "same-origin" },
+            "json": { "removed": true }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "123", "etag": "W/\"7b-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": { "error": "owner_lessons_admin_token_denied", "message": "「我的经验」只给登录的本人看，管理口令看不了" }
+          }
+        },
+        {
+          "id": "remove-cross-site",
+          "route": "POST /api/knowledge/lessons/:id",
+          "class": "unauthorized",
+          "what": "跨站带属主的登录：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/knowledge/lessons/ls_aaaaaaaaaaaaaaaaaaaaaaaa",
+            "headers": { "x-forwarded-for": "192.0.2.10", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "sec-fetch-site": "cross-site" },
+            "json": { "removed": true }
+          },
+          "response": { "status": 403, "type": "application/json; charset=utf-8", "headers": { "content-length": "36", "etag": "W/\"24-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "跨源写操作被拒绝" } }
+        },
+        {
+          "id": "remove-staff",
+          "route": "POST /api/knowledge/lessons/:id",
+          "class": "unauthorized",
+          "what": "登录着的别的人：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/knowledge/lessons/ls_aaaaaaaaaaaaaaaaaaaaaaaa",
+            "headers": { "x-forwarded-for": "192.0.2.10", "cookie": "session_id=fake-internal-alpha-0001", "content-type": "application/json", "sec-fetch-site": "same-origin" },
+            "json": { "removed": true }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "remove-more",
+          "route": "POST /api/knowledge/lessons/:id",
+          "class": "invalid",
+          "what": "多写一项：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/knowledge/lessons/ls_aaaaaaaaaaaaaaaaaaaaaaaa",
+            "headers": { "x-forwarded-for": "192.0.2.10", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "sec-fetch-site": "same-origin" },
+            "json": { "removed": true, "stage": "formal" }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "88", "etag": "W/\"58-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": { "error": "只收 removed：true 删掉，false 放回来", "code": "owner_lesson_invalid" }
+          }
+        },
+        {
+          "id": "remove-unknown",
+          "route": "POST /api/knowledge/lessons/:id",
+          "class": "invalid",
+          "what": "没有这一条：404",
+          "request": {
+            "method": "POST",
+            "path": "/api/knowledge/lessons/ls_bbbbbbbbbbbbbbbbbbbbbbbb",
+            "headers": { "x-forwarded-for": "192.0.2.10", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "sec-fetch-site": "same-origin" },
+            "json": { "removed": true }
+          },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "65", "etag": "W/\"41-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": { "error": "没有这一条经验", "code": "owner_lesson_not_found" }
+          }
+        },
+        {
+          "id": "remove-bad-id",
+          "route": "POST /api/knowledge/lessons/:id",
+          "class": "invalid",
+          "what": "编号写法不对：404",
+          "request": {
+            "method": "POST",
+            "path": "/api/knowledge/lessons/nope",
+            "headers": { "x-forwarded-for": "192.0.2.10", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "sec-fetch-site": "same-origin" },
+            "json": { "removed": true }
+          },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "65", "etag": "W/\"41-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": { "error": "没有这一条经验", "code": "owner_lesson_not_found" }
+          }
+        },
+        {
+          "id": "remove",
+          "route": "POST /api/knowledge/lessons/:id",
+          "class": "normal",
+          "what": "删掉：写着几时删的，出处还在",
+          "request": {
+            "method": "POST",
+            "path": "/api/knowledge/lessons/ls_aaaaaaaaaaaaaaaaaaaaaaaa",
+            "headers": { "x-forwarded-for": "192.0.2.10", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "sec-fetch-site": "same-origin" },
+            "json": { "removed": true }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "1369", "etag": "W/\"559-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": {
+              "removed": true,
+              "lesson": {
+                "id": "ls_aaaaaaaaaaaaaaaaaaaaaaaa",
+                "stage": "stopped",
+                "applies": "合成：做完一轮、没有新发现",
+                "advice": "接着做下一组",
+                "action": "推进",
+                "touches": "内部草稿和表",
+                "tradeoff": "停下来等他还是接着做",
+                "use": "do",
+                "how": "",
+                "author": "合成助理",
+                "agreed": 0,
+                "needed": 2,
+                "created_at": "YYYY-MM-DDThh:mm:ss.fffZ",
+                "formal_at": null,
+                "stopped_at": "YYYY-MM-DDThh:mm:ss.fffZ",
+                "removed_at": "YYYY-MM-DDThh:mm:ss.fffZ",
+                "narrower_of": null,
+                "links": [
+                  {
+                    "choice": "ch_111111111111111111111111",
+                    "role": "source",
+                    "matter": "点检",
+                    "quote": "接着做",
+                    "at": "YYYY-MM-DDThh:mm:ss.fffZ",
+                    "question": "合成问题：点检做完一轮，接着做吗？",
+                    "picked": ["接着做"],
+                    "wrote": "",
+                    "session_name": "合成会话",
+                    "chosen_at": "YYYY-MM-DDThh:mm:ss.fffZ"
+                  },
+                  {
+                    "choice": "ch_222222222222222222222222",
+                    "role": "source",
+                    "matter": "台账",
+                    "quote": "往下做",
+                    "at": "YYYY-MM-DDThh:mm:ss.fffZ",
+                    "question": "合成问题：台账补完了，往下吗？",
+                    "picked": ["往下做"],
+                    "wrote": "",
+                    "session_name": "合成会话",
+                    "chosen_at": "YYYY-MM-DDThh:mm:ss.fffZ"
+                  },
+                  {
+                    "choice": "ch_333333333333333333333333",
+                    "role": "different",
+                    "matter": "第三组",
+                    "quote": "先停一停",
+                    "at": "YYYY-MM-DDThh:mm:ss.fffZ",
+                    "question": "合成问题：第三组也接着做吗？",
+                    "picked": ["先停一停"],
+                    "wrote": "",
+                    "session_name": "合成会话",
+                    "chosen_at": "YYYY-MM-DDThh:mm:ss.fffZ"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": "restore",
+          "route": "POST /api/knowledge/lessons/:id",
+          "class": "normal",
+          "what": "放回来：还是原来那一档",
+          "request": {
+            "method": "POST",
+            "path": "/api/knowledge/lessons/ls_aaaaaaaaaaaaaaaaaaaaaaaa",
+            "headers": { "x-forwarded-for": "192.0.2.10", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "sec-fetch-site": "same-origin" },
+            "json": { "removed": false }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "1348", "etag": "W/\"544-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": {
+              "removed": false,
+              "lesson": {
+                "id": "ls_aaaaaaaaaaaaaaaaaaaaaaaa",
+                "stage": "stopped",
+                "applies": "合成：做完一轮、没有新发现",
+                "advice": "接着做下一组",
+                "action": "推进",
+                "touches": "内部草稿和表",
+                "tradeoff": "停下来等他还是接着做",
+                "use": "do",
+                "how": "",
+                "author": "合成助理",
+                "agreed": 0,
+                "needed": 2,
+                "created_at": "YYYY-MM-DDThh:mm:ss.fffZ",
+                "formal_at": null,
+                "stopped_at": "YYYY-MM-DDThh:mm:ss.fffZ",
+                "removed_at": null,
+                "narrower_of": null,
+                "links": [
+                  {
+                    "choice": "ch_111111111111111111111111",
+                    "role": "source",
+                    "matter": "点检",
+                    "quote": "接着做",
+                    "at": "YYYY-MM-DDThh:mm:ss.fffZ",
+                    "question": "合成问题：点检做完一轮，接着做吗？",
+                    "picked": ["接着做"],
+                    "wrote": "",
+                    "session_name": "合成会话",
+                    "chosen_at": "YYYY-MM-DDThh:mm:ss.fffZ"
+                  },
+                  {
+                    "choice": "ch_222222222222222222222222",
+                    "role": "source",
+                    "matter": "台账",
+                    "quote": "往下做",
+                    "at": "YYYY-MM-DDThh:mm:ss.fffZ",
+                    "question": "合成问题：台账补完了，往下吗？",
+                    "picked": ["往下做"],
+                    "wrote": "",
+                    "session_name": "合成会话",
+                    "chosen_at": "YYYY-MM-DDThh:mm:ss.fffZ"
+                  },
+                  {
+                    "choice": "ch_333333333333333333333333",
+                    "role": "different",
+                    "matter": "第三组",
+                    "quote": "先停一停",
+                    "at": "YYYY-MM-DDThh:mm:ss.fffZ",
+                    "question": "合成问题：第三组也接着做吗？",
+                    "picked": ["先停一停"],
+                    "wrote": "",
+                    "session_name": "合成会话",
+                    "chosen_at": "YYYY-MM-DDThh:mm:ss.fffZ"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

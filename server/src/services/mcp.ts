@@ -257,6 +257,13 @@ export class McpService extends Service {
     return db.prepare('INSERT INTO mcp_grant_audit (session_id, request_id, action, actor, grants_before, grants_after, note) VALUES (?, ?, ?, ?, ?, ?, ?)').run(sessionId, requestId, action, actor, before, after, note);
   }
 
+  /** 这一项是谁给出去的：留痕里最近一次把它加进来的经手人。改授权和写留痕在同一个事务里，留痕只增不改 */
+  grantedBy(sessionId: number, tool: string): string | undefined {
+    const rows = db.prepare('SELECT actor, grants_before, grants_after FROM mcp_grant_audit WHERE session_id = ? ORDER BY id DESC').all(sessionId) as { actor: string; grants_before: string; grants_after: string }[];
+    const has = (list: string): boolean => (JSON.parse(list) as unknown[]).includes(tool);
+    return rows.find((r) => has(r.grants_after) && !has(r.grants_before))?.actor;
+  }
+
   // ---- 以下原文自 index.ts 的 /api/mcp/access-requests/:id/approve、reject 搬入：批准、驳回各自的事务语句（两处相同，合成一组） ----
   accessTxBegin() {
     db.exec('BEGIN IMMEDIATE');

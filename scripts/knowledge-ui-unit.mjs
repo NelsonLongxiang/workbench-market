@@ -2,6 +2,7 @@
 /** 经验库页（web/src/knowledge-view.ts）的纯函数单测：四类的先后和说法、认不出的类别不露代号；读接口（#717）的应答怎么读、状态和读不到怎么说。数据都是合成的。 */
 import { KNOWLEDGE_EMPTY, KNOWLEDGE_FORBIDDEN, KNOWLEDGE_INTRO, KNOWLEDGE_KINDS, SOURCE_DEGRADED, SOURCE_NOT_CONNECTED, SOURCE_NOT_READY, asItem, asList, countsOf, emptyKindText, itemsOf, kindLabel, problemOf, safeUrl, stanceLabel, statusOf, tabFromQuery, NO_DEPT, asProjectDepts, effectiveSuggestion, groupProjectDepts, isReviewProcessProject, projectDeptLogLine, projectDeptSaveError, projectDeptText, projectDeptsProblem, projectDeptsSummary, suggestDepartmentForProject } from '../web/src/knowledge-view.ts';
 import { asChoiceItem, asChoiceList, choiceOutcomePreview, choicesProblem, followBadge, followComparisonText, sessionDisplay } from '../web/src/owner-choices-view.ts';
+import { STAGES, asLessons, countText, groupOf, inGroup, laterOf, lessonAt, lessonsProblem, roleText, saysOf, sourcesOf, useText } from '../web/src/owner-lessons-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -137,6 +138,24 @@ ok('我的选择列表整形：坏行丢掉，会话名不露原始编号，推�
   && choicesProblem(403)?.retry === false
   && choicesProblem(500)?.retry === true
   && choicesProblem(200) === null);
+
+// 「我的经验」：档位由服务端给，页面只管怎么说、怎么分
+const link = (role, more = {}) => ({ choice: `ch_${role}${more.n ?? 1}`, role, matter: '合成的一件事', quote: '接着做', at: '2026-12-02T00:00:00.000Z', question: '做完一轮，接着做吗？', picked: ['接着做'], wrote: '', session_name: null, chosen_at: '2026-12-01T00:00:00.000Z', ...more });
+const lesson = (id, stage, more = {}) => ({ id, stage, applies: `情况${id}`, advice: '接着做', action: '推进', touches: '内部草稿和表', tradeoff: '停下来等他还是接着做', use: 'do', how: '当参考。', author: '合成助理', agreed: 0, needed: 2, created_at: '2026-12-01T00:00:00.000Z', formal_at: null, stopped_at: null, removed_at: null, narrower_of: null, links: [link('source'), link('source', { n: 2 })], ...more });
+const LS = asLessons({ lessons: [lesson('a', 'stopped'), lesson('b', 'trial'), lesson('c', 'formal', { removed_at: '2026-12-03T00:00:00.000Z', how: '照做。' }), lesson('d', 'away'), lesson('e', 'formal'), lesson('f', 'formal', { use: 'rank' }),
+  lesson('g', 'weird'), { ...lesson('h', 'trial'), applies: ' ' }, { ...lesson('', 'trial') }, null] });
+ok('经验：认不出档位的、没写情况的、没有编号的都丢掉；别的样子不对的应答当一条都没有', LS.map((x) => x.id).join('') === 'abcdef' && asLessons(null).length === 0 && asLessons({ lessons: 'x' }).length === 0);
+ok('在用的：正式的在前，再是试用的；不在用的：收起来的、停用的、他删掉的。删掉的不管原来哪一档都算不在用，也不再带着交给智能体的话',
+  inGroup(LS, 'use').map((x) => x.id).join('') === 'efb' && inGroup(LS, 'rest').map((x) => x.id).join('') === 'dac' && LS.every((x) => inGroup(LS, groupOf(x)).includes(x)) && LS[2].stage === 'removed' && LS[2].how === '');
+ok('碰到要他本人点的：正式了也写明仍由他点，不写照着做；没写清能不能照做的，当成要他点的',
+  useText(LS[4]) === '照着做' && saysOf(LS[4]) === STAGES.formal.says && useText(LS[5]) === '仍由你点' && saysOf(LS[5]).includes('仍由你点') && !saysOf(LS[5]).includes('照着做') && asLessons({ lessons: [lesson('i', 'formal', { use: undefined })] })[0].asks && useText(LS[1]) === '当参考' && ['a', 'c', 'd'].every((id) => useText(LS.find((x) => x.id === id)) === ''));
+const [judged] = asLessons({ lessons: [lesson('j', 'stopped', { links: [link('source'), link('same', { n: 1, counted: true }), link('same', { n: 2, counted: false }), link('different'), link('weird'), { role: 'same' }] })] });
+ok('后来又选过的：不一样的摆最前，再是一致的，同一件事不另算的在最后；样子不对的不摆', laterOf(judged).map((l) => l.choice).join() === 'ch_different1,ch_same1,ch_same2' && sourcesOf(judged).length === 1
+  && laterOf(judged).map((l) => roleText(l).text).join() === '不一样,一致,一致，同一件事不另算');
+const tell = (stage, more) => countText(asLessons({ lessons: [lesson('k', stage, more)] })[0]);
+ok('清单上那一行：试用的写还差几件，正式的写后来几件一致，停用的写有一次不一样',
+  tell('trial') === '出自 2 次选择，再有 2 件一致转正式' && tell('trial', { agreed: 1 }) === '出自 2 次选择，后来 1 件事一致，再有 1 件一致转正式' && tell('formal', { agreed: 2 }) === '出自 2 次选择，后来 2 件事一致' && tell('stopped', { agreed: 1 }) === '出自 2 次选择，后来有一次不一样' && tell('away') === '出自 2 次选择');
+ok('经验的地址；读不到各有说法，只有值得再试的才给再试', lessonAt('ls_a&b') === '/knowledge?k=lessons&lesson=ls_a%26b' && lessonsProblem(200) === null && !lessonsProblem(401).retry && !lessonsProblem(403).retry && lessonsProblem(403).text.includes('市场属主本人') && lessonsProblem(0).retry && lessonsProblem(500).retry);
 
 console.log(`\nknowledge-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

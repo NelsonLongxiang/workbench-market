@@ -1,11 +1,13 @@
 /** 经验库「我的选择」面板：一行一条，新的在上，按名字找、按会话筛，点开右栏看全。
  *  全页只用鼠标即可走完，只为桌面端设计；全部色彩使用已有设计令牌；页面不出现任何内部代号。 */
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Alert, Button, Card, Empty, Input, List, Select, Skeleton, Space, Tag, Typography } from 'antd';
 import { CheckCircleOutlined, CloseCircleOutlined, SearchOutlined } from '@ant-design/icons';
 import RelTime from '../../components/RelTime';
-import { getOwnerChoices } from '../../api';
+import { getOwnerChoice, getOwnerChoices } from '../../api';
 import {
+  asChoiceItem,
   asChoiceList,
   askerDisplay,
   choiceOutcomePreview,
@@ -17,6 +19,7 @@ import {
   type OwnerChoiceItem,
   type OwnerChoiceListData,
 } from '../../owner-choices-view';
+import { lessonAt } from '../../owner-lessons-view';
 
 const PAGE_SIZE = 10;
 
@@ -149,10 +152,14 @@ export default function OwnerChoicesPanel({
   selectedId,
   onSelect,
   onCountChange,
+  from,
 }: {
   selectedId: string | null;
-  onSelect: (id: string) => void;
+  /** 换了一条；翻页、换筛选时是 null：右边回到那一页的头一条 */
+  onSelect: (id: string | null) => void;
   onCountChange?: (n: number) => void;
+  /** 从哪一条经验点过来的：上面留一个回去的口子 */
+  from: string | null;
 }) {
   const [searchInput, setSearchInput] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
@@ -164,9 +171,11 @@ export default function OwnerChoicesPanel({
 
   const currentCursor = cursorStack.length > 0 ? cursorStack[cursorStack.length - 1] : '';
 
-  const resetPaging = useCallback(() => {
-    setCursorStack([]);
-  }, []);
+  const turnTo = useCallback((next: (was: string[]) => string[]) => {
+    setCursorStack(next);
+    onSelect(null);
+  }, [onSelect]);
+  const resetPaging = useCallback(() => turnTo(() => []), [turnTo]);
 
   useEffect(() => {
     let active = true;
@@ -189,6 +198,20 @@ export default function OwnerChoicesPanel({
     });
     return () => { active = false; };
   }, [appliedSearch, sessionFilter, sourceFilter, currentCursor, retry, onCountChange]);
+
+  const items = state.phase === 'ok' ? state.data.items : [];
+  // 地址指着的那一次不在这一页（从一条经验点过来的，常常是很早以前选的）：单独读它，不拿头一条顶替
+  const far = state.phase === 'ok' && selectedId && !items.some((x) => x.id === selectedId) ? selectedId : '';
+  const [lone, setLone] = useState<{ id: string; status: number; item: OwnerChoiceItem | null } | null>(null);
+  useEffect(() => {
+    if (!far) return;
+    let active = true;
+    setLone(null);
+    void getOwnerChoice(far).then((r) => {
+      if (active) setLone({ id: far, status: r.status, item: r.status === 200 ? asChoiceItem((r.body as { choice?: unknown } | null)?.choice) : null });
+    });
+    return () => { active = false; };
+  }, [far, retry]);
 
   const applySearch = (val: string) => {
     resetPaging();
@@ -219,8 +242,7 @@ export default function OwnerChoicesPanel({
   }
 
   const data = state.phase === 'ok' ? state.data : null;
-  const items = data?.items ?? [];
-  const activeItem = items.find((x) => x.id === selectedId) ?? items[0] ?? null;
+  const activeItem = far ? (lone?.id === far ? lone.item : null) : items.find((x) => x.id === selectedId) ?? items[0] ?? null;
 
   const sessionOptions = [
     { value: '', label: '全部会话' },
@@ -328,14 +350,14 @@ export default function OwnerChoicesPanel({
                   <Typography.Text type="secondary">第 {cursorStack.length + 1} 页 · 共 {data?.total ?? 0} 条</Typography.Text>
                   <Button
                     disabled={cursorStack.length === 0}
-                    onClick={() => setCursorStack((prev) => prev.slice(0, -1))}
+                    onClick={() => turnTo((prev) => prev.slice(0, -1))}
                     data-testid="kn-choices-prev"
                   >
                     上一页
                   </Button>
                   <Button
                     disabled={!data?.next_cursor}
-                    onClick={() => { if (data?.next_cursor) setCursorStack((prev) => [...prev, data.next_cursor!]); }}
+                    onClick={() => { const next = data?.next_cursor; if (next) turnTo((prev) => [...prev, next]); }}
                     data-testid="kn-choices-next"
                   >
                     下一页
@@ -345,7 +367,11 @@ export default function OwnerChoicesPanel({
             </Space>
           </div>
           <section className="wm-one-detail wm-wi-detail" aria-label="这条选择的详情" data-testid="kn-choices-detail-pane">
-            {activeItem && <ChoiceDetail item={activeItem} />}
+            {from && selectedId && <div className="wm-kn-panel-head"><Link to={lessonAt(from)} className="wm-tap" data-back data-testid="kn-choice-back">← 回到那条经验</Link></div>}
+            {activeItem ? <ChoiceDetail item={activeItem} />
+              : lone?.id === far
+                ? <Alert type="warning" showIcon data-testid="kn-choice-missing" message={lone.status === 404 ? '没有这一次选择。' : '这一次暂时读不到。'} action={lone.status === 404 ? undefined : <Button onClick={() => setRetry((n) => n + 1)}>再试一次</Button>} />
+                : <Skeleton active paragraph={{ rows: 5 }} />}
           </section>
         </div>
       )}

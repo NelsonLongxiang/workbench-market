@@ -26,34 +26,37 @@ const VALID_SOURCES = new Set<string>(['session-question', 'draft-todo', 'attent
 const SELF_ONLY_LIST = '只认同源登录的本人，只返回本人的选择记录；管理口令、智能体令牌、本机命令行、跨站一律拒绝';
 const SELF_ONLY_READ = '只认同源登录的本人，只返回本人的那一条；别人的与不存在的一律回 404';
 
-export function registerOwnerChoiceRoutes(app: HttpService, deps: OwnerChoiceRouteDeps): void {
-  const { wrap } = deps;
-  const choices = () => svc<OwnerChoiceService>('ownerChoices');
-
-  async function selfOnly(req: express.Request, res: express.Response): Promise<string | null> {
+/** 只给登录着的本人的几页共用（「我的选择」「我的经验」）：不是的已经回了，返回 null。code 是应答代号的前半截，page 是页上那一格的名字 */
+export function selfOnlyFor(crossOriginDenied: OwnerChoiceRouteDeps['crossOriginDenied'], code: string, page: string) {
+  return async (req: express.Request, res: express.Response): Promise<string | null> => {
     res.set('Cache-Control', 'private, no-store');
     res.vary('Cookie');
     res.vary('X-Admin-Token');
     res.vary('Authorization');
-    if (deps.crossOriginDenied(req)) {
-      res.status(403).json({ error: 'owner_choices_cross_origin_denied', message: '跨站请求被拒' });
+    if (crossOriginDenied(req)) {
+      res.status(403).json({ error: `${code}_cross_origin_denied`, message: '跨站请求被拒' });
       return null;
     }
     if (typeof req.headers['x-admin-token'] === 'string' && req.headers['x-admin-token'].trim() !== '') {
-      res.status(403).json({ error: 'owner_choices_admin_token_denied', message: '「我的选择」只给登录的本人看，管理口令看不了' });
+      res.status(403).json({ error: `${code}_admin_token_denied`, message: `${page}只给登录的本人看，管理口令看不了` });
       return null;
     }
     if (typeof req.headers.authorization === 'string' && req.headers.authorization.trim() !== '') {
-      res.status(403).json({ error: 'owner_choices_token_denied', message: '「我的选择」只给登录的本人看，令牌看不了' });
+      res.status(403).json({ error: `${code}_token_denied`, message: `${page}只给登录的本人看，令牌看不了` });
       return null;
     }
     const { principal } = await requestPerson(req);
     if (!principal) {
-      res.status(401).json({ error: 'owner_choices_login_required', message: '请先登录' });
+      res.status(401).json({ error: `${code}_login_required`, message: '请先登录' });
       return null;
     }
     return principal;
-  }
+  };
+}
+
+export function registerOwnerChoiceRoutes(app: HttpService, deps: OwnerChoiceRouteDeps): void {
+  const { wrap } = deps;
+  const choices = () => svc<OwnerChoiceService>('ownerChoices'), selfOnly = selfOnlyFor(deps.crossOriginDenied, 'owner_choices', '「我的选择」');
 
   app.get('/api/knowledge/choices', { action: 'knowledge.choices-list', kind: 'read', unauthenticated: 401, statusNotVerdict: SELF_ONLY_LIST }, wrap(async (req, res) => {
     const principal = await selfOnly(req, res);

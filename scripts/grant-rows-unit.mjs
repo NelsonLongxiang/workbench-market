@@ -33,9 +33,9 @@ console.log('一、名字和分组');
   ok('能给的每个工具正好在一行里', same(listed, givable(all).map((t) => t.name)) && new Set(listed).size === listed.length);
   ok('台上的、不用给的、只凭委托的，一个都不摆出来', all.filter((t) => t.bench_scoped).length > 20 && all.filter((t) => t.bench_scoped || t.always_allowed || t.delegated_only).every((t) => !listed.includes(t.name)));
   ok('外接的一个上游一行，写它自己的名字和头一句说明；没归类的在「别的」里', row('up-syn')?.title === '外接：syn' && row('up-syn').items[0].says === 'look' && row('up-syn').items[0].hint === '看一眼。' && same(row('other').items.map((x) => x.tool), ['brand_new', 'odd_kind']));
-  const other = toolRows(all, false), six = ['session_list', 'session_read', 'session_watch_list', 'session_say', 'session_watch_note', 'session_watch_add_rounds'];
-  ok('来改的不是属主本人：只有他给得出去的那一组不摆，也不混进「别的」，别的组一个不少', same(row('session').items.map((x) => x.tool), six) && other.map((r) => r.key).join() === rows.map((r) => r.key).filter((k) => k !== 'session').join() && !other.some((r) => r.items.some((x) => six.includes(x.tool))));
-  ok('它已经有的，别人看得到、收得回，写明只有属主本人给得出去', strays(['session_say', 'use_url'], other).join() === 'session_say' && /只有属主本人给得出去/.test(strayText('session_say', all)) && !strays(['session_say'], rows).length);
+  const other = toolRows(all, false), six = ['session_list', 'session_read', 'session_watch_list', 'session_say', 'session_watch_note', 'session_watch_add_rounds'], four = ['owner_choice_list', 'owner_lesson_list', 'owner_lesson_write', 'owner_lesson_judge'];
+  ok('来改的不是属主本人：只有他给得出去的那两组不摆，也不混进「别的」，别的组一个不少', same(row('session').items.map((x) => x.tool), six) && same(row('lesson').items.map((x) => x.tool), four) && other.map((r) => r.key).join() === rows.map((r) => r.key).filter((k) => !['session', 'lesson'].includes(k)).join() && !other.some((r) => r.items.some((x) => [...six, ...four].includes(x.tool))));
+  ok('它已经有的，别人看得到、收得回，写明只有属主本人给得出去', strays(['session_say', 'use_url', 'owner_lesson_write'], other).join() === 'session_say,owner_lesson_write' && ['session_say', 'owner_lesson_write'].every((t) => /只有属主本人给得出去/.test(strayText(t, all))) && !strays(['session_say', 'owner_lesson_write'], rows).length);
   ok('每一组里先看的、再改的、最后管理的', TOOL_GROUPS.every((g) => { const n = Object.keys(g.says).map((t) => ['read', 'write', 'admin'].indexOf(kind.get(t))); return n.every((x, i) => x >= 0 && (i === 0 || x >= n[i - 1])); }));
 }
 
@@ -46,8 +46,8 @@ console.log('二、挡位');
   ok('没写明是哪类的，只在「全给」和「挑几个」里', !tokensAt(row('other'), 'write').includes('odd_kind') && tokensAt(row('other'), 'all').includes('odd_kind'));
   ok('没有那一类的不出那一挡；只有一样的不出「挑几个」', levelsOf(row('design')).join() === 'none,read' && levelsOf(row('change')).join() === 'none,read,write,some' && levelsOf(row('up-kb')).join() === 'none,read' && levelsOf(row('card')).join() === 'none,read,write,all,some');
   ok('「全部一起」的「只看」「能改」里没有管理类', ['read', 'write'].every((l) => tokensAt(everyRow(rows), l).every((t) => all.find((x) => x.name === t).category !== 'admin')) && tokensAt(everyRow(rows), 'write').length > 15);
-  const every = everyRow(rows), six = tokensAt(row('session'), 'write');
-  ok('进会话的要单独给：「全部一起」给到哪一挡都不带上它，已经给了的不动；换成「不给」才一起收回；那一行写明不带哪一组，没摆出来的不提', every.note.includes('还有「进会话」') && !everyRow(toolRows(all, false)).note.includes('进会话') && six.length === 6 && ['read', 'write', 'all'].every((l) => !setLevel(every, l, []).some((t) => six.includes(t)) && same(setLevel(every, l, six).filter((t) => six.includes(t)), six)) && setLevel(every, 'none', six).length === 0);
+  const every = everyRow(rows), ten = ['session', 'lesson'].flatMap((k) => tokensAt(row(k), 'write')), less = everyRow(toolRows(all, false)).note;
+  ok('进会话的、读他的选择的要单独给：「全部一起」给到哪一挡都不带上，已经给了的不动；换成「不给」才一起收回；那一行写明不带哪几组，没摆出来的不提', every.note.includes('还有「进会话」「属主的选择和经验」') && !/进会话|经验/.test(less) && ten.length === 10 && ['read', 'write', 'all'].every((l) => !setLevel(every, l, []).some((t) => ten.includes(t)) && same(setLevel(every, l, ten).filter((t) => ten.includes(t)), ten)) && setLevel(every, 'none', ten).length === 0);
 }
 {
   // 名单里混着各种写法：别的行的、只给到一张台的、删了的台的、下线的工具、没连上的上游
