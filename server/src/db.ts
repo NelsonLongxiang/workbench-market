@@ -2746,6 +2746,33 @@ CREATE INDEX IF NOT EXISTS idx_session_watches_enabled ON session_watches (enabl
 addColumnIfMissing('session_watches', "last_said_by TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('session_watches', 'last_said_at INTEGER');
 
+// 会话「帮我盯」代办加轮记录（services/session-watches.ts）：先占名额（pending）再发往节点，
+// 结果不明（unknown）按占用算、不重送；明确拒绝（refused）释放名额但保留留痕。
+// 两个部分唯一索引在库层兜底：同一会话同时至多一条 pending；同一北京时间自然日每个序号（1..3）至多占一次。
+db.exec(`
+CREATE TABLE IF NOT EXISTS session_watch_round_adds (
+  id TEXT PRIMARY KEY,
+  mcp_session INTEGER NOT NULL,
+  author TEXT NOT NULL CHECK (author <> ''),
+  node TEXT NOT NULL CHECK (node <> ''),
+  session TEXT NOT NULL CHECK (session <> ''),
+  day_key TEXT NOT NULL CHECK (day_key <> ''),
+  day_seq INTEGER NOT NULL CHECK (day_seq >= 1 AND day_seq <= 3),
+  rounds INTEGER NOT NULL DEFAULT 20 CHECK (rounds > 0),
+  achievement TEXT NOT NULL CHECK (achievement <> ''),
+  achievement_seq INTEGER NOT NULL CHECK (achievement_seq >= 0),
+  baseline_seq INTEGER NOT NULL CHECK (baseline_seq >= 0),
+  state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'sent', 'unknown', 'refused')),
+  result TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_session_watch_round_adds_day ON session_watch_round_adds (node, session, day_key, created_at);
+CREATE INDEX IF NOT EXISTS idx_session_watch_round_adds_session ON session_watch_round_adds (node, session, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_session_watch_round_adds_inflight ON session_watch_round_adds (node, session) WHERE state = 'pending';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_session_watch_round_adds_slot ON session_watch_round_adds (node, session, day_key, day_seq) WHERE state IN ('pending', 'sent', 'unknown');
+`);
+
 // 只读存档（清退旧对象时用）：一次清退一行，subject 写清退的是什么，payload 是清退前那几张表的全部行（JSON，代码生成），
 //   payload_sha256 是 payload 的摘要，row_counts 是各表行数。只增不改（下面三条触发器；启动自检核对它们在，见 APPEND_ONLY_TRIGGERS），
 //   删不掉，编号也就不会被重用（所以不用 AUTOINCREMENT）。

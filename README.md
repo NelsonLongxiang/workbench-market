@@ -496,7 +496,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   delegated-create.ts（#1107 问二：work_create 凭当前有效的 work:create 委托代建事项，沿用本人权限和幂等。事项标记助理代建，待过目时创建人可经独立的 withdraw 路由撤回。）
   work-mcp-tools.ts（上面两个 MCP 工具的声明）
   session-draft-mcp-tools.ts（放给市场属主、等他点的三个 MCP 工具的声明，登记过的智能体都能用：放、看自己放的、收回；规则在 services/session-drafts.ts）
-  session-agent-mcp-tools.ts（智能体用自己的名字看各节点的会话、对会话说一句、看「帮我盯」名单与写看过记录的五个 MCP 工具的声明；规则在 services/session-agents.ts 与 services/session-watches.ts）
+  session-agent-mcp-tools.ts（智能体用自己的名字看各节点的会话、对会话说一句、看「帮我盯」名单、写看过记录与按条件替属主加轮数的六个 MCP 工具的声明；规则在 services/session-agents.ts 与 services/session-watches.ts）
   attention-via.ts（「关注」卡片经 answer_via 直接调来源路由时也记进「关注」的答复账：请求体带 from_attention、这一条此刻在这个人的「关注」里、动作成功才补记一行，记不上只告警不回滚；同样接受 remember，判定和写入与答复入口同一处·别处直接调的照旧不记账）
   bench-retention-triggers.ts（#994 路线 B：清旧表的改写守卫，SQLite 触发器与 PostgreSQL 函数加触发器成对生成，开台库时执行；已守 bs_dataset_versions、bs_view_versions、bs_snapshot_rows、bs_changes、bs_writes 整行与 bs_snapshots 除 reason 外各列，这六张表另拒用同一个键覆盖式插入，删除不拦；口径 docs/data-views.md §14）
   bench-card-delete.ts（删一张卡片时连带它的台库：台库里有数据时要持管理层授予（或本机命令行）并带 confirm_bench_data，只有管理口令、系统管理员身份、MCP 会话的一律 409，409 只给规模·删前备份进 bench-stores/.deleted/ 留 30 天·台的登记、授予、卡片在一个事务里删，之后删库文件、清 Redis 键，清不掉的由清扫补）
@@ -674,6 +674,7 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   session-page.ts（节点给的会话一页：照认得的字段重写一遍再交出去，有一处对不上就整页不要；0.8.28 以前的节点只给说的话，换成同样的写法；智能体替属主说的写明是谁，宿主加在前面的说明单独放）
   conversation-work-decisions.ts（在本人助理会话输入 /放行 wi_ID、/验收 wi_ID 或 /退回 wi_ID： 理由，按当前事项权限执行，每条原话和处理结果一同记账。放行回执给出 /撤回放行 <指令编号>，约 30 秒内且投递尚未开始可恢复待放行。验收及退回沿用已有事项状态迁移。）
   owner-voice.ts（属主本人的话：他登录后亲手发的，用单独一份委托送，写明是他本人。每句都核人、核页面来源、核节点；配对的人不是他、节点不认、节点没说清的，都不算本人说的。用那份委托的都从这里走，每次发之前再核一遍）
+  owner-deputy.ts（属主授权的代办发话：单独一份 session.owner-deputy 委托，供「帮我盯」轮数用完、有新成果时替属主加 20 轮使用）
   owner-hands.ts（属主亲手办的几样一份委托：本人的话、换模型、重置，他在那台点一次「允许」就齐，管一年、能单独收回；看会话、替人说话那一份不并进来）
   session-model.ts（一个会话用哪个模型、想多深：看有哪几个能换、换一个，只认他本人亲手点的；放行哪几家由部署定）
   session-files.ts（看会话的文件：单独一份委托，只能看，能单独收回；文件夹外面、会话亲手交给他的，另要更大的一份。一个路径是什么、一个文件的字节，边收边给，不入库、不进日志，一律按附件给）
@@ -681,7 +682,7 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   session-open.ts（从网页上开会话、把关掉的接着用、批它动手前问的一步：能开在哪由节点说，只认他本人亲手点的；文件夹、名字只交给他的页面，不入库、不进日志）
   session-drafts.ts（智能体替属主拟好、等他点「发出」的话：谁拟的照令牌认，只能放、看、收回自己放的；属主点了才送，先占住再送，没送成放回去；三天过期，正文过后清掉，发没发、改没改过一直留着）
   session-agents.ts（智能体带着自己的令牌看会话清单、读一个会话、对它说一句：在节点上记成代办、写它自己的名字，每一句先记一笔再发，像令牌密码的一截遮住）
-  session-watches.ts（会话「帮我盯」：按节点＋会话全号一行，只有属主本人能开关，登记过的智能体只能读名单、写看过记录，关掉以后写入被拒）
+  session-watches.ts（会话「帮我盯」：按节点＋会话全号一行，只有属主本人能开关，登记过的智能体只能读名单、写看过记录、按条件替属主加轮数，关掉以后写入和加轮均被拒）
   node-delegate.ts（市场向节点配对、取用限定范围属主委托的公用部分：钉住对端、名片复核、配对、凭据库条目、带代办人的节点客户端；每种用途一份范围和一条凭据）
   node-decisions.ts（市场页确认节点决策卡：只认市场属主，发给节点前重判；市场的卡和节点现卡逐项对得上才发，只发选一个选项；同一张卡并发只放一个，没收到结果不重发）
   team-binding-sql.ts（团队归属绑节点的核对条件 boundSql：只有 SQL 文本、不引任何服务，team.ts 和 bench-registry.ts 共用）

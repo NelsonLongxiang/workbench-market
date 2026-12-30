@@ -15,6 +15,19 @@ import type { MachineStat, SessionMemory } from './machine-panel-view.ts';
 /** 一个会话的目标走到哪：在转（active），或者停着（stopped）、为什么停；转了几轮、最多几轮。
  *  pickup：模型断了、那台重启过停下的，宿主自己接（0.8.32 起）：接过几次、最近一次几时、下一次几时；over 是不再自己接；why 是那台重启停下的，或者（还在转的）它自己歇一会儿 */
 export interface Goal { state: string; why?: string; rounds: number; maxRounds: number; pickup?: { times: number; at?: number; next?: number; over?: boolean; why?: string } }
+/** 会话「帮我盯」最近一次替属主加轮记录 */
+export interface SessionWatchRoundAdd {
+  by: string;
+  at: number;
+  rounds: number;
+  achievement: string;
+  achievement_seq: number;
+  day_seq: number;
+  day_key: string;
+  today: boolean;
+  state: 'sent' | 'unknown';
+  result: string;
+}
 /** 会话「帮我盯」状态：只给开着的会话（未开不带 watch 字段） */
 export interface SessionWatch {
   enabled: true;
@@ -26,6 +39,9 @@ export interface SessionWatch {
   next_check_at?: number;
   last_said_by?: string;
   last_said_at?: number;
+  rounds_added_today?: number;
+  rounds_daily_limit?: number;
+  last_round_add?: SessionWatchRoundAdd;
 }
 export interface SessionRow {
   id: string; name: string; harness: string; state: string;
@@ -57,7 +73,7 @@ export interface SessionRow {
   watch?: SessionWatch;
 }
 export type Machine = { id?: string; name?: string; seen_at?: number };
-export interface NodeRow { id: string; address: string; /** 市场里起的名字（工作台名或唯一对端名） */ name?: string; /** 那台 DSH 的网页 */ url: string; paired: boolean; /** 他亲手说的话，那台认不认是他本人说的 */ voice?: boolean; /** 他亲手办的几样（换模型、重置），那台给没给；files：看会话文件夹里的文件；until：看会话、代办发话那一份管到几时，没记的是 null。都只告诉市场属主本人 */ hands?: boolean; files?: boolean; until?: string | null }
+export interface NodeRow { id: string; address: string; /** 市场里起的名字（工作台名或唯一对端名） */ name?: string; /** 那台 DSH 的网页 */ url: string; paired: boolean; /** 他亲手说的话，那台认不认是他本人说的 */ voice?: boolean; /** 他亲手办的几样（换模型、重置），那台给没给；files：看会话文件夹里的文件；deputy：帮我盯轮数用完替他加轮数开通了没有；until：看会话、代办发话那一份管到几时，没记的是 null。都只告诉市场属主本人 */ hands?: boolean; files?: boolean; deputy?: boolean; until?: string | null }
 /** 有程序想替他在那台上办事（terminal）、有另一台想和它配对（host），等他去那台的页面上点「允许」。name 是对方自己报的；link 是那台上的路径 */
 export interface Click { id: string; kind: string; name?: string; code?: string; scope?: string[]; days?: number; since?: number; until?: number; link: string }
 /** 一个节点读到的清单；sessions 为 null：还没读到，或者没应答（problem 写着原因） */
@@ -894,13 +910,15 @@ export const WATCH_STALE_MS = 60 * 60_000;
 export const WATCH_WAITING = '还没轮到，十几分钟内看一次';
 export const WATCH_STALE = '一小时没人看了';
 export const WATCH_NO_NUDGE = '能看着，催不了它；停了会告诉你';
+export const WATCH_ADD_ROUNDS_DESC = '轮数用完、有新成果时，会替你加 20 轮，一天最多 3 次';
+export const WATCH_NO_DEPUTY = '这台还没开通「代办加轮」，轮数用完不会自动加';
 
 /** 智能体能不能对这个会话发话：节点自己的 DSH 会话且允许说话才行；外部窗口或只读会话只能看、不能催 */
 export const watchCanNudge = (r: Pick<SessionRow, 'id' | 'can'>): boolean =>
   r.id.startsWith('session-') && r.can.includes('say');
 
-/** 标题下「帮我盯」的一行小字：谁、几点看过、做了什么；没看过或超时如实写；催不了的附说明 */
-export function watchLine(watch: SessionWatch, canNudge: boolean, now = Date.now()): { text: string; stale: boolean; title: string; hint?: string } {
+/** 标题下「帮我盯」的一行小字：谁、几点看过、做了什么；没看过或超时如实写；催不了的附说明；可加轮或未开通代办时附对应说明 */
+export function watchLine(watch: SessionWatch, canNudge: boolean, now = Date.now(), deputy?: boolean): { text: string; stale: boolean; title: string; hint?: string; needsDeputy?: true } {
   const checked = typeof watch.last_checked_at === 'number' && watch.last_checked_at > 0;
   const ref = checked ? watch.last_checked_at! : watch.enabled_at;
   const stale = now - ref > WATCH_STALE_MS;
@@ -910,5 +928,22 @@ export function watchLine(watch: SessionWatch, canNudge: boolean, now = Date.now
     : '';
   const text = stale ? WATCH_STALE : (checked ? shown : WATCH_WAITING);
   const title = stale && shown ? `${WATCH_STALE}（上次：${shown}）` : text;
-  return { text, stale, title, ...(canNudge ? {} : { hint: WATCH_NO_NUDGE }) };
+  if (!canNudge) return { text, stale, title, hint: WATCH_NO_NUDGE };
+  if (deputy === false) return { text, stale, title, hint: WATCH_NO_DEPUTY, needsDeputy: true };
+  if (deputy === true) return { text, stale, title, hint: WATCH_ADD_ROUNDS_DESC };
+  return { text, stale, title };
+}
+
+/** 标题下「帮我盯」的最近一次替属主加轮说明：谁替你加了多少轮、几点、今天第几次 */
+export function watchRoundLine(watch: SessionWatch, now = Date.now()): { text: string; title: string; uncertain: boolean } | null {
+  const last = watch.last_round_add;
+  if (!last) return null;
+  const clock = clockOf(last.at, now);
+  const times = last.today ? `，今天第 ${last.day_seq} 次` : '';
+  const uncertain = last.state === 'unknown';
+  const text = uncertain
+    ? `${last.by}尝试替你加 ${last.rounds} 轮（结果不明），${clock}${times}`
+    : `${last.by}替你加了 ${last.rounds} 轮，${clock}${times}`;
+  const title = last.achievement ? `${text}（成果：${last.achievement}）` : text;
+  return { text, title, uncertain };
 }

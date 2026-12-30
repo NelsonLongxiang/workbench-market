@@ -9,6 +9,7 @@ const WHAT: Record<Use, readonly [what: string, more: string]> = {
   hands: ['你本人说话、换模型、重置会话', '只有你登录着的时候能用'],
   files: ['看会话文件夹里的文件', '只能看，不能改也不能删'],
   handed: ['看会话的文件：文件夹里的，和它在回话里亲手交给你的', '亲手交的放在哪儿都行；只能看，不能改也不能删'],
+  deputy: ['帮我盯轮数用完时替你加 20 轮', '只限你亲手开着「帮我盯」、轮数用完又有新成果时，一天最多 3 次'],
   sessions: ['看会话、替人发话', '早就开着的，这次续到一年'],
 };
 const NOW: Record<Wanted['state'], readonly [tone: string, sign: string, more?: string]> = {
@@ -21,8 +22,8 @@ export default function OpenHands({ node, where, what, onClose }: { node: string
   const { message } = App.useApp(), all = useSyncExternalStore(opening.subscribe, () => opening.get(node));
   const next = all.find(({ state }) => state === 'waiting'), done = all.length > 0 && all.every(({ state }) => state === 'approved');
   const close = () => { opening.close(node); onClose(); };
-  useEffect(() => { if (done) { void message.success(what === 'hands' ? '开通了。点「发出」旁边的模型名字，就能换。' : '开通了，刚才点的那个文件这就打开。', 6); close(); } }, [done]);
-  return <Modal open title={`${what === 'hands' ? '开通换模型' : '开通看文件'} · ${where}`} width={600} onCancel={close} footer={<>
+  useEffect(() => { if (done) { void message.success(what === 'hands' ? '开通了。点「发出」旁边的模型名字，就能换。' : what === 'deputy' ? '开通了。开着「帮我盯」的会话轮数用完、有新成果时，会替你加 20 轮。' : '开通了，刚才点的那个文件这就打开。', 6); close(); } }, [done]);
+  return <Modal open title={`${what === 'hands' ? '开通换模型' : what === 'deputy' ? '开通代办加轮' : '开通看文件'} · ${where}`} width={600} onCancel={close} footer={<>
     <Button onClick={close}>{next ? '先不开' : '关掉'}</Button>
     <Button type="primary" href={next?.url} target="_blank" rel="noopener noreferrer" disabled={!next} data-testid="open-hands-go">去那台点「允许」</Button>
   </>}>

@@ -198,6 +198,7 @@ await test('要他点哪几样：他来开的那一样最前；换模型那份�
   assert.deepEqual([row({ hands: true, files: false, until: at(300) }, 'files'), row({ hands: false, files: true, until: at(300) }), row({ hands: true, files: true, until: at(300) }), row({})], [['files'], ['hands'], ['hands'], ['hands']], '收回了、市场还不知道的，照样要他来开的那一样');
   assert.deepEqual([row({ until: at(59) }), row({ until: at(61) }), row({ until: at(-1) })], [['hands', 'sessions'], ['hands'], ['hands', 'sessions']]);
   assert.deepEqual([row({ hands: true, files: false, until: at(300) }, 'handed'), row({ hands: false, files: true, until: null }, 'handed')], [['handed'], ['handed', 'hands', 'sessions']], '连亲手交的一起看的那份，比只看文件夹的大，两份不一起要');
+  assert.deepEqual(row({ hands: false, files: false, deputy: false, until: null }, 'deputy'), ['deputy'], '开通代办加轮只单独要 deputy，不顺带捆绑别的委托');
 });
 /** 市场那一头：要一样给一个号；点没点由 answer 定 */
 let n = 0, answer = {};

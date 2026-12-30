@@ -39,7 +39,7 @@ export const SESSION_AGENT_TOOL_DEFS: McpToolDef[] = [
   {
     name: 'session_watch_list',
     category: 'read',
-    description: '看属主打开了「帮我盯」的会话名单：节点、会话全号、谁开的、几点开的、最近一次谁看的、几点、做了什么、下次几点看、最后一次谁替他说的话和几点。节点暂不可达、超过三天没动的也在名单里。只能读，不能替属主开关。',
+    description: '看属主打开了「帮我盯」的会话名单：节点、会话全号、谁开的、几点开的、最近一次谁看的、几点、做了什么、下次几点看、最后一次谁替他说的话和几点，以及今天已加过几次轮数与最近一次加轮记录。节点暂不可达、超过三天没动的也在名单里。只能读，不能替属主开关。',
     inputSchema: { type: 'object', additionalProperties: false, properties: {
       node: NODE,
     } },
@@ -53,6 +53,16 @@ export const SESSION_AGENT_TOOL_DEFS: McpToolDef[] = [
       action: { type: 'string', description: '做了什么，1 到 120 字（单行）' },
       next_check_at: { type: 'string', description: '下次几点看（可选，带时区的 ISO 时间字符串）' },
       said: { type: 'boolean', description: '是否记录本次替属主对会话说了话（可选，true 时由服务端记当前登记名与时间）' },
+    } },
+  },
+  {
+    name: 'session_watch_add_rounds',
+    category: 'write',
+    description: '替属主给一个正在「帮我盯」且因目标轮数用完而停下的 DSH 会话加 20 轮并接着做。送出去的话固定由服务端写死（「目标再加 20 轮，接着做。」），不收智能体传入的正文或轮数。调用前服务端现查：属主本人开着「帮我盯」、节点已开通代办加轮、目标确实因轮数用完停下、achievement_seq 确实是该会话自己说的新成果且晚于上次加轮、当天（北京时间）不到 3 次。先占名额再送，结果不明按占用算且不重送。',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['node', 'session', 'achievement', 'achievement_seq'], properties: {
+      node: NODE, session: SESSION,
+      achievement: { type: 'string', description: '新成果一句话，1 到 120 字（单行）' },
+      achievement_seq: { type: 'integer', minimum: 0, description: '新成果出自该会话自己说的哪条消息的 seq（照 session_read 里的 seq 写）' },
     } },
   },
 ];

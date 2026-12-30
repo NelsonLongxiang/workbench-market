@@ -50,7 +50,7 @@ import { changeModel, readModels } from '../session-model';
 import { cleanRenameInput, RENAME_NAME_MAX, renameSession } from '../session-rename';
 import { OPENERS, pathParts } from '../session-open';
 import { addPhrase, answeredBy, badgeOf, beside, choosing, countText, elsewhere, ENDLESS, far, firstUp, fromWeb, goalLine, harnessText, inPlace, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, movedAt, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteStopped, offerText, outsideRows, partOf, parts, pauseFirst, PHRASES, phrasesFor, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
-  pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toneOf, unread, WATCH_NO_NUDGE, watchCanNudge, watchLine, withPin, withSeen, wordsFor, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type SessionWatch, type TaskSaid } from '../sessions-view';
+  pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toneOf, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, watchCanNudge, watchLine, watchRoundLine, withPin, withSeen, wordsFor, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type SessionWatch, type TaskSaid } from '../sessions-view';
 import { letAskGo } from '../todo-send';
 import type { Todo } from '../todo-view';
 import { doneWithUndo } from '../undo-message';
@@ -330,7 +330,10 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
   const { message } = App.useApp();
   const [stop, setStop] = useState<(() => void) | null>(null), [halting, setHalting] = useState(false), [shut, setShut] = useState(false), laid = useRef<readonly string[]>([]);
   const [watchBusy, setWatchBusy] = useState(false);
-  const isWatched = !!row.watch?.enabled, canNudge = watchCanNudge(row), watchInfo = row.watch?.enabled ? watchLine(row.watch, canNudge) : null;
+  const isWatched = !!row.watch?.enabled, canNudge = watchCanNudge(row);
+  const watchInfo = row.watch?.enabled ? watchLine(row.watch, canNudge, Date.now(), canNudge ? (acts.host?.deputy ?? true) : undefined) : null;
+  const watchRounds = row.watch?.enabled ? watchRoundLine(row.watch) : null;
+  const watchTitle = !canNudge ? WATCH_NO_NUDGE : acts.host?.deputy === false ? `${WATCH_ADD_ROUNDS_DESC}（${WATCH_NO_DEPUTY}）` : WATCH_ADD_ROUNDS_DESC;
   const toggleWatch = async () => {
     if (watchBusy) return;
     setWatchBusy(true);
@@ -430,7 +433,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
       >{about(row, true)}</SessionOrigin>
       {count && strip.length > 0 ? <button type="button" className="wm-state wm-ss-n" data-tone={toneOf('waiting')} aria-expanded={!shut} title={shut ? '看是哪几件' : '先收起来'} onClick={() => setShut(!shut)} data-testid="session-n">{count}<DownOutlined rotate={shut ? 0 : 180} /></button> : <Count text={count} />}
       <div className="wm-ss-acts">
-        <Button size="small" type={isWatched ? 'primary' : 'default'} loading={watchBusy} aria-pressed={isWatched} title={!canNudge ? WATCH_NO_NUDGE : undefined} onClick={() => { void toggleWatch(); }} data-testid="session-watch">{isWatched ? '在帮你盯' : '帮我盯'}</Button>
+        <Button size="small" type={isWatched ? 'primary' : 'default'} loading={watchBusy} aria-pressed={isWatched} title={watchTitle} onClick={() => { void toggleWatch(); }} data-testid="session-watch">{isWatched ? '在帮你盯' : '帮我盯'}</Button>
         <Button size="small" onClick={() => onPin(!pinned)} data-testid="session-pin">{pinned ? '不再钉住' : '钉在最上面'}</Button>
         {row.url ? <Button size="small" href={row.url} target="_blank" rel="noopener noreferrer">去它自己的界面</Button>
           : row.site && <ToDsh size="small" row={row} asleep={acts.asleep}>在 DSH 打开</ToDsh>}
@@ -442,7 +445,9 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
       {renameErr && <div className="wm-ss-rename-err" role="alert" data-testid="session-rename-error">{renameErr}</div>}
       {watchInfo && <div className="wm-ss-watch-line" data-stale={watchInfo.stale ? 'true' : undefined} data-testid="session-watch-line">
         <span className="wm-ss-watch-status" title={watchInfo.title} data-testid="session-watch-status">{watchInfo.text}</span>
+        {watchRounds && <span className="wm-ss-watch-rounds" data-uncertain={watchRounds.uncertain ? 'true' : undefined} title={watchRounds.title} data-testid="session-watch-rounds">{watchRounds.text}</span>}
         {watchInfo.hint && <span className="wm-ss-watch-hint" data-testid="session-watch-hint">{watchInfo.hint}</span>}
+        {watchInfo.needsDeputy && <Button size="small" type="link" className="wm-ss-watch-open" onClick={() => acts.onOpenHands('deputy')} data-testid="session-watch-open-deputy">开通代办加轮</Button>}
       </div>}
     </header>
     {strip.length > 0 && <div className="wm-state wm-ss-todo" data-tone={toneOf('waiting')} hidden={shut} data-testid="session-todo">{strip.map(card)}

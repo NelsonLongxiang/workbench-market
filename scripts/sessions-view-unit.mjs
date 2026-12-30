@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, firstUp, forget, goalLine, goalOpen, goOf, harnessText, inlineOnly, inPlace, lastSaid, letAllGo, letAsk, letGo, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noStopText, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, placesOf, plain, readsWhen, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toneOf, unanswered, unread, WATCH_NO_NUDGE, WATCH_STALE, WATCH_STALE_MS, WATCH_WAITING, watchCanNudge, watchLine, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, firstUp, forget, goalLine, goalOpen, goOf, harnessText, inlineOnly, inPlace, lastSaid, letAllGo, letAsk, letGo, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noStopText, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, placesOf, plain, readsWhen, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toneOf, unanswered, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, WATCH_STALE, WATCH_STALE_MS, WATCH_WAITING, watchCanNudge, watchLine, watchRoundLine, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
 import { notWoken } from '../web/src/seat-session.ts';
@@ -1246,6 +1246,35 @@ test('帮我盯：标题下小字（未看过/已看过/超时一小时）与只
   assert.equal(staleNever.text, WATCH_STALE);
   assert.equal(staleNever.stale, true);
   assert.equal(staleNever.hint, WATCH_NO_NUDGE);
+
+  // 代办加轮提示：节点已开通展示 20 轮/3 次规则，未开通提示去开通
+  const deputyReady = watchLine({ enabled: true, enabled_by: 'user:owner', enabled_at: baseNow - 5 * 60_000 }, true, baseNow, true);
+  assert.equal(deputyReady.hint, WATCH_ADD_ROUNDS_DESC);
+  assert.equal(deputyReady.needsDeputy, undefined);
+  const deputyMissing = watchLine({ enabled: true, enabled_by: 'user:owner', enabled_at: baseNow - 5 * 60_000 }, true, baseNow, false);
+  assert.equal(deputyMissing.hint, WATCH_NO_DEPUTY);
+  assert.equal(deputyMissing.needsDeputy, true);
+
+  // 最近一次替属主加轮展示：当天带「今天第 N 次」，跨天不误标今天，结果不明写明结果不明
+  assert.equal(watchRoundLine({ enabled: true, enabled_by: 'user:owner', enabled_at: baseNow }, baseNow), null);
+  const addedToday = watchRoundLine({
+    enabled: true, enabled_by: 'user:owner', enabled_at: day(1, 0),
+    last_round_add: { by: '全局统筹', at: day(3, 25), rounds: 20, achievement: '完成单测', achievement_seq: 18, day_seq: 2, day_key: '2026-12-24', today: true, state: 'sent', result: 'queued' },
+  }, baseNow);
+  assert.equal(addedToday?.text, '全局统筹替你加了 20 轮，03:25，今天第 2 次');
+  assert.equal(addedToday?.uncertain, false);
+  assert.ok(addedToday?.title.includes('成果：完成单测'));
+  const addedUncertain = watchRoundLine({
+    enabled: true, enabled_by: 'user:owner', enabled_at: day(1, 0),
+    last_round_add: { by: '全局统筹', at: day(3, 30), rounds: 20, achievement: '修复回归', achievement_seq: 22, day_seq: 3, day_key: '2026-12-24', today: true, state: 'unknown', result: 'node-unavailable' },
+  }, baseNow);
+  assert.equal(addedUncertain?.text, '全局统筹尝试替你加 20 轮（结果不明），03:30，今天第 3 次');
+  assert.equal(addedUncertain?.uncertain, true);
+  const addedEarlier = watchRoundLine({
+    enabled: true, enabled_by: 'user:owner', enabled_at: day(1, 0),
+    last_round_add: { by: '全局统筹', at: day(3, 25) - 86_400_000, rounds: 20, achievement: '昨日成果', achievement_seq: 9, day_seq: 1, day_key: '2026-12-23', today: false, state: 'sent', result: 'queued' },
+  }, baseNow);
+  assert.ok(addedEarlier?.text.includes('全局统筹替你加了 20 轮') && !addedEarlier?.text.includes('今天第'));
 });
 
 console.log(`\nsessions-view-unit: ${passed} 过 / ${failed} 败`);

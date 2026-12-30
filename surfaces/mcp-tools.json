@@ -43,6 +43,7 @@
   "session_list  read",
   "session_read  read",
   "session_say  write",
+  "session_watch_add_rounds  write",
   "session_watch_list  read",
   "session_watch_note  write",
   "skill_download  read",
