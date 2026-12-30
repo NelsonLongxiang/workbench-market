@@ -140,7 +140,8 @@ export function grantDetailOf(item: Pick<AttentionItem, 'source'> & { detail?: u
 }
 /** 只读的列前四个就够；会改数据的一个不落，批的人得看全 */
 const listTools = (names: string[], most = names.length): string => `${names.slice(0, most).map(benchToolText).join('；')}${names.length > most ? ` 等 ${names.length} 个` : ''}`;
-export function grantCard(d: GrantDetail): { title: string; lines: string[]; warn: string; opens: string; cardLink: string | null } {
+export type GrantCard = { title: string; lines: string[]; warn: string; opens: string; cardLink: string | null };
+export function grantCard(d: GrantDetail): GrantCard {
   const n = d.read.length + d.write.length;
   const name = d.bench_title || d.bench || '没写是哪个';
   return {
@@ -149,6 +150,21 @@ export function grantCard(d: GrantDetail): { title: string; lines: string[]; war
     warn: d.write.length ? `会改数据：${listTools(d.write)}` : '',
     opens: d.registered ? '' : `这张卡片还没开台库：批准时会顺带为「${name}」开一个，再写上授予；不批就不开`,
     cardLink: d.workbenchId === null ? null : `/market/wb/${d.workbenchId}`,
+  };
+}
+
+/** AI 会话申请市场自己的工具（「关注」来源 mcp-access）：写法同上一张，要哪些、哪些会改数据、拿去干什么都写在卡上，不用点进去看。
+ *  只对一张台生效的，后面写着是哪张。旧应答没带 detail 的给 null，照标题写 */
+export function marketGrantCard(item: Pick<AttentionItem, 'source'> & { detail?: unknown }): GrantCard | null {
+  if (item.source !== 'mcp-access' || !item.detail || typeof item.detail !== 'object') return null;
+  const d = item.detail as Record<string, unknown>, reason = str(d.reason).trim();
+  const tools = (Array.isArray(d.tools) ? d.tools : []).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && typeof (x as Record<string, unknown>).tool === 'string');
+  // 要给的一个不落地列全：这里给出去的是对整个市场的
+  const list = (read: boolean): string => tools.filter((t) => (t.category === 'read') === read).map((t) => `${benchToolText(str(t.tool))}${t.at ? `，只在「${str(t.at)}」` : ''}`).join('；');
+  return {
+    title: `AI 会话「${str(d.session) || '没写名字'}」想用市场的${tools.length ? ` ${tools.length} 个` : ''}工具`,
+    lines: [list(true) && `只读：${list(true)}`, reason ? `申请理由：${reason}` : '没写申请理由'].filter(Boolean),
+    warn: list(false) && `会改数据：${list(false)}`, opens: '', cardLink: null,
   };
 }
 

@@ -175,7 +175,9 @@ with sync_playwright() as p:
         {'source': 'relation-proposals', 'source_id': '9001', 'category': 'grant', 'title': '合成：关系的提议', 'waiting_for': 'person:x', 'waiting_for_name': '合成同事甲', 'since': '2026-11-12T00:00:00Z', 'answers': [], 'object': '', 'phase': '', 'link': '/teams', 'mine': True},
         {'source': 'relation-proposals', 'source_id': '9003', 'category': 'grant', 'title': '合成：另一条关系的提议（新形状）', 'waiting_for': 'person:synthetic-beta', 'since': '2026-11-12T00:00:00Z', 'answers': [], 'object': '', 'phase': 'team-lead', 'link': '/team', 'mine': True, 'creator': {'principal': 'person:synthetic-beta', 'display_name': 'Synthetic beta'}},
         {'source': 'principal-pending', 'source_id': 'synthetic:ext-1', 'category': 'grant', 'title': '合成账号等对接到主体', 'waiting_for': 'synthetic:ext-1', 'since': '2026-11-12T00:00:00Z', 'answers': ['bind'], 'object': '', 'phase': '', 'link': '/api/principals/pending', 'mine': True},
-        {'source': 'mcp-access', 'source_id': '9002', 'category': 'grant', 'title': 'MCP 会话 合成会话 申请工具：list_rows', 'waiting_for': 'mcp:合成会话', 'since': '2026-11-12T00:00:00Z', 'answers': ['approve', 'reject'], 'object': '', 'phase': '', 'link': '/mcp-gateways?access_request=9002', 'mine': True},
+        {'source': 'mcp-access', 'source_id': '9002', 'category': 'grant', 'title': 'MCP 会话 合成会话 申请用市场的 2 个工具（含写）', 'waiting_for': 'mcp:合成会话', 'since': '2026-11-12T00:00:00Z', 'answers': ['approve', 'reject'], 'object': '', 'phase': '', 'link': '/mcp-gateways?access_request=9002', 'mine': True,
+         'detail': {'session': '合成会话', 'tools': [{'tool': 'owner_choice_list', 'category': 'read'}, {'tool': 'owner_lesson_write', 'category': 'write'}], 'reason': '合成：想照着以前选的先排一遍'}},
+        {'source': 'mcp-access', 'source_id': '9004', 'category': 'grant', 'title': 'MCP 会话 合成旧会话 申请工具：list_rows', 'waiting_for': 'mcp:合成旧会话', 'since': '2026-11-12T00:00:00Z', 'answers': ['approve', 'reject'], 'object': '', 'phase': '', 'link': '/mcp-gateways?access_request=9004', 'mine': True},  # 没带明细的旧应答
         # 对端公钥待确认（和服务端 a2a-peers 来源同形）：两个答法走条目自带的答复入口
         {'source': 'a2a-peers', 'source_id': 'peer-syn-1', 'category': 'grant', 'title': '合成对端的名片公钥变了，向对端核对新指纹后，在这里填入完整指纹确认，或者停用这个对端', 'waiting_for': 'https://peer.example.invalid', 'since': '2026-11-12T00:00:00Z', 'answers': ['confirm-key', 'disable'], 'object': '', 'phase': '', 'link': None, 'mine': True,
          'answer_via': {'method': 'POST', 'path': '/api/a2a/peers/peer-syn-1/confirm-key', 'answers': {
@@ -196,8 +198,10 @@ with sync_playwright() as p:
     heads = ' '.join(pg.locator('[data-testid=decision-card] .wm-decision-head').all_inner_texts())
     check('卡片第一行不露主体键和来源代号（person: / synthetic: / mcp: / task-center）', not any(x in heads for x in ['person:', 'synthetic:', 'mcp:', 'task-center']) and 'Synthetic beta' in heads and '一个外部账号' in heads and '合成同事甲' in heads, heads)
     check('接口地址（/api/…）不做成链接', card('合成账号').locator('a.wm-decision-more[href^="/api"]').count() == 0)
-    check('站内真有的页面照样是链接', card('合成会话').locator('a.wm-decision-more').get_attribute('href') == '/mcp-gateways?access_request=9002')
-    mc = card('合成会话'); mc.get_by_role('button', name=re.compile('不\\s*给')).click()
+    check('站内真有的页面照样是链接', card('合成旧会话').locator('a.wm-decision-more').get_attribute('href') == '/mcp-gateways?access_request=9004')
+    mc = card('合成会话'); says = [mc.locator('.wm-decision-title').inner_text(), mc.locator('[data-testid=decision-grant]').inner_text().split('\n')]
+    check('AI 会话申请市场的工具：要哪几个、哪些会改数据、拿去干什么，卡上就写成人话；都写全了，不再给「看详情」', mc.locator('a.wm-decision-more').count() == 0 and says == ['AI 会话「合成会话」想用市场的 2 个工具', ['只读：读属主做过的选择（owner_choice_list）', '申请理由：合成：想照着以前选的先排一遍', '会改数据：把几次选择写成一条经验（owner_lesson_write）']], says)
+    mc.get_by_role('button', name=re.compile('不\\s*给')).click()
     soft(lambda: mc.locator('textarea').wait_for(state='visible', timeout=10000))
     check('MCP 权限申请「不给」：列出现成的理由、下面一格可以补一句；一个都不点也能直接确定', mc.get_by_role('button', name='用途没写清', exact=True).count() == 1 and mc.locator('textarea').count() == 1 and mc.get_by_role('button', name=re.compile('确定')).is_enabled())
     check('展开理由时只留「确定不给」和「取消」，「批准」先收起来', mc.get_by_role('button', name=re.compile('批\\s*准')).count() == 0 and mc.locator('[data-testid=decision-cancel]').count() == 1)

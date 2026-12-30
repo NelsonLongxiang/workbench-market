@@ -348,6 +348,8 @@ try {
     assert(mcpItem, got.text);
     assert.deepEqual(mcpItem.selected, ['批准']);
     assert.equal(mcpItem.custom, '先批只读');
+    assert.equal(mcpItem.detail, '要的工具：design_standard\n理由：合成申请权限', '标题只写了几个工具，批的是哪些、拿去干什么记在明细里');
+    assert(mcpItem.question.endsWith(' 申请用市场的 1 个工具（只读）'), mcpItem.question);
   });
 
   await check('1d. 对抗：助理经代办委托（delegated-asks via=assistant）替本人答席位提问，零新增；本人亲手答同类一次，有一条', async () => {

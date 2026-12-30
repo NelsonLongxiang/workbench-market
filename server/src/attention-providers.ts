@@ -39,6 +39,8 @@ import { benchMcpDecider, benchViewsConfig } from './routes/bench-views.ts';
 import { pendingBenchRequests } from './services/bench-mcp.ts';
 import { requestPerson } from './request-person.ts';
 import { governanceWaiting, reviewInvitationsFor } from './services/report-governance.ts';
+import { buildGrantView, collectScopedWorkbenchIds } from './mcp-scope.ts';
+import { MCP_TOOLS } from './mcp-tools.ts';
 
 /** 提问回执带的选项，接在问题后面给人看（答复仍是自由文本） */
 function optionsHint(json: string): string {
@@ -84,6 +86,9 @@ function silentRes(): express.Response {
   return res as unknown as express.Response;
 }
 const passes = (guard: (req: express.Request, res: express.Response) => boolean, req: express.Request) => guard(req, silentRes());
+/** 市场自己的工具是只看还是会改；别处接进来的没写 */
+const TOOL_KIND: ReadonlyMap<string, string> = new Map(MCP_TOOLS.map((t) => [t.name, t.category]));
+const namesIn = (json: string): string[] => { try { const v = JSON.parse(json) as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; } catch { return []; } };
 
 /** 「停太久」条目：一次最多给几条、从索引里最多扫几条候选 */
 const STUCK_LIMIT = 50, STUCK_SCAN = 1000;
@@ -153,12 +158,21 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
       source: 'mcp-access', label: 'MCP 权限申请',
       list: (req) => {
         if (!passes(deps.adminGuard, req)) return null;
-        const rows = svc<McpService>('mcp').accessRequests('pending', 200) as { id: number; tools: string; reason: string; created_at: string; session_name: string | null }[];
-        return rows.map((r) => item({
-          source: 'mcp-access', source_id: String(r.id), category: 'grant',
-          title: `MCP 会话 ${r.session_name ?? '（已删）'} 申请工具：${(() => { try { return (JSON.parse(r.tools) as string[]).join('、'); } catch { return r.tools; } })()}`,
-          waiting_for: r.session_name ? `mcp:${r.session_name}` : '', since: r.created_at, answers: ['approve', 'reject'], link: `/mcp-gateways?access_request=${r.id}`,
-        }));
+        const mcp = svc<McpService>('mcp');
+        const rows = (mcp.accessRequests('pending', 200) as { id: number; session_id: number; tools: string; reason: string; created_at: string; session_name: string | null }[]).map((r) => ({ ...r, asked: namesIn(r.tools) }));
+        const benches = svc<WorkbenchService>('workbench').namesByIds(collectScopedWorkbenchIds(rows.map((r) => r.asked)));
+        return rows.map((r) => {
+          // 登记时起了显示名的，连登记名一起写：给出去的是这一个登记
+          const name = r.session_name ?? '', shown = name && mcp.callerName({ id: r.session_id, name }), session = shown && shown !== name ? `${shown}（${name}）` : name;
+          // 只对一张台生效的（工具@台号）写明是哪张；别处接进来的不知道会不会改，不写 category，页面按会改提醒
+          const tools = buildGrantView(r.asked, benches).map(({ tool, wid, workbench_name }) => ({ tool, category: TOOL_KIND.get(tool), ...(wid === null ? {} : { at: workbench_name?.trim() || `台 #${wid}` }) }));
+          return item({
+            source: 'mcp-access', source_id: String(r.id), category: 'grant',
+            title: `MCP 会话 ${session || '（已删）'} 申请用市场的 ${tools.length} 个工具${tools.some((t) => t.category !== 'read') ? '（含写）' : '（只读）'}`,
+            waiting_for: name ? `mcp:${name}` : '', since: r.created_at, answers: ['approve', 'reject'], link: `/mcp-gateways?access_request=${r.id}`,
+            detail: { session, tools, reason: r.reason },
+          });
+        });
       },
     }),
     // 入口（WM_BENCH_VIEWS）关着时不登记这个来源：「关注」的应答里不出现它

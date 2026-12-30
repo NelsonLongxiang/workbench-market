@@ -60,6 +60,10 @@ db.prepare("INSERT INTO sop_runs (sop_slug, sop_version, status, started_by) VAL
 const wb = db.prepare("INSERT INTO workbenches (name, url, type) VALUES ('看板', '/owner-pending', 'web')").run().lastInsertRowid;
 const putVar = (key, value, owner) => db.prepare("INSERT INTO workbench_vars (workbench_id, key, kind, value, owner, updated_by) VALUES (?, ?, 'const', ?, ?, ?)").run(wb, key, JSON.stringify(value), owner, owner);
 putVar('config.owner', { owner_login: 'boss', writers: ['mcp:writer'] }, 'odoo:boss');
+// 待批的那条：起了显示名的登记，要的有只看的、会改的、只对一张台的（一张在、一张删了）、别处接进来的
+db.prepare("UPDATE mcp_sessions SET display_name = '合成规划员' WHERE id = ?").run(s);
+db.prepare("UPDATE mcp_access_requests SET tools = ?, reason = '合成：想先排一遍' WHERE status = 'pending'").run(JSON.stringify(['app_data_list', 'app_sync', 'workbench_vars_get@' + wb, 'workbench_vars_set@999999', 'other.put']));
+db.prepare("INSERT INTO mcp_access_requests (session_id, tools, reason, status) VALUES (?, '[\\"app_sync\\"]', '', 'pending')").run(s);
 putVar('item.1', { question: '待答的问题', source: '登记方' }, 'mcp:writer');
 putVar('item.2', { question: '已答的问题', source: '登记方' }, 'mcp:writer');
 putVar('answer.2', { summary: '答了' }, 'odoo:boss');
@@ -217,7 +221,11 @@ try {
   check(['change-requests', 'mcp-access', 'seat-asks', 'tasks', 'principal-pending', 'work-items'].every((s) => admin.counts.by_source[s] >= 1), '六个来源各造的待决都出现在管理员的「关注」里', show(admin.counts.by_source));
   check(Object.values(views).every((v) => !(v?.sources && 'owner-pending' in v.sources) && !(v?.counts?.by_source && 'owner-pending' in v.counts.by_source) && (v?.items ?? []).every((x) => x.source !== 'owner-pending')),
     '#1094 待属主看板已退役：库里留着看板台和待答事项，谁的「关注」里都没有这个来源、也没有它的条目', show(Object.fromEntries(Object.entries(views).map(([k, v]) => [k, v?.counts?.by_source]))));
-  check(bySource(admin, 'change-requests').length === 2 && bySource(admin, 'mcp-access').length === 1, '对照：已批、已拒的不出现', show(admin.counts.by_source));
+  check(bySource(admin, 'change-requests').length === 2 && bySource(admin, 'mcp-access').length === 2, '对照：已批、已拒的不出现', show(admin.counts.by_source));
+  const [asked, plain] = ['1', '3'].map((id) => bySource(admin, 'mcp-access').find((x) => x.source_id === id));
+  check(asked?.title === 'MCP 会话 合成规划员（synthetic-session） 申请用市场的 5 个工具（含写）' && show(asked.detail) === show({ session: '合成规划员（synthetic-session）', tools: [{ tool: 'app_data_list', category: 'read' }, { tool: 'app_sync', category: 'admin' }, { tool: 'workbench_vars_get', category: 'read', at: '看板' }, { tool: 'workbench_vars_set', category: 'write', at: '台 #999999' }, { tool: 'other.put' }], reason: '合成：想先排一遍' }),
+    '申请市场工具的那条带着给人看的明细：谁、每个工具只看还是会改、只对哪张台、拿去干什么；别处接进来的不说它只看', show(asked));
+  check(plain?.title === 'MCP 会话 合成规划员（synthetic-session） 申请用市场的 1 个工具（含写）' && plain.detail.reason === '', '目录里标成管理类的也算会改，没写理由的给空', show(plain));
   check(admin.items.every((x) => ['source', 'source_id', 'category', 'title', 'waiting_for', 'since', 'answers', 'object', 'phase', 'link'].every((k) => k in x)), '每条的形状统一（来源、id、类别、标题、谁在等、从何时等、答法、对象、阶段、链接）');
   // 显示名在汇总那一层统一补：每条都有 waiting_for_name（看不到的、不是人的为 null），从来不是内部键本身
   check(Object.values(views).every((v) => (v.items ?? []).every((x) => 'waiting_for_name' in x && (x.waiting_for_name === null || (typeof x.waiting_for_name === 'string' && x.waiting_for_name !== x.waiting_for))))
