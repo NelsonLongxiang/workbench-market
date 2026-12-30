@@ -138,6 +138,11 @@ await test('排着的那句几时看得到：那台说了就照它说的；没�
   }
   start(STEERED); assert.equal((await done(sessionChannel('peer_a', fresh('antigravity:synthetic-1')).act(say('接着做', 'steer'), live()))).data, '送到了，它已经读到。');
 });
+await test('它的窗口里弹着让不让做的框：插的话写明先替他留着、框点掉了就给它；排在后面的，框点掉了、这一轮也完了才看到；框没了的、读到了的照旧写', async () => {
+  let up = true; const channel = sessionChannel('peer_a', fresh(WINDOW), false, () => up), sends = async (until, how) => { start(until ? [200, { ...QUEUED[1], until }] : STEERED); return (await done(channel.act(say('接着做', how), live()))).data; };
+  assert.deepEqual([await sends('step', 'steer'), await sends('turn', 'queue'), await sends(undefined, 'steer')], ['送到那台了，先替你留着：它窗口里那个框点掉了，马上给它。', '送到那台了，排在后面：它窗口里那个框点掉了、手上这一轮也完了，就看到。', '送到了，它已经读到。']);
+  up = false; assert.deepEqual([await sends('step', 'steer'), await sends('turn', 'queue')], ['送到了。它在忙，手上这一步完了就看到。', '送到了。它在忙，手上这一轮完了就看到。'], '发的那一刻框还在不在，现问');
+});
 await test('收不了图的：认编号，写中文；不照抄那台答的英文。Codex 是哪个会话都收不了，写出是它', async () => {
   for (const [id, words] of [['codex:synthetic-1', 'Codex 收不了图'], [WINDOW, '这个会话收不了图']]) {
     start([409, { ok: false, code: 'no-images', error: 'images are not supported' }]);
@@ -161,7 +166,7 @@ await test('停下别的电脑上的一轮：真停了才说停了；跟着停�
 });
 await test('没停成的写明为什么、去哪停，不说成一句话没送过去；停不了的那几种，和窗口里一直摆着的是同一句', async () => {
   const stop = (id = fresh(WINDOW)) => done(sessionChannel('peer_a', id).act({ action: 'stop' }, live()), 9), there = (why) => noStopText(why);
-  const window = { off: /没开「替你打字」，没有停它。$/, window: /，没有停它。要停，去它自己的窗口里停。$/, exited: /已经结束了，没有停它。$/, dialog: /弹着一道题，要先答它。没有停它。$/, draft: /打了一半没发的字，先去发掉或删掉。没有停它。$/, view: /看不到输入框。没有停它。$/, closed: /已经不在它的窗口里了，没有停它。$/, access: /「终端」现在不收字.*，没有停它。$/, 'new-one': /^没有停它，去那边看一眼。$/, constructor: /^没有停它，去那边看一眼。$/ };
+  const window = { off: /没开「替你打字」，没有停它。$/, window: /，没有停它。要停，去它自己的窗口里停。$/, exited: /已经结束了，没有停它。$/, dialog: /弹着一道题或者一个框，要先去那边点。没有停它。$/, draft: /打了一半没发的字，先去发掉或删掉。没有停它。$/, view: /看不到输入框。没有停它。$/, closed: /已经不在它的窗口里了，没有停它。$/, access: /「终端」现在不收字.*，没有停它。$/, 'new-one': /^没有停它，去那边看一眼。$/, constructor: /^没有停它，去那边看一眼。$/ };
   for (const [why, words] of Object.entries(window)) { start(no(409, 'window', { why })); const got = await stop(); assert.deepEqual([got.ok, sent.length], [false, 1], why); assert.match(got.text, words); }
   for (const why of ['no-entry', 'no-server', 'older']) { start(no(409, 'no-stop', { why })); assert.deepEqual([(await stop()).text, there(why).startsWith('要停下它，去它')], [there(why), true]); }
   for (const [why, words] of [['off', window.off], ['window', window.window], ['access', window.access], ['exited', window.exited], ['dialog', window.dialog], ['ambiguous', /^有两台电脑都报了这个会话/], ['lost', /^那台电脑没有消息了，没有停它。$/], ['new-one', /^从这里停不了它。要停，去它自己的窗口里停。$/], [undefined, /^从这里停不了它。/]]) { start(no(409, 'no-stop', why ? { why } : {})); assert.match((await stop()).text, words); }
@@ -221,7 +226,7 @@ await test('窗口关了（换了一个会话）：马上收住，不在后面�
   assert.equal(sent.length, 2);
 });
 await test('明说没打进去的，写明为什么，不自己再送；再点是另一句', async () => {
-  const said = { off: /没开「替你打字」/, window: /不在能代打的窗口里/, exited: /已经结束了/, dialog: /弹着一道题，要先答它/, draft: /打了一半没发的字/, view: /看不到输入框/, closed: /已经不在它的窗口里/, access: /「终端」现在不收字/, unsent: /去那个窗口看一眼/ };
+  const said = { off: /没开「替你打字」/, window: /不在能代打的窗口里/, exited: /已经结束了/, dialog: /弹着一道题或者一个框，要先去那边点/, draft: /打了一半没发的字/, view: /看不到输入框/, closed: /已经不在它的窗口里/, access: /「终端」现在不收字/, unsent: /去那个窗口看一眼/ };
   for (const [answer, words] of [...Object.entries(said).map(([why, w]) => [no(409, 'window', { why }), w]), [no(409, 'window'), /去那边看一眼/], [no(403, 'browser-refused'), /点了「不允许」.*十分钟后/], [no(422, 'command'), /开头的是命令/], [no(503, 'audit'), /稍后再试/]]) {
     const id = fresh(WINDOW); start(answer);
     const got = await done(sessionChannel('peer_a', id).act(say('接着做', 'steer'), live(), waits()), 9);

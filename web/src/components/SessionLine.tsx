@@ -8,8 +8,8 @@ import Sign, { Count } from './Sign';
 
 /** id：哪个会话；when：多久以前动的，跟着钟变；onPick 的 put：只放进输入框，由他点「发出」 */
 type Props = Line & { id: string; picked: boolean; when?: string; onPick: (id: string, put?: 'offer' | 'change') => void };
-export default memo(function SessionLine({ id, picked, when, onPick, name, harness, where, place, folder, watched, at, part, sign, tone, quiet, state, words, rest, count, ask, before, answered, about, said, offers }: Props) {
-  return <li className="wm-state wm-state-card" data-tone={tone} data-quiet={quiet} data-part={part} data-state={state}>
+export default memo(function SessionLine({ id, picked, when, onPick, name, harness, where, place, folder, watched, at, part, sign, tone, quiet, state, words, rest, count, ask, before, answered, about, said, offers, full }: Props) {
+  return <li className="wm-state wm-state-card" data-tone={tone} data-quiet={quiet} data-part={part} data-state={state} data-full={full}>
     <button type="button" className="wm-ss-row" aria-current={picked} data-testid="session-row" onClick={() => onPick(id)}>
       <SessionOrigin row={{ harness, where, place, folder }} words={words} heading={<span className="wm-ss-name"><b title={name}>{name}</b>{watched && <span className="wm-ss-watch-tag" data-testid="session-row-watch">盯着</span>}<Sign text={sign} tone={tone} quiet={quiet} state={state} />
         {at && <time className="wm-num" title={dayjs(at).format('YYYY-MM-DD HH:mm:ss')}>{when}</time>}</span>}>{rest}</SessionOrigin>

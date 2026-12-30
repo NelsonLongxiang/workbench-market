@@ -26,12 +26,14 @@ export interface Line {
   count: string; ask?: string; before?: string; answered?: string; about?: string; said?: string;
   /** 有「就按这个」「改」两个按钮 */
   offers: boolean;
+  /** 在干活、窗口里却有个框等他点的：那几个字也写全，不截成半句 */
+  full?: true;
 }
 export function lineOf(row: Row, look: Look): Line {
   const now = look.now ?? Date.now(), { text: sign, tone, quiet, state } = badgeOf(row, look), [need] = needsOf(row, now), done = need ? undefined : row.handled?.at(-1);
   return {
     name: row.name, harness: row.harness, where: row.where, place: row.place, folder: row.folder, watched: !!row.watch?.enabled, at: done?.at ?? movedAt(row),
-    part: partOf(row, look), sign, tone, quiet, state, ...aboutOf(row, { now }), count: countText(row, now), offers: !!taskOn(row, now),
+    part: partOf(row, look), sign, tone, quiet, state, ...aboutOf(row, { now }), count: countText(row, now), offers: !!taskOn(row, now), ...(row.dialog_since ? { full: true as const } : {}),
     ...(need ? { ask: need.ask, before: need.about } : done ? { answered: answeredBy(done), about: plain(done.ask) } : { said: row.said && plain(row.said.text) }),
   };
 }

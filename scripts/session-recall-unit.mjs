@@ -72,13 +72,14 @@ await test('noRecallText 与 lostMessageText：覆盖全部规定代号，unsure
   assert.ok(noRecallText('no-entry')?.includes('不支持撤回'));
   assert.ok(noRecallText('no-server')?.includes('共用服务'));
   assert.ok(noRecallText('older')?.includes('旧的'));
+  assert.ok(noRecallText('dialog')?.includes('弹着一道题或者一个框'));
   assert.equal(noRecallText(undefined), undefined);
 
   const table = [
     ['busy', '没送进去', '等了一天，它一直没歇下来'],
     ['closed', '没送进去', '它的窗口关了，没再打开'],
     ['draft', '没送进去', '它的窗口里有没发出去的字'],
-    ['dialog', '没送进去', '它的窗口里一直弹着一道题'],
+    ['dialog', '没送进去', '它的窗口里一直弹着一道题或者一个框'],
     ['off', '没送进去', '那台电脑停用了代打'],
     ['access', '没送进去', '那台电脑没给打字的权限'],
     ['future-code', '没送进去，原因不明', '原因不明'],
@@ -292,7 +293,7 @@ await test('FIRST-182：本人排着但原话缺失时不丢项，照样可撤�
   const snapAfter = svc.binding.session.getSnapshot();
   assert.equal(snapAfter.queuedItems.length, 0);
   assert.equal(wroteDraft, false, '没有原话时不得把空串写进输入框');
-  assert.equal(snapAfter.recallNotice?.text, '撤回了。');
+  assert.equal(snapAfter.recallNotice?.text, '撤回了。原来的字和图没留在这个浏览器里，要用就重新写、重新选。');
   assert.equal(snapAfter.recallNotice?.restoreText, undefined, '没有原话时撤回后不给「放回输入框」');
   svc.dispose();
 });

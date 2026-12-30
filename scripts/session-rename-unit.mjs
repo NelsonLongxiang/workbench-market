@@ -69,7 +69,7 @@ await test('renameSession：各失败代号映射清晰中文原因（window/dra
   try {
     const cases = [
       [409, { ok: false, code: 'window', why: 'draft' }, '打了一半没发的字'],
-      [409, { ok: false, code: 'window', why: 'dialog' }, '弹着一道题'],
+      [409, { ok: false, code: 'window', why: 'dialog' }, '弹着一道题或者一个框，要先去那边点。没有改名。'],
       [409, { ok: false, code: 'older' }, '程序还是旧的'],
       [503, { ok: false, code: 'rename-unconfirmed' }, '还没看到那边换过来'],
       [403, { ok: false, code: 'node_session_owner_required' }, '只有市场属主'],

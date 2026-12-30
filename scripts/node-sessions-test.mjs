@@ -322,6 +322,12 @@ try {
       ...[undefined, null, 0, -1, '晚点', [T], { at: T }, 9e15].map((until, i) => row(10 + i, limit(until)))] });
     assert.deepEqual(sessions.map((s) => s.until), [T, T, T, ...Array(10).fill(undefined)]); assert.equal(sessions.length, 13);
   });
+  await check('清单写明窗口里的框几时弹出来的：别的电脑报来的才带，它停着、还在干活的都一样；写得不成样子的、节点自己的会话写的不要', async () => {
+    const T = 1_790_000_000_000, away = (n, more) => ({ id: 'claude-code:' + n, name: '合成别家' + n, harness: 'claude-code', can: ['read', 'say'], machine: { id: 'm-1', name: '合成机器', seenAt: '2026-12-24T08:00:00Z' }, state: 'working', ...more });
+    const { sessions } = await list({ list: [away(1, { dialogSince: T }), away(2, { dialogSince: new Date(T).toISOString(), state: 'stopped', why: 'dialog' }), row(3, { dialogSince: T }), away(4),
+      ...[null, 0, -1, '刚才', [T], { at: T }, true, 9e15].map((dialogSince, i) => away(10 + i, { dialogSince }))] });
+    assert.deepEqual(sessions.map((s) => s.dialog_since), [T, T, ...Array(10).fill(undefined)]); assert.equal(sessions.length, 12);
+  });
   await check('没入网、目标没做完的：只给编号、名字、目标走到哪；认不出编号的、没说目标的不列，一个都没有就不写，最多五百个', async () => {
     const out = (n, more) => ({ id: `session-${String(n).padStart(8, '0')}`, name: '没入网' + n, state: 'idle', goal: GOAL, said: { text: '它说的话-不该交出去' }, ...more });
     const got = await list({ outside: { total: 9, goals: [out(1), out(2, { name: ' ' }), out(3, { goal: undefined }), out(4, { goal: { ...GOAL, rounds: 'x' } }), out(5, { id: 'claude-code:1' }), out(6, { id: 'session-1/../../x' }), null, '没入网'] } });
@@ -1465,13 +1471,13 @@ try {
     const secret = 'dshod_' + 'a1b2'.repeat(8), day = 1440, from = one.requests.length;
     Object.assign(one, { version: '0.8.31', clicks: [{ id: 'p1', kind: 'terminal', name: '合成终端-不该交出去', code: '4821', link: '/x' }], list: [row(1, { mtimeMs: ago(60), said: { text: '长'.repeat(300), at: ago(61) } }), row(2, { mtimeMs: ago(5), state: 'working', queued: 2, goal: { ...GOAL, state: 'active', why: undefined } }),
       row(3, { mtimeMs: ago(5 * day) }), row(4, { mtimeMs: ago(9 * day), waiting: [{ what: '选甲还是乙，令牌是 ' + secret, by: '明天' }] }), row(6, { mtimeMs: ago(4 * day), state: 'working', said: { text: '钥匙是 ' + secret } }), row(5, { name: '合成改名 ' + secret, mtimeMs: ago(7), can: ['say'] }),
-      { id: other, name: '合成别家甲', harness: 'claude-code', machine: { id: 'm-1', name: '合成机器', seenAt: ago(1) }, state: 'idle', can: ['read', 'say'], mtimeMs: ago(2) }] });
+      { id: other, name: '合成别家甲', harness: 'claude-code', machine: { id: 'm-1', name: '合成机器', seenAt: ago(1) }, state: 'idle', can: ['read', 'say'], mtimeMs: ago(2), dialogSince: 1_790_000_000_000 }] });
     const got = await nora('session_list'), [first, second, third, ...rest] = nodesOf(got), at = (s) => { const { at: _at, said_at: _said, reported_at: _seen, ...more } = s; return more; };
     assert.deepEqual([got.status, first.node, second.node, third.node, rest], [200, 'peer_01', 'peer_02', 'peer_03', []]);
     assert.equal(first.address, new URL('http://127.0.0.1:' + one.server.address().port).host);
     assert.deepEqual([Object.keys(third).sort(), typeof third.error], [['address', 'error', 'node'], 'string']);
     assert.deepEqual([first.error, first.older, first.sessions?.map(at)], [undefined, 1, [
-      { id: other, name: '合成别家甲', harness: 'claude-code', machine: '合成机器', state: 'idle', say: false },
+      { id: other, name: '合成别家甲', harness: 'claude-code', machine: '合成机器', state: 'idle', waiting: ['它的窗口里弹着一个框，等属主到那台上去点，2026-09-21T14:13:20.000Z 弹出来的'], say: false },
       { id: 'session-00000002', name: '合成席位2', state: 'working', goal: { state: 'active', rounds: 3, maxRounds: 9 }, queued: 2 },
       { id: 'session-00000005', name: '合成改名 ［遮住了］', state: 'idle', read: false },
       { id: 'session-00000001', name: '合成席位1', state: 'idle', said: '长'.repeat(120) },

@@ -1544,7 +1544,7 @@ body .wm-dsh-conversation [data-chat-flow] [data-clock] { opacity: 1; gap: var(-
 
 /* 会话发图：选图按钮、输入框上方待发小图条、正文图片与点开预览（全用模板色，浅深色自动适配） */
 .wm-dsh-conversation[data-wm-image-drop] [data-composer-card] { outline: 2px dashed var(--wm-color-primary); outline-offset: 2px; }
-.wm-chat-img-pick { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 var(--wm-space-2); border: 1px solid var(--wm-color-border-strong); border-radius: var(--wm-radius-md); background: var(--wm-color-surface); color: var(--wm-color-text); font: inherit; font-size: var(--wm-font-size-caption); cursor: pointer; }
+.wm-chat-img-pick { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 var(--wm-space-2); border: 1px solid var(--wm-color-border-strong); border-radius: var(--wm-radius-md); background: var(--wm-color-surface); color: var(--wm-color-text); font: inherit; font-size: var(--wm-font-size-caption); cursor: pointer; }
 .wm-chat-img-pick:hover:not(:disabled) { border-color: var(--wm-color-primary); color: var(--wm-color-primary); }
 .wm-chat-img-pick:disabled { opacity: 0.5; cursor: not-allowed; }
 .wm-chat-img-tray { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-2) var(--wm-space-3); border-bottom: 1px solid var(--wm-color-border); width: 100%; box-sizing: border-box; }
@@ -1809,12 +1809,12 @@ button.wm-ss-row { cursor: pointer; }
 .wm-ss-quiet { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); overflow-wrap: anywhere; }
 .wm-ss-quiet > b { color: var(--wm-state-ink); font-weight: var(--wm-font-weight-body-strong); }
 .wm-state-card .wm-ss-quiet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 停下的原因（粗的那几个字）放不下来源后面的，自己占一行、写全，机器名接在后面；一行也放不下的折成两行。在干活的照旧一行。中间那道竖线挪到左边线外面，换了行的看不见它。标志挨着头两行，多写几行也不往下掉 */
+/* 停下的原因（粗的那几个字）放不下来源后面的，自己占一行、写全，机器名接在后面；一行也放不下的折成两行。在干活的照旧一行，窗口里有个框等他点的除外（data-full）。中间那道竖线挪到左边线外面，换了行的看不见它。标志挨着头两行，多写几行也不往下掉 */
 .wm-ss-row .wm-session-identity > :is(svg, img) { align-self: start; margin-top: 7px; }
 .wm-state-card .wm-session-origin { gap: 0 calc(2 * var(--wm-space-2) + 1px); overflow: hidden; }
 .wm-state-card .wm-session-origin > .wm-ss-quiet { flex: 1 1 calc(var(--wm-words) * 1em); margin-left: calc(-1 * var(--wm-space-2) - 1px); }
-.wm-state-card:not([data-state=working]) .wm-session-origin { flex-wrap: wrap; }
-.wm-state-card:not([data-state=working]) .wm-ss-quiet[data-long] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+.wm-state-card:is(:not([data-state=working]), [data-full]) .wm-session-origin { flex-wrap: wrap; }
+.wm-state-card:is(:not([data-state=working]), [data-full]) .wm-ss-quiet[data-long] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 .wm-ss-ask, .wm-ss-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--wm-font-size-body-sm); line-height: 1.5; }
 .wm-ss-ask > .wm-ss-n { vertical-align: top; }
 .wm-ss-ask { color: var(--wm-color-warning-text); font-size: var(--wm-font-size-body); font-weight: var(--wm-font-weight-body-strong); }

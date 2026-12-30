@@ -5,14 +5,16 @@
   · 停下：先问一句；等那台看到它停了才写停下了，等的时候写着正在停、再点也不会停两次；命令停没停、排着的话接没接着看，照那台说的写；
   · 没停成的写为什么、去哪办，留得住，能再点；没收到答复的拿同一个编号再问；
   · 停不了、插不了的写明为什么、去哪停；那台换了新版，按钮自己出来；窗口先扣着这句的写明去点收；窗口里弹着题的，先答上面那道；
+  · 窗口里弹着让不让做的框：它自己还在干活也算等他，清单、首页、窗口里都写明挂了多久、去哪点；说的话先留着，写明几时才送进去；框没了一样样收回来；
   · 两档桌面视口都点得中、看得清；窗口矮、旁边开着文件，几时读到、停不停得了也看得见。"""
-import json, sys, time, traceback, urllib.parse, urllib.request
+import json, os, re, sys, time, traceback, urllib.parse, urllib.request
 from playwright.sync_api import sync_playwright
 from theme_look import pale as pale_in_both
 
 cfg = json.load(open(sys.argv[1]))
 M, JIA = cfg['base'], cfg['sites']['甲']
 SMALL = open('scripts/lib/mouse-targets.js', encoding='utf-8').read()
+SHOT = os.environ.get('STEER_SHOT_DIR', '')
 ok = fail = 0
 def check(n, c, x=''):
     global ok, fail
@@ -35,6 +37,10 @@ NO_ENTRY = '要停下它，去它的窗口里按 Esc：这个程序没留从外�
 NO_SERVER = '要停下它，去它自己的窗口里停：桌面版和管理员终端里的 Codex，从外面停不了，也插不了话；在普通终端里开的可以。'
 OLDER = '要停下它，去它自己的窗口里停：那台电脑上的程序还是旧的，换成新的才能从这里停、插话。'
 LOOK = '看一眼它的状态，还在干活就再点一次。'
+POPPED, CLICK, KEPT = '它的窗口里弹着一个框，等你到那台上去点', '到那台上去点，卡着的那一步才往下走', '送到那台了，先替你留着：它窗口里那个框点掉了，马上给它。'
+LATER = '送到那台了，排在后面：它窗口里那个框点掉了、手上这一轮也完了，就看到。'
+AT_BOX = '它的窗口里弹着一个框：这时候说的话先替你留着，框点掉了才送进去；要停下它，也要先点掉那个框。'
+GO = f'到 合成办公室电脑 上，找叫「{MAC}」的 Claude Code 窗口，在里面点。点完，这一条自己消失。'
 got = lambda name, what: [g['body'] for g in ctl()['got'] if g['body'].get('id') == ID[name] and g['path'].endswith('/' + what)]
 said_to, stops = lambda name: got(name, 'prompt'), lambda name: got(name, 'stop')
 
@@ -71,6 +77,13 @@ def walk(p):
         """点「停下这一轮」，再点确认。先问的那句交回来"""
         halt(pg).click(); T(pg, 'dsh-conversation-stop-submit').wait_for(); pg.wait_for_timeout(300); asks = pg.get_by_role('dialog').inner_text(); T(pg, 'dsh-conversation-stop-submit').click(); return asks
     def clear(pg): pg.clock.fast_forward(9_000); until(pg, lambda: toasts(pg) == [])
+    FREE = {'can': ['read', 'say', 'steer', 'queue', 'stop'], 'cannot': None, 'mute': None, 'why': None, 'waiting': [], 'dialogSince': None, 'goal': None}
+    def popped(pg, state='working', minutes=12, **more):
+        """它的窗口里弹着一个让不让做的框，挂了这么多分钟没人点"""
+        report(pg, MAC, state, **{**FREE, 'can': ['read', 'say', 'image', 'goal', 'steer', 'queue', 'recall'], 'cannot': {'stop': 'dialog'}, 'dialogSince': pg.evaluate('Date.now()') + 31_000 - minutes * 60_000, **more})
+    asks_for = lambda pg: [t.split('\n') for t in T(pg, 'session-waiting').all_inner_texts()]
+    # 清单上那一行：在哪一段、什么颜色、签、签后面粗的几个字、那几个字是不是整个看得见（后面的机器名放不下可以截）、下面那一句
+    listed = lambda pg, name: pg.locator('.wm-state-card', has=T(pg, 'session-row').locator('b', has_text=name)).first.evaluate("(e) => { const q = e.querySelector('.wm-ss-quiet'), shown = (box, b) => { if (!b) return true; const [r, o] = [b, box].map((x) => x.getBoundingClientRect()); return r.left >= o.left - 1 && r.right <= o.right + 1 && r.top >= o.top - 1 && r.bottom <= o.bottom + 1; }; return [e.dataset.part, e.dataset.tone, e.querySelector('.wm-ss-sign').innerText, q.querySelector('b')?.innerText ?? '', shown(q, q.querySelector('b')), e.querySelector('.wm-ss-ask')?.innerText ?? '']; }")
     pg = page(cfg['owner'])
     ctl(chats=True, native=True, away={'state': 'working', 'can': ['read', 'say', 'steer', 'stop'], 'mtimeMs': pg.evaluate('Date.now()')}, heard=True, allow=True)
 
@@ -122,6 +135,24 @@ def walk(p):
     report(pg, MAC, 'stopped', why='dialog', can=['read'], cannot=None, mute='dialog', waiting=[about])
     keyed = until(pg, lambda: mute() == ['先答上面那一件。答了以后，这里就能接着说。']) and Q in T(pg, 'session-todo').inner_text(); shows = mute(); report(pg, MAC, 'stopped', why='dialog', waiting=[])
     check('窗口里弹着题的：题在上面答得了，就指上面那一件；答不了的写明去哪', keyed and until(pg, lambda: mute() == ['它的窗口里弹着一道题，或者一个要你点的框，在这里只能看。去它自己的窗口里答了以后，这里就能接着说。']) and out(pg).count() == 0, [shows, mute(), out(pg).count()])
+
+    # —— 窗口里弹着让不让做的框（0.8.48 起）：在这里点不了它，话照样说得了、先替他留着 ——
+    ctl(say=[ID[MAC], 'it', '第 10 张核好了。']); report(pg, MAC, 'idle', **FREE); until(pg, lambda: lined(pg) == [])
+    pg.clock.fast_forward(15 * 60_000)   # 前面按过「停下这一轮」：在那以前弹的框，停的时候就一起过去了
+    popped(pg); shows = until(pg, lambda: asks_for(pg) == [[POPPED + ' 12 分钟前', GO]] and listed(pg, MAC)[0] == 'waiting')
+    check('它后台的帮手弹了框、它自己还在干活：清单上归「等你」，签照写在干活，后面写全挂了多久，下面写去点了会怎样；窗口最上面写明去哪台、找哪个窗口', shows and listed(pg, MAC) == ['waiting', 'working', '在干活', '有个框等你点，已经 12 分钟', True, '1 件等你定' + CLICK] and sign(pg) == '在干活', [asks_for(pg), listed(pg, MAC), sign(pg)])
+    check('框挂着时照样能说话，能挑先后；几时才送进去、怎么停下它，写在输入框上面，没有点了没用的「停下」', until(pg, lambda: no_stop(pg) == [AT_BOX] and how(pg).count() == 1) and halt(pg).count() == 0 and mute() == [], [no_stop(pg), how(pg).count(), halt(pg).count(), mute()])
+    n = len(said_to(MAC)); how(pg).get_by_text('现在插话', exact=True).click(); ELEVEN = say(pg, '第 11 张先核。'); kept = until(pg, lambda: receipt(pg) == [KEPT] and lined(pg) == [ELEVEN]); first = [receipt(pg), lined(pg)]; how(pg).get_by_text('排在后面', exact=True).click(); TWELVE = say(pg, '第 12 张也核。'); after = until(pg, lambda: receipt(pg) == [LATER])
+    check('这时候说的：插话的写明先替他留着、框点掉了马上给它；排在后面的，写明这一轮也完了才看到', kept and after and [[x['text'], x['mode']] for x in said_to(MAC)[n:]] == [[ELEVEN, 'steer'], [TWELVE, 'queue']], [first, receipt(pg), [[x['text'], x['mode']] for x in said_to(MAC)[n:]]])
+    pg.goto(M + '/'); mine = T(pg, 'home-talk').filter(has=pg.locator('b', has_text=MAC)); mine.first.wait_for(); tells = [t.split('\n') for t in mine.all_inner_texts()]
+    check('首页「等你」里也有这一件：写着在干活、是什么事、几分钟前弹的，按钮写「去看」', len(tells) == 1 and tells[0][:5] == ['在干活', MAC, 'Claude Code', '合成办公室电脑', POPPED] and re.fullmatch(r'1[23] 分钟前', tells[0][5]) and tells[0][6] == '去看', tells)
+    mine.first.click(); back = until(pg, lambda: asks_for(pg)[:1] and asks_for(pg)[0][1] == GO and said(pg).count() > 0); T(pg, 'session-let-go').click(); let = until(pg, lambda: asks_for(pg) == [] and listed(pg, MAC)[0] == 'working'); quiet = listed(pg, MAC); popped(pg, minutes=11); again = until(pg, lambda: asks_for(pg) == [[POPPED + ' 11 分钟前', GO]] and listed(pg, MAC)[0] == 'waiting')
+    check('点过去就是那个会话；点了「不用管了」从「等你」里拿走，挂了多久还写在签后面；它又弹一个，再提', back and let and quiet[:4] == ['working', 'working', '在干活', quiet[3]] and quiet[3].startswith('有个框等你点，已经 1') and quiet[4] and again, [back, let, quiet, asks_for(pg), listed(pg, MAC)])
+    ctl(say=[ID[MAC], 'it', '第 11 张核好了。']); report(pg, MAC, **FREE)
+    check('框点掉了：那一件自己消失，能停下它了，输入框上面那几句收起；替他留着的话进了对话', until(pg, lambda: asks_for(pg) == [] and no_stop(pg) == [] and halt(pg).count() == 1 and lined(pg) == []) and listed(pg, MAC)[:4] == ['working', 'working', '在干活', ''] and all(x in '\n'.join(said(pg).all_inner_texts()) for x in (ELEVEN, TWELVE)), [asks_for(pg), no_stop(pg), halt(pg).count(), lined(pg), listed(pg, MAC)])
+    popped(pg, 'stopped', why='dialog'); stands = until(pg, lambda: sign(pg) == '停着等你' and asks_for(pg) == [[POPPED + ' 12 分钟前', GO]]); n = len(said_to(MAC)); how(pg).get_by_text('现在插话', exact=True).click(); MORE = say(pg, '第 13 张跳过。')
+    check('它自己停在那个框上的：写停着等你、挂了多久；话照样说得了，也是先留着', stands and listed(pg, MAC) == ['waiting', 'waiting', '停着等你', '有个框等你点，已经 12 分钟', True, CLICK] and no_stop(pg) == [AT_BOX] and until(pg, lambda: receipt(pg) == [KEPT] and lined(pg) == [MORE]) and [[x['text'], x['mode']] for x in said_to(MAC)[n:]] == [[MORE, 'steer']] and sign(pg) == '停着等你', [stands, listed(pg, MAC), no_stop(pg), receipt(pg), lined(pg), said_to(MAC)[n:], sign(pg)])
+    ctl(say=[ID[MAC], 'it', '好，跳过。']); report(pg, MAC, 'idle', **FREE); until(pg, lambda: lined(pg) == [])
     check('没有脚本错误，没有往外面去的请求', not pg.errors and outside == [], [pg.errors, outside]); pg.context.close()
 
     # —— 两档桌面视口 ——
@@ -139,6 +170,12 @@ def walk(p):
         check(f'{w}×{h}：写着「正在停」的时候，按钮还在原来那里', moved < 2 and spot['height'] >= 32, [moved, spot])
         ctl(say=[ID[MAC], 'it', f'核完了，在 `{FILE}` 里。']); at(pg, MAC, can=['read', 'say', 'steer', 'files'], cannot={'stop': 'no-entry'}); link = pg.locator('[data-chat-flow] button', has_text='核对结果.md').last; until(pg, lambda: link.count() == 1); link.click(); T(pg, 'file-pane').wait_for(); until(pg, lambda: when(pg) == [STEP] and pg.evaluate(CALM)); three = look(pg); seen = [e.evaluate(SEEN) for e in (T(pg, 'session-when'), T(pg, 'session-no-stop'), out(pg))]
         check(f'{w}×{h}：旁边开着文件，几时读到、要停去哪停也整个看得见', three == [[], [], True] and all(seen), [three, seen])
+        T(pg, 'file-close').click(); popped(pg); until(pg, lambda: no_stop(pg) == [AT_BOX] and asks_for(pg) and pg.evaluate(CALM)); four = look(pg); seen = [e.evaluate(SEEN) for e in (T(pg, 'session-waiting'), how(pg), T(pg, 'session-no-stop'), out(pg))]; whole = listed(pg, MAC)[3:5]
+        if SHOT: pg.screenshot(path=f'{SHOT}/box-{w}.png')
+        check(f'{w}×{h}：窗口里弹着框，去哪点、话几时送进去都整个看得见，点得中，不横着滚，浅色深色都看得清；清单上挂了多久写得全', four == [[], [], True] and all(seen) and whole == ['有个框等你点，已经 12 分钟', True], [four, seen, whole])
+        # 点得中的范围在上一条量：目标那一行也摆出来时，矮的这一档对话只剩一百来像素高，滚到正中的按钮正贴着它，量出来会短一截
+        popped(pg, goal={'state': 'active', 'rounds': 3, 'maxRounds': 200}); long = ['有个框等你点，已经 12 分钟 · 目标在转 3/200 轮', True]
+        check(f'{w}×{h}：它的目标还在转的，挂了多久、转到第几轮，清单上一行放不下也写得全', until(pg, lambda: listed(pg, MAC)[3:5] == long), listed(pg, MAC)); report(pg, MAC, 'idle', **FREE)
         check(f'{w}×{h}：没有脚本错误，没有往外面去的请求', not pg.errors and outside == [], [pg.errors, outside]); pg.context.close()
 
     node = next(x for x in page(cfg['owner']).request.get(M + '/api/node-sessions').json()['nodes'] if x['url'] == JIA); n = len(stops(PI)); pg = page(cfg['person']); pg.goto(M + '/'); T(pg, 'home-summary').wait_for()
