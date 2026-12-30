@@ -5,6 +5,7 @@
  *   load   整个网页刚装载时点开这一页的头 10 秒
  *   enter  从别的页点过来的头 10 秒
  *   use    之后停在这一页的时间，折成每分钟
+ * load、enter 里有几页还带着等了多久才看得到主要内容（shown）：干等的时候页面不忙，卡顿里看不出来。
  * 上线前就开着、还没刷新的网页也会报，那是旧版的数，不混进去，只数个数（older）。
  *
  * /api/health 谁都能读，所以只认固定的页名和毫秒数，别的一律不收：不记地址、会话、台名，也不记是谁报的。
@@ -16,7 +17,7 @@ const KEEP = 20;
 const HOUR = 3_600_000;
 
 type Part = 'load' | 'enter' | 'use';
-type Sample = { total: number; longest: number };
+type Sample = { total: number; longest: number; shown?: number };
 
 const kept = new Map<string, Map<Part, Sample[]>>();
 let older = 0;
@@ -27,9 +28,9 @@ function read(body: unknown): { page: string; part: Part; sample: Sample } | nul
   const { page, open, use } = (body ?? {}) as { page?: unknown; open?: Record<string, unknown>; use?: Record<string, unknown> };
   const seen = open ?? use;
   if (typeof page !== 'string' || !PAGES.has(page) || typeof seen !== 'object' || seen === null || (open && use)) return null;
-  const { total, longest, fresh, seconds } = seen;
+  const { total, longest, fresh, shown, seconds } = seen;
   if (!amount(total, 0, HOUR) || !amount(longest, 0, total)) return null;
-  if (open) return typeof fresh === 'boolean' ? { page, part: fresh ? 'load' : 'enter', sample: { total, longest } } : null;
+  if (open) return typeof fresh === 'boolean' && (shown === undefined || amount(shown, 0, HOUR)) ? { page, part: fresh ? 'load' : 'enter', sample: { total, longest, shown } } : null;
   return amount(seconds, 1, HOUR / 1000) ? { page, part: 'use', sample: { total: total / seconds * 60, longest } } : null;
 }
 
@@ -50,11 +51,13 @@ const middle = (values: number[]): number => {
 };
 
 function summary(part: Part, samples: readonly Sample[]) {
+  const waits = samples.flatMap((s) => s.shown ?? []);
   return {
     n: samples.length,
     [part === 'use' ? 'per_minute_ms' : 'total_ms']: middle(samples.map((s) => s.total)),
     longest_ms: middle(samples.map((s) => s.longest)),
     worst_ms: Math.round(Math.max(...samples.map((s) => s.longest))),
+    ...(waits.length ? { shown_ms: middle(waits), shown_worst_ms: Math.round(Math.max(...waits)) } : {}),
   };
 }
 

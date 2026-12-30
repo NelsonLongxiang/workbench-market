@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { HOST_ALIAS, wmExtensions } from './vite-extensions.mjs';
 import { wmCordisBuildManifest } from './vite-cordis-manifest.mjs';
+import { wmLazyHighlighter } from './vite-lazy-highlighter.mjs';
 import { VENDOR_SURFACE, wmVendorSurface } from './vite-vendor-surface.mjs';
 
 /** 本机开发时转给哪个服务端（缺省本机 9800）；WM_DEV_SERVER 可以改 */
@@ -32,7 +33,7 @@ function onlyForSeatConversation(id: string, getModuleInfo: ModuleInfoOf): boole
 }
 
 export default defineConfig({
-  plugins: [react(), wmExtensions(), wmVendorSurface({ entry: '/src/main.tsx', skip: SEAT_CONVERSATION_HOST, lazy: CHARTS }), wmCordisBuildManifest()],
+  plugins: [react(), wmExtensions(), wmVendorSurface({ entry: '/src/main.tsx', skip: SEAT_CONVERSATION_HOST, lazy: CHARTS }), wmLazyHighlighter(), wmCordisBuildManifest()],
   // 左上角「数据中心」切换的地址：构建时由 WM_DATA_CENTER_URL 给，编进前端；不给是空串（不显示切换）
   define: { 'import.meta.env.WM_DATA_CENTER_URL': JSON.stringify(process.env.WM_DATA_CENTER_URL ?? '') },
   resolve: {

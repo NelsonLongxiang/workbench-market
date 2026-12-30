@@ -21,6 +21,11 @@ runs:
         echo "os=${ImageOS}" >> "$GITHUB_OUTPUT"
         echo "version=${ImageVersion}" >> "$GITHUB_OUTPUT"
         echo "镜像：${ImageOS}-${ImageVersion}"
+    # Chromium 启动时见没有 DBUS_SESSION_BUS_ADDRESS，会自己补成 disabled:。补这一下要挪动整张环境变量表，
+    # 另一条线里的 libdbus 正好在读旧表的话，就崩在启动那一刻（SIGSEGV），和被测的代码无关。先替它设成同一个值，它就不补了
+    - name: 装环境：先设好 Chromium 启动时会自己补的环境变量
+      shell: bash
+      run: echo "DBUS_SESSION_BUS_ADDRESS=disabled:" >> "$GITHUB_ENV"
     - name: 装环境：取 Playwright 浏览器缓存
       id: pw-cache
       uses: actions/cache/restore@v4

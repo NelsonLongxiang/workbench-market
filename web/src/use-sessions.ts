@@ -22,8 +22,8 @@ import { useRepeat } from './use-repeat';
 type Found = Record<string, Tail & Looked & { again?: number }>;
 /** list：等他发的草稿、请他办的事；asked：几时去问的 */
 export interface Drafts { list: readonly Placed[]; asked: number }
-/** 离开一页时留给下一页的。read：往前翻过的，各翻到清单的哪一刻；asks：问过他的几件跟到哪了 */
-interface Kept { who: string; lists: NodeList[]; drafts: Drafts | null; found: Found; read: ReadonlyMap<string, number>; asks: Watching }
+/** 离开一页时留给下一页的。read：往前翻过的，各翻到清单的哪一刻；asks：问过他的几件跟到哪了；clear：清单在那一页摆出来过 */
+interface Kept { who: string; lists: NodeList[]; drafts: Drafts | null; found: Found; read: ReadonlyMap<string, number>; asks: Watching; clear: boolean }
 const KEPT = 'sessions', SIDE = 'todo-side';
 /** 会话、草稿、配对这几样里要他动手的有几件，最近一次数的；一台都没接通、不是市场属主的，没有。换了人一起丢（web/src/api.ts 的 carry） */
 const watching = new Set<() => void>();
@@ -80,9 +80,13 @@ function useLooks(rows: Row[], marks: Marks, reading: boolean, picked: string, r
   const stops = (r: Row) => worthLook(r, marks) && found[r.key]?.at !== r.at, asks = (r: Row) => !told(found, r) && worthAsk(r, found[r.key]);
   const latest = useRef({ rows, marks, reading, picked, stops, asks });
   latest.current = { rows, marks, reading, picked, stops, asks };
+  /** 正在看的几遍，各看到了什么。没看完就离开这一页的，看到的留给下一页（half），不从头再看 */
+  const going = useRef(new Set<((all: Found) => Found)[]>());
+  const half = useCallback((all: Found) => [...going.current].flat().reduce((now, add) => add(now), all), []);
   /** 该看的看一遍，一起摆上去：清单只挪一次，不一个个往上冒 */
   const sweep = async (signal: AbortSignal, due: 'stops' | 'asks', look: (r: Row) => Promise<((all: Found) => Found) | null>) => {
     const asked = new Set<string>(), got: ((all: Found) => Found)[] = [], until = Date.now() + 1_500;
+    going.current.add(got);
     const next = async () => {
       while (!signal.aborted) {
         const r = latest.current.rows.find((x) => !asked.has(x.key) && (found[x.key]?.again ?? 0) < Date.now() && latest.current[due](x));
@@ -90,11 +94,14 @@ function useLooks(rows: Row[], marks: Marks, reading: boolean, picked: string, r
         if (!r && latest.current.reading && Date.now() < until) { await new Promise((on) => { setTimeout(on, 50); }); continue; }
         if (!r) return;
         asked.add(r.key);
-        got.push(await look(r) ?? ((all) => ({ ...all, [r.key]: { ...all[r.key], again: Date.now() + 60_000 } })));
+        const saw = await look(r);
+        if (signal.aborted) return;
+        got.push(saw ?? ((all) => ({ ...all, [r.key]: { ...all[r.key], again: Date.now() + 60_000 } })));
       }
     };
     await Promise.all(Array.from({ length: 6 }, next));
-    if (!signal.aborted && got.length) setFound((all) => got.reduce((now, add) => add(now), all));
+    going.current.delete(got);
+    if (got.length) setFound((all) => got.reduce((now, add) => add(now), all));
   };
   useRepeat((signal) => sweep(signal, 'stops', async (r) => {
     const answer = await getTail(r.node, r.id, signal, seenTo(latest.current.marks, r.key));
@@ -134,7 +141,7 @@ function useLooks(rows: Row[], marks: Marks, reading: boolean, picked: string, r
     return was && ((worthLook(r, marks) && saw?.at !== r.at) || chose) && !saw?.again ? (was.name === r.name ? was : { ...was, name: r.name }) : withChoice(withTail(r, saw, marks), saw, marks);
   }), [rows, found, marks, picked]);
   useEffect(() => { shown.current = new Map(now.map((r) => [r.key, r])); }, [now]);
-  return { rows: now, looking, asking, note, noteChoice, found, setFound };
+  return { rows: now, looking, asking, note, noteChoice, found, setFound, half };
 }
 
 /** on：该不该读，不是市场属主的一条请求都不发；pickOf：哪一个正在窗口里开着；live：窗口刚读到它在做什么 */
@@ -151,7 +158,11 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
     if (!mine) return;
     read.current = new Map([...mine.read, ...read.current]);
     setFound((now) => ({ ...mine.found, ...now }));
-    if (Date.now() - Math.max(0, ...mine.lists.map((l) => l.asked ?? 0)) < FRESH) { setLists((now) => fill(now, mine.lists)); setDrafts((now) => now ?? mine.drafts); }
+    if (Date.now() - Math.max(0, ...mine.lists.map((l) => l.asked ?? 0)) < FRESH) {
+      setLists((now) => fill(now, mine.lists)); setDrafts((now) => now ?? mine.drafts);
+      // 上一页摆出来过的，这一页接着摆，不从头再等一遍
+      if (mine.clear) clear.current = true;
+    }
   });
 
   /** 读一个节点；没应答就留着上次读到的，写明没应答。同时读了两次，先问的后到，不拿旧的盖新的 */
@@ -221,7 +232,7 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
   /** 点了回答的、不用了的，先从单子上拿走 */
   const out = useSyncExternalStore(takenOut.subscribe, takenOut.get);
   const all = useMemo(() => (known ? allRows(lists ?? []).map((r) => withAnswered(withLive(r, live), out)) : []), [known, lists, live, out]);
-  const { rows: looked, looking, asking, note, noteChoice, found, setFound } = useLooks(all, marks, reading, pickOf(all)?.key ?? '', read);
+  const { rows: looked, looking, asking, note, noteChoice, found, setFound, half } = useLooks(all, marks, reading, pickOf(all)?.key ?? '', read);
   const placed = useMemo(() => drafts && { ...drafts, list: drafts.list.filter((d) => !out.has(d.id)) }, [drafts, out]);
   /** 都看清了再一起摆，免得刚摆上就换位置，手上正要点的跳走；摆出来过就一直摆着。begun：停在哪都看过第一遍了，以前问过的可以在后面慢慢补 */
   const clear = useRef(false), begun = useRef(false), looks = late || (!reading && !looking && !asking);
@@ -234,6 +245,7 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
     return { todos: list?.filter((t) => !isOlder(t, now)), older: inOrder((list ?? []).filter((t) => isOlder(t, now))) };
   }, [lists, rows, placed, marks, out]);
   useEffect(() => { if (on && known && clear.current) tellSide(todos?.length); }, [on, known, todos, reading, looking, asking, late]);
-  useEffect(() => { if (known && lists) carry.set(KEPT, { who: who.current, lists, drafts, found, read: read.current, asks: asks.current } satisfies Kept); }, [known, lists, drafts, found, who, asks, shown]);
+  useEffect(() => { if (known && lists) carry.set(KEPT, { who: who.current, lists, drafts, found, read: read.current, asks: asks.current, clear: clear.current } satisfies Kept); }, [known, lists, drafts, found, who, asks, shown, clear.current]);
+  useEffect(() => () => { const kept = carry.get<Kept>(KEPT); if (kept) carry.set(KEPT, { ...kept, found: half(kept.found) }); }, [half]);
   return { lists, problem, rows, drafts: placed, todos, older, me: who.current, marks, change, reading, looking, asking, clear: clear.current, note, noteChoice, again, renamed, watched, nodesAgain: useCallback(() => void readNodes(page.current.signal), [readNodes]), draftsAgain: useCallback(() => void readDrafts(page.current.signal), [readDrafts]) };
 }

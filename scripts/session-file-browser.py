@@ -298,10 +298,11 @@ def walk(p):
     at(pg, DESK); until(pg, lambda: said(pg, '对好了').count() == 1); tap(pg, WIN, '[data-document-markdown] img'); drew = until(pg, lambda: host(pg, 'img').first.evaluate('(e) => e.naturalWidth') == 40); asked = [x[1:3] for x in looked()[n:]]; n = len(looked()); tap(pg, card(pg, '对账.md'), '[data-document-markdown] img'); gave = [x[1:3] for x in looked()[n:]]
     check('别的电脑上的会话也一样：Windows 的路径照它写的递，旁边的图接得对', drew and title(pg) == '对账.md' and [x[0] for x in asked] == [WIN, WIN, 'D:\\合成\\巡检\\交付\\图.png'], [drew, asked, pane(pg).inner_text()])
     check('Windows 的路径，从卡片点也照它交的递，反斜杠没有换掉；带着的是交出来的那一条，不是写着它的那句', [x[0] for x in gave[:2]] == [WIN, WIN] and gave[0][1] is not None and gave[0][1] != asked[0][1], [asked, gave])
-    ctl(files={'/巡检/三号泵.csv': {'text': '日期,振动\n'}}); pg.goto(f"{M}/sessions?node={node['id']}&s={cfg['talk']}"); pg.locator('[data-chat-flow-kind=turn-process] button').last.click()
+    ctl(files={'/巡检/三号泵.csv': {'text': '日期,振动\n'}}); pg.goto(f"{M}/sessions?node={node['id']}&s={cfg['talk']}")
+    done = pg.locator('[data-chat-flow-kind=turn-process]', has=pg.locator('button')).last; turn = done.get_attribute('data-chat-turn'); done.locator('button').click()
     link = pg.locator('[data-chat-flow] button', has_text='三号泵的趋势').first
     for what in ('button[data-process-activity]', '[data-step-process-body]:not([hidden]) [role=button]'):
-        for one in pg.locator(what).all():
+        for one in pg.locator(f'[data-chat-turn="{turn}"] {what}').all():   # 只数这一轮的：点开以后，更早的那些轮才补在前面
             if link.is_visible(): break
             if one.is_visible(): one.click(); pg.wait_for_timeout(150)
     link.click(); until(pg, lambda: pane(pg).count() == 1 and state(pg) == 'refused')
