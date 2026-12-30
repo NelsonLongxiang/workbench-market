@@ -18,14 +18,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { flushSync } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import { Alert, App, Button, Input, Popconfirm, Segmented, Select, Skeleton, type InputRef } from 'antd';
-import { DownOutlined } from '@ant-design/icons';
+import { BorderOutlined, CheckSquareFilled, DownOutlined } from '@ant-design/icons';
 import WmPage from '../components/WmPage';
 import AskCard from '../components/AskCard';
 import FilePane, { type FileOpened } from '../components/FilePane';
 import OpenHands from '../components/OpenHands';
 import OpenSession, { TakeUp, type Landing } from '../components/OpenSession';
 import PermitCard from '../components/PermitCard';
-import SessionOrigin, { HarnessLabel } from '../components/SessionOrigin';
+import SessionOrigin, { HarnessLabel, HarnessPicked } from '../components/SessionOrigin';
 import MachinePanel, { MachinePanelButton } from './sessions/MachinePanel';
 import SessionReportDrawer from './sessions/SessionReportDrawer';
 import RelTime from '../components/RelTime';
@@ -251,7 +251,7 @@ function List({ lists, rows, look, sift, onSift, reading, clear, picked, onPick,
   const site = where && withDsh && rows.find((r) => r.where === where && r.site)?.site;
   const visible = filterRows(rows, sift);
   const harnesses = harnessCounts(rows, sift);
-  const showHarnesses = harnesses.some((h) => h.source !== 'dsh') || sources.length > 0;
+  const showHarnesses = harnesses.some((h) => h.source !== 'dsh') || sources.length > 0, pickSource = (h: string) => onSift({ ...sift, sources: toggleHarness(sources, h) });
   const groups = clear ? parts(visible, { ...look, find }) : [];
   const top = groups.filter((g) => g.part === 'pinned' || g.part === 'waiting'), outside = clear && !watched && withDsh ? outsideRows(lists ?? [], where, find) : [];
   const group = ({ part, title, rows: mine }: typeof groups[number]) => {
@@ -280,17 +280,15 @@ function List({ lists, rows, look, sift, onSift, reading, clear, picked, onPick,
   };
   return <>
     <div className="wm-ss-find">
-      <Select allowClear placeholder="全部机器" aria-label="只看哪台机器" listHeight={480} value={where} onChange={(where?: string) => onSift({ ...sift, where })} data-testid="sessions-machine"
+      <Select size="small" allowClear placeholder="全部机器" aria-label="只看哪台机器" popupMatchSelectWidth={false} listHeight={480} value={where} onChange={(where?: string) => onSift({ ...sift, where })} data-testid="sessions-machine"
         options={machines.map(([value, title]) => ({ value, label: value, title }))} />
-      {site && <Button href={site} target="_blank" rel="noopener noreferrer" title="在新标签页打开这台的 DSH 网页">打开这台</Button>}
-      <Input className="wm-ss-search" allowClear placeholder="按名字找" aria-label="找会话" value={find} onChange={(e) => onSift({ ...sift, find: e.target.value })} data-testid="sessions-find" />
-      {showHarnesses && <div className="wm-ss-harnesses" role="group" aria-label="按来源筛选" data-testid="sessions-sources">
-        <button type="button" className="wm-ss-harness-chip" aria-pressed={sources.length === 0} onClick={() => onSift({ ...sift, sources: [] })} data-testid="sessions-source-all">全部</button>
-        {harnesses.map(({ source: h, count, active }) => <button key={h} type="button" className="wm-ss-harness-chip" aria-pressed={active} title={harnessText(h)}
-          onClick={() => onSift({ ...sift, sources: toggleHarness(sources, h) })} data-testid={`sessions-source-${h}`}>
-          <HarnessLabel source={h} />{count !== undefined && <span className="wm-ss-harness-n">{count}</span>}
-        </button>)}
-      </div>}
+      {/* 可以同时点亮几种：点了不收起，再点一下放开 */}
+      {showHarnesses && <Select<string[]> size="small" mode="multiple" showSearch={false} allowClear placeholder="全部来源" aria-label="只看哪几种来源" popupMatchSelectWidth={false} data-testid="sessions-sources"
+        value={[...sources]} onSelect={pickSource} onDeselect={pickSource} onClear={() => onSift({ ...sift, sources: [] })} maxTagCount={0} maxTagPlaceholder={<HarnessPicked sources={sources} />} menuItemSelectedIcon={null}
+        options={harnesses.map(({ source: h, count, active }) => ({ value: h, title: harnessText(h), label: <span className="wm-ss-source" data-testid={`sessions-source-${h}`}>
+          {active ? <CheckSquareFilled /> : <BorderOutlined />}<HarnessLabel source={h} />{count !== undefined && <span className="wm-num">{count}</span>}</span> }))} />}
+      <Input size="small" allowClear placeholder="按名字找" aria-label="找会话" value={find} onChange={(e) => onSift({ ...sift, find: e.target.value })} data-testid="sessions-find" />
+      {site && <Button size="small" href={site} target="_blank" rel="noopener noreferrer" title="在新标签页打开这台的 DSH 网页">打开这台</Button>}
     </div>
     <div className="wm-ss-scroll">
       {top.map(group)}

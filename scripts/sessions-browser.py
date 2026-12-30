@@ -192,22 +192,30 @@ def walk(p):
     check('选了一台机器，旁边就有「打开这台」，新标签页开它的 DSH；没选时没有', was == [] and [a[:3] for a in go(pg, '打开这台')] == [[cfg['sites']['甲'], '_blank', 'noopener noreferrer']], [was, go(pg, '打开这台')])
     machine(pg, '合成办公室电脑')
     check('那台机器上只有别家的会话：没有「打开这台」', go(pg, '打开这台') == [] and '采购比价' in pg.get_by_test_id('session-row').first.inner_text(), go(pg, '打开这台'))
-    check('页头旧来源下拉已移除，改为清单内多选按钮', pg.get_by_test_id('sessions-source').count() == 0 and pg.get_by_test_id('sessions-sources').count() == 1 and pg.get_by_test_id('sessions-source-all').get_attribute('aria-pressed') == 'true')
-    codex_btn, cc_btn, all_btn = pg.get_by_test_id('sessions-source-codex'), pg.get_by_test_id('sessions-source-claude-code'), pg.get_by_test_id('sessions-source-all')
-    codex_btn.click()
-    shown = [pg.locator('.wm-ss-name > b').all_inner_texts(), pg.locator('[data-testid=sessions-machine] .ant-select-selection-item').inner_text(), go(pg, '打开这台')]
-    check('机器和来源一起筛，选 Codex 不清掉已选机器', shown == [['接口文档补全'], '合成办公室电脑', []] and codex_btn.get_attribute('aria-pressed') == 'true' and all_btn.get_attribute('aria-pressed') == 'false' and branded(codex_btn, 'Codex'), shown)
-    cc_btn.click()
-    both_names = sorted(pg.locator('.wm-ss-name > b').all_inner_texts())
-    check('多选 Claude Code 和 Codex，清单保留这两种', both_names == sorted(['采购比价', '合同模板校对', '接口文档补全']) and cc_btn.get_attribute('aria-pressed') == 'true' and codex_btn.get_attribute('aria-pressed') == 'true', both_names)
-    codex_btn.click()
-    cc_only = sorted(pg.locator('.wm-ss-name > b').all_inner_texts())
-    check('再点 Codex 取消，只剩 Claude Code', cc_only == sorted(['采购比价', '合同模板校对']) and codex_btn.get_attribute('aria-pressed') == 'false' and cc_btn.get_attribute('aria-pressed') == 'true', cc_only)
-    all_btn.click()
-    check('点「全部」放开来源，仍只列出这台的会话', all_btn.get_attribute('aria-pressed') == 'true' and row(pg, '采购比价').count() == 1 and row(pg, '夜班交接记录').count() == 0)
-    pg.get_by_test_id('sessions-machine').hover(); pg.locator('[data-testid=sessions-machine] .ant-select-clear').click()
-    pg.get_by_test_id('sessions-find').fill('比价')
-    check('按名字找时隐藏来源按钮上的个数', pg.get_by_test_id('session-row').count() == 1 and '采购比价' in row(pg, '采购比价').inner_text() and pg.locator('.wm-ss-harness-n').count() == 0)
+    # 来源那一格：点开以后一种一行，前面是勾选框；点了不收起，再点一下放开
+    src_ids = {'DSH': 'dsh', 'Claude Code': 'claude-code', 'Codex': 'codex', 'Antigravity': 'antigravity', 'Pi Web': 'pi-web'}
+    on_list = lambda pg: sorted(pg.locator('.wm-ss-name > b').all_inner_texts()); src_rows = lambda pg: pg.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .wm-ss-source'); src_row = lambda pg, name: pg.get_by_test_id('sessions-source-' + src_ids[name])
+    src_ticked = lambda pg: [e.inner_text().split('\n')[0] for e in src_rows(pg).all() if e.locator('.anticon-check-square').count()]; src_picked = lambda pg: [pg.locator('.wm-harness-picked').get_attribute('title'), pg.locator('.wm-harness-picked').inner_text(), [e.get_attribute('data-harness') for e in pg.locator('.wm-harness-picked > .wm-harness').all()]]
+    def open_sources(pg, on=True):
+        # 开没开看这一格自己的状态：下拉收起时还有一小段动画，那时它还看得见
+        is_open = lambda: pg.locator('[data-testid=sessions-sources].ant-select-open').count() == 1
+        if is_open() != on: pg.get_by_test_id('sessions-sources').click(position={'x': 12, 'y': 16})
+        assert until(pg, lambda: is_open() == on and (src_rows(pg).count() > 0) == on), '来源那一格没有照着开合'
+    def all_sources(pg): pg.locator('[data-testid=sessions-sources] .ant-select-clear').click(); open_sources(pg, False)
+    places = pg.evaluate("() => { const box = document.querySelector('.wm-ss-scroll').getBoundingClientRect(); return ['sessions-machine', 'sessions-sources'].map((k) => document.querySelector(`[data-testid=${k}]`)).concat(document.querySelector('.wm-ss-find > .ant-input-affix-wrapper')).map((e) => { const r = e.getBoundingClientRect(); return [r.top, r.height >= 32, r.left >= box.left && r.right <= box.right] }) }")
+    check('机器、来源、按名字找在左边栏排成一行，页头不再有来源；没选来源时写「全部来源」', len({p[0] for p in places}) == 1 and all(p[1] and p[2] for p in places) and pg.locator('.wm-ss > .wm-top .ant-select').count() == 0 and pg.get_by_test_id('sessions-sources').inner_text().strip() == '全部来源', [places, pg.get_by_test_id('sessions-sources').inner_text()])
+    open_sources(pg); src_row(pg, 'Codex').click()
+    shown = [on_list(pg), pg.locator('[data-testid=sessions-machine] .ant-select-selection-item').inner_text(), go(pg, '打开这台'), src_ticked(pg), src_picked(pg)]
+    check('机器和来源一起筛，选 Codex 不清掉已选机器；格子里写着选的是哪种', shown == [['接口文档补全'], '合成办公室电脑', [], ['Codex'], ['Codex', 'Codex', ['codex']]] and branded(src_row(pg, 'Codex'), 'Codex'), shown)
+    src_row(pg, 'Claude Code').click(); both = [on_list(pg), src_ticked(pg), src_picked(pg)]
+    check('点了一种不收起，接着点第二种：两种都在，格子里摆两个标志，悬停看得到名称', both == [sorted(['采购比价', '合同模板校对', '接口文档补全']), ['Claude Code', 'Codex'], ['Claude Code、Codex', '', ['claude-code', 'codex']]], both)
+    src_row(pg, 'Codex').click(); one = [on_list(pg), src_ticked(pg), src_picked(pg)[0]]
+    check('再点 Codex 放开，只剩 Claude Code', one == [sorted(['采购比价', '合同模板校对']), ['Claude Code'], 'Claude Code'], one)
+    all_sources(pg)
+    check('点格子里的叉放开来源，写回「全部来源」，仍只列出这台的会话', pg.get_by_test_id('sessions-sources').inner_text().strip() == '全部来源' and row(pg, '采购比价').count() == 1 and row(pg, '夜班交接记录').count() == 0, pg.get_by_test_id('sessions-sources').inner_text())
+    pg.locator('[data-testid=sessions-machine] .ant-select-clear').click(); open_sources(pg); counts = {t.split('\n')[0]: t.split('\n')[1:] for t in src_rows(pg).all_inner_texts()}; open_sources(pg, False)
+    pg.get_by_test_id('sessions-find').fill('比价'); open_sources(pg); bare = src_rows(pg).all_inner_texts(); open_sources(pg, False)
+    check('下拉里写着每种有几个；按名字找的时候不写', pg.get_by_test_id('session-row').count() == 1 and '采购比价' in row(pg, '采购比价').inner_text() and all(len(n) == 1 and int(n[0]) > 0 for n in counts.values()) and counts['Claude Code'] == ['2'] and all('\n' not in t for t in bare) and len(bare) == len(counts), [counts, bare])
     row(pg, '采购比价').click()
     check('别家的会话在这里还打不开：看得到它问什么、最后说了什么，和去它自己界面的按钮', '在这里还打不开' in pg.get_by_test_id('session-said').inner_text() and pg.get_by_role('link', name='去它自己的界面').get_attribute('rel') == 'noopener noreferrer'
           and pg.locator('[data-composer-card]').count() == 0 and go(pg, '在 DSH 打开') == [], pg.get_by_test_id('session-window').inner_text())
@@ -602,19 +610,15 @@ def walk(p):
     # 等待初次选中原有会话、清单列全，再从已稳定的页面操作来源选择器。
     row(pg, '巡检脚本复核').wait_for()
     pg.get_by_test_id('session-state').wait_for()
-    source_slug = {'DSH': 'dsh', 'Claude Code': 'claude-code', 'Codex': 'codex', 'Antigravity': 'antigravity', 'Pi Web': 'pi-web'}
-    sources_bar = pg.get_by_test_id('sessions-sources')
-    all_btn = pg.get_by_test_id('sessions-source-all')
     check('DSH 在窗口标题里也有标志和名称', branded(pg.locator('.wm-ss-head'), 'DSH'))
-    order = sources_bar.locator('.wm-harness').all_inner_texts()
-    check('来源按钮按固定顺序排列：DSH、Claude Code、Codex、Antigravity、Pi Web', order == ['DSH', 'Claude Code', 'Codex', 'Antigravity', 'Pi Web'], order)
+    open_sources(pg); order = src_rows(pg).locator('.wm-harness').all_inner_texts()
+    check('来源按固定顺序排：DSH、Claude Code、Codex、Antigravity、Pi Web', order == ['DSH', 'Claude Code', 'Codex', 'Antigravity', 'Pi Web'], order)
     def choose_source(value):
-        if all_btn.get_attribute('aria-pressed') != 'true':
-            all_btn.click()
-        btn = pg.get_by_test_id('sessions-source-' + source_slug[value])
-        check(value + ' 筛选按钮里有标志和完整名称', until(pg, lambda: btn.count() == 1 and branded(btn, value)))
-        btn.click()
-        check(value + ' 选中后和会话卡片的来源一致', until(pg, lambda: btn.get_attribute('aria-pressed') == 'true' and branded(btn, value) and branded(pg.get_by_test_id('session-row').first, value)))
+        for name in src_ticked(pg) if src_rows(pg).count() else (open_sources(pg), src_ticked(pg))[1]: src_row(pg, name).click()
+        check(value + ' 那一行有标志和完整名称', until(pg, lambda: src_row(pg, value).count() == 1 and branded(src_row(pg, value), value)))
+        src_row(pg, value).click()
+        check(value + ' 选中后和会话卡片的来源一致', until(pg, lambda: src_ticked(pg) == [value] and src_picked(pg)[0] == value and branded(pg.get_by_test_id('session-row').first, value)))
+        open_sources(pg, False)
     for source, name in [('Claude Code', '排班提醒整理'), ('Antigravity', '图纸归档'), ('DSH', '巡检记录整理')]:
         choose_source(source)
         check(source + ' 与新来源共用同一个筛选，原清单仍可见', until(pg, lambda: row(pg, name).count() == 1 and not row(pg, '到货数量复核').count()))
@@ -639,16 +643,15 @@ def walk(p):
               and pg.locator('[data-composer-card]:visible').count() == pg.get_by_test_id('session-stop').count() == 0)
         if source == 'Pi Web':
             check('中断前说过进展，正文仍写已停止', until(pg, lambda: turns(pg) == ['已停止']), turns(pg))
-    all_btn.click()
-    pg.get_by_test_id('sessions-source-claude-code').click()
-    pg.get_by_test_id('sessions-source-codex').click()
-    combo = sorted(pg.get_by_test_id('session-row').locator('.wm-ss-name b').all_inner_texts())
-    check('同时点亮 Claude Code 和 Codex 只显示这两种', combo == sorted(['采购比价', '合同模板校对', '排班提醒整理', '巡检脚本复核', '接口文档补全']), combo)
-    pg.get_by_test_id('sessions-source-codex').click()
-    only_cc = sorted(pg.get_by_test_id('session-row').locator('.wm-ss-name b').all_inner_texts())
-    check('再点 Codex 取消，只剩 Claude Code', only_cc == sorted(['采购比价', '合同模板校对', '排班提醒整理']), only_cc)
-    all_btn.click()
-    check('取消来源筛选，别的会话还在', all_btn.get_attribute('aria-pressed') == 'true' and row(pg, '巡检记录整理').count() == 1)
+    all_sources(pg); open_sources(pg)
+    for name in ('Claude Code', 'Codex'): src_row(pg, name).click()
+    combo = on_list(pg)
+    check('同时选 Claude Code 和 Codex 只列这两种', combo == sorted(['采购比价', '合同模板校对', '排班提醒整理', '巡检脚本复核', '接口文档补全']), combo)
+    for name in ('DSH', 'Antigravity'): src_row(pg, name).click()
+    four = src_picked(pg)
+    check('选了四种：摆两个标志，再写「+2」，四个名称悬停都看得到', four == ['DSH、Claude Code、Codex、Antigravity', '+2', ['dsh', 'claude-code']], four)
+    all_sources(pg)
+    check('放开来源，别的会话还在', pg.locator('.wm-harness-picked').count() == 0 and row(pg, '巡检记录整理').count() == 1)
     row(pg, '合同模板校对').click()
     head = pg.locator('.wm-ss-head')
     head.locator('h2', has_text='合同模板校对').wait_for()
@@ -1357,8 +1360,12 @@ def walk(p):
             tall = pg.evaluate("() => { const h = (s) => Math.max(...[...document.querySelectorAll(s)].map((e) => e.offsetHeight)); return [document.querySelector('.wm-ss-scroll').clientHeight, h('.wm-ss-scroll div.wm-ss-part'), h('.wm-state-card:not(:has(.wm-ss-do))'), parseFloat(getComputedStyle(document.querySelector('.wm-ss-scroll ul')).rowGap)] }")
             check(f'{w}×{h}：清单一屏放得下六张完整的卡片', tall[2] > 60 and 2 * tall[1] + 6 * tall[2] + 4 * tall[3] <= tall[0], tall)
         ctl(row=['甲', 1, {'status': 'running'}]); row(pg, '巡检记录整理').click(); said(pg).first.wait_for(); machine(pg, near('甲')); pg.wait_for_timeout(500)
-        line = pg.evaluate("() => { const [a, b, c] = ['[data-testid=sessions-machine]', '.wm-ss-find > a', '.wm-ss-find > .wm-ss-search'].map((s) => document.querySelector(s).getBoundingClientRect()); const name = document.querySelector('[data-testid=sessions-machine] .ant-select-selection-item'); return [b.left - a.right, b.top - a.top, c.top >= a.bottom, name.scrollWidth <= name.clientWidth, c.right - b.right] }")
-        check(f'{w}×{h}：选了机器，「打开这台」和它同一行，机器名写得全，找会话的在下一行，都不出框', 0 < line[0] < 16 and abs(line[1]) < 1 and line[2] and line[3] and abs(line[4]) < 1, line)
+        # 字有没有写全：格子里的字按它自己的字体量一遍，再加上右边的箭头、叉占的地方
+        LINE = "() => { const boxes = [...document.querySelectorAll('.wm-ss-find > :not(a)')], r = boxes.map((e) => e.getBoundingClientRect()), a = document.querySelector('.wm-ss-find > a')?.getBoundingClientRect(), ink = document.createElement('canvas').getContext('2d'); const fits = boxes.map((e) => { const t = e.querySelector('.ant-select-selection-item, .ant-select-selection-placeholder') ?? e.querySelector('input'), c = getComputedStyle(t); ink.font = c.font; const marks = t.querySelector('.wm-harness-picked'); return marks ? marks.scrollWidth <= marks.clientWidth && [...marks.children].every((k) => k.getBoundingClientRect().right <= e.getBoundingClientRect().right - 21) : ink.measureText(t.placeholder ?? t.innerText).width <= t.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) + 0.5; }); return [new Set(r.map((b) => b.top)).size, r.slice(1).every((b, i) => b.left - r[i].right >= 4), fits, a ? [a.top >= r[0].bottom, Math.abs(a.left - r[0].left) < 1, Math.abs(a.right - r.at(-1).right) < 1] : []] }"
+        line = pg.evaluate(LINE); pg.locator('[data-testid=sessions-machine] .ant-select-clear').click(); open_sources(pg)
+        for name in ('DSH', 'Claude Code', 'Codex'): src_row(pg, name).click()
+        open_sources(pg, False); three = pg.evaluate(LINE); marks = src_picked(pg)[2]; all_sources(pg); none = pg.evaluate(LINE); machine(pg, near('甲'))
+        check(f'{w}×{h}：机器、来源、按名字找在一行，字和标志都摆得全；选了机器，「打开这台」在下一行，一样宽', line == [1, True, [True] * 3, [True] * 3] and three == none == [1, True, [True] * 3, []] and len(marks) == 3, [line, three, none, marks])
         check(f'{w}×{h}：标题那一行的四个按钮都在右边一行，不把名字和状态挤没了', pg.locator('.wm-ss-head .ant-btn').count() == 4 and title_row(pg)['acts'] and title_row(pg)['state'] <= 40 and title_row(pg)['high'] <= 82, title_row(pg))
         inside = pg.evaluate("() => ['[data-composer-card]', '[data-testid=session-phrases]'].every((s) => { const r = document.querySelector(s).getBoundingClientRect(); return r.top > 0 && r.bottom <= innerHeight && r.right <= innerWidth })")
         check(f'{w}×{h}：说话框和常用的话不用滚就看得见，页面不横着滚', inside and pg.evaluate("() => { const m = document.querySelector('.wm-main'); return m.scrollWidth <= m.clientWidth && m.scrollHeight <= m.clientHeight + 1 }"))

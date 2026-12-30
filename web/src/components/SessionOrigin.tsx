@@ -3,7 +3,7 @@ import { siClaudecode, siDeepseek } from 'simple-icons';
 import antigravity from '../assets/harnesses/antigravity.png';
 import codex from '../assets/harnesses/codex.png';
 import piWeb from '../assets/harnesses/pi-web.png';
-import { harnessText, type Row } from '../sessions-view';
+import { HARNESS_ORDER, harnessText, type Row } from '../sessions-view';
 
 /** 品牌图只取打包时确定的本地资源。名称一直可见，读屏只读一次。 */
 function Mark({ source }: { source: string }) {
@@ -15,6 +15,16 @@ function Mark({ source }: { source: string }) {
 
 export function HarnessLabel({ source }: { source: string }) {
   return <span className="wm-harness" data-harness={source}><Mark source={source} />{harnessText(source)}</span>;
+}
+
+/** 选中的几种来源，写在窄的一格里：一种是标志带名称，几种只摆标志，摆不下的写还有几种。全名在悬停和读屏里。 */
+export function HarnessPicked({ sources }: { sources: readonly string[] }) {
+  const names = sources.map(harnessText).join('、'), one = sources.length === 1;
+  const shown = sources.filter((h) => HARNESS_ORDER.some((known) => known === h)).slice(0, sources.length > 3 ? 2 : 3), more = sources.length - shown.length;
+  return <span className="wm-harness-picked" title={names} {...(one ? {} : { role: 'img', 'aria-label': names })}>
+    {shown.map((h) => <span key={h} className="wm-harness" data-harness={h}><Mark source={h} /></span>)}
+    {one ? <b>{names}</b> : more > 0 && <i>+{more}</i>}
+  </span>;
 }
 
 /** 图标跨两行，标题和来源各占一行。长标题不挤占来源，节点只提供纯文本。 */
