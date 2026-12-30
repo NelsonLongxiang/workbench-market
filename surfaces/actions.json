@@ -114,6 +114,8 @@
       "POST /api/bench-views/:bench/mcp-requests/:id  -> bench-store.mcp-decide  decide  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
       "GET /api/bench-views/:bench/datasets/:name/writes  -> bench-store.dataset-list  read  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
       "GET /api/bench-views/:bench/log  -> bench-store.log-list  read  （状态码不代表授权：放不放行由数据视图域自己判：先拒管理口令，再看判定的结论；台没登记回 404）",
+      "GET /api/knowledge/choices  -> knowledge.choices-list  read  （状态码不代表授权：只认同源登录的本人，只返回本人的选择记录；管理口令、智能体令牌、本机命令行、跨站一律拒绝）  （没认出人回 401）",
+      "GET /api/knowledge/choices/:id  -> knowledge.choices-read  read  （状态码不代表授权：只认同源登录的本人，只返回本人的那一条；别人的与不存在的一律回 404）  （没认出人回 401）",
       "GET /api/knowledge  -> knowledge.list  read  （状态码不代表授权：按条目的范围判：全公司的认业务的看，部门的认这个部门范围的授予，只给管理层的认拍板类；看不到的和不存在的一样回 404）",
       "GET /api/knowledge/status  -> knowledge.sync-status  admin",
       "GET /api/knowledge/project-depts  -> knowledge.project-depts  decide",
@@ -1040,6 +1042,20 @@
           "person"
         ],
         "why": "撤代办委托只认人：只有签的人撤得了自己的。管理口令、本机命令行、席位都不是人，一律不能"
+      },
+      {
+        "action": "knowledge.choices-list",
+        "only": [
+          "person"
+        ],
+        "why": "「我的选择」只认登录着的本人，只看自己的选择记录；管理口令、本机命令行、智能体令牌都不是本人，一律不能"
+      },
+      {
+        "action": "knowledge.choices-read",
+        "only": [
+          "person"
+        ],
+        "why": "「我的选择」单条详情只认登录着的本人，只看自己的那一条；别人的和不存在的都回 404"
       }
     ],
     "notSwitched": [],

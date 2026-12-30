@@ -14,6 +14,7 @@
  */
 import { Service, type Context } from '@deepseek-ai/cordis';
 import { db } from '../db.ts';
+import type { OwnerChoiceService } from './owner-choices.ts';
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -90,6 +91,8 @@ export type AttentionItem = {
  * 提供方。list 返回 null 表示这个人在这个来源的旧接口上看不到任何东西（守卫没过）：不报错、不计数。
  * 返回数组时，就是这个人在旧接口上能看到的、等他处理的条目。
  */
+export type AttentionChoiceMeta = { asker?: string; options?: string[]; custom?: string };
+
 export type AttentionProvider<R = unknown> = {
   source: string;
   label: string;
@@ -99,7 +102,7 @@ export type AttentionProvider<R = unknown> = {
   stuck?: boolean;
   /** 答一条。返回来源给的状态码和正文（转给原路由的，就是原路由的应答，原样）。不提供就是这个来源没有答法。
    *  title：这一条在这个人清单里写着的标题，跟着记进账（「我处理过的」用）；答过的再答一次时没有 */
-  answer?: (req: R, sourceId: string, answer: string, input: Record<string, unknown>, title?: string) => Promise<AnswerOutcome>;
+  answer?: (req: R, sourceId: string, answer: string, input: Record<string, unknown>, title?: string, choiceMeta?: AttentionChoiceMeta) => Promise<AnswerOutcome>;
   /** 这个人在这个来源看不到任何东西时，旧入口会怎么拒（状态码和正文）。不提供就回 403 */
   deny?: (req: R) => Promise<AnswerOutcome> | AnswerOutcome;
   /** 记账用的键：缺省就是条目 id。同一个 id 先后可能是不同的待决（席位在同一个投递上又问了一次）时，键要能分开它们 */
@@ -203,9 +206,22 @@ export class AttentionService extends Service {
    * 来源自己的路由已经答成了（「关注」卡片经 answer_via 直接调的，见 attention-via.ts）：补记一行已答的账。
    * 这一条已经有账（经答复入口答过、或者重复调）的不动；只在原动作成功之后调，记不上由调用方告警，不回滚原动作
    */
-  recordAnswered(source: string, sourceId: string, answer: string, by: string, status: number, body: unknown, title = ''): void {
-    db.prepare("INSERT OR IGNORE INTO attention_answers (source, source_id, answer, state, status, body, answered_by, title) VALUES (?, ?, ?, 'done', ?, ?, ?, ?)")
+  recordAnswered(source: string, sourceId: string, answer: string, by: string, status: number, body: unknown, title = '', choiceMeta?: AttentionChoiceMeta): void {
+    const info = db.prepare("INSERT OR IGNORE INTO attention_answers (source, source_id, answer, state, status, body, answered_by, title) VALUES (?, ?, ?, 'done', ?, ?, ?, ?)")
       .run(source, sourceId, answer, status, JSON.stringify(body ?? null), by, title);
+    if (status >= 200 && status < 300 && Number(info.changes) > 0) {
+      (this.ctx.get('ownerChoices') as OwnerChoiceService | undefined)?.recordAttention({
+        source,
+        sourceId,
+        answer,
+        answeredBy: by,
+        title,
+        asker: choiceMeta?.asker,
+        options: choiceMeta?.options,
+        custom: choiceMeta?.custom,
+        atMs: Date.now(),
+      });
+    }
   }
 
   /**
@@ -216,7 +232,7 @@ export class AttentionService extends Service {
    *   · 否则先占住这一条，再 run；成功（2xx）记下应答，失败删掉占位、原样返回失败（不吞），可以再答。
    * title 跟着占位一起写：办完的那一行不能再改
    */
-  async once(source: string, sourceId: string, answer: string, by: string, run: () => Promise<AnswerOutcome>, title = ''): Promise<AnswerOutcome> {
+  async once(source: string, sourceId: string, answer: string, by: string, run: () => Promise<AnswerOutcome>, title = '', choiceMeta?: AttentionChoiceMeta): Promise<AnswerOutcome> {
     // 占位有期限：超过 PENDING_TTL_SECONDS 还没收尾的（进程在答的途中卡死、或被杀了），当它不存在
     db.prepare(`DELETE FROM attention_answers WHERE source = ? AND source_id = ? AND state = 'pending' AND at < datetime('now', '-${PENDING_TTL_SECONDS} seconds')`).run(source, sourceId);
     type Row = { state: string; status: number; body: string; answer: string; answered_by: string };
@@ -234,6 +250,17 @@ export class AttentionService extends Service {
     try { out = await run(); } catch (e) { db.prepare("DELETE FROM attention_answers WHERE source = ? AND source_id = ? AND state = 'pending'").run(source, sourceId); throw e; }
     if (out.status >= 200 && out.status < 300) {
       db.prepare("UPDATE attention_answers SET state = 'done', status = ?, body = ?, at = datetime('now') WHERE source = ? AND source_id = ?").run(out.status, JSON.stringify(out.body ?? null), source, sourceId);
+      (this.ctx.get('ownerChoices') as OwnerChoiceService | undefined)?.recordAttention({
+        source,
+        sourceId,
+        answer,
+        answeredBy: by,
+        title,
+        asker: choiceMeta?.asker,
+        options: choiceMeta?.options,
+        custom: choiceMeta?.custom,
+        atMs: Date.now(),
+      });
     } else {
       db.prepare("DELETE FROM attention_answers WHERE source = ? AND source_id = ? AND state = 'pending'").run(source, sourceId);
     }

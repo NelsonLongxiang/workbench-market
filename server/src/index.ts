@@ -106,6 +106,7 @@ import { registerLoginEventRoutes } from './routes/login-events.ts';
 import { registerTaskRoutes } from './routes/tasks.ts';
 import { benchViewsConfig, registerBenchViewRoutes, BENCH_ROWS_PATH } from './routes/bench-views.ts';
 import { registerKnowledgeRoutes } from './routes/knowledge.ts';
+import { registerOwnerChoiceRoutes } from './routes/owner-choices.ts';
 import { registerKnowledgeTreeRoutes } from './routes/knowledge-tree.ts';
 import { BENCH_TOOL_NAMES, BENCH_GRANT_RE } from './bench-mcp-tools.ts';
 import { setRowImageRetention, setRetirePurgeAfterMs } from './services/bench-store.ts';
@@ -2294,6 +2295,8 @@ function loginUrl(_req: express.Request, returnPath: string): string {
 // ---------- 统一待办（omni-inbox · 总工程师设计 9c5557c1c0）：只读聚合；路由在域模块里 ----------
 registerTaskRoutes(http, { wrap, adminGuard, adminHeaderOk, devOriginOk, loginUrl });
 registerBenchViewRoutes(http, { on: BENCH_VIEWS.on, acceptTicketsOn: BENCH_VIEWS.acceptTicketsOn, acceptReturnOrigins: BENCH_VIEWS.acceptReturnOrigins, imageGalleryBase: BENCH_VIEWS.imageGalleryBase, wrap, adminTokenOk: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined), devOriginOk });
+// 经验库「我的选择」（/api/knowledge/choices）：挂在 /api/knowledge/:key 之前，只认登录本人，管理口令/令牌/跨站一律拒
+registerOwnerChoiceRoutes(http, { wrap, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) });
 // 经验库（/knowledge 的接口）：只读；条目按看的人的授予逐条判，管理口令拒（services/knowledge.ts、routes/knowledge.ts）
 registerKnowledgeRoutes(http, { wrap, adminTokenOk: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined), devOriginOk });
 // 知识树（/knowledge-tree 的 Cordis 插件接口）：台库持久化，全团队共养分叉与名词解释，系统/管理员维护元领域

@@ -53,6 +53,7 @@ import { SetupWizardService } from './services/setup-wizard.ts';
 import { RelationProposalService } from './services/relation-proposal.ts';
 import { KnowledgeService } from './services/knowledge.ts';
 import { KnowledgeTreeService } from './services/knowledge-tree.ts';
+import { OwnerChoiceService } from './services/owner-choices.ts';
 import { WorkItemService } from './services/work-item.ts';
 import { WorkItemMaterialService } from './services/work-item-material.ts';
 import { WorkItemVerifyService } from './services/work-item-verify.ts';
@@ -109,6 +110,7 @@ await Promise.all([
   OwnerHandsService,
   OwnerVoiceService,
   OwnerDeputyService,
+  OwnerChoiceService,
   SessionDraftService,
   SessionAgentService,
   SessionWatchService,

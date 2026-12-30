@@ -16,6 +16,7 @@ import { HttpError } from '../errors.ts';
 import { fail, object, PAGE_TIMEOUT_MS, PROMPT_TIMEOUT_MS, type JsonObject } from './node-delegate.ts';
 import { clip, exact, instant, isSessionId, labelled, machineOf, OPTIONS_MAX, QUESTIONS_MAX, type NodeSessionService } from './node-sessions.ts';
 import type { Browser, Hand, OwnerVoiceService } from './owner-voice.ts';
+import type { OwnerChoiceService } from './owner-choices.ts';
 import { SESSION_ID } from './seat-sessions.ts';
 
 /** 每样至多列这么多：节点自己给的是文件夹二十个、关掉的三十个 */
@@ -118,7 +119,20 @@ export class SessionOpenService extends Service {
       if ('answers' in what && got.taken === false && got.delivered === 'queued') return { ok: true, taken: false, delivered: 'queued', ...(got.until === 'turn' ? { until: 'turn' } : {}) };
       return fail(502, 'node_session_node_response', '节点没说清收没收下。看看它往下做了没有');
     });
-    return this.sessions.audit(person, node, 'answers' in what ? 'answer' : 'permit', session, taken, true);
+    const out = this.sessions.audit(person, node, 'answers' in what ? 'answer' : 'permit', session, taken, true);
+    if ('answers' in what && out.ok) {
+      (this.ctx.get('ownerChoices') as OwnerChoiceService | undefined)?.recordSessionQuestion({
+        principal: person,
+        node,
+        session,
+        key: what.key,
+        answers: what.answers as { id: string; selected: string[]; custom?: string }[],
+        cached: this.sessions.cachedQuestionAsk(node, session, what.key),
+        sessionMeta: this.sessions.cachedSessionMeta(node, session),
+        delivered: out.taken === true ? 'taken' : 'queued',
+      });
+    }
+    return out;
   }
 }
 

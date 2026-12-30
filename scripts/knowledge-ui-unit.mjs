@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /** 经验库页（web/src/knowledge-view.ts）的纯函数单测：四类的先后和说法、认不出的类别不露代号；读接口（#717）的应答怎么读、状态和读不到怎么说。数据都是合成的。 */
 import { KNOWLEDGE_EMPTY, KNOWLEDGE_FORBIDDEN, KNOWLEDGE_INTRO, KNOWLEDGE_KINDS, SOURCE_DEGRADED, SOURCE_NOT_CONNECTED, SOURCE_NOT_READY, asItem, asList, countsOf, emptyKindText, itemsOf, kindLabel, problemOf, safeUrl, stanceLabel, statusOf, tabFromQuery, NO_DEPT, asProjectDepts, effectiveSuggestion, groupProjectDepts, isReviewProcessProject, projectDeptLogLine, projectDeptSaveError, projectDeptText, projectDeptsProblem, projectDeptsSummary, suggestDepartmentForProject } from '../web/src/knowledge-view.ts';
+import { asChoiceItem, asChoiceList, choiceOutcomePreview, choicesProblem, followBadge, sessionDisplay } from '../web/src/owner-choices-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -102,6 +103,34 @@ ok('单部门兜底：公司只有 1 个部门时对未知项目名也给出该�
 const sum1222 = projectDeptsSummary(PROJS_1222.projects);
 ok('页头汇总：正式 2 个、评审过程 4 个、未对应 6 个',
   sum1222.total === 6 && sum1222.formalCount === 2 && sum1222.reviewCount === 4 && sum1222.unmappedCount === 6);
+
+// 「我的选择」纯函数
+const chList = asChoiceList({
+  items: [
+    { id: 'ch_111111111111111111111111', source: 'session-question', category: 'session-question', category_label: '会话选择题', asker: '部署会话', session: 'session-1', session_name: '部署会话', harness: 'dsh', harness_label: 'DSH', question: '是否先灰度？', detail: '', options: [{ label: '先灰度', recommended: true }, { label: '直接全量' }], recommended: '先灰度', advice: '', selected: ['先灰度'], custom: '', action: 'pick', action_label: '选了选项', followed_recommended: true, created_at: '2026-12-30T08:00:00.000Z', created_at_ms: 1798617600000 },
+    { id: '', question: '坏行丢掉' },
+  ],
+  total: 1,
+  all_count: 1,
+  sessions: [{ session: 'session-1', label: '部署会话', harness: 'dsh', count: 1 }],
+  next_cursor: null,
+});
+ok('我的选择列表整形：坏行丢掉，会话名不露原始编号，推荐对比标签清晰',
+  chList.items.length === 1
+  && chList.all_count === 1
+  && sessionDisplay(chList.items[0]) === '部署会话（DSH）'
+  && sessionDisplay({ session: 'codex:raw-id', session_name: null, harness_label: 'Codex', source: 'session-question' }) === 'Codex 会话'
+  && !sessionDisplay({ session: 'codex:raw-id', session_name: null, harness_label: 'Codex', source: 'session-question' }).includes('raw-id')
+  && choiceOutcomePreview(chList.items[0]) === '先灰度'
+  && choiceOutcomePreview({ action: 'drop', selected: [], custom: '' }) === '点了不用'
+  && choiceOutcomePreview({ action: 'skip', selected: [], custom: '' }) === '跳过，让它自己定'
+  && followBadge(true)?.text === '和推荐一样'
+  && followBadge(false)?.text === '和推荐不一样'
+  && followBadge(null) === null
+  && asChoiceItem(null) === null
+  && choicesProblem(403)?.retry === false
+  && choicesProblem(500)?.retry === true
+  && choicesProblem(200) === null);
 
 console.log(`\nknowledge-ui-unit: ${pass} 过 / ${fail} 败`);
 process.exit(fail ? 1 : 0);

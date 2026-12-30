@@ -315,6 +315,8 @@ export const NARROWED: readonly NarrowedAction[] = [
   { action: 'person-delegations.list', only: ['person'], why: '代办委托的清单只认人：只列登录着的本人自己的委托。管理口令、本机命令行、席位都不是人，一律不能' },
   { action: 'person-delegations.issue', only: ['person'], why: '签代办委托只认人：委托是本人把自己的权限托给自己标了的助理，签的人就是本人。管理口令、本机命令行、席位都不是人，一律不能' },
   { action: 'person-delegations.revoke', only: ['person'], why: '撤代办委托只认人：只有签的人撤得了自己的。管理口令、本机命令行、席位都不是人，一律不能' },
+  { action: 'knowledge.choices-list', only: ['person'], why: '「我的选择」只认登录着的本人，只看自己的选择记录；管理口令、本机命令行、智能体令牌都不是本人，一律不能' },
+  { action: 'knowledge.choices-read', only: ['person'], why: '「我的选择」单条详情只认登录着的本人，只看自己的那一条；别人的和不存在的都回 404' },
 ];
 export const narrowed = (action: string): NarrowedAction | undefined => NARROWED.find((n) => n.action === action);
 

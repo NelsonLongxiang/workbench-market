@@ -27,7 +27,7 @@ import { HttpError } from './errors.ts';
 import { askLogRow, currentAskOfDelivery, pendingAskOfDelivery, pendingPrincipalAppearance } from './services/attention-sources.ts';
 import { askTaskOf, deliveryTarget, eventDispatched, inReplyTx, queueReply, returnTargetOfEvent } from './services/a2a-replies.ts';
 import { kickWorkbenchEvents, logDeliveryFact } from './workbench-events.ts';
-import type { AnswerOutcome, AttentionProvider, AttentionService } from './services/attention.ts';
+import type { AnswerOutcome, AttentionChoiceMeta, AttentionProvider, AttentionService } from './services/attention.ts';
 import type { HttpService } from './http.ts';
 import { itemIdForEvent, type WorkItemRow, type WorkItemService } from './services/work-item.ts';
 import type { WorkItemVerifyService } from './services/work-item-verify.ts';
@@ -300,13 +300,14 @@ async function keyOf(source: string, sourceId: string): Promise<string> {
  * actingFor 记进事实：负责人退回、管理层代办时是 creator。
  */
 export const CREATOR_ANSWERS = ['verify', 'return'] as const;
-export async function decideItemAnswer(id: string, actor: string, answer: string, input: Input, actingFor: string): Promise<AnswerOutcome> {
+export async function decideItemAnswer(id: string, actor: string, answer: string, input: Input, actingFor: string, choiceMeta?: AttentionChoiceMeta): Promise<AnswerOutcome> {
   if (!(CREATOR_ANSWERS as readonly string[]).includes(answer)) return { status: 400, body: { error: 'creator_answer_not_allowed', allowed: CREATOR_ANSWERS } };
+  const custom = choiceMeta?.custom ?? (text(input.reason, 500) || undefined);
   return svc<AttentionService>('attention').once('work-items', await keyOf('work-items', id), answer, actor, async () => {
     const st = svc<WorkItemService>('workItems').get(id)?.state;
     if (st !== 'ready') return { status: 409, body: { error: 'work_item_not_ready', state: st ?? null } };
     return DIRECT['work-items'][answer](undefined as unknown as Req, id, input, actor, actingFor);
-  });
+  }, '', { ...choiceMeta, ...(custom ? { custom } : {}) });
 }
 
 /** 席位提问对应的事项（在等的、或者最近那一轮已经答过的）：判谁能答用 */
@@ -343,7 +344,7 @@ export async function answerItemAsk(itemId: string, askLogId: number, actor: str
     return attention.once('seat-asks', key, 'answer', actor, async () => ({ status: 409, body: { error: 'seat_ask_not_pending' } }));
   }
   return attention.once('seat-asks', key, 'answer', actor, async () =>
-    DIRECT['seat-asks'].answer(undefined as unknown as Req, String(row.delivery_id), { text: answer }, actor, actingFor, via));
+    DIRECT['seat-asks'].answer(undefined as unknown as Req, String(row.delivery_id), { text: answer }, actor, actingFor, via), '', { custom: answer });
 }
 
 /** 这个来源有哪些答法（换算表和直接实现的并起来）：入口拿它核答法 */
@@ -360,7 +361,7 @@ export function withAnswers(p: AttentionProvider<Req>, deps: AnswerDeps): Attent
     ...p,
     deny: (req) => denial(p.source, req, deps),
     key: (sourceId) => keyOf(p.source, sourceId),
-    answer: async (req, sourceId, answer, input, title) => {
+    answer: async (req, sourceId, answer, input, title, choiceMeta) => {
       // 事项上替人做决定的答法（验收、退回、答席位提问）：谁能答只看 itemDecisionVerdict（和事项自己的入口、详情的 can 同一处），
       // 过了管理门不等于能答；看得到也不等于能答
       const decision = p.source === 'work-items' && (CREATOR_ANSWERS as readonly string[]).includes(answer) ? answer as 'verify' | 'return'
@@ -372,8 +373,8 @@ export function withAnswers(p: AttentionProvider<Req>, deps: AnswerDeps): Attent
         if (!v.ok) return { status: v.status, body: { error: v.error } };
         // 记账和留痕的人和答复入口认「答过没有」用的同一个（actorOf）：会话登录的管理员记成身份来源的那个名字，别人记主体
         const who = await actorOf(req);
-        if (decision !== 'answer') return decideItemAnswer(sourceId, who, answer, input, v.acting_for);
-        return attention().once(p.source, await keyOf(p.source, sourceId), answer, who, async () => DIRECT['seat-asks'].answer(req, sourceId, input, who, v.acting_for));
+        if (decision !== 'answer') return decideItemAnswer(sourceId, who, answer, input, v.acting_for, choiceMeta);
+        return attention().once(p.source, await keyOf(p.source, sourceId), answer, who, async () => DIRECT['seat-asks'].answer(req, sourceId, input, who, v.acting_for), title, choiceMeta);
       }
       const actor = await actorOf(req);
       return attention().once(p.source, await keyOf(p.source, sourceId), answer, actor, async () => {
@@ -384,7 +385,7 @@ export function withAnswers(p: AttentionProvider<Req>, deps: AnswerDeps): Attent
         const route = make(sourceId, input);
         if ('error' in route) return route.error;
         return forward(svc<HttpService>('http').expressApp(), req, route.method, route.path, route.body);
-      }, title);
+      }, title, choiceMeta);
     },
   };
 }
