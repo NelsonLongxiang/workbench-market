@@ -3000,6 +3000,39 @@ CREATE TRIGGER IF NOT EXISTS knowledge_project_dept_log_no_delete BEFORE DELETE 
   BEGIN SELECT RAISE(ABORT, 'knowledge_project_dept_log 只增不改'); END;
 CREATE TRIGGER IF NOT EXISTS knowledge_project_dept_log_no_replace BEFORE INSERT ON knowledge_project_dept_log WHEN EXISTS (SELECT 1 FROM knowledge_project_dept_log WHERE id = NEW.id)
   BEGIN SELECT RAISE(ABORT, 'knowledge_project_dept_log 只增不改'); END;
+-- 属主/本人在市场里的每一次选择留底（经验库「我的选择」，services/owner-choices.ts）：
+--   收三处：会话页选择题（session-question）、智能体请定的带 todo 卡片（draft-todo）、关注答复卡（attention）。
+--   id 为稳定编号（供下一片经验总结引用）；(principal, dedupe_key) 唯一，双击/重放/重复补录只留一条；留存期限暂不设上限。
+--   时间一律由代码生成毫秒数；写入前统一过遮密钥。仅支持 SQLite 与 PostgreSQL 共认语法。
+CREATE TABLE IF NOT EXISTS owner_choices (
+  id TEXT PRIMARY KEY,
+  principal TEXT NOT NULL CHECK (principal <> ''),
+  dedupe_key TEXT NOT NULL CHECK (dedupe_key <> ''),
+  source TEXT NOT NULL CHECK (source IN ('session-question', 'draft-todo', 'attention')),
+  category TEXT NOT NULL CHECK (category <> ''),
+  asker TEXT NOT NULL DEFAULT '',
+  node TEXT NOT NULL DEFAULT '',
+  session TEXT NOT NULL DEFAULT '',
+  session_name TEXT NOT NULL DEFAULT '',
+  harness TEXT NOT NULL DEFAULT '',
+  question TEXT NOT NULL CHECK (question <> ''),
+  detail TEXT NOT NULL DEFAULT '',
+  options_json TEXT NOT NULL DEFAULT '[]',
+  recommended TEXT NOT NULL DEFAULT '',
+  advice TEXT NOT NULL DEFAULT '',
+  selected_json TEXT NOT NULL DEFAULT '[]',
+  custom_text TEXT NOT NULL DEFAULT '',
+  choice_action TEXT NOT NULL CHECK (choice_action IN ('pick', 'custom', 'skip', 'drop', 'answer')),
+  followed_rec INTEGER CHECK (followed_rec IS NULL OR followed_rec IN (0, 1)),
+  delivered_status TEXT NOT NULL DEFAULT 'done',
+  source_ref TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  UNIQUE (principal, dedupe_key)
+);
+CREATE INDEX IF NOT EXISTS idx_owner_choices_owner_at ON owner_choices (principal, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_owner_choices_owner_session ON owner_choices (principal, session, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_owner_choices_owner_asker_cat ON owner_choices (principal, asker, category, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_owner_choices_dedupe ON owner_choices (dedupe_key);
 `);
 // 阶段八 8d：待对接清单的「出现序号」。同一条外部身份绑定后又出现在清单里，是新的一轮待决；「关注」的记账按它分轮，
 //   不靠时间（只到秒，同一秒里又出现就分不开）。每次新插入一行（主体服务是 upsert，只在真的新进清单时插入）取一个全局只增的号：

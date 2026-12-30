@@ -701,6 +701,19 @@ export function getKnowledge(options: { kind?: string; cursor?: string; limit?: 
   return benchViewsGet('/api/knowledge' + (q.size ? '?' + q : ''));
 }
 export const getKnowledgeItem = (key: string) => benchViewsGet(`/api/knowledge/${encodeURIComponent(key)}`);
+/** 经验库「我的选择」：列出本人自己的选择留底（按名字找、按会话筛、按来源/提问方/类别查），只带同源 cookie */
+export function getOwnerChoices(options: { q?: string; session?: string; source?: string; asker?: string; category?: string; cursor?: string; limit?: number } = {}) {
+  const q = new URLSearchParams();
+  if (options.q) q.set('q', options.q);
+  if (options.session) q.set('session', options.session);
+  if (options.source) q.set('source', options.source);
+  if (options.asker) q.set('asker', options.asker);
+  if (options.category) q.set('category', options.category);
+  if (options.cursor) q.set('cursor', options.cursor);
+  if (options.limit) q.set('limit', String(options.limit));
+  return benchViewsGet('/api/knowledge/choices' + (q.size ? '?' + q : ''));
+}
+export const getOwnerChoice = (id: string) => benchViewsGet(`/api/knowledge/choices/${encodeURIComponent(id)}`);
 /** 「项目 → 部门」对照（#729）：读、改一行（department 给 null 是清掉）。返回状态码和应答体，让页面给说法；断网当状态码 0 */
 export const getProjectDepts = () => benchViewsGet('/api/knowledge/project-depts');
 export async function putProjectDept(project: string, department: string | null): Promise<{ status: number; body: unknown }> {

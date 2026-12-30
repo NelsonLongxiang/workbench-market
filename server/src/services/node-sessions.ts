@@ -30,6 +30,7 @@ import { acceptsIndexedText, acceptsWindowGoal, indexedReport } from '../session
 import { besidesTask } from '../task-lines.ts';
 import { machineStatsOf, readMachineStatsHistory, recordMachineStats, sessionMemoryOf } from './machine-stats.ts';
 import { detectImageType, IMAGE_MAX_BYTES } from './session-images.ts';
+import type { CachedQuestionAsk, CachedQuestionItem } from './owner-choices.ts';
 
 /** 别家 harness 报来的会话：前面是哪一家 */
 const REPORTED_ID = /^[a-z0-9][a-z0-9-]{0,31}:[A-Za-z0-9._:-]{1,128}$/;
@@ -211,6 +212,9 @@ export type Actor = { principal: string; display_name: string };
 export class NodeSessionService extends NodeDelegateService {
   /** 最近在清单或读页上见过的「这行能不能撤」，发话时手里已有就不多问节点 */
   private readonly knownRecall = new Map<string, boolean>();
+  /** 最近在清单上见过的会话名与类型、以及选择题快照（仅内存有界缓存，供答题成功时留底用，不落库） */
+  private readonly knownSessions = new Map<string, { name: string; harness: string; seenAt: number }>();
+  private readonly knownQuestions = new Map<string, CachedQuestionAsk>();
   constructor(ctx: any) {
     super(ctx, 'nodeSessions', {
       ...SEAT_SESSION_DELEGATE,
@@ -366,7 +370,26 @@ export class NodeSessionService extends NodeDelegateService {
         return [row];
       });
       this.sweepOwnerSays();
-      for (const row of sessions) this.rememberRecall(peerId, String(row.id), (row.can as string[]).includes('recall'));
+      for (const row of sessions) {
+        const sid = String(row.id);
+        const sname = String(row.name ?? sid);
+        const harness = String(row.harness ?? 'dsh');
+        this.rememberRecall(peerId, sid, (row.can as string[]).includes('recall'));
+        this.rememberSessionMeta(peerId, sid, sname, harness);
+        if (Array.isArray(row.waiting)) {
+          for (const w of row.waiting as JsonObject[]) {
+            if (typeof w.key === 'string' && Array.isArray(w.questions) && w.questions.length > 0) {
+              this.rememberQuestionAsk(peerId, sid, w.key, {
+                sessionName: sname,
+                harness,
+                what: typeof w.what === 'string' ? w.what : '',
+                questions: w.questions as unknown as CachedQuestionItem[],
+                seenAt: Date.now(),
+              });
+            }
+          }
+        }
+      }
       if (withStats) {
         try { recordMachineStats(machineStats); } catch { /* 采样入库失败不影响会话清单返回 */ }
       }
@@ -417,6 +440,48 @@ export class NodeSessionService extends NodeDelegateService {
       if (oldest !== undefined) this.knownRecall.delete(oldest);
     }
     this.knownRecall.set(key, can);
+  }
+
+  private rememberSessionMeta(node: string, session: string, name: string, harness: string): void {
+    const key = `${node}\0${session}`;
+    if (!this.knownSessions.has(key) && this.knownSessions.size >= 2000) {
+      const oldest = this.knownSessions.keys().next().value;
+      if (oldest !== undefined) this.knownSessions.delete(oldest);
+    }
+    this.knownSessions.set(key, { name, harness, seenAt: Date.now() });
+  }
+
+  private rememberQuestionAsk(node: string, session: string, askKey: string, ask: CachedQuestionAsk): void {
+    const key = `${node}\0${session}\0${askKey}`;
+    if (!this.knownQuestions.has(key) && this.knownQuestions.size >= 500) {
+      const oldest = this.knownQuestions.keys().next().value;
+      if (oldest !== undefined) this.knownQuestions.delete(oldest);
+    }
+    this.knownQuestions.set(key, ask);
+  }
+
+  private static readonly SESSION_CACHE_TTL_MS = 24 * 60 * 60_000;
+
+  cachedSessionMeta(node: string, session: string): { name: string; harness: string } | undefined {
+    const key = `${node}\0${session}`;
+    const hit = this.knownSessions.get(key);
+    if (!hit) return undefined;
+    if (Date.now() - hit.seenAt > NodeSessionService.SESSION_CACHE_TTL_MS) {
+      this.knownSessions.delete(key);
+      return undefined;
+    }
+    return { name: hit.name, harness: hit.harness };
+  }
+
+  cachedQuestionAsk(node: string, session: string, askKey: string): CachedQuestionAsk | undefined {
+    const key = `${node}\0${session}\0${askKey}`;
+    const hit = this.knownQuestions.get(key);
+    if (!hit) return undefined;
+    if (Date.now() - hit.seenAt > NodeSessionService.SESSION_CACHE_TTL_MS) {
+      this.knownQuestions.delete(key);
+      return undefined;
+    }
+    return hit;
   }
 
   /** 清理超过 7 天的本人发话记录；老宿主超过 1 小时抹掉原话，能撤的宿主照旧最长 7 天 */

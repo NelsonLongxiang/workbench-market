@@ -23,6 +23,7 @@ import { fail, type JsonObject } from './node-delegate.ts';
 import { isSessionId, type NodeSessionService } from './node-sessions.ts';
 import type { A2aPeerService, PeerRow } from './a2a-peers.ts';
 import type { McpService } from './mcp.ts';
+import type { OwnerChoiceService } from './owner-choices.ts';
 
 const TEXT_MAX = 4000, DAY = 86_400_000, KEEP = 3 * DAY, BY_MAX = 30 * DAY;
 /** 一个智能体、所有智能体最多有这么多份在等；请他办的事，一个会话最多这么多件 */
@@ -222,6 +223,30 @@ export class SessionDraftService extends Service {
     const done = !!row && (action === 'drop' ? this.close(row, 'dropped', principal, now)
       : db.prepare(`UPDATE session_drafts SET state = 'waiting', closed_at = NULL, closed_by = NULL WHERE id = ? AND state = 'dropped' AND (text <> '' OR todo IS NOT NULL) AND expires_at > ?`).run(id, now).changes > 0);
     if (done && action === 'back') this.log('back', row, principal);
+    if (done && row.todo) {
+      const choices = this.ctx.get('ownerChoices') as OwnerChoiceService | undefined;
+      if (action === 'drop') {
+        try {
+          const todo = JSON.parse(row.todo) as TodoAsk;
+          const meta = (this.ctx.get('nodeSessions') as NodeSessionService | undefined)?.cachedSessionMeta(row.node, row.session);
+          choices?.recordDraftTodo({
+            principal,
+            draftId: row.id,
+            node: row.node,
+            session: row.session,
+            sessionName: meta?.name,
+            harness: meta?.harness,
+            author: row.author,
+            todo,
+            action: 'drop',
+            delivered: 'dropped',
+            atMs: now,
+          });
+        } catch { /* 留底失败不挡原操作 */ }
+      } else {
+        choices?.retractDraftDrop(principal, row.id);
+      }
+    }
     return done ? { ok: true } : gone();
   }
 
@@ -257,7 +282,7 @@ export class SessionDraftService extends Service {
       .run(now, principal, ask.own ? 1 : 0, chosen.label, row.id, now).changes > 0;
     if (!took) return gone();
     const sessions = this.ctx.get('nodeSessions') as NodeSessionService, { node, session } = row;
-    return this.settle(row, principal, async () => {
+    const result = await this.settle(row, principal, async () => {
       const found = await sessions.says(() => sessions.permit(principal), node, session);
       if (found !== 'mute' && found !== 'none') return say({ node, session, text: answered(chosen.text, row, ask.own) });
       const no = sessions.permit(principal);
@@ -265,6 +290,27 @@ export class SessionDraftService extends Service {
       db.prepare('UPDATE session_drafts SET delivered = 0 WHERE id = ?').run(row.id);
       return { ok: true, delivered: 'kept' };
     });
+    if (result.ok && row.todo) {
+      try {
+        const todo = JSON.parse(row.todo) as TodoAsk;
+        const meta = sessions.cachedSessionMeta(node, session);
+        (this.ctx.get('ownerChoices') as OwnerChoiceService | undefined)?.recordDraftTodo({
+          principal,
+          draftId: row.id,
+          node,
+          session,
+          sessionName: meta?.name,
+          harness: meta?.harness,
+          author: row.author,
+          todo,
+          action: 'pick',
+          pickedIndex: ask.answer,
+          delivered: result.delivered === 'kept' ? 'kept' : 'sent',
+          atMs: now,
+        });
+      } catch { /* 留底失败不挡原操作 */ }
+    }
+    return result;
   }
 }
 const gone = (more = '') => fail(409, 'session_draft_gone', `这一份刚被收回，或者已经办了、过期了，这一下没有发出去。${more}`);

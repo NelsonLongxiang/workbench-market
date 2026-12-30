@@ -10,7 +10,7 @@ import type { HttpService } from '../http.ts';
 import { svc } from '../context.ts';
 import { itemsOf, type AttentionService } from '../services/attention.ts';
 import { installAttentionProviders, type AttentionDeps } from '../attention-providers.ts';
-import { actorOf, answersOf } from '../attention-answers.ts';
+import { actorOf, answersOf, requestUsesToken } from '../attention-answers.ts';
 import { identity, IDENTITY_UNAVAILABLE, sourceDown } from '../identity.ts';
 import { browserMarked, rawLoopback } from '../surfaces.ts';
 import { nameResolver } from '../attention-names.ts';
@@ -95,7 +95,15 @@ export function registerAttentionRoutes(app: HttpService, deps: AttentionRouteDe
       // 不在列表里（答完了、或本来就没有）：只有这个人用这种答法答成过，才往下走拿第一次的应答；别人答的、换了答法的，
       // 回的和这一条不存在时一模一样，不靠「重复」透露它存在过、上一次怎么答的
       if (!hit && !attention.answered(source, provider.key ? await provider.key(sourceId) : sourceId, await actorOf(req), answer)) return void res.status(404).json({ error: 'attention_item_not_found' });
-      const out = await provider.answer(req, sourceId, answer, input, hit?.title);
+      const customInput = typeof input.reason === 'string' && input.reason.trim() ? input.reason.trim()
+        : typeof input.text === 'string' && input.text.trim() ? input.text.trim()
+          : typeof input.note === 'string' && input.note.trim() ? input.note.trim() : '';
+      const out = await provider.answer(req, sourceId, answer, input, hit?.title, {
+        ...(hit?.waiting_for ? { asker: hit.waiting_for } : {}),
+        ...(hit?.answers?.length ? { options: hit.answers } : {}),
+        ...(customInput ? { custom: customInput } : {}),
+        ...(requestUsesToken(req) ? { delegated: 'token' as const } : {}),
+      });
       let remembered: Record<string, unknown> | undefined;
       if (remember?.ok && out.status >= 200 && out.status < 300) {
         const r = await rememberAnswer((await rememberActorOf(req)).actor, { source, sourceId, ...remember.value }, hit?.title ?? '');

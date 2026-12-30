@@ -14,13 +14,13 @@
 import type express from 'express';
 import { svc } from './context.ts';
 import { itemsOf, VIA_MARK, type AttentionService } from './services/attention.ts';
-import { actorOf } from './attention-answers.ts';
+import { actorOf, requestUsesToken } from './attention-answers.ts';
 import { parseRemember, rememberAnswer, type RememberRequest } from './knowledge-remember.ts';
 import type { JudgedActor } from './judgment.ts';
 
 export { VIA_MARK };
 
-export type ViaPlan = { source: string; sourceId: string; answer: string; key: string; by: string; title: string; remember: Omit<RememberRequest, 'source' | 'sourceId'> | null };
+export type ViaPlan = { source: string; sourceId: string; answer: string; key: string; by: string; title: string; asker?: string; options?: string[]; custom?: string; delegated?: 'assistant' | 'token' | 'delegate'; remember: Omit<RememberRequest, 'source' | 'sourceId'> | null };
 export type ViaStart = { ok: true; plan: ViaPlan | null } | { ok: false; status: 400; body: { error: string; message: string } };
 
 const bodyOf = (req: express.Request): Record<string, unknown> => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body as Record<string, unknown> : {});
@@ -39,7 +39,10 @@ export async function viaBegin(req: express.Request, source: string, sourceId: s
   const items = provider ? itemsOf(await provider.list(req)) : null;
   const hit = items?.find((x) => x.source_id === sourceId && x.answers.includes(answer));
   const key = hit ? (provider!.key ? await provider!.key(sourceId) : sourceId) : '';
-  return { ok: true, plan: { source, sourceId, answer, key, by: hit ? await actorOf(req) : '', title: hit?.title ?? '', remember: remember?.ok ? remember.value : null } };
+  const custom = typeof b.reason === 'string' && b.reason.trim() ? b.reason.trim()
+    : typeof b.note === 'string' && b.note.trim() ? b.note.trim()
+      : typeof b.text === 'string' && b.text.trim() ? b.text.trim() : undefined;
+  return { ok: true, plan: { source, sourceId, answer, key, by: hit ? await actorOf(req) : '', title: hit?.title ?? '', ...(hit?.waiting_for ? { asker: hit.waiting_for } : {}), ...(hit?.answers?.length ? { options: hit.answers } : {}), ...(custom ? { custom } : {}), ...(requestUsesToken(req) ? { delegated: 'token' as const } : {}), remember: remember?.ok ? remember.value : null } };
 }
 
 /**
@@ -49,7 +52,7 @@ export async function viaBegin(req: express.Request, source: string, sourceId: s
 export async function viaSettle(req: express.Request, plan: ViaPlan | null, status: number, body: unknown, rememberActor: (req: express.Request) => Promise<{ actor: JudgedActor }>): Promise<Record<string, unknown> | undefined> {
   if (!plan || status < 200 || status >= 300) return undefined;
   if (plan.key) {
-    try { svc<AttentionService>('attention').recordAnswered(plan.source, plan.key, plan.answer, plan.by, status, body, plan.title); }
+    try { svc<AttentionService>('attention').recordAnswered(plan.source, plan.key, plan.answer, plan.by, status, body, plan.title, { asker: plan.asker, options: plan.options, custom: plan.custom, delegated: plan.delegated }); }
     catch (e) { console.warn(JSON.stringify({ source: 'attention', event: 'attention-via-record-failed', from: plan.source, answer: plan.answer, error: String((e as Error)?.message ?? e).slice(0, 200), at: new Date().toISOString() })); }
   }
   if (!plan.remember) return undefined;

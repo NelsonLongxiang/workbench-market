@@ -210,6 +210,8 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
       // L19：授予的放行经写请求总门放行、路由内认人，远程匿名来必须 401（能不能放行再由三档规则判）
       // 经验库：远程匿名列不出条目（路由自己认人，登录门开着时登录门先拦，都是 401）
       { id: 'market.knowledge.anonymous-read', target: m, surface: 'market', method: 'GET', path: '/api/knowledge', headers: REMOTE_ANON, status: 401 },
+      // 经验库「我的选择」：远程匿名读不到任何选择记录（路由自己认人，登录门开着时登录门先拦，都是 401）
+      { id: 'market.knowledge.choices-anonymous-read', target: m, surface: 'market', method: 'GET', path: '/api/knowledge/choices', headers: REMOTE_ANON, status: 401 },
       // 记成经验经写请求总门放行、路由内认人：远程匿名来记必须 401
       { id: 'market.knowledge.remember-anonymous', target: m, surface: 'market', method: 'POST', path: '/api/knowledge/remember', body: '{"source":"work-items","source_id":"wi_selfprobe","lesson":"x"}', origin: true, headers: REMOTE_ANON, status: 401 },
       // 经验库的「项目 → 部门」对照经写请求总门放行、路由内认人：远程匿名来改必须 401（能不能改再按拍板类问判定）

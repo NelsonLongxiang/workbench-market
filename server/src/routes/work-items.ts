@@ -41,7 +41,7 @@ import { identity, IDENTITY_UNAVAILABLE, sourceDown } from '../identity.ts';
 import { COCKPIT_ID_MAX, dueAtOf, isCreator, overdueOf, PRIORITIES, priorityOf, STATES, type WorkItemRow, type WorkItemService, type WorkItemState } from '../services/work-item.ts';
 import type { PrincipalService } from '../services/principal.ts';
 import type { TeamService } from '../services/team.ts';
-import { answerItemAsk, CREATOR_ANSWERS, decideItemAnswer } from '../attention-answers.ts';
+import { answerItemAsk, CREATOR_ANSWERS, decideItemAnswer, requestUsesToken } from '../attention-answers.ts';
 import { viaBegin, viaSettle } from '../attention-via.ts';
 import { actorResolver } from '../judgment-compare.ts';
 import { markSeatMessagesRead, replySeatMessage, seatAsksOf, seatMessagesOf, seatProgressOf, seatSubitemsOf, SEAT_REPLY_MAX } from '../seat-messages.ts';
@@ -670,7 +670,7 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
       // 认得的只有登录的人（管理口令没有人，上面已拒），答的人记这个主体
       const answerer = viewer.principal;
       if (!answerer) return void res.status(403).json({ error: 'seat_ask_answer_forbidden' });
-      const out = await answerItemAsk(id, Number(qid), answerer, { answer: b.answer, text: b.text }, v.acting_for);
+      const out = await answerItemAsk(id, Number(qid), answerer, { answer: b.answer, text: b.text }, v.acting_for, undefined, requestUsesToken(req) ? { delegated: 'token' } : undefined);
       res.status(out.status).json({ item_id: id, duplicate: out.duplicate === true, result: out.body });
     })().catch(next);
   });
@@ -865,7 +865,7 @@ export function registerWorkItemRoutes(app: HttpService, deps: WorkItemRouteDeps
       const viewer = await workItemViewer(req, deps);
       const v = itemDecisionVerdict(svc<WorkItemService>('workItems').get(id), viewer, answer as 'verify' | 'return');
       if (!v.ok) return void res.status(v.status).json({ item_id: id, answer, duplicate: false, result: { error: v.error } });
-      const out = await decideItemAnswer(id, who.viewer.sub, answer, { reason: b.reason }, v.acting_for);
+      const out = await decideItemAnswer(id, who.viewer.sub, answer, { reason: b.reason }, v.acting_for, requestUsesToken(req) ? { delegated: 'token' } : undefined);
       res.status(out.status).json({ item_id: id, answer, duplicate: out.duplicate === true, result: out.body });
     })().catch(next);
   });

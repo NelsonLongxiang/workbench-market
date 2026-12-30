@@ -693,6 +693,7 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   grant.ts（授予：Cordis 服务 `grants`·草稿→待核→生效→撤销或过期只能往前走·不能给自己授予·管理员级只有属主能放行·决定类只给人·到期自动失效·每步留痕）
   judgment-compare.ts（判定比对的记账：Cordis 服务 `judgmentCompare`·按路由计数·不一致合并计数、有上限）
   knowledge.ts（经验库：Cordis 服务 `knowledge`·从 ygl-trees 的 library 出口（契约 ygl-library/1）按类增量同步目录、每天全量对账·正文按需取·给页面的键是带本库密钥的 HMAC，不露 ygl-trees 的 id·谁能看哪条按授予逐条判·有项目、没给范围的条目按「项目 → 领域」对照当领域级，对不上的只给管理层）
+  owner-choices.ts（经验库「我的选择」自动留底：Cordis 服务 `ownerChoices`·收会话页选择题、智能体请定的带 todo 卡片、「关注」答复卡三处办成的选择·写前过遮密钥、双击重放按唯一键只留一条、留底失败不挡原操作、启动时幂等补录历史 attention_answers 与未清空的 todo 草稿·仅返回登录本人自己的记录·留存期限暂不设上限）
   knowledge-tree.ts（知识树：Cordis 服务 `knowledgeTree`·独占台库 `knowledge-tree`·系统维护元领域骨架、全团队共养分叉审批与名词解释、乐观锁修改留底与回退、管理员锁定、按全树最大深度破层串行推进年轮）
   local-account.ts（站内账号：Cordis 服务 `localAccounts`·scrypt 密码、输错锁定、临时密码、登录用的一次性码）
   login-session.ts（市场会话与登录 state：Cordis 服务 `loginSessions`·滑动续期加绝对上限（`renewSession`，满一天续一次、注销和过期的续不回来）·注销与停用即失效·state 一次性并绑浏览器·由市场维持的登录提供方会话把提供方凭据加密存放，注销、到期、停用时清掉）
@@ -761,6 +762,7 @@ server/src/routes/    按域分的路由模块，各带一个注册函数（一�
   tasks.ts（统一待办 /api/tasks 与 ygl 项目读授权的授予、撤销）
   bench-views.ts（数据视图的入口 /api/bench-views：台的登记、数据集、四种写入、查询、快照、视图描述与版本、取数、表单·在 `WM_BENCH_VIEWS` 开关后面，缺省开、可设 off 关·先拒管理口令再问判定，放行两档：管理层（范围「全部」，读写都按「能不能写」问判定）；或者台绑了领域、这个人在这个领域上有已放行的 area: 授予（scopedVerdict，关系只收窄不放行））
   knowledge.ts（经验库 /api/knowledge：列表、详情、同步状态（含记成经验的待写、放弃条数）、补记成经验 POST /api/knowledge/remember·跨站和管理口令 403、没登录 401·条目按范围判：全公司认业务的看，dept:<x> 的条目认领域 x 上的 area: 授予，其余只给管理层·看不到的和不存在的同一个 404·「项目 → 领域」对照 /api/knowledge/project-depts 只有管理层、属主看和改，每次改记一行）
+  owner-choices.ts（经验库「我的选择」/api/knowledge/choices 与 /api/knowledge/choices/:id：挂在 /api/knowledge/:key 之前，按名字、会话、来源、提问方、类别筛选与游标翻页·只认同源登录本人，管理口令、智能体令牌、个人令牌、跨站一律 403，未登录和命令行 401，别人的记录 404·留存期限暂不设上限）
   knowledge-tree.ts（知识树 /api/knowledge-tree：总账、树、年轮、元领域池、分叉预览、管理员直建分叉、提交/审批待审分叉、补写/修改词条与领域名、锁定/解锁、修改留底与退回、维护元领域·跨站 403、没登录 401、全部经统一判定判权、判定出错 503）
   types.ts（类型管理 /api/types）
   relations.ts（关系的提议 /api/relations/proposals：列表（每条带 can_approve）、确认、驳回；确认人大多不是管理员，写请求总门放行这两条，路由内认人）

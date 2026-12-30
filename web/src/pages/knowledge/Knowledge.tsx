@@ -7,14 +7,16 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Card, Empty, Grid, List, Skeleton, Space, Tag, theme, Typography } from 'antd';
 import FilterTiles, { type Tile, type TileTone } from '../../components/FilterTiles';
 import { KnowledgeBody } from './KnowledgeItem';
-import { AppstoreOutlined, BookOutlined, BulbOutlined, CheckOutlined, SafetyOutlined } from '@ant-design/icons';
+import OwnerChoicesPanel from './OwnerChoicesPanel';
+import { AppstoreOutlined, BookOutlined, BulbOutlined, CheckOutlined, CheckSquareOutlined, SafetyOutlined } from '@ant-design/icons';
 import WmPage from '../../components/WmPage';
 import RelTime from '../../components/RelTime';
-import { getKnowledge, getProjectDepts } from '../../api';
+import { getKnowledge, getOwnerChoices, getProjectDepts } from '../../api';
 import {
   KNOWLEDGE_EMPTY, KNOWLEDGE_INTRO, KNOWLEDGE_KINDS, SOURCE_DEGRADED, SOURCE_NOT_CONNECTED, SOURCE_NOT_READY, asList, emptyKindText, itemsOf, kindLabel, problemOf, statusOf, tabFromQuery,
   type KnowledgeKind, type KnowledgeTab,
 } from '../../knowledge-view';
+import { asChoiceList } from '../../owner-choices-view';
 
 export const KIND_ICON: Record<KnowledgeKind, ReactNode> = { claim: <SafetyOutlined />, kb: <BookOutlined />, skill: <BulbOutlined />, verify: <CheckOutlined /> };
 const KIND_COLOR: Record<string, string> = { claim: 'green', kb: 'blue', skill: 'purple', verify: 'cyan' };
@@ -23,6 +25,7 @@ const TONE_COLOR: Record<string, string | undefined> = { success: 'success', err
 export const statusTag = (status: string | null) => { const s = statusOf(status); return s ? <Tag color={TONE_COLOR[s.tone]} data-testid="kn-item-status">{s.text}</Tag> : null; };
 
 type State = { query: string; phase: 'ok'; data: ReturnType<typeof asList> } | { query: string; phase: 'error'; status: number };
+type PageTab = KnowledgeTab | 'choices';
 
 /** 汇总格每类的一句提示（研究 10.2 R4）：短，一行放得下 */
 const KIND_HINT: Record<KnowledgeKind, string> = { claim: '复核过的结论', kb: '拍过板的取舍', skill: '公司的标准做法', verify: '数据规范检查' };
@@ -36,13 +39,27 @@ export default function Knowledge() {
   // 底色用设计档位（tokens.css）：antd 主题里的 colorSuccessBg 这类在本站是灰的，不合原型的浅底。紫色没有档位，用 antd 的紫色预设
   const tone = { success: ['var(--wm-color-success-bg)', 'var(--wm-color-success)'], info: ['var(--wm-color-info-bg)', 'var(--wm-color-info)'], purple: [token['purple-1'], token['purple-6']] } as const;
   const [q, setQ] = useSearchParams();
-  const tab = tabFromQuery(q.get('k'));
+  const rawK = q.get('k');
+  const isChoicesTab = rawK === 'choices';
+  const tab: KnowledgeTab = tabFromQuery(rawK);
+  const pageTab: PageTab = isChoicesTab ? 'choices' : tab;
   const cursor = q.get('cursor') ?? '';
   const [retry, setRetry] = useState(0);
   const query = String(retry) + ':' + tab + ':' + cursor;
   const [result, setResult] = useState<State | null>(null);
   const s = result?.query === query ? result : null;
-  const go = (category: KnowledgeTab, key?: string | null) => {
+  // 「我的选择」计数：只有登录本人能读（200）；未登录/管理口令/旧模拟返回非 200 时不显示该格
+  const [choicesCount, setChoicesCount] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    void getOwnerChoices({ limit: 1 }).then((r) => {
+      if (!live) return;
+      if (r.status === 200) setChoicesCount(asChoiceList(r.body).all_count);
+    });
+    return () => { live = false; };
+  }, []);
+
+  const go = (category: PageTab, key?: string | null) => {
     setQ({ ...(category === 'all' ? {} : { k: category }), ...(key ? { cursor: key } : {}) });
   };
   useEffect(() => {
@@ -58,13 +75,24 @@ export default function Knowledge() {
   const wide = !!Grid.useBreakpoint().lg;
   const firstKey = s?.phase === 'ok' ? itemsOf(s.data.items, tab)[0]?.key : undefined;
   const sel = wide ? (q.get('item') || firstKey || null) : null;
+  const selectedChoice = q.get('choice') || null;
   const pick = useCallback((key: string) => setQ((prev) => { const next = new URLSearchParams(prev); next.set('item', key); return next; }, { replace: true }), [setQ]);
+  const pickChoice = useCallback((id: string) => setQ((prev) => { const next = new URLSearchParams(prev); next.set('k', 'choices'); next.set('choice', id); return next; }, { replace: true }), [setQ]);
   // 标题仍是链接：两栏时直接点只选中不跳走，按住 Ctrl、⌘ 或中键照样新开一页
   const plainClick = (e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; preventDefault: () => void }) => {
     if (wide && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) e.preventDefault();
   };
   const [canProjects, setCanProjects] = useState(false);
   useEffect(() => { let live = true; void getProjectDepts().then((r) => { if (live) setCanProjects(r.status === 200); }); return () => { live = false; }; }, []);
+
+  const choicesTile: Tile | null = choicesCount !== null ? {
+    key: 'choices',
+    icon: <CheckSquareOutlined />,
+    tone: 'info',
+    count: choicesCount,
+    label: '我的选择',
+    hint: '每次选定与拍板',
+  } : null;
 
   const kinds = <List size="small" dataSource={KNOWLEDGE_KINDS} rowKey="key" renderItem={(k) => (
     <List.Item data-testid="kn-kind" data-kind={k.key}>
@@ -75,28 +103,62 @@ export default function Knowledge() {
     </List.Item>
   )} />;
 
+  const hasKnowledgeItems = s?.phase === 'ok' && s.data.source !== 'not_connected' && s.data.source !== 'not_ready' && s.data.counts.all > 0;
+  const fullWidth = isChoicesTab || hasKnowledgeItems;
+
+  const buildTiles = (): Tile[] => {
+    if (hasKnowledgeItems && s?.phase === 'ok') {
+      const { counts } = s.data;
+      return [
+        { key: 'all', icon: <AppstoreOutlined />, tone: 'neutral', count: counts.all, label: '全部', hint: '各类都在' },
+        ...KNOWLEDGE_KINDS.map((k) => ({ key: k.key, icon: KIND_ICON[k.key], tone: TILE_TONE[k.tone], count: counts[k.key], label: k.label, hint: KIND_HINT[k.key] })),
+        ...(choicesTile ? [choicesTile] : []),
+      ];
+    }
+    if (choicesTile) {
+      return [
+        { key: 'all', icon: <AppstoreOutlined />, tone: 'neutral', count: 0, label: '经验库', hint: '沉淀下来的四类' },
+        choicesTile,
+      ];
+    }
+    return [];
+  };
+
   let body: ReactNode;
-  if (!s) body = <Card data-testid="kn-loading"><Skeleton active paragraph={{ rows: 5 }} /></Card>;
-  else if (s.phase === 'error') {
+  if (isChoicesTab) {
+    const tiles = buildTiles();
+    body = (
+      <Space direction="vertical" size={16} className="wm-w-full">
+        {tiles.length > 0 && (
+          <FilterTiles testid="kn-tabs" label="按类看" value="choices" onChange={(k) => go(k === 'choices' ? 'all' : k as PageTab)} tiles={tiles} />
+        )}
+        <OwnerChoicesPanel selectedId={selectedChoice} onSelect={pickChoice} onCountChange={setChoicesCount} />
+      </Space>
+    );
+  } else if (!s) {
+    body = <Card data-testid="kn-loading"><Skeleton active paragraph={{ rows: 5 }} /></Card>;
+  } else if (s.phase === 'error') {
     const p = problemOf(s.status, 'list')!;
     const action = cursor && (s.status === 400 || s.status === 409) ? <Button size="small" onClick={() => go(tab)}>回到第一页</Button>
       : p.retry ? <Button size="small" onClick={() => setRetry((n) => n + 1)}>再试一次</Button> : undefined;
     body = <Alert type={p.retry ? 'warning' : 'info'} showIcon data-testid="kn-problem" message={p.text} action={action} />;
-  } else if (s.data.source === 'not_connected') {
-    // 没接上不是出错：中性的空态，不用警示色、不给「再试一次」
-    body = <Card data-testid="kn-not-connected"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={SOURCE_NOT_CONNECTED} />{kinds}</Card>;
-  } else if (s.data.source === 'not_ready') {
-    body = <Card data-testid="kn-not-ready"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={SOURCE_NOT_READY} />{kinds}</Card>;
-  } else if (s.data.counts.all === 0) {
-    body = <Card data-testid="kn-empty"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={KNOWLEDGE_EMPTY} />{kinds}</Card>;
+  } else if (!hasKnowledgeItems) {
+    const emptyCard = s.data.source === 'not_connected'
+      ? <Card data-testid="kn-not-connected"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={SOURCE_NOT_CONNECTED} />{kinds}</Card>
+      : s.data.source === 'not_ready'
+        ? <Card data-testid="kn-not-ready"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={SOURCE_NOT_READY} />{kinds}</Card>
+        : <Card data-testid="kn-empty"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={KNOWLEDGE_EMPTY} />{kinds}</Card>;
+    const tiles = buildTiles();
+    body = tiles.length > 0
+      ? <Space direction="vertical" size={16} className="wm-w-full">
+          <FilterTiles testid="kn-tabs" label="按类看" value="all" onChange={(k) => go(k as PageTab)} tiles={tiles} />
+          {emptyCard}
+        </Space>
+      : emptyCard;
   } else {
     const { counts, offset, previousCursor, nextCursor, items, source } = s.data;
     const shown = itemsOf(items, tab);
-    // 汇总格（研究 10.2 R4）：全部加四类，件数照服务端给的全量可见计数；点一格切到那一类，再点一下回到全部
-    const tiles: Tile[] = [
-      { key: 'all', icon: <AppstoreOutlined />, tone: 'neutral', count: counts.all, label: '全部', hint: '各类都在' },
-      ...KNOWLEDGE_KINDS.map((k) => ({ key: k.key, icon: KIND_ICON[k.key], tone: TILE_TONE[k.tone], count: counts[k.key], label: k.label, hint: KIND_HINT[k.key] })),
-    ];
+    const tiles = buildTiles();
     const list = shown.length === 0
       ? <Card data-testid="kn-kind-empty"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={cursor ? '这页没有更多条目。' : emptyKindText(tab)} /></Card>
       : <Card size="small" className="wm-kn-list" data-testid="kn-list"><List dataSource={shown} rowKey="key" renderItem={(x) => (
@@ -126,7 +188,7 @@ export default function Knowledge() {
     const column = <Space direction="vertical" size={16} className="wm-w-full">{list}{pager}</Space>;
     body = <Space direction="vertical" size={16} className="wm-w-full">
       {source === 'degraded' && <Alert type="info" showIcon data-testid="kn-degraded" message={SOURCE_DEGRADED} />}
-      <FilterTiles testid="kn-tabs" label="按类看" value={tab} onChange={(k) => go(k === tab && k !== 'all' ? 'all' : k as KnowledgeTab)} tiles={tiles} />
+      <FilterTiles testid="kn-tabs" label="按类看" value={pageTab} onChange={(k) => go(k === pageTab && k !== 'all' ? 'all' : k as PageTab)} tiles={tiles} />
       {wide && shown.length > 0 && sel
         ? <div className="wm-one wm-wi" data-testid="kn-workspace">
           <div className="wm-wi-list">{column}</div>
@@ -143,7 +205,7 @@ export default function Knowledge() {
 
   return <WmPage extra={canProjects ? <Link to="/knowledge/projects" data-testid="kn-projects-link"><Button type="text" size="small">项目对应的领域</Button></Link> : undefined}>
     <Typography.Paragraph className="wm-page-intro wm-reading" data-testid="kn-intro">{KNOWLEDGE_INTRO}</Typography.Paragraph>
-    {/* 有内容时宽屏两栏铺满；读取中、出错、没接上这些状态照旧放在阅读宽度里 */}
-    {s?.phase === 'ok' && s.data.source !== 'not_connected' && s.data.source !== 'not_ready' && s.data.counts.all > 0 ? body : <div className="wm-reading">{body}</div>}
+    {/* 有内容或看「我的选择」时宽屏两栏铺满；读取中、出错、没接上这些状态照旧放在阅读宽度里 */}
+    {fullWidth ? body : <div className="wm-reading">{body}</div>}
   </WmPage>;
 }
