@@ -5,7 +5,7 @@
  */
 import { taskIn } from '../../server/src/task-lines.ts';
 import { askIn, forHim, isAbout, matterOf, same, sameAsk, takesBack } from './closing-view.ts';
-import { alone, answerable, answered, drafted, far, goesOn, noteReplied, partLeft, PHRASES, quoteOf, reportedChat, resting, saidIn, stillAsks, wordsIn, type Asked, type Asks, type By, type Handled, type Marks, type Row } from './sessions-view.ts';
+import { alone, answerable, answered, drafted, far, goesOn, isClosed, noteReplied, partLeft, PHRASES, quoteOf, reportedChat, resting, saidIn, stillAsks, wordsIn, type Asked, type Asks, type By, type Handled, type Marks, type Row } from './sessions-view.ts';
 import type { SessionEvent } from './seat-session.ts';
 
 /** 跟到哪了。seq、time：最后看过的一件；by：这一轮是谁叫它做的；closed：这一轮收过尾了；open：还没答的，先问的在前；handled：替他答了的 */
@@ -165,7 +165,7 @@ export const LOOK_BACK = 72 * HOUR;
 const OWED_EVERY = MINUTE, BUSY_EVERY = 5 * MINUTE;
 /** 该不该去看它又说了什么。停下来了的、刚又动起来的马上看；最后那句在问他、还没记下的也马上，别等它动起来就没了 */
 export function due(r: Row, was: Watched | undefined, now = Date.now()): boolean {
-  if (!r.can.includes('read') || r.ambiguous || reportedChat(r) || r.mute === 'exited' || !r.at || was?.lost) return false;
+  if (!r.can.includes('read') || r.ambiguous || reportedChat(r) || isClosed(r) || !r.at || was?.lost) return false;
   if (!was) return now - r.at < LOOK_BACK;
   const since = now - was.looked, unwritten = (r.asks?.at ?? 0) > was.time;
   if (r.at <= was.at) return unwritten && since >= OWED_EVERY;
@@ -190,7 +190,7 @@ const settled = ({ asks }: Row, w: Watched): boolean => !!asks && !asks.task && 
 /** 清单上的一行，添上它以前问过、他还没答的几件，和别的会话替他答了的（看没看过，sessions-view.ts 的 stillAsked 管）。
  *  点过「不用管了」、在全景上回过的，不再提；最后那句正在问的也占一个位置 */
 export function withAsks(row: Row, w: Watched | undefined, m: Marks, now = Date.now()): Row {
-  if (!w || row.mute === 'exited') return row;
+  if (!w || isClosed(row)) return row;
   // 清单上那句是整段的，这边已经去掉了答过的、另有一张的几件：照这边的
   const kept = w.open.find((a) => a.at === row.asks?.at), r = settled(row, w) ? { ...row, asks: undefined } : kept?.part ? { ...row, asks: { ...row.asks!, ...kept } } : row;
   const dropped = m.seen[`${r.key} left`] ?? 0;

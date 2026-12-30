@@ -7,7 +7,7 @@
   · 会话问他的，写明了怎么回、或者旁边就有它的建议的，在全景上就能答：先看它说的整段，点了先走开、留几秒撤回，发出去的写明答的是哪一件；几件的各点各的；它记着的一件回过了先不再提；
   · 在后台看各个会话最多四条在路上，切到别的标签页就不等了：他点开的不会被挤在后面；
   · 在干活的：排在后面还是现在插话，是看得见的两个按钮；停下这一轮也是，点了先问；
-  · 清单按 等你、说完了你还没看、停了、断了、在干活、空着、三天没动的 分，按机器筛、按名字找；没接通、没应答的节点各说一句，别的照列；
+  · 清单按 等你、说完了你还没看、停了、断了、在干活、空着、三天没动的、没开着 分，按机器筛、按名字找；没接通、没应答的节点各说一句，别的照列；
   · 机器名写短（地址末段，一台上有几个节点的带端口），鼠标放上去看全名；
   · 说完了、最后几句在问他的也进「等你」，写着问的哪句；它写了「建议改成」的，清单上就能点「就按这个」「改」，点了只放进输入框；没有要他看的（定时说一声没有变化的、回别的智能体的）收成一行，出过事的不会被后面一遍遍的例行回报盖住；
   · 它停下来让他选的排在「等你」最前，写着还剩几分钟，进来先开它；题目和选项摆在输入框上面，点一个写进输入框，他看过再发；没人答、它自己往下做了的，留到他看过；
@@ -157,8 +157,8 @@ def walk(p):
 
     # —— 清单 ——
     parts = lambda pg: pg.evaluate("() => [...document.querySelectorAll('.wm-ss-part > h2')].map((h) => [h.firstChild.textContent, Number(h.querySelector('.wm-sec-n').textContent)])")
-    def in_part(pg, part):   # 收成一行的两段，点开了才有里面的几行：点开看一眼，再收回去
-        fold = pg.locator(f'details[data-testid=sessions-{part}]:not([open]) > summary'); shut = part in ('old', 'routine') and fold.count() == 1
+    def in_part(pg, part):   # 收成一行的几段，点开了才有里面的几行：点开看一眼，再收回去
+        fold = pg.locator(f'details[data-testid=sessions-{part}]:not([open]) > summary'); shut = part in ('old', 'routine', 'closed') and fold.count() == 1
         if shut: fold.click()
         names = pg.locator(f'[data-testid=sessions-{part}] .wm-ss-name b').all_text_contents()
         if shut: pg.locator(f'details[data-testid=sessions-{part}] > summary').click()
@@ -886,8 +886,10 @@ def walk(p):
     check('先要少一点，长的那几句随后取全，停在最后一句上', whole and at_end(pg) and took[0] == 'limit=40&chars=2000' and len(took) == 2 and re.fullmatch(r'limit=1&chars=4000&before=\d+', took[1]) is not None, [whole, at_end(pg), took, said(pg).last.inner_text()[-60:]])
     def listed_as(**more): ctl(ahead=pg.evaluate('Date.now()') - round(time.time() * 1000), row=['甲', FAR, more], heard=True); ctl(ahead=0); pg.clock.fast_forward(31_000); pg.wait_for_timeout(500)
     told = [mute.inner_text()]
-    for why in ('window', 'exited', 'access', None): was = mute.inner_text(); listed_as(mute=why); until(pg, lambda: mute.inner_text() != was); told.append(mute.inner_text())
-    check('说不了话的写明为什么、去哪说：没开、不在能代打的窗口里、已经结束、「终端」不收字、那台没说的', told == ['那台电脑上还没打开「替你打字」，在这里只能看。要说话，去它自己的窗口里说。', '它不在能代打的窗口里（Mac 上只认「终端」和 tmux），在这里只能看。要说话，去它自己的窗口里说。', '它已经结束了，在这里只能看。', '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，在这里只能看。点过以后一两分钟，这里就又能说了。要说话，去它自己的窗口里说。', '这个会话在这里只能看。要说话，去它自己的窗口里说。'] and out.count() == 0, told)
+    for why in ('window', 'exited', 'access', None):  # 窗口关掉了的，清单和对话两处一起变
+        was, doing = mute.inner_text(), {'state': 'stopped', 'why': 'exited'} if why == 'exited' else {'state': 'idle', 'why': None}
+        ctl(live=[FAR, doing]); listed_as(mute=why, **doing); until(pg, lambda: mute.inner_text() != was); told.append(mute.inner_text())
+    check('说不了话的写明为什么、去哪说：没开「替你打字」、不在能代打的窗口里、窗口关掉了、「终端」不收字、那台没说的', told == ['那台电脑上还没打开「替你打字」，在这里只能看。要说话，去它自己的窗口里说。', '它不在能代打的窗口里（Mac 上只认「终端」和 tmux），在这里只能看。要说话，去它自己的窗口里说。', '它没开着。要接着说，到「合成办公室电脑」上重新打开。', '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，在这里只能看。点过以后一两分钟，这里就又能说了。要说话，去它自己的窗口里说。', '这个会话在这里只能看。要说话，去它自己的窗口里说。'] and out.count() == 0, told)
     listed_as(can=['read', 'say']); until(pg, lambda: out.count() == 1)
     check('那台开了，就能说：输入框和常用的话都在；打进窗口的没有先后可选，也不给「让它自己一直做」', mute.count() == 0 and saying_of(pg).get_by_role('button').all_inner_texts() == ['按你推荐的做', '接着做', '说说做到哪了、卡在哪', '先别动，等我看完'] and pg.get_by_test_id('session-how').count() == 0 and pg.get_by_test_id('session-stop').count() == 0, pg.get_by_test_id('session-phrases').all_inner_texts())
     into = lambda: [g for g in ctl()['got'] if g['body'].get('id') == FAR]; words = lambda: [g['body']['text'] for g in into()]; ids = lambda n: sorted({g['body']['request_id'] for g in into()[n:]}); left_in = lambda: box.inner_text().strip(); says = lambda text: sum(text in t for t in said(pg).all_inner_texts())

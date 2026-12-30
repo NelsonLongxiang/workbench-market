@@ -8,7 +8,7 @@ import { Alert, Button, Input, Select, Skeleton } from 'antd';
 import { openDraft, type OpenDraft } from '../open-draft';
 import { requestId, type SessionResult } from '../seat-session';
 import { asksFirst, getOffer, newIn, openSession, OPENERS, pathParts, shutIn, spotsIn, startSession, takeUp, type Offer, type Shut } from '../session-open';
-import { addPhrase, inPlace, placesOf, siteOf, type NodeList, type Row } from '../sessions-view';
+import { addPhrase, inPlace, muteText, placesOf, siteOf, type NodeList, type Row } from '../sessions-view';
 import { unseenIn } from '../unseen';
 import { Doing, useByHand } from './ByHand';
 import Pick from './Pick';
@@ -136,7 +136,7 @@ export default function OpenSession({ lists, me, onOpened, onBack }: { lists: re
   </>;
 }
 
-/** 开着的那个在那台电脑上关掉了，还能接着用的，给一个按钮。刚关掉的那台要过半分钟才列出来：没有就再问一次 */
+/** 没开着的：写明去哪打开；还能从这里接着用的，给一个按钮。刚关掉的那台要过半分钟才列出来：没有就再问一次 */
 export function TakeUp({ row, me, onOpened }: { row: Row; me: string; onOpened: (to: Landing) => void }) {
   const by = useByHand(), [shut, setShut] = useState<ReturnType<typeof shutIn>>();
   useEffect(() => {
@@ -150,16 +150,18 @@ export function TakeUp({ row, me, onOpened }: { row: Row; me: string; onOpened: 
     void look(true);
     return () => { mine.abort(); clearTimeout(timer); };
   }, [row.node, row.id]);
-  if (!shut) return null;
-  return <div className="wm-open-doing" data-testid="session-take-up">
+  const how = <p className="wm-ss-pad wm-ss-quiet" data-testid="session-mute">{muteText(row, true, !!shut)}</p>;
+  if (!shut) return how;
+  return <>{how}<div className="wm-open-doing" data-testid="session-take-up">
     <Button type="primary" disabled={by.busy} onClick={() => { void by.run('', async (hand, signal, waits) => {
       const book = openDraft(me), made = await openSession(row.node, takeUp(shut), shut.harness, book, hand, signal, waits);
       if (signal.aborted) return undefined;
       if (!made.ok) return made.text;
       book.set({ sent: undefined });
       onOpened({ node: row.node, id: made.id });
-      return undefined;
+      // 接上了。那台报上来以前，清单上还是没开着：这几秒别让他再点一次。报上来，这里就换成输入框
+      return new Promise<undefined>((done) => { setTimeout(done, 20_000); });
     }); }}>接着用</Button>
     <Doing by={by} at="">正在接上…</Doing>
-  </div>;
+  </div></>;
 }

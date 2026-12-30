@@ -323,7 +323,7 @@ await test('题弹在别的电脑的窗口里、没替他按进去的：照那�
   const says = async (why) => { start([409, { ok: false, code: 'window', error: 'x', ...(why === undefined ? {} : { why }) }]); const r = await done(put()); assert.equal(sent.length, 1, String(why)); return [r.ok, r.text, !!r.gone]; };
   for (const [why, text] of [
     ['draft', '你在那个窗口里已经答了一半，没有答上。去那个窗口里答完。'], ['view', '在这里答不了这道题，去那个窗口里答。'], ['unsent', '按下去了，看不出它收下没有。去那个窗口看一眼，先别再点。'],
-    ['off', '那台电脑上没开「替你打字」，没有答上。'], ['window', '它不在能代打的窗口里，没有答上。要答，去它自己的窗口里答。'], ['exited', '它已经结束了，没有答上。'],
+    ['off', '那台电脑上没开「替你打字」，没有答上。'], ['window', '它不在能代打的窗口里，没有答上。要答，去它自己的窗口里答。'], ['exited', '它没开着，没有答上。'],
     ['closed', '那个会话已经不在它的窗口里了，没有答上。'], ['access', '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，没有答上。'],
   ]) assert.deepEqual(await says(why), [false, text, false], why);
   for (const why of [undefined, 'dialog', 'new-one', 'constructor', '__proto__']) assert.deepEqual(await says(why), [false, '没有答上，去那个窗口里答。', false], String(why));

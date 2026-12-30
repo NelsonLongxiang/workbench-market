@@ -53,7 +53,7 @@ import { changeModel, readModels } from '../session-model';
 import { cleanRenameInput, RENAME_NAME_MAX, renameSession } from '../session-rename';
 import { aboutOf, lineOf, taskOn } from '../session-line';
 import { OPENERS } from '../session-open';
-import { addPhrase, answeredBy, AT_BOX, badgeOf, boxed, choosing, countText, elsewhere, ENDLESS, far, filterRows, firstUp, fromWeb, goalLine, harnessCounts, harnessText, includesDsh, inPlace, inRound, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteStopped, offerText, outsideRows, parts, pauseFirst, PHRASES, phrasesFor, picks, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
+import { addPhrase, answeredBy, AT_BOX, badgeOf, boxed, choosing, countText, elsewhere, ENDLESS, far, filterRows, firstUp, fromWeb, goalLine, harnessCounts, harnessText, includesDsh, inPlace, inRound, isClosed, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteStopped, offerText, outsideRows, parts, pauseFirst, PHRASES, phrasesFor, picks, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
   pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toggleHarness, toneOf, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, watchCanNudge, watchLine, watchRoundLine, WINDOW_ENDLESS, withPin, withSeen, wordsFor, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type SessionSift, type SessionWatch, type TaskSaid } from '../sessions-view';
 import { letAskGo } from '../todo-send';
 import { seekingText, type Todo } from '../todo-view';
@@ -152,8 +152,8 @@ export default function Sessions() {
   const [ready, setReady] = useState<{ id: string; words: string; was?: string; why?: string } | null>(null);
   const goTo = useCallback((to: Landing, at: Record<string, string> = { node: to.node, s: to.id }) => { setUndo(null); setReady(to.words ? { id: to.id, words: to.words, why: to.why } : null); setParams(at, { replace: true }); }, [setParams]);
   const pick = useCallback((r: Row, words?: string) => goTo({ node: r.node, id: r.id, words }, sessionParams(r)), [goTo]);
-  /** 刚开好的，清单里还没有它；刚接上的，清单上还写着已经结束；刚批过一步的，它还没接着做：勤着再读那一台，读到了、过了一阵（till）就停 */
-  const [chase, setChase] = useState<{ node: string; till: number; opened?: string } | null>(null), landed = chase?.opened && found?.id === chase.opened && found.can.includes('read') && found.mute !== 'exited';
+  /** 刚开好的，清单里还没有它；刚接上的，清单上还写着没开着；刚批过一步的，它还没接着做：勤着再读那一台，读到能对它说话了、过了一阵（till）就停 */
+  const [chase, setChase] = useState<{ node: string; till: number; opened?: string } | null>(null), landed = chase?.opened && found?.id === chase.opened && found.can.includes('say');
   useEffect(() => { if (landed) setChase(null); }, [landed]);
   useRepeat(async () => { if (chase && Date.now() < chase.till) again(chase.node); else setChase(null); }, 2_000, !!chase);
   const land = (to: Landing) => { setChase({ node: to.node, till: Date.now() + 20_000, opened: to.id }); setFresh(to.id); goTo(to); };
@@ -286,8 +286,8 @@ function List({ lists, rows, look, sift, onSift, reading, clear, picked, onPick,
     const name = <h2>{title}<span className="wm-sec-n">{mine.length}</span></h2>;
     const list = () => <ul>{mine.map((r) => { const line = lineOf(r, look); return <SessionLine key={r.key} id={r.key} {...line} when={line.at ? agoText(line.at) : undefined} picked={r.key === picked} onPick={pick} />; })}</ul>;
     const seen = <Button type="link" size="small" onClick={() => onAllSeen(mine)} data-testid="sessions-all-seen">都看过了</Button>;
-    // 没有要他看的、三天没动的收成一行；在找、或者开着的就在里面时摊开
-    return part === 'old' || part === 'routine' ? <Fold key={part} must={filtered || mine.some((r) => r.key === picked)} title={name} data-testid={`sessions-${part}`}>
+    // 没有要他看的、三天没动的、窗口关掉了的，各收成一行；在找、或者开着的就在里面时摊开
+    return part === 'old' || part === 'routine' || part === 'closed' ? <Fold key={part} must={filtered || mine.some((r) => r.key === picked)} title={name} data-testid={`sessions-${part}`}>
       {() => <>{part === 'routine' && <div className="wm-ss-part">定时说一声没有变化的、回别的智能体的，没有要你看的。{seen}</div>}{list()}</>}</Fold>
       : <div key={part} data-testid={`sessions-${part}`}>
         <div className="wm-ss-part">{name}{part === 'unread' && mine.length > 1 && seen}</div>{list()}
@@ -635,8 +635,7 @@ function Conversation({ row, me, host, renewed, onOpenHands, onHostAgain, onOpen
     {!conversation && !problem && <div role="status" className="wm-ss-pad" data-testid="conversation-loading">{slow ? <span className="wm-ss-quiet">正在从那台机器取它最近做了什么，线路慢的话要几秒。</span> : <Skeleton active />}</div>}
     <div ref={box} className={says ? 'wm-dsh-conversation wm-ss-chat' : 'wm-dsh-conversation wm-ss-chat mute'} data-testid="session-conversation" />
     {/* 还在取的时候就写上，不等他找输入框 */}
-    {!says && <p className="wm-ss-pad wm-ss-quiet" data-testid="session-mute">{muteText(row, voice !== false)}</p>}
-    {row.mute === 'exited' && <TakeUp row={row} me={me} onOpened={onOpened} />}
+    {isClosed(row) ? <TakeUp row={row} me={me} onOpened={onOpened} /> : !says && <p className="wm-ss-pad wm-ss-quiet" data-testid="session-mute">{muteText(row, voice !== false)}</p>}
     {says && (row.as_peer || there) && <p className="wm-ss-peer wm-ss-quiet">{row.as_peer && <span data-testid="session-as-peer">{AS_PEER}</span>}{there && <span data-testid="session-no-stop">{there}</span>}</p>}
     {/* 停在一道题上的，说什么它都还读不到：先答上面那道 */}
     {conversation && says && !held && <div className={every ? 'wm-ss-say every' : 'wm-ss-say'} data-testid="session-phrases">

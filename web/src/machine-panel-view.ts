@@ -5,9 +5,9 @@
  * - 整机内存过 90% 或 DSH 达上限九成标红，整机过 80% 或过 DSH 不再叫醒线标橙；按钮数字为 0 时不显示；
  * - 超过 40 分钟未报显示「<HH:MM> 以后没报」，绝不画 0 或拿旧数当现在的；
  * - 「现在叫不醒别的会话」只留在总览行，详情里只写数，且写「DSH 服务内存」与「过了 X.X GB 就叫不醒别的会话」；
- * - 会话按内存从大到小排，同 group 的 shared 只算一次并合为「N 个会话共用」，睡着的 DSH 写「睡着，不占」。
+ * - 会话按内存从大到小排，同 group 的 shared 只算一次并合为「N 个会话共用」，睡着的 DSH 写「睡着，不占」，窗口关掉了的写「没开着，不占」。
  */
-import { deskPlace, placesOf, type NodeList, type Row } from './sessions-view.ts';
+import { deskPlace, isClosed, placesOf, type NodeList, type Row } from './sessions-view.ts';
 
 export const MACHINE_STALE_MS = 40 * 60_000;
 /** 机器历史最多每分钟自动读一次；只在面板打开且页面可见时触发。 */
@@ -221,7 +221,7 @@ function dshHostView(h: MachineHostStat): MachineDshView {
   };
 }
 
-/** 构造一台机器上的会话内存清单：shared 同 group 只算一次并合为一行；睡着的 DSH 写「睡着，不占」排在后面。 */
+/** 构造一台机器上的会话内存清单：shared 同 group 只算一次并合为一行；睡着的 DSH 写「睡着，不占」、窗口关掉了的写「没开着，不占」，排在后面。 */
 export function buildMachineSessions(rows: readonly Row[]): { items: MachineSessionItem[]; activeCount: number; totalMiB: number } {
   const items: MachineSessionItem[] = [];
   const sharedGroups = new Map<string, { mib: number; rows: Row[] }>();
@@ -268,13 +268,14 @@ export function buildMachineSessions(rows: readonly Row[]): { items: MachineSess
       });
       continue;
     }
-    if (r.harness === 'dsh' && (r.asleep || r.state !== 'working')) {
+    const shut = isClosed(r);
+    if (shut || (r.harness === 'dsh' && (r.asleep || r.state !== 'working'))) {
       items.push({
         key: r.key,
         kind: 'asleep',
         harness: r.harness,
         name: r.name,
-        memText: '睡着，不占',
+        memText: shut ? '没开着，不占' : '睡着，不占',
         mib: -1,
         row: r,
       });
