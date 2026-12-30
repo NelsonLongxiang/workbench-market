@@ -52,7 +52,7 @@ import { changeModel, readModels } from '../session-model';
 import { cleanRenameInput, RENAME_NAME_MAX, renameSession } from '../session-rename';
 import { aboutOf, lineOf, taskOn } from '../session-line';
 import { OPENERS } from '../session-open';
-import { addPhrase, answeredBy, badgeOf, choosing, countText, elsewhere, ENDLESS, far, filterRows, firstUp, fromWeb, goalLine, harnessCounts, harnessText, includesDsh, inPlace, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteStopped, offerText, outsideRows, parts, pauseFirst, PHRASES, phrasesFor, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
+import { addPhrase, answeredBy, badgeOf, choosing, countText, elsewhere, ENDLESS, far, filterRows, firstUp, fromWeb, goalLine, harnessCounts, harnessText, includesDsh, inPlace, inRound, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteStopped, offerText, outsideRows, parts, pauseFirst, PHRASES, phrasesFor, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
   pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toggleHarness, toneOf, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, watchCanNudge, watchLine, watchRoundLine, WINDOW_ENDLESS, withPin, withSeen, wordsFor, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type SessionSift, type SessionWatch, type TaskSaid } from '../sessions-view';
 import { letAskGo } from '../todo-send';
 import type { Todo } from '../todo-view';
@@ -443,7 +443,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
           : row.site && <ToDsh size="small" row={row} asleep={acts.asleep}>在 DSH 打开</ToDsh>}
         {/* 它问的、停在弹窗上的，点了就不算等他；草稿、请他办的事，各有自己的「不用」 */}
         {loose > own && <Button size="small" onClick={onLetGo} title="不再放在「等你」里" data-testid="session-let-go">{loose > 1 ? '都不用管了' : '不用管了'}</Button>}
-        {stop && (row.state === 'working' || row.permits?.length) && row.can.includes('stop') && <Button size="small" danger loading={halting} onClick={stop} data-testid="session-stop">{halting ? '正在停' : '停下这一轮'}</Button>}
+        {stop && inRound(row) && row.can.includes('stop') && <Button size="small" danger loading={halting} onClick={stop} data-testid="session-stop">{halting ? '正在停' : '停下这一轮'}</Button>}
       </div>
       {renameConfirm && <div className="wm-ss-rename-note wm-ss-quiet" role="status" data-testid="session-rename-confirm">去那台电脑点「允许」（短码 {renameConfirm}）</div>}
       {renameErr && <div className="wm-ss-rename-err" role="alert" data-testid="session-rename-error">{renameErr}</div>}
@@ -606,8 +606,8 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, onTak
   /** 点一下就填进输入框的现成话：还没动过的换成新点的这句 */
   const ready = [DONE, ...PHRASES, ...OPENERS, ENDLESS, WINDOW_ENDLESS, MORE_ROUNDS, ...taskWords(task), ...taskWords(row.asks?.task)];
   const put = (words: string) => conversation?.edit((draft) => addPhrase(draft, words, ready));
-  /** 停不了它的，去哪停 */
-  const there = says && !row.can.includes('stop') ? noStopText(row.cannot?.stop) : undefined;
+  /** 停不了它的，去哪停：和「停下这一轮」一样，手上有一轮可停才写 */
+  const there = says && inRound(row) && !row.can.includes('stop') ? noStopText(row.cannot?.stop) : undefined;
   const choosing = choose.current = (words: string, was: string) => conversation?.edit((draft) => swapPhrase(draft, was, words, ready));
   useEffect(() => { if (conversation && words) { choosing(words, was ?? ''); if (why) conversation.setUnsent(why); onPlaced(); } }, [conversation, words]);
   return <>

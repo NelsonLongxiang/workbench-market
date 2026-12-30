@@ -878,6 +878,15 @@ await test('它答完以后系统塞的提示：停在末尾先不画，不写�
   assert.deepEqual([quiet.texts(), quiet.turns()], [['context:<system-reminder>第 1 条</system-reminder>\n\n<system-reminder>第 2 条</system-reminder>'], []]);
   await quiet.close();
 });
+await test('更早的读不到了：那一句自己占一行，话写在外面，不用点开就看得到；后面隔了很久、马上就有人说话、正做到一半，都不跟着哪一轮折进去。人打的一样的字，还是他说的', async () => {
+  const LOST = '更早的内容在备份里，现在读不到', lost = said(1, `${LOST}：那台电脑上的备份不在了。`, { ...at(0), from: 'host' }), tip = said(2, '<system-reminder>几点了</system-reminder>', { ...at(1), from: 'host' });
+  const shown = async (...log) => { const s = await give(await open(), log), rows = s.rows().filter((n) => n.kind === 'context').map((n) => n.data.source.kind), all = s.texts(), turns = s.turns().length; await s.close(); return [rows, all.length, all[0].includes('那台电脑上的备份不在了'), turns]; };
+  assert.deepEqual(await shown(lost, said(3, '接着排', at(900)), answer(4, '好', at(901))), [[LOST], 3, true, 1]);
+  assert.deepEqual(await shown(lost, tip, said(3, '接着排', at(900)), answer(4, '好', at(901))), [[LOST], 3, true, 1]);
+  assert.deepEqual(await shown(lost, said(3, '接着排', at(5)), answer(4, '好', at(6))), [[LOST], 3, true, 1]);
+  assert.deepEqual(await shown(lost, answer(2, '', { ...at(1), calls: [['a', 'bash', { command: 'ls' }]] }), result(3, 'a', '好', at(2)), answer(4, '好', at(3))), [[LOST], 3, true, 1]);
+  assert.deepEqual(await shown(said(1, `${LOST}？`, at(0)), answer(2, '在另一台上。', at(1))), [[], 2, false, 1]);
+});
 /** 写着「这句还没有回答」的那一行：不挨着问的那句时，写出是哪一句 */
 const unsaid = (s) => s.all().filter((n) => n.kind === 'wm-left' && n.anchorSeq === s.snap().left).map((n) => n.data.ask ?? '');
 /** 清单说它歇下了；再读过一遍才算停 */

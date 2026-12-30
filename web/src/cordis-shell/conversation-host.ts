@@ -28,7 +28,7 @@ import { createSeatSessions, store, type Observable, type SeatSnapshot, type Sta
 import { stayPut } from './seat-conversation/stay-put.ts';
 import type { Choice } from '../choice-view.ts';
 import { requestId as anyId, type SeatTarget, type SessionEvent } from '../seat-session.ts';
-import { NO_IMAGES_HINT, validateImageBatch } from '../session-images.ts';
+import { noImages, validateImageBatch } from '../session-images.ts';
 import { usesText } from '../session-model.ts';
 import type { Plan, TaskSaid } from '../sessions-view.ts';
 import type { Shelf } from '../unseen.ts';
@@ -195,7 +195,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
   const intakeImages = async (incoming: readonly File[]) => {
     if (disposed || incoming.length === 0) return;
     if (!canImages.getSnapshot()) {
-      seat?.fail(NO_IMAGES_HINT);
+      seat?.fail(noImages(id));
       return;
     }
     const checked = await validateImageBatch(incoming, attachmentBridge?.count ?? 0);
@@ -210,7 +210,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     }
   };
   const stageImage = (file: File, mediaType: string, name?: string) => {
-    if (!canImages.getSnapshot()) return { ok: false as const, error: { code: 'seat/no-images', message: NO_IMAGES_HINT } };
+    if (!canImages.getSnapshot()) return { ok: false as const, error: { code: 'seat/no-images', message: noImages(id) } };
     const receiptId = `wm-img-${anyId()}`;
     stagedDrafts.set(receiptId, { file, mediaType, name });
     return { ok: true as const, value: { receiptId } };

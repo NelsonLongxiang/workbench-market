@@ -10,7 +10,7 @@
 import { choiceIn } from '../../asked-view.ts';
 import type { Choice } from '../../choice-view.ts';
 import { byHand, newerIn, requestId as anyId, type PageAsk, type QueuedFrom, type QueuedMessage, type SessionBlock, type SessionEvent, type SessionPage, type SessionResult } from '../../seat-session.ts';
-import { NO_IMAGES_HINT } from '../../session-images.ts';
+import { noImages } from '../../session-images.ts';
 import { answered, goalOpen, saidIn, SOON, taskOf, unanswered, wordsIn, type Plan, type TaskSaid } from '../../sessions-view.ts';
 import type { Shelf, Unseen } from '../../unseen.ts';
 import type { ConversationDataSource, ConversationPage, Waits } from '../conversation-datasource.ts';
@@ -662,8 +662,9 @@ export function createSeatSessions<Scope>(options: {
       let uploadedIds: string[] | undefined;
       if (stagedImages.length > 0) {
         if (!snapshot.getSnapshot().canImages || !datasource.uploadImage) {
-          patch({ unsent: NO_IMAGES_HINT, promptAttempted: true });
-          return { ok: false, error: { code: 'seat/no-images', message: NO_IMAGES_HINT } };
+          const no = noImages(sessionId);
+          patch({ unsent: no, promptAttempted: true });
+          return { ok: false, error: { code: 'seat/no-images', message: no } };
         }
         if (!hand.own) {
           const msg = '只有属主本人在页面上亲手点才能发图，字和图都留在输入框。';

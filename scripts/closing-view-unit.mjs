@@ -4,7 +4,7 @@
  *   node scripts/closing-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { askIn, askOf, asksToGoOn, forHim, isAbout, isIt, matterOf, mattersIn, quietOf, repliesTo, same, sameAsk, takesBack, troubled } from '../web/src/closing-view.ts';
+import { askIn, askOf, asksToGoOn, forHim, haveOwn, isAbout, isIt, matterOf, mattersIn, quietOf, repliesTo, same, sameAsk, takesBack, troubled } from '../web/src/closing-view.ts';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -386,6 +386,26 @@ test('问的只是要不要接着做的认得出；二选一的、要写进哪�
   on(['要我继续找下一家，还是先停下来核价？', '要我接着把这批数写进台账吗？', '要我继续把报价单发给供方吗？', '要不要继续付这一家的定金？', '要你定：要不要继续留着旧货架？', '要继续删旧表吗？', '旧货架拆不拆？'], false);
   assert.equal(asksToGoOn({ ask: '要不要继续？', about: '下一步要付 300 元定金。' }), false, '前面说着要花钱的');
   assert.equal(asksToGoOn({ ask: '要不要继续？', kind: 'list' }), false, '列着几件的');
+});
+
+test('列着的几件里，哪几件另有自己的一张：说的就是它的；字面对不上的，要写着同一个号、又同一天到期，只有一件这样才算', () => {
+  const day = (d) => new Date(2026, 11, d, 23, 59).getTime();
+  const full = { what: '仓储台满了，1 月的新表没有位子。推荐删四张旧表：早就并进合集了，一行不少。', until: day(31) };
+  const late = { what: '到货明细补不补进 3105 台。少的那几车班组核过，都签收了。推荐补：是我们自己的台，补错了整批撤得回。', until: day(30) };
+  const [write, space, rack] = ['1. 3105 台那 12 月的，写进去还是先放着？最晚 12-30。', '2. 仓储台已经满了，1 月的新表没有位子，最晚 12-31。', '3. 旧货架拆不拆？'], own = (says, ...named) => [...haveOwn(says, named)];
+  assert.deepEqual(own([write, space, rack], full, late).sort(), [write, space]);
+  assert.deepEqual([own([write, rack], late), own([write.replace('12-30', '12 月 30 日'), rack], late).length], [[write], 1]);
+  assert.deepEqual(own([write, write, rack], late), [write], '一件有两样回法的，列着两遍，还是一件');
+  // 教他怎么回的那半句不拿来比；整件就这一句的，照原样比
+  const drop = '1. 旧目录删不删？同意就回「删」', move = '2. 四号泵的保养往后挪。同意就回「周五做」';
+  assert.deepEqual([own([drop, move], { what: '旧目录删不删？建议删，留一份备份。' }), own([drop, move], { what: '四号泵的保养往后挪到周五，行不行？建议挪。' }), own([drop, '3. 同意就回「好」'], { what: '新目录建不建？建议建。' })], [[drop], [move], []]);
+  // 换了一个台、换了一天、没写几时到期的，说不准，照旧摆
+  assert.deepEqual([own([write.replace('3105', '3106'), rack], late), own([write, rack], { ...late, until: day(29) }), own([write, rack], { what: late.what })], [[], [], []]);
+  // 同一个台上两件都这天到期：都只对得上号和日子的，一件都不算；有一件说的就是它的，只算那一件
+  const clear = '4. 3105 台的旧目录还留着，删不删？最晚 12-30。', same = '1. 到货明细补不补进 3105 台？最晚 12-30。';
+  assert.deepEqual([own([write, clear], late), own([same, clear], late), own([same.replace('最晚 12-30。', ''), clear], late)], [[], [same], [same.replace('最晚 12-30。', '')]]);
+  // 年份、金额里的数不是号
+  assert.deepEqual(own(['1. 旧货架拆不拆？拆一个 1,313 元，最晚 2026-12-30。'], { what: '班次表换不换：2026-12-30 以前要报，去年报了 2,313 人。', until: day(30) }), []);
 });
 
 console.log(`\nclosing-view-unit: ${passed} 过 / ${failed} 败`);

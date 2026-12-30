@@ -5,7 +5,8 @@ import { ownProblem, type SessionProblem, type SessionResult } from './seat-sess
 
 export const SESSION_IMAGE_MAX_COUNT = 4;
 export const SESSION_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
-export const NO_IMAGES_HINT = '这个会话收不了图';
+/** 发不了图的：Codex 是哪个会话都收不了，写出是它；别家的只说这一个会话。节点答的那句有的版本是英文，认编号（no-images），不照抄 */
+export const noImages = (session: string): string => (session.startsWith('codex:') ? 'Codex 收不了图' : '这个会话收不了图');
 export type SessionImageMime = 'image/png' | 'image/jpeg' | 'image/webp';
 
 const IMAGES_ROUTE = '/api/node-sessions/images';
@@ -76,14 +77,14 @@ export async function validateImageBatch(files: readonly File[], existingCount: 
 const inChinese = (body: Record<string, unknown> | null): string | undefined =>
   ([body?.message, body?.error].find((t) => typeof t === 'string' && /[^\x00-\x7f]/.test(t)) as string | undefined)?.slice(0, 300);
 
-function uploadProblem(status: number, body: Record<string, unknown> | null): SessionProblem {
+function uploadProblem(session: string, status: number, body: Record<string, unknown> | null): SessionProblem {
   const code = String(body?.code ?? body?.error ?? '');
   const own = ownProblem(body ?? undefined);
   if (own) return own;
   if (code === 'node_session_login_required') return { ok: false, text: '登录过期了，重新登录后再发图。', unavailable: true };
   if (code === 'node_session_owner_required') return { ok: false, text: '只有市场属主能给会话发图。', unavailable: true };
   if (code === 'outbound_off') return { ok: false, text: '这个实例对外断开了，传不了图。', unavailable: true };
-  if (code === 'no-images') return { ok: false, text: inChinese(body) ?? NO_IMAGES_HINT, unavailable: false };
+  if (code === 'no-images') return { ok: false, text: noImages(session), unavailable: false };
   if (code === 'image_too_large' || (code === 'images' && body?.why === 'size')) return { ok: false, text: '单张图片不能超过 5 MB。', unavailable: false };
   if (code === 'image_type_invalid' || (code === 'images' && body?.why === 'type')) return { ok: false, text: '只支持 PNG、JPEG、WebP 图片。', unavailable: false };
   if (code === 'image-gone') return { ok: false, text: '节点图片缓存已满，稍后再试。', unavailable: false };
@@ -123,8 +124,8 @@ export async function uploadSessionImage(
         },
       };
     }
-    return uploadProblem(response.status, body);
+    return uploadProblem(session, response.status, body);
   } catch {
-    return uploadProblem(0, null);
+    return uploadProblem(session, 0, null);
   }
 }

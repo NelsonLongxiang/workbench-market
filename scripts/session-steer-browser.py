@@ -32,7 +32,7 @@ STEP, TURN = '它做完手上这一步就读到', '这一轮完了它才读到'
 AT_STEP, AT_TURN = '送到了。它在忙，手上这一步完了就看到。', '送到了。它在忙，手上这一轮完了就看到。'
 AS_PEER = '它会当成别的会话说的，要拍板的话请到窗口里说。'
 NO_ENTRY = '要停下它，去它的窗口里按 Esc：这个程序没留从外面停的入口。'
-NO_SERVER = '要停下它，去它自己的窗口里停：这个 Codex 没开共用服务，从外面停不了，也插不了话。'
+NO_SERVER = '要停下它，去它自己的窗口里停：桌面版和管理员终端里的 Codex，从外面停不了，也插不了话；在普通终端里开的可以。'
 OLDER = '要停下它，去它自己的窗口里停：那台电脑上的程序还是旧的，换成新的才能从这里停、插话。'
 LOOK = '看一眼它的状态，还在干活就再点一次。'
 got = lambda name, what: [g['body'] for g in ctl()['got'] if g['body'].get('id') == ID[name] and g['path'].endswith('/' + what)]
@@ -110,8 +110,9 @@ def walk(p):
     check('没开共用服务的 Codex：只能排着，写明这一轮完了它才读到；停不了的写明为什么、去哪停，没有点了没用的按钮', shows and how(pg).count() == halt(pg).count() == 0 and until(pg, lambda: receipt(pg) == [AT_TURN] and lined(pg) == [SIX]) and [x['mode'] for x in said_to(CODEX)] == ['queue'], [when(pg), no_stop(pg), receipt(pg), said_to(CODEX)])
     report(pg, CODEX, can=['read', 'say', 'steer', 'queue', 'stop'], cannot=None)
     check('它连上共用服务以后：不用刷新，能挑、能停，那句说明自己没了', until(pg, lambda: how(pg).count() == 1 and halt(pg).count() == 1) and no_stop(pg) == [] and when(pg) == [], [how(pg).count(), halt(pg).count(), no_stop(pg), when(pg)])
-    at(pg, WIN, state='idle', can=['read', 'say', 'steer'], cannot={'stop': 'no-entry'}); line = pg.locator('.wm-ss-peer'); until(pg, lambda: no_stop(pg) == [NO_ENTRY]); tells = line.inner_text(); ctl(windows=['click']); SEVEN = say(pg, '七号单也查一下。')
-    check('Windows 上不能在窗口里打字的：当成谁说的、要停去哪停，写在一行里；停着也写，不会忽有忽无', tells == AS_PEER + NO_ENTRY and line.count() == 1 and halt(pg).count() == 0, [tells, line.count(), halt(pg).count()])
+    line = pg.locator('.wm-ss-peer'); tells = lambda words: until(pg, lambda: line.all_inner_texts() == [words]) and halt(pg).count() == 0
+    at(pg, WIN, can=['read', 'say', 'steer'], cannot={'stop': 'no-entry'}); works = tells(AS_PEER + NO_ENTRY); report(pg, WIN, 'idle'); rests = tells(AS_PEER); ctl(windows=['click']); SEVEN = say(pg, '七号单也查一下。')
+    check('Windows 上不能在窗口里打字的：当成谁说的一直写着；要停去哪停，它在干活才写，写在同一行；停下来就收起', works and rests, [works, rests, line.all_inner_texts(), halt(pg).count()])
     check('那个窗口先扣着这句：写明要在那边点一下它才收，列着还没看到', until(pg, lambda: receipt(pg) == ['送到那个窗口了，它先扣着：要你在那边点一下，它才收。'] and lined(pg) == [SEVEN]), [receipt(pg), lined(pg)])
     at(pg, MAC, can=['read', 'say'], cannot={'steer': 'older', 'stop': 'older'}); shows = until(pg, lambda: no_stop(pg) == [OLDER]); n = len(said_to(MAC)); TEN = say(pg, '第 10 张也核。')
     check('那台的程序还是旧的：写明换成新的才能停、插话；话照旧送得到，不多说几时读到', shows and when(pg) == [] and how(pg).count() == halt(pg).count() == 0 and until(pg, lambda: receipt(pg) == [AT_STEP]) and [x['mode'] for x in said_to(MAC)[n:]] == ['steer'], [no_stop(pg), when(pg), receipt(pg), said_to(MAC)[n:]])
@@ -119,8 +120,8 @@ def walk(p):
     # —— 窗口里弹着题：先答上面那道 ——
     mute = lambda: T(pg, 'session-mute').all_inner_texts(); Q = '孔距按哪一版图？'; about = {'key': 'q-1', 'what': Q, 'since': pg.evaluate('Date.now()') - 60_000, 'questions': [{'id': 'a', 'question': Q, 'header': '孔距', 'options': [{'label': '总图'}, {'label': '分图'}]}]}
     report(pg, MAC, 'stopped', why='dialog', can=['read'], cannot=None, mute='dialog', waiting=[about])
-    keyed = until(pg, lambda: mute() == ['先答上面那一件。答了以后一两分钟，这里就又能说了。']) and Q in T(pg, 'session-todo').inner_text(); shows = mute(); report(pg, MAC, 'stopped', why='dialog', waiting=[])
-    check('窗口里弹着题的：题在上面答得了，就指上面那一件；答不了的写明去哪', keyed and until(pg, lambda: mute() == ['它的窗口里弹着一道题，或者一个要你点的框，在这里只能看。答了以后一两分钟，这里就又能说了。要说话，去它自己的窗口里说。']) and out(pg).count() == 0, [shows, mute(), out(pg).count()])
+    keyed = until(pg, lambda: mute() == ['先答上面那一件。答了以后，这里就能接着说。']) and Q in T(pg, 'session-todo').inner_text(); shows = mute(); report(pg, MAC, 'stopped', why='dialog', waiting=[])
+    check('窗口里弹着题的：题在上面答得了，就指上面那一件；答不了的写明去哪', keyed and until(pg, lambda: mute() == ['它的窗口里弹着一道题，或者一个要你点的框，在这里只能看。去它自己的窗口里答了以后，这里就能接着说。']) and out(pg).count() == 0, [shows, mute(), out(pg).count()])
     check('没有脚本错误，没有往外面去的请求', not pg.errors and outside == [], [pg.errors, outside]); pg.context.close()
 
     # —— 两档桌面视口 ——
