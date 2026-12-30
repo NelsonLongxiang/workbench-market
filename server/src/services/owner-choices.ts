@@ -134,6 +134,7 @@ export interface AttentionChoiceInput {
   asker?: string;
   options?: string[];
   custom?: string;
+  delegated?: 'assistant' | 'token' | 'delegate';
   atMs?: number;
 }
 
@@ -331,15 +332,36 @@ function toView(r: ChoiceRow): OwnerChoiceView {
   };
 }
 
-/** 判是否与推荐项一致：有推荐项且未写自定义且所选集合与推荐集合完全一致为 1，其余有推荐项为 0，无推荐项为 null */
-export function computeFollowedRec(recommendedClean: readonly string[], selectedClean: readonly string[], custom: string): 0 | 1 | null {
+/**
+ * 判是否与推荐项一致（供第 2 片据此保留或停用经验）：
+ *   - 无推荐项 → null
+ *   - 跳过（skip）、不用（drop）→ null（跳过是让它自己定，不用多半是过期了，都不代表反对推荐）
+ *   - 自己写了内容（custom 非空或 action === 'custom'）→ null（文字可能正是推荐那条的意思，机器判不出）
+ *   - 明确点了选项且无自写，所选集合与推荐集合完全一致为 1，否则为 0
+ */
+export function computeFollowedRec(
+  recommendedClean: readonly string[],
+  selectedClean: readonly string[],
+  custom: string,
+  action: ChoiceAction = 'pick',
+): 0 | 1 | null {
   if (!recommendedClean.length) return null;
-  if (custom.trim() || !selectedClean.length) return 0;
+  if (action === 'skip' || action === 'drop' || action === 'custom') return null;
+  if (custom.trim() || !selectedClean.length) return null;
   const recSet = new Set(recommendedClean);
   const selSet = new Set(selectedClean);
   if (recSet.size !== selSet.size) return 0;
   for (const r of recSet) if (!selSet.has(r)) return 0;
   return 1;
+}
+
+/** 凡是助理、代办、令牌替本人办的，一律不记入「我的选择」 */
+export function isDelegatedChoice(input: { delegated?: string; answeredBy?: string }): boolean {
+  if (input.delegated) return true;
+  const by = (input.answeredBy ?? '').trim();
+  if (!by) return true;
+  if (by === 'admin-token' || by === 'cli' || by === 'anonymous' || by.startsWith('mcp:') || by.includes('令牌') || by.includes('代办')) return true;
+  return false;
 }
 
 export function parseCursor(raw: string): { at: number; id: string } | null {
@@ -486,7 +508,7 @@ export class OwnerChoiceService extends Service {
         const selectedClean = ans.selected.map((s) => cleanOptionLabel(s).clean).filter(Boolean);
         const custom = typeof ans.custom === 'string' ? ans.custom.trim() : '';
         const action: ChoiceAction = selectedClean.length > 0 ? 'pick' : custom ? 'custom' : 'skip';
-        const followedRec = computeFollowedRec(recClean, selectedClean, custom);
+        const followedRec = computeFollowedRec(recClean, selectedClean, custom, action);
         const question = q?.question || input.cached?.what || (selectedClean[0] ? `选择：${selectedClean.join('、')}` : custom ? '自定义答复' : '跳过选择题');
         const detailParts = [q?.header ? `主题：${q.header}` : '', q?.detail ?? ''].filter(Boolean);
         const inserted = this.insertOne({
@@ -538,13 +560,14 @@ export class OwnerChoiceService extends Service {
       const advice = input.todo.advice ?? '';
       let selected: string[] = [];
       let action: ChoiceAction = 'drop';
-      let followedRec: 0 | 1 | null = recommended || advice ? 0 : null;
+      // 点「不用」多半是过期或暂不需要，不代表反对推荐，followed_rec 必须留空
+      let followedRec: 0 | 1 | null = null;
       if (input.action === 'pick') {
         const idx = typeof input.pickedIndex === 'number' ? input.pickedIndex : -1;
         const picked = idx >= 0 && idx < answers.length ? answers[idx] : undefined;
         action = 'pick';
         selected = picked ? [picked.label] : [];
-        followedRec = recommended ? (idx === 0 ? 1 : 0) : null;
+        followedRec = recommended && picked ? (idx === 0 ? 1 : 0) : null;
       }
       return this.insertOne({
         principal,
@@ -590,6 +613,7 @@ export class OwnerChoiceService extends Service {
   /** 3. 「关注」答复卡留底（实时 + 历史补录共用） */
   recordAttention(input: AttentionChoiceInput): string | null {
     try {
+      if (isDelegatedChoice({ delegated: input.delegated, answeredBy: input.answeredBy })) return null;
       const principal = this.resolvePersonPrincipal(input.answeredBy);
       if (!principal) return null;
       const baseId = baseAttentionId(input.source, input.sourceId);
@@ -675,14 +699,19 @@ export class OwnerChoiceService extends Service {
       const colon = sourceId.indexOf(':');
       const askLogId = colon > 0 ? Number(sourceId.slice(colon + 1)) : NaN;
       if (Number.isInteger(askLogId) && askLogId > 0) {
-        const log = db.prepare(`SELECT event_id, actor, detail FROM workbench_event_logs WHERE id = ?`).get(askLogId) as { event_id?: string; actor?: string; detail?: string } | undefined;
+        const log = db.prepare(`SELECT event_id, actor, detail FROM workbench_event_log WHERE id = ?`).get(askLogId) as { event_id?: string; actor?: string; detail?: string } | undefined;
         if (log) {
           if (log.actor) asker = log.actor;
           try {
-            const parsed = JSON.parse(log.detail || '{}') as { question?: { text?: unknown; options?: unknown } };
-            if (typeof parsed.question?.text === 'string' && parsed.question.text.trim()) {
-              if (!title) title = parsed.question.text.trim();
-              else if (parsed.question.text.trim() !== title) detail = parsed.question.text.trim();
+            const parsed = JSON.parse(log.detail || '{}') as { reason?: unknown; question?: { text?: unknown; options?: unknown } };
+            const qText = typeof parsed.question?.text === 'string' && parsed.question.text.trim()
+              ? parsed.question.text.trim()
+              : typeof parsed.reason === 'string' && parsed.reason.trim()
+                ? parsed.reason.trim()
+                : '';
+            if (qText) {
+              if (!title) title = qText;
+              else if (qText !== title) detail = qText;
             }
             if (Array.isArray(parsed.question?.options)) {
               seatOptions = parsed.question.options.filter((x): x is string => typeof x === 'string' && x.trim() !== '');
@@ -698,43 +727,186 @@ export class OwnerChoiceService extends Service {
     return { title, detail, asker, seatOptions, defaultOptions };
   }
 
-  /** 启动时幂等补录历史：attention_answers 已办成行 + 尚未清空 todo 的已结 session_drafts */
-  backfillHistory(): { attention: number; drafts: number } {
+  /**
+   * 核验历史席位提问答复是否由助理代办（via=assistant）：
+   *   - 找得到对应 work_item_log 且 detail.via 非空 -> 'delegated'（跳过）
+   *   - 找不到日志、编号不对或 detail 损坏（分不清谁答的）-> 'ambiguous'（跳过）
+   *   - 找得到日志、detail 合法且无 via -> 'human'（并顺带取回答复正文）
+   */
+  private inspectSeatAskHistory(sourceId: string, bodyJson: string): { status: 'delegated' } | { status: 'ambiguous' } | { status: 'human'; answerText: string } {
+    const colon = sourceId.indexOf(':');
+    const askLogId = colon > 0 ? Number(sourceId.slice(colon + 1)) : NaN;
+    if (!Number.isInteger(askLogId) || askLogId <= 0) return { status: 'ambiguous' };
+    let itemId = '';
+    const askRow = db.prepare(`SELECT event_id FROM workbench_event_log WHERE id = ?`).get(askLogId) as { event_id?: string } | undefined;
+    if (askRow?.event_id) {
+      itemId = `wi_${askRow.event_id}`;
+    } else if (bodyJson) {
+      try {
+        const parsedBody = JSON.parse(bodyJson) as { item_id?: unknown };
+        if (typeof parsedBody?.item_id === 'string' && parsedBody.item_id.startsWith('wi_')) itemId = parsedBody.item_id;
+      } catch { /* fall through to ambiguous */ }
+    }
+    if (!itemId) return { status: 'ambiguous' };
+    const logs = db.prepare(`SELECT detail FROM work_item_log WHERE item_id = ? AND fact = 'answer' AND rejected = '' ORDER BY seq ASC`)
+      .all(itemId) as { detail?: string }[];
+    for (const row of logs) {
+      let detail: { ask_id?: unknown; via?: unknown; answer?: unknown };
+      try { detail = JSON.parse(row.detail || '{}') as { ask_id?: unknown; via?: unknown; answer?: unknown }; } catch { return { status: 'ambiguous' }; }
+      if (String(detail.ask_id ?? '') !== String(askLogId)) continue;
+      if (typeof detail.via === 'string' && detail.via.trim() !== '') return { status: 'delegated' };
+      return { status: 'human', answerText: typeof detail.answer === 'string' ? detail.answer : '' };
+    }
+    return { status: 'ambiguous' };
+  }
+
+  /** 核验历史事项拍板日志是否带 via（助理/代办）；仅跳过明确带 via 的行 */
+  private isWorkItemDelegatedHistory(sourceId: string, answer: string): boolean {
+    if (answer !== 'verify' && answer !== 'return' && answer !== 'release') return false;
+    const baseId = baseAttentionId('work-items', sourceId);
+    const logs = db.prepare(`SELECT detail FROM work_item_log WHERE item_id = ? AND fact = ? AND rejected = '' ORDER BY seq DESC LIMIT 5`)
+      .all(baseId, answer) as { detail?: string }[];
+    for (const row of logs) {
+      try {
+        const d = JSON.parse(row.detail || '{}') as { via?: unknown };
+        if (typeof d.via === 'string' && d.via.trim() !== '') return true;
+      } catch { /* ignore */ }
+    }
+    return false;
+  }
+
+  /** 核验历史台接口授权是否由个人令牌/助理代办批出 */
+  private isBenchMcpDelegatedHistory(sourceId: string): boolean {
+    const m = /^([a-z0-9][a-z0-9-]{0,63}):([1-9]\d{0,8})$/.exec(sourceId);
+    if (!m) return false;
+    try {
+      const row = db.prepare(`SELECT decided_by FROM bench_mcp_requests WHERE bench = ? AND id = ?`).get(m[1], Number(m[2])) as { decided_by?: string } | undefined;
+      const by = (row?.decided_by ?? '').trim();
+      return Boolean(by && (by.includes('令牌') || by.includes('代办') || by.includes('助理')));
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * 启动时幂等补录历史：仅按去重键左连接查尚未补录的 attention_answers 与 session_drafts（补完后再次启动扫描零行）。
+   * 跳过非个人/口令、事件日志带 via=assistant 以及分不清归属或来源的行，并在启动日志里汇报个数。
+   */
+  backfillHistory(): {
+    scannedAttention: number;
+    scannedDrafts: number;
+    attention: number;
+    drafts: number;
+    skippedDelegated: number;
+    skippedAmbiguous: number;
+    skippedNonPersonal: number;
+  } {
+    let scannedAttention = 0;
+    let scannedDrafts = 0;
     let attentionCount = 0;
     let draftCount = 0;
+    let skippedDelegated = 0;
+    let skippedAmbiguous = 0;
+    let skippedNonPersonal = 0;
     try {
+      const principalCache = new Map<string, string | null>();
+      const resolveCached = (raw: string): string | null => {
+        if (principalCache.has(raw)) return principalCache.get(raw)!;
+        const resolved = this.resolvePersonPrincipal(raw);
+        principalCache.set(raw, resolved);
+        return resolved;
+      };
+
       const attRows = db.prepare(`
-        SELECT source, source_id, answer, answered_by, at, title
-        FROM attention_answers
-        WHERE state = 'done' AND status BETWEEN 200 AND 299
-        ORDER BY at ASC, source ASC, source_id ASC
-      `).all() as { source: string; source_id: string; answer: string; answered_by: string; at: string; title: string }[];
+        SELECT a.source, a.source_id, a.answer, a.answered_by, a.at, a.title, a.body
+        FROM attention_answers a
+        LEFT JOIN owner_choices oc
+          ON oc.dedupe_key = ('attention:' || a.source || ':' || a.source_id)
+        WHERE a.state = 'done'
+          AND a.status BETWEEN 200 AND 299
+          AND oc.id IS NULL
+        ORDER BY a.at ASC, a.source ASC, a.source_id ASC
+      `).all() as { source: string; source_id: string; answer: string; answered_by: string; at: string; title: string; body: string }[];
+      scannedAttention = attRows.length;
+
       for (const r of attRows) {
+        const by = (r.answered_by ?? '').trim();
+        if (!by || by === 'admin-token' || by === 'cli' || by === 'anonymous' || by.startsWith('mcp:')) {
+          skippedNonPersonal++;
+          continue;
+        }
+        if (by.includes('令牌') || by.includes('代办')) {
+          skippedDelegated++;
+          continue;
+        }
+        if (!resolveCached(by)) {
+          skippedAmbiguous++;
+          continue;
+        }
+        let custom: string | undefined;
+        if (r.source === 'seat-asks') {
+          const check = this.inspectSeatAskHistory(r.source_id, r.body);
+          if (check.status === 'delegated') {
+            skippedDelegated++;
+            continue;
+          }
+          if (check.status === 'ambiguous') {
+            skippedAmbiguous++;
+            continue;
+          }
+          if (check.answerText) custom = check.answerText;
+        } else if (r.source === 'work-items') {
+          if (this.isWorkItemDelegatedHistory(r.source_id, r.answer)) {
+            skippedDelegated++;
+            continue;
+          }
+        } else if (r.source === 'bench-mcp') {
+          if (this.isBenchMcpDelegatedHistory(r.source_id)) {
+            skippedDelegated++;
+            continue;
+          }
+        }
         const id = this.recordAttention({
           source: r.source,
           sourceId: r.source_id,
           answer: r.answer,
           answeredBy: r.answered_by,
           title: r.title,
+          ...(custom ? { custom } : {}),
           atMs: parseSqlUtc(r.at),
         });
         if (id) attentionCount++;
       }
 
       const draftRows = db.prepare(`
-        SELECT id, node, session, author, todo, state, picked, delivered, closed_at, closed_by
-        FROM session_drafts
-        WHERE todo IS NOT NULL AND state IN ('sent', 'dropped') AND closed_by IS NOT NULL AND closed_at IS NOT NULL
-        ORDER BY closed_at ASC, id ASC
+        SELECT d.id, d.node, d.session, d.author, d.todo, d.state, d.picked, d.delivered, d.closed_at, d.closed_by
+        FROM session_drafts d
+        LEFT JOIN owner_choices oc
+          ON oc.dedupe_key = ('draft-todo:' || d.id)
+        WHERE d.todo IS NOT NULL
+          AND d.state IN ('sent', 'dropped')
+          AND d.closed_by IS NOT NULL
+          AND d.closed_at IS NOT NULL
+          AND oc.id IS NULL
+        ORDER BY d.closed_at ASC, d.id ASC
       `).all() as {
         id: string; node: string; session: string; author: string; todo: string;
         state: 'sent' | 'dropped'; picked: string | null; delivered: number | null; closed_at: number; closed_by: string;
       }[];
+      scannedDrafts = draftRows.length;
+
       for (const d of draftRows) {
-        if (d.state === 'sent' && d.picked === null) continue;
+        if (d.state === 'sent' && d.picked === null) {
+          skippedAmbiguous++;
+          continue;
+        }
+        if (!resolveCached(d.closed_by)) {
+          skippedAmbiguous++;
+          continue;
+        }
         let todo: TodoAsk;
-        try { todo = JSON.parse(d.todo) as TodoAsk; } catch { continue; }
-        if (!todo || typeof todo.title !== 'string') continue;
+        try { todo = JSON.parse(d.todo) as TodoAsk; } catch { skippedAmbiguous++; continue; }
+        if (!todo || typeof todo.title !== 'string') { skippedAmbiguous++; continue; }
         const pickedIndex = d.state === 'sent' && d.picked !== null && Array.isArray(todo.answers)
           ? todo.answers.findIndex((a) => a.label === d.picked)
           : undefined;
@@ -752,13 +924,25 @@ export class OwnerChoiceService extends Service {
         });
         if (id) draftCount++;
       }
-      if (attentionCount > 0 || draftCount > 0) {
-        console.log(JSON.stringify({ source: 'owner-choices', event: 'backfill', attention: attentionCount, drafts: draftCount, at: new Date().toISOString() }));
+
+      if (attentionCount > 0 || draftCount > 0 || skippedDelegated > 0 || skippedAmbiguous > 0 || skippedNonPersonal > 0) {
+        console.log(JSON.stringify({
+          source: 'owner-choices',
+          event: 'backfill',
+          scanned_attention: scannedAttention,
+          scanned_drafts: scannedDrafts,
+          attention: attentionCount,
+          drafts: draftCount,
+          skipped_delegated: skippedDelegated,
+          skipped_ambiguous: skippedAmbiguous,
+          skipped_non_personal: skippedNonPersonal,
+          at: new Date().toISOString(),
+        }));
       }
     } catch (e) {
       console.warn(JSON.stringify({ source: 'owner-choices', event: 'backfill-failed', error: String((e as Error)?.message ?? e).slice(0, 200), at: new Date().toISOString() }));
     }
-    return { attention: attentionCount, drafts: draftCount };
+    return { scannedAttention, scannedDrafts, attention: attentionCount, drafts: draftCount, skippedDelegated, skippedAmbiguous, skippedNonPersonal };
   }
 
   /** 列出当前登录本人的选择记录（新的在前），支持按关键词、会话、来源、谁问的、哪类事筛选 */

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** 经验库页（web/src/knowledge-view.ts）的纯函数单测：四类的先后和说法、认不出的类别不露代号；读接口（#717）的应答怎么读、状态和读不到怎么说。数据都是合成的。 */
 import { KNOWLEDGE_EMPTY, KNOWLEDGE_FORBIDDEN, KNOWLEDGE_INTRO, KNOWLEDGE_KINDS, SOURCE_DEGRADED, SOURCE_NOT_CONNECTED, SOURCE_NOT_READY, asItem, asList, countsOf, emptyKindText, itemsOf, kindLabel, problemOf, safeUrl, stanceLabel, statusOf, tabFromQuery, NO_DEPT, asProjectDepts, effectiveSuggestion, groupProjectDepts, isReviewProcessProject, projectDeptLogLine, projectDeptSaveError, projectDeptText, projectDeptsProblem, projectDeptsSummary, suggestDepartmentForProject } from '../web/src/knowledge-view.ts';
-import { asChoiceItem, asChoiceList, choiceOutcomePreview, choicesProblem, followBadge, sessionDisplay } from '../web/src/owner-choices-view.ts';
+import { asChoiceItem, asChoiceList, choiceOutcomePreview, choicesProblem, followBadge, followComparisonText, sessionDisplay } from '../web/src/owner-choices-view.ts';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${extra}`); } };
@@ -127,6 +127,12 @@ ok('我的选择列表整形：坏行丢掉，会话名不露原始编号，推�
   && followBadge(true)?.text === '和推荐一样'
   && followBadge(false)?.text === '和推荐不一样'
   && followBadge(null) === null
+  && followComparisonText({ followed_recommended: true, recommended: 'A', advice: '', action: 'pick', custom: '' }) === '和推荐一样'
+  && followComparisonText({ followed_recommended: false, recommended: 'A', advice: '', action: 'pick', custom: '' }) === '和推荐不一样'
+  && followComparisonText({ followed_recommended: null, recommended: 'A', advice: '', action: 'skip', custom: '' }) === '未判（跳过，让它自己定）'
+  && followComparisonText({ followed_recommended: null, recommended: 'A', advice: '建议 A', action: 'drop', custom: '' }) === '未判（点了不用）'
+  && followComparisonText({ followed_recommended: null, recommended: 'A', advice: '', action: 'custom', custom: '按 A 做' }) === '未判（自己写了内容）'
+  && followComparisonText({ followed_recommended: null, recommended: null, advice: '', action: 'answer', custom: '' }) === '当时没有推荐项'
   && asChoiceItem(null) === null
   && choicesProblem(403)?.retry === false
   && choicesProblem(500)?.retry === true

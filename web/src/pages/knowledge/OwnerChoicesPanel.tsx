@@ -11,6 +11,7 @@ import {
   choiceOutcomePreview,
   choicesProblem,
   followBadge,
+  followComparisonText,
   formatChoiceTime,
   sessionDisplay,
   type OwnerChoiceItem,
@@ -41,7 +42,9 @@ function ChoiceDetail({ item }: { item: OwnerChoiceItem }) {
         {item.harness_label && <Tag>{item.harness_label}</Tag>}
         {badge
           ? <Tag color={badge.tone} icon={item.followed_recommended ? <CheckCircleOutlined /> : <CloseCircleOutlined />} data-testid="kn-choice-follow">{badge.text}</Tag>
-          : <Tag data-testid="kn-choice-follow">无推荐项</Tag>}
+          : (!item.recommended && !item.advice)
+            ? <Tag data-testid="kn-choice-follow">无推荐项</Tag>
+            : null}
       </Space>
 
       <Typography.Title level={4} className="wm-kn-choice-question" data-testid="kn-choice-detail-question">
@@ -71,7 +74,7 @@ function ChoiceDetail({ item }: { item: OwnerChoiceItem }) {
         </div>
         <div>
           <dt>与推荐对比</dt>
-          <dd>{badge ? badge.text : '当时没有推荐项'}</dd>
+          <dd data-testid="kn-choice-detail-compare">{followComparisonText(item)}</dd>
         </div>
       </dl>
 

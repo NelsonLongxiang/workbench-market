@@ -143,11 +143,22 @@ export function choiceOutcomePreview(item: Pick<OwnerChoiceItem, 'action' | 'sel
   return '已处理';
 }
 
-/** 和推荐项的对比标签 */
+/** 和推荐项的对比标签（跳过、不用、自己写了一句时 followed_recommended 为 null，不挂「和推荐不一样」） */
 export function followBadge(followed: boolean | null): { text: string; short: string; tone: 'success' | 'warning' | 'default' } | null {
   if (followed === true) return { text: '和推荐一样', short: '同推荐', tone: 'success' };
   if (followed === false) return { text: '和推荐不一样', short: '与推荐不同', tone: 'warning' };
   return null;
+}
+
+/** 详情区「与推荐对比」说明文案（区分无推荐项与跳过/不用/自写未判） */
+export function followComparisonText(item: Pick<OwnerChoiceItem, 'followed_recommended' | 'recommended' | 'advice' | 'action' | 'custom'>): string {
+  if (item.followed_recommended === true) return '和推荐一样';
+  if (item.followed_recommended === false) return '和推荐不一样';
+  if (!item.recommended && !item.advice) return '当时没有推荐项';
+  if (item.action === 'drop') return '未判（点了不用）';
+  if (item.action === 'skip') return '未判（跳过，让它自己定）';
+  if (item.custom) return '未判（自己写了内容）';
+  return '未判';
 }
 
 /** 可读本地时间 */

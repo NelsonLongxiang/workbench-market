@@ -460,9 +460,16 @@ export class NodeSessionService extends NodeDelegateService {
     this.knownQuestions.set(key, ask);
   }
 
+  private static readonly SESSION_CACHE_TTL_MS = 24 * 60 * 60_000;
+
   cachedSessionMeta(node: string, session: string): { name: string; harness: string } | undefined {
-    const hit = this.knownSessions.get(`${node}\0${session}`);
-    if (!hit || Date.now() - hit.seenAt > 24 * 86_400_000) return undefined;
+    const key = `${node}\0${session}`;
+    const hit = this.knownSessions.get(key);
+    if (!hit) return undefined;
+    if (Date.now() - hit.seenAt > NodeSessionService.SESSION_CACHE_TTL_MS) {
+      this.knownSessions.delete(key);
+      return undefined;
+    }
     return { name: hit.name, harness: hit.harness };
   }
 
@@ -470,7 +477,7 @@ export class NodeSessionService extends NodeDelegateService {
     const key = `${node}\0${session}\0${askKey}`;
     const hit = this.knownQuestions.get(key);
     if (!hit) return undefined;
-    if (Date.now() - hit.seenAt > 24 * 60 * 60_000) {
+    if (Date.now() - hit.seenAt > NodeSessionService.SESSION_CACHE_TTL_MS) {
       this.knownQuestions.delete(key);
       return undefined;
     }

@@ -91,7 +91,13 @@ export type AttentionItem = {
  * 提供方。list 返回 null 表示这个人在这个来源的旧接口上看不到任何东西（守卫没过）：不报错、不计数。
  * 返回数组时，就是这个人在旧接口上能看到的、等他处理的条目。
  */
-export type AttentionChoiceMeta = { asker?: string; options?: string[]; custom?: string };
+export type AttentionChoiceMeta = {
+  asker?: string;
+  options?: string[];
+  custom?: string;
+  /** 凡是助理、代办、令牌替本人办的，标记后一律不记入「我的选择」 */
+  delegated?: 'assistant' | 'token' | 'delegate';
+};
 
 export type AttentionProvider<R = unknown> = {
   source: string;
@@ -219,6 +225,7 @@ export class AttentionService extends Service {
         asker: choiceMeta?.asker,
         options: choiceMeta?.options,
         custom: choiceMeta?.custom,
+        delegated: choiceMeta?.delegated,
         atMs: Date.now(),
       });
     }
@@ -259,6 +266,7 @@ export class AttentionService extends Service {
         asker: choiceMeta?.asker,
         options: choiceMeta?.options,
         custom: choiceMeta?.custom,
+        delegated: choiceMeta?.delegated,
         atMs: Date.now(),
       });
     } else {

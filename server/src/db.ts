@@ -3032,6 +3032,7 @@ CREATE TABLE IF NOT EXISTS owner_choices (
 CREATE INDEX IF NOT EXISTS idx_owner_choices_owner_at ON owner_choices (principal, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_owner_choices_owner_session ON owner_choices (principal, session, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_owner_choices_owner_asker_cat ON owner_choices (principal, asker, category, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_owner_choices_dedupe ON owner_choices (dedupe_key);
 `);
 // 阶段八 8d：待对接清单的「出现序号」。同一条外部身份绑定后又出现在清单里，是新的一轮待决；「关注」的记账按它分轮，
 //   不靠时间（只到秒，同一秒里又出现就分不开）。每次新插入一行（主体服务是 upsert，只在真的新进清单时插入）取一个全局只增的号：

@@ -10,7 +10,7 @@ import type { HttpService } from '../http.ts';
 import { svc } from '../context.ts';
 import { itemsOf, type AttentionService } from '../services/attention.ts';
 import { installAttentionProviders, type AttentionDeps } from '../attention-providers.ts';
-import { actorOf, answersOf } from '../attention-answers.ts';
+import { actorOf, answersOf, requestUsesToken } from '../attention-answers.ts';
 import { identity, IDENTITY_UNAVAILABLE, sourceDown } from '../identity.ts';
 import { browserMarked, rawLoopback } from '../surfaces.ts';
 import { nameResolver } from '../attention-names.ts';
@@ -102,6 +102,7 @@ export function registerAttentionRoutes(app: HttpService, deps: AttentionRouteDe
         ...(hit?.waiting_for ? { asker: hit.waiting_for } : {}),
         ...(hit?.answers?.length ? { options: hit.answers } : {}),
         ...(customInput ? { custom: customInput } : {}),
+        ...(requestUsesToken(req) ? { delegated: 'token' as const } : {}),
       });
       let remembered: Record<string, unknown> | undefined;
       if (remember?.ok && out.status >= 200 && out.status < 300) {

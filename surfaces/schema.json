@@ -1722,6 +1722,7 @@
     "idx_mcp_responsibility_session ON mcp_responsibility_proposals: CREATE INDEX idx_mcp_responsibility_session ON mcp_responsibility_proposals (session_id, id)",
     "idx_mcp_result_refs_expires ON mcp_result_refs: CREATE INDEX idx_mcp_result_refs_expires ON mcp_result_refs (expires_at)",
     "idx_mcp_result_refs_session ON mcp_result_refs: CREATE INDEX idx_mcp_result_refs_session ON mcp_result_refs (session_id, created_at)",
+    "idx_owner_choices_dedupe ON owner_choices: CREATE INDEX idx_owner_choices_dedupe ON owner_choices (dedupe_key)",
     "idx_owner_choices_owner_asker_cat ON owner_choices: CREATE INDEX idx_owner_choices_owner_asker_cat ON owner_choices (principal, asker, category, created_at DESC)",
     "idx_owner_choices_owner_at ON owner_choices: CREATE INDEX idx_owner_choices_owner_at ON owner_choices (principal, created_at DESC, id DESC)",
     "idx_owner_choices_owner_session ON owner_choices: CREATE INDEX idx_owner_choices_owner_session ON owner_choices (principal, session, created_at DESC)",

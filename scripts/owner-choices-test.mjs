@@ -18,6 +18,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash, generateKeyPairSync, sign as edSign } from 'node:crypto';
 import { once } from 'node:events';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -104,13 +105,22 @@ try {
       id: DSH_SID, name: '合成部署会话', harness: 'dsh', state: 'stopped', why: 'dialog', can: ['read', 'say', 'stop'],
       waiting: [{
         what: '选发布策略', key: 'q-dsh-1', since: Date.now() - 5000,
-        questions: [{
-          id: 'q1', header: '发布窗口', question: `何时切流？附检查 ${SECRET_TOKEN}`,
-          options: [
-            { label: '立即灰度 (Recommended)', description: '先放 10% 观察' },
-            { label: '今晚十点全量', description: '低峰切换' },
-          ],
-        }],
+        questions: [
+          {
+            id: 'q1', header: '发布窗口', question: `何时切流？附检查 ${SECRET_TOKEN}`,
+            options: [
+              { label: '立即灰度 (Recommended)', description: '先放 10% 观察' },
+              { label: '今晚十点全量', description: '低峰切换' },
+            ],
+          },
+          {
+            id: 'q2', header: '日志级别', question: '这次要不要改日志级别？',
+            options: [
+              { label: '保持默认 (Recommended)' },
+              { label: '开调试日志' },
+            ],
+          },
+        ],
       }],
     },
     {
@@ -159,17 +169,17 @@ try {
 
     const answerPermit = (body) => srv.call('POST', '/api/node-sessions/permits', { ...ownerOpts, body: { node: 'peer_01', own: true, time_zone: ZONE, ...body } });
 
-    // DSH：选推荐项 + 重放两次只留 1 条
-    const r1 = await answerPermit({ session: DSH_SID, key: 'q-dsh-1', request_id: 'req-dsh-1', answers: [{ id: 'q1', selected: ['立即灰度 (Recommended)'] }] });
+    // DSH：q1 选推荐项 + q2 跳过（让它自己定）+ 重放两次只留各 1 条
+    const r1 = await answerPermit({ session: DSH_SID, key: 'q-dsh-1', request_id: 'req-dsh-1', answers: [{ id: 'q1', selected: ['立即灰度 (Recommended)'] }, { id: 'q2', selected: [] }] });
     assert.equal(r1.status, 200, r1.text);
-    const r1Dup = await answerPermit({ session: DSH_SID, key: 'q-dsh-1', request_id: 'req-dsh-1-replay', answers: [{ id: 'q1', selected: ['立即灰度 (Recommended)'] }] });
+    const r1Dup = await answerPermit({ session: DSH_SID, key: 'q-dsh-1', request_id: 'req-dsh-1-replay', answers: [{ id: 'q1', selected: ['立即灰度 (Recommended)'] }, { id: 'q2', selected: [] }] });
     assert.equal(r1Dup.status, 200, r1Dup.text);
 
     // Claude Code：选非推荐项
     const r2 = await answerPermit({ session: CC_SID, key: 'q-cc-1', request_id: 'req-cc-1', answers: [{ id: 'q1', selected: ['全量回归'] }] });
     assert.equal(r2.status, 200, r2.text);
 
-    // Codex：正忙排队（taken: false, delivered: 'queued'）+ 自己写一段含密钥的话
+    // Codex：正忙排队（taken: false, delivered: 'queued'）+ 自己写一段含密钥的话（followed_recommended 应为 null）
     one.took = [200, { ok: true, taken: false, delivered: 'queued', until: 'turn' }];
     const r3 = await answerPermit({ session: CODEX_SID, key: 'q-codex-1', request_id: 'req-codex-1', answers: [{ id: 'q1', selected: [], custom: `按模板导出，凭据 ${SECRET_PW}` }] });
     assert.equal(r3.status, 200, r3.text);
@@ -191,11 +201,11 @@ try {
 
     const got = await getChoices('source=session-question');
     assert.equal(got.status, 200, got.text);
-    assert.equal(got.json.items.length, 4, `应只有 4 条（重放合并+失败不记+permit不记），实际：${got.text}`);
+    assert.equal(got.json.items.length, 5, `应只有 5 条（含跳过 1 条，重放合并+失败不记+permit不记），实际：${got.text}`);
     assert(!got.text.includes(SECRET_TOKEN) && !got.text.includes('SyntheticSecret987654'), '密钥原文绝不能落库或返回');
 
-    const bySession = new Map(got.json.items.map((x) => [x.session, x]));
-    const dshItem = bySession.get(DSH_SID);
+    const dshItem = got.json.items.find((x) => x.session === DSH_SID && x.action === 'pick');
+    assert(dshItem, got.text);
     assert.equal(dshItem.session_name, '合成部署会话');
     assert.equal(dshItem.harness, 'dsh');
     assert.equal(dshItem.recommended, '立即灰度');
@@ -204,6 +214,12 @@ try {
     assert(dshItem.question.includes('［遮住了］'), dshItem.question);
     assert.equal(dshItem.options.length, 2);
 
+    const skipItem = got.json.items.find((x) => x.session === DSH_SID && x.action === 'skip');
+    assert(skipItem, '跳过题应留底');
+    assert.equal(skipItem.recommended, '保持默认');
+    assert.equal(skipItem.followed_recommended, null, '跳过不代表反对推荐，followed_recommended 必须为 null');
+
+    const bySession = new Map(got.json.items.map((x) => [x.session, x]));
     const ccItem = bySession.get(CC_SID);
     assert.equal(ccItem.recommended, '只跑单测');
     assert.deepEqual(ccItem.selected, ['全量回归']);
@@ -211,7 +227,7 @@ try {
 
     const codexItem = bySession.get(CODEX_SID);
     assert.equal(codexItem.action, 'custom');
-    assert.equal(codexItem.followed_recommended, false);
+    assert.equal(codexItem.followed_recommended, null, '自己写了一句，机器判不出是否同推荐，followed_recommended 必须为 null');
     assert(codexItem.custom.includes('［遮住了］'), codexItem.custom);
 
     const agyItem = bySession.get(AGY_SID);
@@ -274,7 +290,7 @@ try {
     assert.deepEqual(byQ.get('节点宕机时不该留底').selected, ['跳过']);
     assert.equal(byQ.get('节点宕机时不该留底').followed_recommended, false);
     assert.equal(byQ.get('顺手清理旧缓存').action, 'drop');
-    assert.equal(byQ.get('顺手清理旧缓存').followed_recommended, false);
+    assert.equal(byQ.get('顺手清理旧缓存').followed_recommended, null, '点不用不代表反对推荐，followed_recommended 必须为 null');
     assert.equal(byQ.get('只读会话确认口径').followed_recommended, true);
   });
 
@@ -334,6 +350,98 @@ try {
     assert.equal(mcpItem.custom, '先批只读');
   });
 
+  await check('1d. 对抗：助理经代办委托（delegated-asks via=assistant）替本人答席位提问，零新增；本人亲手答同类一次，有一条', async () => {
+    // 准备两台合成宿主（H1 助理所在队，H2 提问方另一队）+ 席位令牌 + 属主签发 ask:answer 代办委托
+    const mkHost = (name) => {
+      const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+      const pk = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+      const full = 'sha256:' + createHash('sha256').update(Buffer.from(pk, 'base64')).digest('hex');
+      return { name, key: privateKey, pk, full, id: full.slice(7, 15), root: `https://${name}.example.test`, team: `${name}/canvas/main` };
+    };
+    const H1 = mkHost('choice-ast-one'), H2 = mkHost('choice-ast-two');
+    const nowIso = new Date().toISOString();
+    for (const [h, seatId] of [[H1, 'seat-ast1'], [H2, 'seat-ask2']]) {
+      srv.db.prepare("INSERT INTO a2a_peers (id, root_url, zone, public_key, key_fingerprint, status, registered_by, registered_at, updated_at) VALUES (?, ?, ?, ?, ?, 'active', 'test', ?, ?)")
+        .run(`peer_${h.id}`, h.root, h.name, h.pk, h.full, nowIso, nowIso);
+      srv.db.prepare('INSERT INTO a2a_roster_nodes (host, peer_root, key_fingerprint, peer_zone, reported_at, received_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(h.id, h.root, h.full, h.name, nowIso, nowIso);
+      srv.db.prepare("INSERT INTO a2a_roster_node_seats (peer_root, key_fingerprint, host, team, seat, seat_id, name, role, first_seen_at) VALUES (?, ?, ?, ?, ?, ?, '合成助理席', 'assistant', ?)")
+        .run(h.root, h.full, h.id, h.team, `${h.name}/00000001`, seatId, nowIso);
+    }
+    // 分配 H1/seat-ast1 为属主（user:root-admin）的助理并签发 ask:answer 代办委托
+    srv.db.prepare("INSERT INTO seat_assignments (host, team, seat, seat_id, principal_id, assigned_by, assigned_at, assistant, peer_root, key_fingerprint) VALUES (?, ?, ?, ?, 'user:root-admin', 'cli', ?, 1, ?, ?)")
+      .run(H1.id, H1.team, `${H1.name}/00000001`, 'seat-ast1', Date.now(), H1.root, H1.full);
+    const del = await srv.call('POST', '/api/person/delegations', {
+      ...ownerOpts,
+      body: { seat: { host: H1.id, team: H1.team, seat: `${H1.name}/00000001`, seat_id: 'seat-ast1' }, scopes: ['ask:answer'], expires_in_days: 7 },
+    });
+    assert.equal(del.status, 201, del.text);
+
+    // 换取助理席位令牌
+    const tb = { v: 1, root: H1.root, host: H1.id, seat_id: 'seat-ast1', ts: Date.now(), nonce: 'astnonce00000001', aud: srv.base };
+    const sig = edSign(undefined, Buffer.from(JSON.stringify(['wm-seat-token/1', tb.root, tb.host, tb.seat_id, tb.ts, tb.nonce, tb.aud])), H1.key).toString('base64');
+    const tokRes = await srv.call('POST', '/api/a2a/seat-token', { body: { ...tb, sig }, headers: { origin: null, 'sec-fetch-site': null } });
+    assert.equal(tokRes.status, 200, tokRes.text);
+    const astToken = tokRes.json.token;
+    assert(astToken, tokRes.text);
+
+    // 种两条归属 user:root-admin 的事项 + H2 团队提问（一条给助理替答，一条给本人亲手答）
+    const seedAsk = (tag, questionText) => {
+      const evId = `wbe-${createHash('sha256').update(tag).digest('hex').slice(0, 16)}`;
+      const itemId = `wi_${evId}`;
+      srv.db.prepare("INSERT INTO workbench_events (event_id, source, workbench, item, context_id, submitter_kind, submitter, data_sha256, dispatch, routed, created_at) VALUES (?, 'task-center', 'task-center', ?, ?, 'human', 'human:root-admin', ?, 1, 'target', ?)")
+        .run(evId, `task:${tag}`, `ctx-${tag}`, createHash('sha256').update(tag).digest('hex'), nowIso);
+      const deliveryId = Number(srv.db.prepare("INSERT INTO workbench_event_deliveries (event_id, target_team, target_url, caller_session, status, sent_at, decision, decision_reason, decided_by, decided_at) VALUES (?, ?, ?, 'caller-synth', 'sent', ?, 'ask', ?, 'receiver-seat', ?)")
+        .run(evId, H2.team, H2.root, nowIso, questionText, nowIso).lastInsertRowid);
+      const askLogId = Number(srv.db.prepare("INSERT INTO workbench_event_log (event_id, delivery_id, actor, action, detail) VALUES (?, ?, 'receiver:team-two', 'decision:ask', ?)")
+        .run(evId, deliveryId, JSON.stringify({ question: { text: questionText, options: ['方案一', '方案二'] } })).lastInsertRowid);
+      srv.db.prepare("INSERT INTO work_items (id, source_kind, source_ref, title, target_team, state, creator_principal, created_by, open_asks, context, created_at, updated_at) VALUES (?, 'task-center', ?, ?, ?, 'draft', 'user:root-admin', 'human:root-admin', ?, '{}', ?, ?)")
+        .run(itemId, evId, `席位提问事项-${tag}`, H2.team, JSON.stringify([{ id: String(askLogId), source: 'workbench-events', question: questionText }]), nowIso, nowIso);
+      srv.db.prepare("INSERT INTO work_item_log (item_id, fact, fact_source, fact_id, from_state, to_state, actor, detail, rejected) VALUES (?, 'dispatch', 'workbench-events', ?, 'draft', 'progress', 'market', '{}', '')")
+        .run(itemId, `disp-${tag}`);
+      srv.db.prepare("UPDATE work_items SET state = 'progress' WHERE id = ?").run(itemId);
+      srv.db.prepare("INSERT INTO work_item_log (item_id, fact, fact_source, fact_id, from_state, to_state, actor, detail, rejected) VALUES (?, 'ask', 'workbench-events', ?, 'progress', 'waiting', 'receiver:team-two', ?, '')")
+        .run(itemId, String(askLogId), JSON.stringify({ question: questionText }));
+      srv.db.prepare("UPDATE work_items SET state = 'waiting' WHERE id = ?").run(itemId);
+      return { itemId, deliveryId, askLogId };
+    };
+
+    const askAssistant = seedAsk('ast1', '助理替答的席位提问：选哪套环境？');
+    const askHuman = seedAsk('hum1', '本人亲手答的席位提问：选哪套方案？');
+
+    const before = await getChoices('limit=100');
+    assert.equal(before.status, 200);
+    const beforeCount = before.json.all_count;
+
+    // 1) 助理经真实 MCP ask_answer（走 delegated-asks.ts:103 -> answerItemAsk(..., 'assistant')）替本人答
+    const rpcRes = await srv.call('POST', '/mcp', {
+      headers: { origin: null, 'sec-fetch-site': null, authorization: 'Bearer ' + astToken },
+      body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ask_answer', arguments: { item_id: askAssistant.itemId, ask_id: askAssistant.askLogId, answer: '方案一' } } },
+    });
+    assert.equal(rpcRes.status, 200, rpcRes.text);
+    assert.notEqual(rpcRes.json?.result?.isError, true, rpcRes.text);
+
+    // 确认事项日志确实记了 via: 'assistant'，而「我的选择」零新增！
+    const astLog = srv.db.prepare("SELECT detail FROM work_item_log WHERE item_id = ? AND fact = 'answer' AND rejected = ''").get(askAssistant.itemId);
+    assert(astLog && JSON.parse(astLog.detail).via === 'assistant', '事项日志应带 via=assistant');
+    const afterAst = await getChoices('limit=100');
+    assert.equal(afterAst.json.all_count, beforeCount, `助理替答不应记入「我的选择」（原 ${beforeCount}，现 ${afterAst.json.all_count}）`);
+    assert(!afterAst.text.includes('助理替答的席位提问'), '助理替答的提问绝不能出现在「我的选择」');
+
+    // 2) 本人亲手在页面接口答同类提问一次 -> 必须新增 1 条
+    const humRes = await srv.call('POST', `/api/work-items/${askHuman.itemId}/asks/${askHuman.askLogId}/answer`, {
+      ...ownerOpts,
+      body: { answer: '方案二' },
+    });
+    assert.equal(humRes.status, 200, humRes.text);
+    const afterHum = await getChoices('limit=100');
+    assert.equal(afterHum.json.all_count, beforeCount + 1, `本人亲手答同类一次应新增 1 条（原 ${beforeCount}，现 ${afterHum.json.all_count}）`);
+    const humChoice = afterHum.json.items.find((x) => x.category === 'seat-asks');
+    assert(humChoice, afterHum.text);
+    assert.equal(humChoice.question, '本人亲手答的席位提问：选哪套方案？');
+    assert.deepEqual(humChoice.selected, ['方案二']);
+  });
+
   await check('2. 留底失败不挡他答题：触发器制造写入异常时，会话页答题仍返回 200', async () => {
     srv.db.exec(`CREATE TRIGGER synthetic_choice_fail BEFORE INSERT ON owner_choices BEGIN SELECT RAISE(ABORT, 'synthetic choice db error'); END;`);
     try {
@@ -351,8 +459,8 @@ try {
   await check('3. 列表、按名字找、按会话筛、按谁问的/哪类事查（下一片留口）、游标分页、单条详情', async () => {
     const all = await getChoices('limit=100');
     assert.equal(all.status, 200);
-    assert.equal(all.json.all_count, 10, `4+4+2=10 条，实际 ${all.json.all_count}`);
-    assert.equal(all.json.items.length, 10);
+    assert.equal(all.json.all_count, 12, `5+4+2+1=12 条，实际 ${all.json.all_count}`);
+    assert.equal(all.json.items.length, 12);
     // 新的在前
     for (let i = 1; i < all.json.items.length; i++) {
       assert(all.json.items[i - 1].created_at_ms >= all.json.items[i].created_at_ms, '应按时间倒序');
@@ -390,10 +498,10 @@ try {
     assert.equal(p2.json.items.length, 4);
     assert(p2.json.next_cursor);
     const p3 = await getChoices('limit=4&cursor=' + encodeURIComponent(p2.json.next_cursor));
-    assert.equal(p3.json.items.length, 2);
+    assert.equal(p3.json.items.length, 4);
     assert.equal(p3.json.next_cursor, null);
     const pageIds = [...p1.json.items, ...p2.json.items, ...p3.json.items].map((x) => x.id);
-    assert.equal(new Set(pageIds).size, 10);
+    assert.equal(new Set(pageIds).size, 12);
 
     // 单条详情
     const oneId = all.json.items[0].id;
@@ -402,19 +510,39 @@ try {
     assert.equal(detail.json.choice.id, oneId);
   });
 
-  await check('4. 历史补录：attention_answers（含 odoo: 历史映射）与未清空 todo 草稿幂等补录，非个人身份与未完成行跳过', async () => {
-    // 往库里种历史数据，再起一个复用同一 DATA_DIR 的独立模块校验 backfillHistory（避免重起全进程）
+  await check('4. 历史补录：按去重键左连接只查未补行（补完后启动扫描零行），跳过 via=assistant 与分不清的行并在启动日志报数', async () => {
     const ownerPrincipal = srv.db.prepare("SELECT id FROM principals WHERE id = 'user:root-admin'").get();
     assert(ownerPrincipal, 'root-admin 主体应在库中');
     srv.db.prepare("INSERT OR IGNORE INTO principal_identities (provider, external_id, external_key, principal_id) VALUES ('odoo', 'legacy-owner', 'legacy-owner', 'user:root-admin')").run();
-    const insAtt = srv.db.prepare("INSERT INTO attention_answers (source, source_id, answer, state, status, body, answered_by, at, title) VALUES (?, ?, ?, ?, ?, '{}', ?, ?, ?)");
-    insAtt.run('change-requests', 'hist-1', 'approve', 'done', 200, 'user:root-admin', '2026-12-01 08:00:00', `历史审批含密钥 ${SECRET_TOKEN}`);
-    insAtt.run('work-items', 'hist-2:1', 'verify', 'done', 200, 'odoo:legacy-owner', '2026-12-02 09:00:00', '历史验收条目');
-    insAtt.run('work-items', 'hist-alpha:1', 'return', 'done', 200, 'user:alpha', '2026-12-03 10:00:00', '他人历史条目');
-    insAtt.run('change-requests', 'hist-admin-tok', 'approve', 'done', 200, 'admin-token', '2026-12-04 10:00:00', '口令答复不补');
-    insAtt.run('change-requests', 'hist-cli', 'approve', 'done', 200, 'cli', '2026-12-04 11:00:00', '命令行答复不补');
-    insAtt.run('change-requests', 'hist-pending', 'approve', 'pending', 0, 'user:root-admin', '2026-12-04 12:00:00', '未完成不补');
-    insAtt.run('change-requests', 'hist-409', 'approve', 'done', 409, 'user:root-admin', '2026-12-04 13:00:00', '非2xx不补');
+    const insAtt = srv.db.prepare("INSERT INTO attention_answers (source, source_id, answer, state, status, body, answered_by, at, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    insAtt.run('change-requests', 'hist-1', 'approve', 'done', 200, '{}', 'user:root-admin', '2026-12-01 08:00:00', `历史审批含密钥 ${SECRET_TOKEN}`);
+    insAtt.run('work-items', 'hist-2:1', 'verify', 'done', 200, '{}', 'odoo:legacy-owner', '2026-12-02 09:00:00', '历史验收条目');
+    insAtt.run('work-items', 'hist-alpha:1', 'return', 'done', 200, '{}', 'user:alpha', '2026-12-03 10:00:00', '他人历史条目');
+
+    // 历史 seat-asks：一条明确本人答的（work_item_log 无 via）-> 应补；
+    const mkHistAsk = (tag, qText, via) => {
+      const evId = `wbe-${createHash('sha256').update(tag).digest('hex').slice(0, 16)}`;
+      const itemId = `wi_${evId}`;
+      const ts = '2026-12-03 11:00:00';
+      srv.db.prepare("INSERT INTO workbench_events (event_id, source, workbench, item, context_id, submitter_kind, submitter, data_sha256, dispatch, routed, created_at) VALUES (?, 'task-center', 'task-center', ?, ?, 'human', 'human:root-admin', ?, 1, 'target', ?)")
+        .run(evId, `task:${tag}`, `ctx-${tag}`, createHash('sha256').update(tag).digest('hex'), ts);
+      const delId = Number(srv.db.prepare("INSERT INTO workbench_event_deliveries (event_id, target_team, target_url, caller_session, status, sent_at, decision, decision_reason, decided_by, decided_at) VALUES (?, 't/a', 'https://t.example.test', 'caller-hist', 'sent', ?, 'ask', ?, 'seat', ?)")
+        .run(evId, ts, qText, ts).lastInsertRowid);
+      const askId = Number(srv.db.prepare("INSERT INTO workbench_event_log (event_id, delivery_id, actor, action, detail) VALUES (?, ?, 'receiver:hist', 'decision:ask', ?)")
+        .run(evId, delId, JSON.stringify({ question: { text: qText, options: ['甲', '乙'] } })).lastInsertRowid);
+      srv.db.prepare("INSERT INTO work_items (id, source_kind, source_ref, title, target_team, state, creator_principal, created_by, open_asks, context, created_at, updated_at) VALUES (?, 'task-center', ?, ?, 't/a', 'draft', 'user:root-admin', 'human:root-admin', '[]', '{}', ?, ?)")
+        .run(itemId, evId, `历史席位事项-${tag}`, ts, ts);
+      srv.db.prepare("INSERT INTO work_item_log (item_id, fact, fact_source, fact_id, from_state, to_state, actor, detail, rejected) VALUES (?, 'dispatch', 'workbench-events', ?, 'draft', 'progress', 'market', '{}', '')")
+        .run(itemId, `disp-${tag}`);
+      srv.db.prepare("UPDATE work_items SET state = 'progress' WHERE id = ?").run(itemId);
+      if (via !== 'missing') {
+        const detail = { ask_id: String(askId), answer: '甲', ...(via ? { via } : {}) };
+        srv.db.prepare("INSERT INTO work_item_log (item_id, fact, fact_source, fact_id, from_state, to_state, actor, detail, rejected) VALUES (?, 'answer', 'attention', ?, 'progress', 'progress', 'user:root-admin', ?, '')")
+          .run(itemId, `fact-${tag}`, JSON.stringify(detail));
+      }
+      return { key: `${delId}:${askId}`, itemId };
+    };
+    const histAskHuman = mkHistAsk('hist-ask-human', '历史本人答席位提问', '');
 
     // 种一条近 3 天内（尚未被 sweep 清空 todo）的历史已结带 todo 的 session_drafts
     const histAt = Date.now() - 3_600_000;
@@ -423,7 +551,19 @@ try {
       VALUES ('draft_000000000000000000000001', 'peer_01', ?, '', ?, ?, '历史助手', ?, ?, 'sent', 0, 1, '方案甲', 1, ?, 'user:root-admin')
     `).run(DSH_SID, JSON.stringify({ title: '历史待定卡片', advice: '建议甲', answers: [{ label: '方案甲', text: '按甲走' }, { label: '方案乙', text: '按乙走' }] }), madeAgent.json.id, histAt - 60_000, histAt + 60_000, histAt);
 
-    // 在子进程中以同一 DATA_DIR 加载 context.ts（与真实服务器启动完全同路径），触发 OwnerChoiceService 构造补录并再调一次验证幂等
+    // 清理 1d 中助理替答那条在 attention_answers 的残留之前，先测试：只有干净可补行时，二次启动扫描零行
+    insAtt.run('seat-asks', histAskHuman.key, 'answer', 'done', 200, JSON.stringify({ item_id: histAskHuman.itemId }), 'user:root-admin', '2026-12-03 12:00:00', '');
+
+    // 同步种下：1) 历史 via=assistant 席位提问（跳过）、2) 缺 work_item_log 分不清的席位提问（跳过）、3) 非个人/口令/未完成行（跳过）
+    const histAskAst = mkHistAsk('hist-ask-ast', '历史助理替答席位提问', 'assistant');
+    const histAskAmbig = mkHistAsk('hist-ask-ambig', '历史分不清的席位提问', 'missing');
+    insAtt.run('seat-asks', histAskAst.key, 'answer', 'done', 200, JSON.stringify({ item_id: histAskAst.itemId }), 'user:root-admin', '2026-12-03 13:00:00', '');
+    insAtt.run('seat-asks', histAskAmbig.key, 'answer', 'done', 200, JSON.stringify({ item_id: histAskAmbig.itemId }), 'user:root-admin', '2026-12-03 14:00:00', '');
+    insAtt.run('change-requests', 'hist-admin-tok', 'approve', 'done', 200, '{}', 'admin-token', '2026-12-04 10:00:00', '口令答复不补');
+    insAtt.run('change-requests', 'hist-cli', 'approve', 'done', 200, '{}', 'cli', '2026-12-04 11:00:00', '命令行答复不补');
+    insAtt.run('change-requests', 'hist-pending', 'approve', 'pending', 0, '{}', 'user:root-admin', '2026-12-04 12:00:00', '未完成不补');
+    insAtt.run('change-requests', 'hist-409', 'approve', 'done', 409, '{}', 'user:root-admin', '2026-12-04 13:00:00', '非2xx不补');
+
     const ctxUrl = pathToFileURL(join(process.cwd(), 'server/src/context.ts')).href;
     const runBackfill = () => {
       const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', `
@@ -437,7 +577,20 @@ try {
       return r.stdout;
     };
     const out1 = runBackfill();
-    assert(out1.includes('BACKFILL_SECOND {"attention":0,"drafts":0}'), `二次调用应零重复：${out1}`);
+    // 校验启动日志里报了 skipped_delegated / skipped_ambiguous 个数
+    const backfillLogs = out1.split('\n').filter((l) => l.includes('"event":"backfill"')).map((l) => JSON.parse(l));
+    assert(backfillLogs.length >= 1, `启动日志应输出 backfill 汇总：${out1}`);
+    const firstLog = backfillLogs[0];
+    assert(firstLog.skipped_delegated >= 2, `应跳过 1d 与历史两处 via=assistant，实际日志：${JSON.stringify(firstLog)}`);
+    assert(firstLog.skipped_ambiguous >= 1, `应跳过分不清的行并报数，实际日志：${JSON.stringify(firstLog)}`);
+    // 校验二次调用时：已补完的行（4 条有效历史 attention + 1 条 draft）全部被 LEFT JOIN 排除，scanned_drafts 必须为 0，且 attention/drafts 新增为 0
+    const secondLine = out1.split('\n').find((l) => l.startsWith('BACKFILL_SECOND '));
+    assert(secondLine, out1);
+    const secondRes = JSON.parse(secondLine.slice('BACKFILL_SECOND '.length));
+    assert.equal(secondRes.attention, 0, `二次补录 attention 应为 0：${secondLine}`);
+    assert.equal(secondRes.drafts, 0, `二次补录 drafts 应为 0：${secondLine}`);
+    assert.equal(secondRes.scannedDrafts, 0, `已补完的草稿再次启动应扫描 0 行：${secondLine}`);
+    assert(secondRes.scannedAttention < firstLog.scanned_attention, `左连接应排除全部已补行（首次 ${firstLog.scanned_attention}，二次 ${secondRes.scannedAttention}）`);
 
     const ownerRes = await getChoices('limit=100', ownerOpts);
     assert.equal(ownerRes.status, 200, ownerRes.text);
@@ -445,21 +598,52 @@ try {
     assert(qs.some((q) => q.includes('历史审批含密钥') && q.includes('［遮住了］')), qs.join(' | '));
     assert(!ownerRes.text.includes(SECRET_TOKEN));
     assert(qs.includes('历史验收条目'), 'odoo: 历史身份应补给属主');
+    assert(qs.includes('历史本人答席位提问'), '确认本人答的历史席位提问应补录');
     assert(qs.includes('历史待定卡片'), '历史已结 todo 草稿应补给属主');
+    assert(!qs.includes('历史助理替答席位提问'), 'via=assistant 的历史席位提问必须跳过');
+    assert(!qs.includes('历史分不清的席位提问'), '分不清是否助理答的历史席位提问必须跳过');
     assert(!qs.includes('他人历史条目'), '别人的历史不进属主列表');
     assert(!qs.includes('口令答复不补') && !qs.includes('命令行答复不补') && !qs.includes('未完成不补') && !qs.includes('非2xx不补'));
-    assert.equal(ownerRes.json.all_count, 13, `原 10 + 补 3 = 13，实际 ${ownerRes.json.all_count}`);
+    assert.equal(ownerRes.json.all_count, 16, `原 12 + 补 4 = 16，实际 ${ownerRes.json.all_count}`);
 
-    // alpha 登录看到自己的那条历史，看不到属主的 13 条
+    // alpha 登录看到自己的那条历史，看不到属主的 16 条
     const alphaRes = await getChoices('limit=100', alphaOpts);
     assert.equal(alphaRes.status, 200);
     assert.equal(alphaRes.json.all_count, 1);
     assert.equal(alphaRes.json.items[0].question, '他人历史条目');
 
-    // 再执行一次子进程补录：仍幂等零重复
-    runBackfill();
-    const again = await getChoices('limit=100', ownerOpts);
-    assert.equal(again.json.all_count, 13, '二次启动补录必须幂等无重复');
+    // 验证：若库里没有跳过行（所有 done 2xx 行都已补进 owner_choices），再次启动扫描严格 0 行
+    srv.db.prepare("DELETE FROM attention_answers WHERE state = 'pending'").run();
+    const cleanDbDir = join(srv.data, '..', 'owner-choices-clean-rescan-' + process.pid);
+    const { mkdirSync, rmSync } = await import('node:fs');
+    rmSync(cleanDbDir, { recursive: true, force: true });
+    mkdirSync(cleanDbDir, { recursive: true });
+    try {
+      const rClean = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', `
+        const { db } = await import(${JSON.stringify(pathToFileURL(join(process.cwd(), 'server/src/db.ts')).href)});
+        db.prepare("INSERT INTO principals (id, id_key, kind, display_name, status) VALUES ('user:clean-owner', 'user:clean-owner', 'person', '清洁属主', 'active')").run();
+        db.prepare("INSERT INTO attention_answers (source, source_id, answer, state, status, body, answered_by, at, title) VALUES ('change-requests', 'clean-1', 'approve', 'done', 200, '{}', 'user:clean-owner', '2026-12-01 08:00:00', '干净历史')").run();
+        const { svc } = await import(${JSON.stringify(ctxUrl)});
+        const choices = svc('ownerChoices');
+        const totalAfterBoot = choices.list('user:clean-owner', { limit: 10 }).all_count;
+        const r2 = choices.backfillHistory();
+        console.log('CLEAN_RESCAN ' + JSON.stringify({ totalAfterBoot, r2 }));
+        process.exit(0);
+      `], { env: { ...process.env, DATA_DIR: cleanDbDir, NODE_ENV: 'test' }, encoding: 'utf8' });
+      assert.equal(rClean.status, 0, rClean.stderr + rClean.stdout);
+      const bootLog = rClean.stdout.split('\n').filter((l) => l.includes('"event":"backfill"')).map((l) => JSON.parse(l));
+      assert.equal(bootLog.length, 1, `首次启动补录应打一次日志，二次扫描零行不应再打日志：${rClean.stdout}`);
+      assert.equal(bootLog[0].scanned_attention, 1);
+      assert.equal(bootLog[0].attention, 1);
+      const cleanLine = rClean.stdout.split('\n').find((l) => l.startsWith('CLEAN_RESCAN '));
+      assert(cleanLine, rClean.stdout);
+      const { totalAfterBoot, r2 } = JSON.parse(cleanLine.slice('CLEAN_RESCAN '.length));
+      assert.equal(totalAfterBoot, 1);
+      assert.equal(r2.scannedAttention, 0, `补完后再次启动应扫描 0 行：${cleanLine}`);
+      assert.equal(r2.scannedDrafts, 0, `补完后再次启动草稿应扫描 0 行：${cleanLine}`);
+    } finally {
+      rmSync(cleanDbDir, { recursive: true, force: true });
+    }
   });
 
   await check('5. 安全对抗组：匿名/命令行/管理口令/智能体令牌/伪造Bearer/跨站/别人（含其他管理员）/停用账号全拒且零泄露', async () => {

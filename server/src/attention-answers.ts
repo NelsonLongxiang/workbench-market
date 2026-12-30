@@ -32,6 +32,12 @@ import type { HttpService } from './http.ts';
 import { itemIdForEvent, type WorkItemRow, type WorkItemService } from './services/work-item.ts';
 import type { WorkItemVerifyService } from './services/work-item-verify.ts';
 import { itemDecisionVerdict, requestViewer } from './work-item-access.ts';
+import { personalTokenOf } from './routes/owner-personal-tokens.ts';
+
+/** 是否携带任意令牌/管理口令（含个人令牌、智能体 Bearer 令牌、管理口令）：凡是令牌替本人办的，一律不记入「我的选择」 */
+export function requestUsesToken(req: express.Request): boolean {
+  return req.headers.authorization !== undefined || req.headers['x-admin-token'] !== undefined || personalTokenOf(req) !== undefined;
+}
 
 export type AnswerDeps = {
   adminGuard: (req: express.Request, res: express.Response) => boolean;
@@ -325,7 +331,7 @@ export function itemOfAsk(deliveryId: string): WorkItemRow | undefined {
  *     别的字段一概不看。答复作为同一 context 的新任务发回（v1 接单节点照旧只记不发）；
  *   · 和「关注」里管理员的答复共用一本账（同一个去重键）：两个人同时答，一个生效、另一个 409（已处理，或正在处理）；本人重复答拿回第一次的结果。
  */
-export async function answerItemAsk(itemId: string, askLogId: number, actor: string, body: Record<string, unknown>, actingFor = '', via?: 'assistant'): Promise<AnswerOutcome & { duplicate?: boolean }> {
+export async function answerItemAsk(itemId: string, askLogId: number, actor: string, body: Record<string, unknown>, actingFor = '', via?: 'assistant', choiceMeta?: AttentionChoiceMeta): Promise<AnswerOutcome & { duplicate?: boolean }> {
   const row = askLogRow(askLogId);
   if (!row || itemIdForEvent(row.event_id) !== itemId) return { status: 404, body: { error: 'seat_ask_not_found' } };
   let detail: { question?: { options?: unknown } } = {};
@@ -343,8 +349,13 @@ export async function answerItemAsk(itemId: string, askLogId: number, actor: str
     // 谁都没答过（被后来的提问或接单、结果合上了）就是已合上（run 返回 409，账上不留占位）
     return attention.once('seat-asks', key, 'answer', actor, async () => ({ status: 409, body: { error: 'seat_ask_not_pending' } }));
   }
+  const delegated = via === 'assistant' ? 'assistant' as const : choiceMeta?.delegated;
   return attention.once('seat-asks', key, 'answer', actor, async () =>
-    DIRECT['seat-asks'].answer(undefined as unknown as Req, String(row.delivery_id), { text: answer }, actor, actingFor, via), '', { custom: answer });
+    DIRECT['seat-asks'].answer(undefined as unknown as Req, String(row.delivery_id), { text: answer }, actor, actingFor, via), '', {
+      ...choiceMeta,
+      custom: answer,
+      ...(delegated ? { delegated } : {}),
+    });
 }
 
 /** 这个来源有哪些答法（换算表和直接实现的并起来）：入口拿它核答法 */
