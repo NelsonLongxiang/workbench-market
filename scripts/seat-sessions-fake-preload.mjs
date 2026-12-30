@@ -27,6 +27,11 @@ globalThis.fetch = async (input, init) => {
   if (url.pathname === '/.well-known/agent-card.json' && method === 'GET') {
     return json(signCard({ session: 'replay-node', team: 'fixture', name: 'Replay fixture', expiresAt: Date.now() + 60_000, capabilities: {} }, key));
   }
+  const given = headers.get('x-dsh-owner-delegate'), his = [voice, hands].includes(given);
+  if (url.pathname === '/__dsh_a2a/user/session/image' && method === 'POST' && his && url.searchParams.get('id') === session) {
+    const raw = init?.body instanceof Uint8Array ? init.body : Buffer.from(String(init?.body ?? ''));
+    return json({ ok: true, image: 'a'.repeat(32), bytes: raw.byteLength });
+  }
   const body = init?.body ? JSON.parse(String(init.body)) : {};
   if (url.pathname === '/__dsh_a2a/owner-delegates/pair' && method === 'POST') {
     if (body.action === 'start') {
@@ -37,7 +42,6 @@ globalThis.fetch = async (input, init) => {
       return json({ state: 'approved', token: String(scope) === 'session.owner-voice' ? voice : scope.includes('session.model') ? hands : scope.includes('session.files') ? files : delegate, scope });
     }
   }
-  const given = headers.get('x-dsh-owner-delegate'), his = [voice, hands].includes(given);
   // 看用着哪个模型、换一个（0.8.30 起）：只认他亲手办的那一份
   if (url.pathname === '/__dsh_a2a/user/session/model' && given === hands && (body.id ?? url.searchParams.get('id')) === session) {
     const efforts = [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }];

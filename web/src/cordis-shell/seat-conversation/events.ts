@@ -161,6 +161,12 @@ const answerBlock = (b: SessionBlock) => (b.type === 'text' || b.type === 'reaso
 /** 只有开头的结果分成两段写：命令成没成，卡片是看最后一行的退出码定的，没有那一行会当成成了；分成两段它就不下这个结论 */
 const resultBlocks = (b: SessionBlock) => (b.type === 'text' ? [b.text ?? '', ...(b.cut ? ['（太长，这里只有开头）'] : [])] : [thing(b.type)]).map((text) => ({ type: 'text', text }));
 
+export interface SentImagePreview {
+  readonly url: string;
+  readonly name?: string;
+  readonly mediaType?: string;
+}
+
 export interface Known {
   /** 还有更早的没读到 */
   readonly more: boolean;
@@ -168,6 +174,8 @@ export interface Known {
   readonly ends: ReadonlyMap<number, End>;
   /** 第几件是这个页面刚发出去的哪一句：消息列表凭它把「还没到」的那一条换成这一条 */
   readonly sentAs: ReadonlyMap<number, string>;
+  /** 这个页面刚发出去的图片在浏览器内存里的预览（不落盘、不入库） */
+  readonly sentImages?: ReadonlyMap<number, readonly SentImagePreview[]>;
   /** 从这一件画起，更早的手上有、先不画（drawFrom 挑的）；不给就都画 */
   readonly since?: number;
 }
@@ -200,8 +208,8 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
   let anchor: number | undefined;
 
   /** opens：这一轮的开头，还没轮到它；start：这一轮从它画起，写的是这一轮几时开始的；steps：这一步从它起；calls：它调的工具里头一回见到的；drop：不知道是谁的结果 */
-  type How = { turn: number; step: number; opens: boolean; start?: number; steps: boolean; calls: readonly number[]; drop: boolean };
-  function draw(e: SessionEvent, { turn, step, opens, start, steps, calls, drop }: How, rpcId?: string): SeatEventEntry[] {
+  type How = { turn: number; step: number; opens: boolean; start?: number; steps: boolean; calls: readonly number[]; drop: boolean; imgKey?: string };
+  function draw(e: SessionEvent, { turn, step, opens, start, steps, calls, drop }: How, rpcId?: string, previews?: readonly SentImagePreview[]): SeatEventEntry[] {
     const out: SeatEventEntry[] = [];
     const put = (...what: [k: number, type: string, data: Record<string, unknown>, more?: Partial<SeatSessionEvent>]) => { out.push(entry(e, ...what)); };
     const id = idOf(e);
@@ -219,16 +227,37 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
       // 是哪次调用，节点没说；上游只看有没有写
       put(2, e.type, { turn, callId: id, files: e.files });
     } else {
-      const text = inputText(e), said = spoken(text, e.from, e.speaker);
-      // 没人在说话的（系统塞的提示）给空的来历：消息列表折成一行，点开看原文
-      const source = said ? { kind: 'user', who: said.who, origin: said.origin, rpcId } : { kind: '' };
-      put(2, 'user/message', { id, role: 'user', content: [{ type: 'text', text: said?.text ?? text }], source, turn, ...(opens ? { step } : {}) }, append);
-      if (said) put(3, QUIET, { turn });
+      const imageBlocks = e.content.filter((b) => b.type === 'image');
+      if (imageBlocks.length > 0) {
+        const text = [wordsIn(e), ...e.content.flatMap((b) => (b.type === 'text' || b.type === 'image' ? [] : [thing(b.type)]))].filter(Boolean).join('\n') + (e.content.some((b) => b.cut) ? '…' : '');
+        const said = spoken(text, e.from, e.speaker);
+        const source = said ? { kind: 'user', who: said.who, origin: said.origin, rpcId } : { kind: '' };
+        const textOut = said?.text ?? text;
+        const images = imageBlocks.map((_, idx) => {
+          const prev = previews?.[idx];
+          return {
+            type: 'image',
+            attachment: {
+              attachmentId: `${sessionId}:${e.seq}:${idx}`,
+              mediaType: prev?.mediaType ?? 'image/png',
+              ...(prev ? { previewUrl: prev.url, ...(prev.name ? { name: prev.name } : {}) } : {}),
+            },
+          };
+        });
+        put(2, 'user/message', { id, role: 'user', content: [...(textOut ? [{ type: 'text', text: textOut }] : []), ...images], source, turn, ...(opens ? { step } : {}) }, append);
+        if (said) put(3, QUIET, { turn });
+      } else {
+        const text = inputText(e), said = spoken(text, e.from, e.speaker);
+        // 没人在说话的（系统塞的提示）给空的来历：消息列表折成一行，点开看原文
+        const source = said ? { kind: 'user', who: said.who, origin: said.origin, rpcId } : { kind: '' };
+        put(2, 'user/message', { id, role: 'user', content: [{ type: 'text', text: said?.text ?? text }], source, turn, ...(opens ? { step } : {}) }, append);
+        if (said) put(3, QUIET, { turn });
+      }
     }
     return out;
   }
 
-  return (held, { more, ends, sentAs, since = -Infinity }) => {
+  return (held, { more, ends, sentAs, sentImages, since = -Infinity }) => {
     const { turns, rest } = turnsOf(held, more, ends);
     anchor ??= turns[0]?.events[0].seq;
     const zero = turns.findIndex((t) => t.events.at(-1)!.seq >= anchor!);
@@ -258,9 +287,11 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
         // 一个调用只留头一个结果；不知道是谁的不画（它的调用在更早的一页里）
         const drop = e.type === 'tool/result' && (!called.has(e.call!) || replied.has(e.call!));
         if (e.call) { replied.add(e.call); for (const left of open.values()) left.delete(e.call); }
-        const how: How = { turn, step, opens: opening < 0 || i < opening, start: begun && i === from ? events[0].time : undefined, steps: i === from || e.type === 'assistant/message', calls, drop };
+        const previews = sentImages?.get(e.seq);
+        const imgKey = previews?.map((p) => p.url).join('\0');
+        const how: How = { turn, step, opens: opening < 0 || i < opening, start: begun && i === from ? events[0].time : undefined, steps: i === from || e.type === 'assistant/message', calls, drop, ...(imgKey ? { imgKey } : {}) };
         if (how.steps) open.set(step, new Set(calls.map((k) => e.content[k].id!)));
-        const entries = kept(drawn, e, how, () => draw(e, how, sentAs.get(e.seq)));
+        const entries = kept(drawn, e, how, () => draw(e, how, sentAs.get(e.seq), previews));
         if (e === last && !kind) return entries;
         // 一轮完了，里头还没收口的步跟着完，不用再各写一条
         const over = e === last ? [step] : [...open.keys()].filter((s) => !open.get(s)!.size && (s !== step || events[i + 1].type === 'assistant/message'));

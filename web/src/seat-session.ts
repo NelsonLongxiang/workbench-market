@@ -5,7 +5,7 @@ export type SeatTarget = { host: string; team: string; seat: string; seat_id: st
 export interface ByHand { own: true; time_zone: string }
 /** 一句话带着的：是不是本人亲手发的；draft：照哪份智能体替他拟的草稿发的（只有「会话」页有） */
 export type SaidWith = Partial<ByHand> & { draft?: string };
-export type SeatAction = ({ action: 'steer' | 'queue'; text: string; requestId?: string } & SaidWith) | { action: 'stop' };
+export type SeatAction = ({ action: 'steer' | 'queue'; text: string; images?: readonly string[]; requestId?: string } & SaidWith) | { action: 'stop' };
 /** 非属主排着的话是谁发来的（0.8.44 起） */
 export interface QueuedFrom { kind: string; name?: string }
 /** 节点报上来的还在排着（或没送进去）的一句：said（或老宿主的 request_id）是说那句时的编号；没有编号的是窗内手打或别人说的话（0.8.44 起带 from）；text 与 mine 由节点或市场服务端补全 */

@@ -257,6 +257,7 @@
       "GET /api/node-sessions/machines  -> node-session.machines  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/messages  -> node-session.read  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/messages  -> node-session.write  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "POST /api/node-sessions/images  -> node-session.image-upload  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/drafts  -> node-session.draft-list  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/drafts  -> node-session.draft-decide  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/says  -> node-session.says  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
@@ -893,6 +894,13 @@
           "owner"
         ],
         "why": "对会话说一句、停它的当前轮只有属主能做：话是以属主本人或者他代办人的名义送到节点上的"
+      },
+      {
+        "action": "node-session.image-upload",
+        "only": [
+          "owner"
+        ],
+        "why": "给会话发图只有属主本人能做：图不落市场库，直接转给节点"
       },
       {
         "action": "node-session.draft-list",

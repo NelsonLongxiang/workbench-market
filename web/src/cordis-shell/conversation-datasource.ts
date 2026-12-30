@@ -3,6 +3,7 @@
  * 读到的事件怎么画，在 seat-conversation/ 里；这里不引 DSH 的包，也不留任何内容。
  */
 import { readSeatSession, sendSeatAction, type PageAsk, type RecallResult, type SaidWith, type SeatAction, type SeatTarget, type SessionPage, type SessionResult } from '../seat-session.ts';
+import type { UploadedSessionImage } from '../session-images.ts';
 
 /** 读到的一页；problem 是没读成的原因，这时候一件事都没有。`unavailable`＝没权限或会话没了，已经显示的内容该清掉 */
 export type ConversationPage = SessionPage & { problem?: { text: string; unavailable: boolean } };
@@ -13,8 +14,10 @@ export interface Waits { readonly confirm: (code: string | null) => void; readon
 export interface ConversationDataSource {
   /** 不给 before 就是最新的一页 */
   readonly readPage: (ask: PageAsk, signal: AbortSignal) => Promise<ConversationPage>;
-  /** 插话或排队。hand：他本人亲手发的才带；requestId：本次发话编号（便于与节点 queued 对账） */
-  readonly send: (text: string, mode: 'steer' | 'queue', signal: AbortSignal, hand?: SaidWith, waits?: Waits, requestId?: string) => Promise<SessionResult<string>>;
+  /** 插话或排队。hand：他本人亲手发的才带；requestId：本次发话编号（便于与节点 queued 对账）；images：已传到节点的图号 */
+  readonly send: (text: string, mode: 'steer' | 'queue', signal: AbortSignal, hand?: SaidWith, waits?: Waits, requestId?: string, images?: readonly string[]) => Promise<SessionResult<string>>;
+  /** 上传单张图片给节点，返回节点图号 */
+  readonly uploadImage?: (file: File, signal: AbortSignal, requestId: string) => Promise<SessionResult<UploadedSessionImage>>;
   /** 停当前轮 */
   readonly stop: (signal: AbortSignal) => Promise<SessionResult<string>>;
   /** 撤回排着（或没送进去）的那一句；said 是发那句时的 request_id，requestId 用于 503/断线时同号重试 */
@@ -26,6 +29,7 @@ export interface SessionChannel {
   readonly read: (ask: PageAsk, signal: AbortSignal) => Promise<SessionResult<SessionPage>>;
   /** last：这一页要关了，照样送出去 */
   readonly act: (action: SeatAction, signal: AbortSignal, waits?: Waits, last?: boolean) => Promise<SessionResult<string>>;
+  readonly uploadImage?: (file: File, signal: AbortSignal, requestId: string) => Promise<SessionResult<UploadedSessionImage>>;
   readonly recall?: (said: string, signal: AbortSignal, hand?: SaidWith, waits?: Waits, requestId?: string) => Promise<RecallResult>;
 }
 
@@ -40,7 +44,8 @@ export function conversationDataSource(channel: SessionChannel): ConversationDat
       const result = await channel.read(ask, signal);
       return result.ok ? result.data : { events: [], problem: { text: result.text, unavailable: result.unavailable } };
     },
-    send: (text, mode, signal, hand, waits, requestId) => channel.act({ action: mode, text, ...(requestId ? { requestId } : {}), ...hand }, signal, waits),
+    send: (text, mode, signal, hand, waits, requestId, images) => channel.act({ action: mode, text, ...(images?.length ? { images } : {}), ...(requestId ? { requestId } : {}), ...hand }, signal, waits),
+    ...(channel.uploadImage ? { uploadImage: (file, signal, requestId) => channel.uploadImage!(file, signal, requestId) } : {}),
     stop: (signal) => channel.act({ action: 'stop' }, signal),
     ...(channel.recall ? { recall: (said, signal, hand, waits, requestId) => channel.recall!(said, signal, hand, waits, requestId) } : {}),
   };

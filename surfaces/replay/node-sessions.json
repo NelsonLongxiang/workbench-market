@@ -6,6 +6,7 @@
     "GET /api/node-sessions/machines",
     "GET /api/node-sessions/messages",
     "POST /api/node-sessions/messages",
+    "POST /api/node-sessions/images",
     "GET /api/node-sessions/drafts",
     "POST /api/node-sessions/drafts",
     "GET /api/node-sessions/says",
@@ -2384,6 +2385,80 @@
                 { "id": "<每个实例随机·string·28>", "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "how": "queue", "text": "合成的一句", "state": "sent", "result": "queued", "by": "replay-drafter", "at": 1893456000000 }
               ]
             }
+          }
+        },
+        {
+          "id": "images-anonymous",
+          "route": "POST /api/node-sessions/images",
+          "class": "unauthorized",
+          "what": "没登录传图：写请求总门拒",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/images?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&request_id=replay-img-1",
+            "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "image/png" },
+            "base64": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGP4z8BAEiJN9aiGUQ1DSgMAkPn/Afnh+ngAAAAASUVORK5CYII="
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "images-admin-token",
+          "route": "POST /api/node-sessions/images",
+          "class": "unauthorized",
+          "what": "管理口令不是属主本人：401",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/images?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&request_id=replay-img-2",
+            "headers": { "x-admin-token": "replay-synthetic-admin", "content-type": "image/png" },
+            "base64": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGP4z8BAEiJN9aiGUQ1DSgMAkPn/Afnh+ngAAAAASUVORK5CYII="
+          },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "images-invalid-type",
+          "route": "POST /api/node-sessions/images",
+          "class": "invalid",
+          "what": "伪装 PNG 的 SVG：服务端查文件头拒 400",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/images?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&request_id=replay-img-3",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "image/png", "origin": "https://market.example", "host": "market.example" },
+            "text": "<svg></svg>"
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "98", "etag": "W/\"62-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 400, "code": "image_type_invalid", "error": "只支持 PNG、JPEG、WebP 图片" }
+          }
+        },
+        {
+          "id": "images-upload",
+          "route": "POST /api/node-sessions/images",
+          "class": "normal",
+          "what": "属主本人上传合法 PNG：只转给节点，回图号与纠正后的类型",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/images?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&request_id=replay-img-4",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/octet-stream", "origin": "https://market.example", "host": "market.example" },
+            "base64": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGP4z8BAEiJN9aiGUQ1DSgMAkPn/Afnh+ngAAAAASUVORK5CYII="
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "84", "etag": "W/\"54-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "ok": true, "image": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bytes": 80, "type": "image/png" }
           }
         }
       ]

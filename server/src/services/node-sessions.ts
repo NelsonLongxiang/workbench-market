@@ -28,6 +28,7 @@ import type { SessionWatchService } from './session-watches.ts';
 import { acceptsIndexedText, indexedReport } from '../session-sources.ts';
 import { besidesTask } from '../task-lines.ts';
 import { machineStatsOf, readMachineStatsHistory, recordMachineStats, sessionMemoryOf } from './machine-stats.ts';
+import { detectImageType, IMAGE_MAX_BYTES } from './session-images.ts';
 
 /** 别家 harness 报来的会话：前面是哪一家 */
 const REPORTED_ID = /^[a-z0-9][a-z0-9-]{0,31}:[A-Za-z0-9._:-]{1,128}$/;
@@ -114,8 +115,8 @@ const questionsOf = (v: unknown): JsonObject[] | undefined => {
 const ABILITIES = ['read', 'say', 'stop'];
 /** 那一行亲口写着才有的：看它写的文件、给会话改名、撤回排着的话。没写 can 的旧节点不算 */
 const TOLD = ['files', 'rename', 'recall'];
-/** 说得了话的才有意义：能插进手上这一轮，能排到这一轮完了再读 */
-const WAYS = ['steer', 'queue'];
+/** 说得了话的才有意义：能插进手上这一轮，能排到这一轮完了再读，能发图（严格按节点报的 can，不按家名写死） */
+const WAYS = ['steer', 'queue', 'image'];
 /** 插不了话、停不下来、撤不回的，各写着为什么。没见过的代号不给，页面就不写 */
 const cannotOf = (v: unknown, can: readonly string[], keys: readonly string[] = ['steer', 'stop', 'recall']): JsonObject | undefined => {
   const told = object(v) ? keys.flatMap((what) => (CANNOT.includes(v[what] as string) && !can.includes(what) ? [[what, v[what]]] : [])) : [];
@@ -389,8 +390,8 @@ export class NodeSessionService extends NodeDelegateService {
 
   /** 送进别的电脑上的会话：没有「先叫醒」。mode 是他选的插话还是排着；那台做不到的那种照做得到的送（0.8.41 起），再早的只有一种送法，不看它。回执说的是真发生的：steered 是它读到了，queued 是它在忙；
    *  until 是几时看得到：step 手上这一步做完，turn 这一轮做完，click 等人在那个窗口里点收。没说的（旧版程序，或者只排进了它的队）不带 */
-  private async typeInto(client: Pick<SessionClient, 'prompt'>, session: string, mode: 'steer' | 'queue', text: string, requestId: string, secret: string): Promise<UserResult<JsonObject>> {
-    const said = await client.prompt(session, { mode, text, requestId });
+  private async typeInto(client: Pick<SessionClient, 'prompt'>, session: string, mode: 'steer' | 'queue', text: string, requestId: string, secret: string, images?: readonly string[]): Promise<UserResult<JsonObject>> {
+    const said = await client.prompt(session, { mode, text, requestId, ...(images?.length ? { images } : {}) });
     if (!said.ok) return nodeFailure(said, secret);
     if (said.delivered !== 'steered' && said.delivered !== 'queued') return fail(502, 'node_session_node_response', '节点返回了无效操作结果');
     const until = said.delivered === 'queued' && ['step', 'turn', 'click'].includes(said.until as string) ? { until: said.until } : {};
@@ -456,11 +457,40 @@ export class NodeSessionService extends NodeDelegateService {
     console.log(JSON.stringify({ source: 'node-sessions', by, node, session, action: 'recall', said, request_id: requestId, result: outcome, own: true, status, at: new Date(at).toISOString() }));
   }
 
+  /** 把属主本人选的图片转给节点：只看文件头和大小、只许属主本人、不入库也不进日志（只记字节数和类型） */
+  async uploadImage(principal: string, peerId: string, session: string, requestId: string, data: Buffer): Promise<UserResult<JsonObject>> {
+    let mediaType = 'unknown';
+    const run = async (): Promise<UserResult<JsonObject>> => {
+      const may = this.permit(principal);
+      if ('ok' in may) return may;
+      if (data.length === 0) return fail(400, 'image_empty', '图片内容为空');
+      if (data.length > IMAGE_MAX_BYTES) return fail(413, 'image_too_large', '单张图片不能超过 5 MB');
+      const detected = detectImageType(data);
+      if (!detected) return fail(400, 'image_type_invalid', '只支持 PNG、JPEG、WebP 图片');
+      mediaType = detected;
+      const at = await this.reach(() => this.permit(principal), peerId);
+      if ('ok' in at) return at;
+      const voice = this.ctx.get('ownerVoice') as OwnerVoiceService;
+      const uploaded = await voice.uploadImage(at.peer, at.actor, session, requestId, data, detected);
+      const gone = at.still();
+      if (gone) return gone;
+      return uploaded;
+    };
+    const res = await run();
+    console.log(JSON.stringify({ source: 'node-sessions', by: principal, node: peerId, session, action: 'image-upload', bytes: data.length, type: mediaType, own: true, status: res.ok ? 200 : res.status, at: new Date().toISOString() }));
+    return res;
+  }
+
   /** 读一页、说一句、停当前轮。who 同上 */
   async act(principal: string, peerId: string, session: string, op: SessionOperation, who: () => Actor | UserFailure = () => this.permit(principal)): Promise<UserResult<JsonObject>> {
     const own = op.kind === 'steer' || op.kind === 'queue' ? op.own : undefined;
+    const images = op.kind === 'steer' || op.kind === 'queue' ? op.images : undefined;
     const isHuman = !principal.startsWith('mcp:');
     const run = async (): Promise<UserResult<JsonObject>> => {
+      if (images?.length && (!isHuman || !own)) {
+        const may = who();
+        return 'ok' in may ? may : fail(403, 'owner_voice_by_hand', '发图只认市场属主本人在页面上亲手点');
+      }
       const indexed = indexedReport(session);
       if (indexed && (op.kind === 'steer' || op.kind === 'queue') && !own?.browser) {
         const may = who();
@@ -481,6 +511,7 @@ export class NodeSessionService extends NodeDelegateService {
         const matches = Array.isArray(listed.sessions) ? listed.sessions.filter((r) => object(r) && r.id === session) : [];
         const row = matches.length === 1 && listed.truncated !== true ? rowOf(matches[0]) : null;
         if (!row || !(row.can as string[]).includes('say')) return fail(403, 'node_session_read_only', '这个会话目前无法接收消息，文字已保留。');
+        if (images?.length && !(row.can as string[]).includes('image')) return fail(409, 'no-images', '这个会话收不了图');
         this.rememberRecall(peerId, session, (row.can as string[]).includes('recall'));
       }
       const voice = this.ctx.get('ownerVoice') as OwnerVoiceService;
@@ -494,10 +525,10 @@ export class NodeSessionService extends NodeDelegateService {
         // 能不能撤先看会话行的 can.recall，手里没见过行时再看宿主版本
         const noRecall = known === false || (known === undefined && versionBefore(node.card.version, RECALL));
         const recallable = known === true || (known === undefined && versionAtLeast(node.card.version, RECALL));
-        // 手上已经知道那一行没有 recall 的，干脆不存原话，只记编号和本人
+        // 手上已经知道那一行没有 recall 的，干脆不存原话，只记编号和本人；图片不落市场库
         this.recordOwnerSay(op.requestId, principal, peerId, session, noRecall ? '' : op.text, recallable);
       }
-      const result = await (typed ? this.typeInto(client, session, typed.kind, typed.text, typed.requestId, node.secret) : actOnSession(client, session, op, node.secret, node.still));
+      const result = await (typed ? this.typeInto(client, session, typed.kind, typed.text, typed.requestId, node.secret, images) : actOnSession(client, session, op, node.secret, node.still));
       if (trackOwn && ((!result.ok && result.status >= 400 && result.status < 500) || (result.ok && result.delivered === 'command'))) {
         this.forgetOwnerSay(op.requestId, principal);
       } else if (trackOwn && result.ok && result.delivered === 'steered') {

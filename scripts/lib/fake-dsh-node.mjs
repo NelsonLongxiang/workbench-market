@@ -25,9 +25,12 @@ export function fakeDshNode(name, scope, answers) {
     }
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
-    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null, query = Object.fromEntries(url.searchParams);
+    const rawBody = Buffer.concat(chunks);
+    const ct = String(req.headers['content-type'] ?? '');
+    const body = rawBody.length && (!ct || /json/i.test(ct)) ? JSON.parse(rawBody.toString()) : null;
+    const query = Object.fromEntries(url.searchParams);
     const by = tokens.indexOf(req.headers['x-dsh-owner-delegate']);
-    node.requests.push({ path: url.pathname, query, method: req.method, body, headers: req.headers, by });
+    node.requests.push({ path: url.pathname, query, method: req.method, body, ...(body === null && rawBody.length ? { rawBytes: rawBody.length } : {}), headers: req.headers, by });
     if (url.pathname === '/__dsh_a2a/owner-delegates/pair') {
       const tell = (told) => (Array.isArray(told) ? json(res, ...told) : json(res, 200, told));
       if (body?.action === 'start') {
@@ -42,7 +45,7 @@ export function fakeDshNode(name, scope, answers) {
     if (by < 0) return json(res, 403, { ok: false, code: 'owner-delegate-scope', error: '合成节点拒绝 ' + node.token });
     const answer = answers[url.pathname];
     if (!answer) return json(res, 404, { ok: false, error: 'fixture route not found' });
-    const told = await answer({ query, body, node, by, headers: req.headers });
+    const told = await answer({ query, body, rawBody, node, by, headers: req.headers });
     return typeof told === 'function' ? told(res) : json(res, ...told);
   });
   return node;

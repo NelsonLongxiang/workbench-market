@@ -41,13 +41,14 @@ export function nodeMarket(name, peers) {
     Object.assign(env, { HOME: join(dir, 'home'), TMPDIR: dir, TEMP: dir, TMP: dir, PORT: String(port), WM_CONTROL_PORT: '0', DATA_DIR: join(dir, 'data'), NODE_ENV: 'test', ADMIN_TOKEN: ADMIN,
       REDIS_URL: '', WM_OUTBOUND: outbound, WM_EXTENSIONS_DIR: join(dir, 'ext'), IDENTITY_SEAM_ROOT: root, DSH_VAULT_PASSWORD: VAULT, ...more });
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', pathToFileURL(join(root, 'scripts/identity-fake-preload.mjs')).href, 'src/index.ts'], { cwd: join(root, 'server'), env, stdio: ['ignore', 'pipe', 'pipe'] });
-    const srv = { log: '', child, data: join(dir, 'data') };
+    const srv = { log: '', child, data: join(dir, 'data'), base };
     running.push(srv);
     for (const s of [child.stdout, child.stderr]) s.on('data', (c) => { srv.log += String(c); });
     srv.send = (method, path, { viewer, body, headers = {}, signal = AbortSignal.timeout(60_000) } = {}) => {
-      const h = { 'x-forwarded-for': '192.0.2.83', origin: base, 'sec-fetch-site': 'same-origin', ...(viewer ? { cookie: 'session_id=' + viewer } : {}), ...(body ? { 'content-type': 'application/json' } : {}), ...headers };
+      const raw = body instanceof Uint8Array || Buffer.isBuffer(body);
+      const h = { 'x-forwarded-for': '192.0.2.83', origin: base, 'sec-fetch-site': 'same-origin', ...(viewer ? { cookie: 'session_id=' + viewer } : {}), ...(body && !raw ? { 'content-type': 'application/json' } : {}), ...headers };
       for (const k of Object.keys(h)) if (h[k] === null) delete h[k];
-      return fetch(base + path, { method, headers: h, body: body ? JSON.stringify(body) : undefined, signal, redirect: 'manual' });
+      return fetch(base + path, { method, headers: h, body: raw ? body : body ? JSON.stringify(body) : undefined, signal, redirect: 'manual' });
     };
     srv.call = async (method, path, opts) => {
       const r = await srv.send(method, path, opts), text = await r.text();

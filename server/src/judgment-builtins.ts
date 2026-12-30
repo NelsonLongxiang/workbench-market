@@ -291,6 +291,7 @@ export const NARROWED: readonly NarrowedAction[] = [
   { action: 'node-session.machines', only: ['owner'], why: '各台机器的 CPU、内存与 DSH 服务水位和会话清单属同一属主面，只给属主本人看' },
   { action: 'node-session.read', only: ['owner'], why: '一个会话的最近过程只给属主看，理由同上' },
   { action: 'node-session.write', only: ['owner'], why: '对会话说一句、停它的当前轮只有属主能做：话是以属主本人或者他代办人的名义送到节点上的' },
+  { action: 'node-session.image-upload', only: ['owner'], why: '给会话发图只有属主本人能做：图不落市场库，直接转给节点' },
   { action: 'node-session.draft-list', only: ['owner'], why: '智能体替属主拟好、等他发的话只给属主本人看' },
   { action: 'node-session.draft-decide', only: ['owner'], why: '草稿用不用只有属主本人能定；发出去走的是「对会话说一句」那一条' },
   { action: 'node-session.says', only: ['owner'], why: '智能体用自己的名字对会话说过哪些话，只给属主本人看：话里是各处的业务内容' },
