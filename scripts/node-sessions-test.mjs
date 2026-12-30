@@ -689,9 +689,9 @@ try {
       const chat = { id, harness, name: '合成会话', machine: { id: 'm1', seenAt: Date.now() }, state: 'idle', can: ['read', 'say'] };
       const more = ['image', 'stop', 'steer', 'queue', 'rename', 'goal', 'not-seen-before'];
       for (const row of [chat, { ...chat, delivery: 'native' }, { ...chat, can: [...more, 'say', 'read'] }]) {
-        assert.deepEqual((await list({ list: [row] })).sessions[0].can, row.can.includes('stop') ? ['read', 'say', 'stop', 'rename', 'steer', 'queue', 'image'] : ['read', 'say'], '认得的几样照给，别的词不交给页面');
+        assert.deepEqual((await list({ list: [row] })).sessions[0].can, row.can.includes('stop') ? ['read', 'say', 'stop', 'rename', 'steer', 'queue', 'image', 'goal'] : ['read', 'say'], '认得的几样照给，别的词不交给页面');
       }
-      assert.deepEqual((await list({ list: [{ ...chat, can: ['files', ...more, 'say', 'read'] }] })).sessions[0].can, ['read', 'say', 'stop', 'files', 'rename', 'steer', 'queue', 'image'], '看文件和改名的也交');
+      assert.deepEqual((await list({ list: [{ ...chat, can: ['files', ...more, 'say', 'read'] }] })).sessions[0].can, ['read', 'say', 'stop', 'files', 'rename', 'steer', 'queue', 'image', 'goal'], '看文件和改名的也交');
       assert.deepEqual((await list({ list: [{ ...chat, can: ['read', ...more] }] })).sessions[0].can, ['read', 'rename'], '没写 say 的，写了再多也说不了话（只有改名照给）');
       const message = into({ session: id, request_id: 'fixture-native-' + harness });
       try {

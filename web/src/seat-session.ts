@@ -194,13 +194,27 @@ export async function sendSeatAction(target: SeatTarget, action: SeatAction, sig
   return actionResult(action, r.body, '助理已被叫醒，正在处理这句话。') ?? { ok: false, text: '节点未确认操作结果，请先刷新会话确认。', unavailable: true };
 }
 
-/** 「/goal …」那台当场办的结果是英文的：常见的几句写成中文，别的照原文 */
+/** 「/goal …」那台当场办的结果可能是英文的：常见的几句写成中文，别的照原文 */
 export function goalText(done: boolean, said: string): string {
-  if (/^Goal resumed/.test(said)) return '目标恢复了，它会接着做。';
-  if (/^Goal paused/.test(said)) return '目标按停了。';
-  if (/^No goal/.test(said)) return '它现在没有目标。';
-  if (/not valid for the current state/.test(said)) return '这条现在办不了：它的目标可能已经在做、已经做完，或者轮数用完了。轮数用完的，说一句「加几轮，继续做」。';
-  return said.trim() || (done ? '办好了。' : '没办成，那台没说原因。');
+  const s = said.trim();
+  if (/^Goal resumed/.test(s)) return '目标恢复了，它会接着做。';
+  if (/^Goal paused/.test(s)) return '目标按停了。';
+  if (/^No goal/.test(s)) return '它现在没有目标。';
+  if (/not valid for the current state/.test(s)) return '这条现在办不了：它的目标可能已经在做、已经做完，或者轮数用完了。轮数用完的，说一句「加几轮，继续做」。';
+  const round = (prefix: RegExp, zh: string) => {
+    const m = prefix.exec(s);
+    return m ? `${zh}${m[1] ? `，第 ${m[1]} 轮` : ''}。` : null;
+  };
+  return round(/^the goal is being worked on(?:, round (\d+\/\d+))?$/, '目标在做')
+    ?? round(/^the goal is paused(?:, round (\d+\/\d+))?$/, '目标停着')
+    ?? round(/^the goal is reached(?:, round (\d+\/\d+))?$/, '目标做完了')
+    ?? round(/^the goal has stopped: the session says it cannot go on(?:, round (\d+\/\d+))?$/, '目标停下了，会话说做不下去')
+    ?? round(/^the goal has stopped: its rounds are used up(?:, round (\d+\/\d+))?$/, '目标停下了，轮数用完')
+    ?? (/^there is no goal$/.test(s) ? '没有目标。'
+      : /^the goal is taken away$/.test(s) ? '目标撤掉了。'
+      : /^say what the goal is$/.test(s) ? '要写目标是什么。'
+      : /^an unfinished goal stands:/.test(s) ? '已经有一个没做完的目标：先撤掉它，或者用 /goal edit 改。'
+      : s || (done ? '办好了。' : '没办成，那台没说原因。'));
 }
 
 /** 说或停成了之后给人看的；节点的答复对不上做的事，就是没确认（null） */
@@ -208,13 +222,13 @@ export function actionResult(action: SeatAction, body: Record<string, unknown>, 
   if (action.action === 'stop') {
     return typeof body.stopped !== 'boolean' ? null : { ok: true, data: body.stopped ? '已停止当前轮，队列保留。' : '当前没有可停止的轮次。' };
   }
-  // 别的电脑上的：那台的程序替他打进窗口，或者送进从网页上开的会话
-  if (body.window === true) return body.delivered === 'steered' ? { ok: true, data: '送到了，它已经读到。' } : body.delivered === 'queued' ? { ok: true, data: '送到了。它在忙，手上这一步完了就看到。', queued: true } : null;
-  // 本人说的「/goal …」：那台当场办了，不进会话
+  // 本人说的「/goal …」：那台当场办了，不进会话（DSH 与支持目标的窗口会话都走这里）
   if (body.delivered === 'command') {
     const text = goalText(body.done === true, String(body.result ?? ''));
     return body.done === true ? { ok: true, data: text, decision: true } : { ok: false, text, unavailable: false, answered: true };
   }
+  // 别的电脑上的：那台的程序替他打进窗口，或者送进从网页上开的会话
+  if (body.window === true) return body.delivered === 'steered' ? { ok: true, data: '送到了，它已经读到。' } : body.delivered === 'queued' ? { ok: true, data: '送到了。它在忙，手上这一步完了就看到。', queued: true } : null;
   if (body.delivered !== (action.action === 'steer' ? 'steered' : 'queued')) return null;
   // #1107：席位闲着时服务端先叫醒它再送话（woken），本人看到的是「它已经在处理」，不是「排上了」
   return { ok: true, data: body.woken === true ? woken : action.action === 'steer' ? '已发给当前轮。' : '已加入队列。' };

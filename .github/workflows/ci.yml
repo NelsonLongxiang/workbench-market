@@ -291,6 +291,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/sessions-browser.mjs scripts/session-machine-panel-browser.py
+      - name: 会话页窗口目标浏览器回归（0.8.44 can.goal 显隐·立目标填框不自动发·第几轮与停目标·脚本点拒绝·恢复与满轮加 20 轮·节点拒不落对话·两档桌面深浅）
+        env:
+          PYTHON: python
+        run: node scripts/sessions-browser.mjs scripts/session-window-goal-browser.py
       - name: 失败归因
         if: failure()
         run: |

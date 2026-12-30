@@ -1850,5 +1850,24 @@ await test('放着哪一份按会话记在浏览器里：读不懂的、不全�
   assert.deepEqual(at.view.getSnapshot().held, { by: '甲' }, '动过了，不再报原来的字数');
 });
 
+await test('窗口目标命令回执记为 goalReceipt（下方有带按钮状态行时不重复列两行），DSH 会话和失败回执不变', async () => {
+  const win = await open({ slow: true });
+  win.datasource.send = async () => ({ ok: true, data: '目标在做，第 1/20 轮', decision: true });
+  await win.seat.binding.session.prompt([{ type: 'text', text: '/goal 接着做' }], 'steer');
+  assert.deepEqual([win.snap().receipt, win.snap().goalReceipt, win.snap().unsent], ['目标在做，第 1/20 轮', true, null]);
+  win.datasource.send = async () => ({ ok: false, text: '没有目标。', unavailable: false, answered: true });
+  await win.seat.binding.session.prompt([{ type: 'text', text: '/goal pause' }], 'steer');
+  assert.deepEqual([win.snap().receipt, win.snap().goalReceipt, win.snap().unsent], [null, false, '没有目标。']);
+  win.datasource.send = async () => ({ ok: true, data: '送到了，它已经读到。' });
+  await win.seat.binding.session.prompt([{ type: 'text', text: '普通一句话' }], 'steer');
+  assert.equal(win.snap().goalReceipt, false);
+  await win.close();
+  const dsh = await open({ slow: false });
+  dsh.datasource.send = async () => ({ ok: true, data: '目标恢复了，它会接着做。', decision: true });
+  await dsh.seat.binding.session.prompt([{ type: 'text', text: '/goal resume' }], 'steer');
+  assert.deepEqual([dsh.snap().receipt, dsh.snap().goalReceipt], ['目标恢复了，它会接着做。', false]);
+  await dsh.close();
+});
+
 console.log(`\nseat-conversation-adapter-test: ${passed} 过 / ${failed} 败`);
 process.exit(failed ? 1 : 0);

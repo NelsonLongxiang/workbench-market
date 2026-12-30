@@ -9,7 +9,7 @@ const key = createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506
 const delegate = 'dshod_synthetic-replay-delegate', voice = 'dshod_synthetic-replay-owner-voice', hands = 'dshod_synthetic-replay-owner-hands', files = 'dshod_synthetic-replay-files';
 let scope;
 const renamedIds = new Map();
-const session = 'session-11223344-0000-0000-0000-aabbccddeeff', typed = 'claude-code:synthetic-1';
+const session = 'session-11223344-0000-0000-0000-aabbccddeeff', typed = 'claude-code:synthetic-1', goalWindow = 'codex:019b67d2-1071-70a6-b254-012345678901';
 /** 从网页上开会话（0.8.34、0.8.35）：能开在哪；停下来等属主批的一步 */
 const desk = { id: 'm-synthetic', name: '合成电脑' }, closed = { id: 'claude-code:synthetic-closed', name: '合成旧会话', folder: '/synthetic/project', at: 1_789_990_000_000 };
 const places = {
@@ -64,6 +64,13 @@ globalThis.fetch = async (input, init) => {
   if (url.pathname === '/__dsh_a2a/user/session/prompt' && method === 'POST' && body.id === typed && his && body.speaker?.kind === 'owner' && /^[\w-]{32,64}$/.test(body.browser?.id ?? '') && body.browser.name) {
     return body.text === '接着做' ? json({ ok: true, id: typed, delivered: 'steered', request_id: body.request_id }) : json({ ok: false, code: 'browser-asks', confirm: 'HKMQ', error: 'waiting for the owner' }, 409);
   }
+  // 0.8.44 起报了 can: goal 的窗口会话：/goal 命令回 delivered: 'command'
+  if (url.pathname === '/__dsh_a2a/user/session/prompt' && method === 'POST' && body.id === goalWindow && his && body.speaker?.kind === 'owner' && /^[\w-]{32,64}$/.test(body.browser?.id ?? '') && body.browser.name) {
+    if (body.text === '/goal pause') return json({ ok: true, id: goalWindow, delivered: 'command', result: { kind: 'success', text: '目标停着，第 1/20 轮' }, request_id: body.request_id });
+    if (body.text === '/goal resume') return json({ ok: true, id: goalWindow, delivered: 'command', result: { kind: 'success', text: '目标在做，第 1/20 轮' }, request_id: body.request_id });
+    if (String(body.text ?? '').startsWith('/goal ')) return json({ ok: true, id: goalWindow, delivered: 'command', result: { kind: 'success', text: '目标在做，第 1/20 轮' }, request_id: body.request_id });
+    return json({ ok: true, id: goalWindow, delivered: 'steered', request_id: body.request_id });
+  }
   // 开会话、批一步也只收属主本人那一份委托；别的电脑上的要写明是哪个浏览器
   const byHim = his && body.speaker?.kind === 'owner', browser = /^[\w-]{32,64}$/.test(body.browser?.id ?? '') && !!body.browser.name;
   if (url.pathname === '/__dsh_a2a/user/session/open' && his) {
@@ -96,7 +103,8 @@ globalThis.fetch = async (input, init) => {
     const own = { id: session, team: 'fixture/11223344', joined: true, live: true, archived: false }, machine = { id: 'm-synthetic', name: '合成电脑', seenAt: '2029-12-31T23:59:30Z' };
     const window = { id: typed, name: '合成窗口', harness: 'claude-code', machine, state: 'idle', can: ['read'], mute: 'off', said: { text: 'replay synthetic last words', at: 1_790_000_060_000 }, mtimeMs: 1_790_000_060_000 };
     const held = { id: 'claude-code:synthetic-new', name: '合成新会话', harness: 'claude-code', machine, state: 'stopped', why: 'dialog', can: ['read', 'say', 'stop'], folder: '/synthetic/project', asksFirst: true, asks: [step], waiting: [{ what: 'execute: synthetic command', key: step.key }], mtimeMs: 1_790_000_060_000 };
-    return json({ sessions: url.searchParams.get('team') ? [own] : [own, window, held], count: 1, truncated: false });
+    const codexGoal = { id: goalWindow, name: '合成 Codex 目标窗', harness: 'codex', delivery: 'native', machine, state: 'idle', can: ['read', 'say', 'steer', 'queue', 'stop', 'goal'], goal: { state: 'active', rounds: 1, maxRounds: 20 }, said: { text: 'replay synthetic codex last words', at: 1_790_000_060_000 }, mtimeMs: 1_790_000_060_000 };
+    return json({ sessions: url.searchParams.get('team') ? [own] : [own, window, held, codexGoal], count: 1, truncated: false });
   }
   if (url.pathname === '/__dsh_a2a/user/session' && method === 'GET' && url.searchParams.get('id') === session) {
     // 和 A2A-NET 0.8.28 起的节点一样，一件事一条；steps=none 只给说的话

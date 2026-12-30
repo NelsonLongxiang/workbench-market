@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, compareHarness, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, filterRows, firstUp, forget, goalLine, goalOpen, goOf, HARNESS_ORDER, harnessCounts, harnessText, includesDsh, inlineOnly, inPlace, lastSaid, letAllGo, letAsk, letGo, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noStopText, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, placesOf, plain, readsWhen, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toggleHarness, toneOf, unanswered, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, WATCH_STALE, WATCH_STALE_MS, WATCH_WAITING, watchCanNudge, watchLine, watchRoundLine, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, compareHarness, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, filterRows, firstUp, forget, goalLine, goalOpen, goOf, HARNESS_ORDER, harnessCounts, harnessText, includesDsh, inlineOnly, inPlace, lastSaid, letAllGo, letAsk, letGo, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noStopText, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, placesOf, plain, readsWhen, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toggleHarness, toneOf, unanswered, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, WATCH_STALE, WATCH_STALE_MS, WATCH_WAITING, watchCanNudge, watchLine, watchRoundLine, WINDOW_ENDLESS, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
 import { notWoken } from '../web/src/seat-session.ts';
@@ -1383,6 +1383,50 @@ test('harness 计数与刷新稳定：按机器和在帮你盯计算，搜名字
     harnessCounts(afterRefresh, { sources: ['codex'], find: '' }).map((x) => [x.source, x.count, x.active]),
     [['dsh', 2, false], ['claude-code', 2, false], ['codex', 0, true], ['antigravity', 1, false], ['pi-web', 1, false], ['zebra', 1, false]],
   );
+});
+
+test('窗口会话长期目标（0.8.44 can: goal）：没报 goal 不出按钮；报了 goal 时停着无目标出 WINDOW_ENDLESS，在转出 activeGoal，停着出恢复目标', () => {
+  const office = { id: 'm-office', name: '合成办公室电脑', seen_at: NOW };
+  const win = (harness, id, more = {}) => listOf(session(id, { harness, machine: office, can: ['read', 'say', 'steer', 'queue', 'stop', 'goal'], ...more }))[0];
+  const noGoal = win('codex', 'codex:019b67d2-1071-70a6-b254-012345678902', { can: ['read', 'say', 'steer', 'queue', 'stop'] });
+  const codex = win('codex', 'codex:019b67d2-1071-70a6-b254-012345678901');
+  const cc = win('claude-code', 'claude-code:c1');
+  const agy = win('antigravity', 'antigravity:a1');
+
+  // 没报 goal 的窗口：无目标、有目标、停着，都不出任何按钮
+  assert.equal(wordsFor(noGoal, false, false), undefined);
+  assert.equal(standingOf({ ...noGoal, goal: { state: 'active', rounds: 2, maxRounds: 20 } }).activeGoal, undefined);
+  assert.equal(standingOf({ ...noGoal, goal: { state: 'stopped', why: 'paused', rounds: 2, maxRounds: 20 } }).goal, false);
+
+  // 报了 can: goal 的窗口：停着无目标或已完成 -> WINDOW_ENDLESS（以 /goal 开头且写明最多 20 轮）
+  assert(WINDOW_ENDLESS.startsWith('/goal ') && WINDOW_ENDLESS.includes('20 轮'));
+  for (const r of [codex, cc, agy]) {
+    assert.equal(wordsFor(r, false, false), WINDOW_ENDLESS);
+    assert.equal(wordsFor({ ...r, goal: { state: 'stopped', why: 'complete', rounds: 5, maxRounds: 20 } }, false, false), WINDOW_ENDLESS);
+    assert.equal(wordsFor({ ...r, state: 'working' }, false, false), undefined);
+    assert.equal(wordsFor({ ...r, waiting: [{ what: '选' }] }, false, false), undefined);
+    assert.equal(standingOf(r).goal, false);
+    assert.equal(standingOf(r).activeGoal, undefined);
+  }
+
+  // 在转（无论 working 还是两轮之间 idle）：显示轮数与停目标，不出立目标也不出恢复目标
+  for (const state of ['working', 'idle']) {
+    const active = { ...codex, state, goal: { state: 'active', rounds: 4, maxRounds: 20 } };
+    assert.deepEqual(standingOf(active).activeGoal, { rounds: 4, maxRounds: 20 });
+    assert.equal(standingOf(active).goal, false);
+    assert.equal(wordsFor(active, false, false), undefined);
+    assert.equal(goalLine(active.goal), '目标在转 4/20 轮');
+  }
+
+  // 停着：paused -> true, blocked -> 'blocked', round-limit -> 'round-limit'，均走恢复目标、不给立目标
+  assert.equal(standingOf({ ...codex, goal: { state: 'stopped', why: 'paused', rounds: 4, maxRounds: 20 } }).goal, true);
+  assert.equal(standingOf({ ...codex, goal: { state: 'stopped', why: 'blocked', rounds: 4, maxRounds: 20 } }).goal, 'blocked');
+  assert.equal(standingOf({ ...codex, goal: { state: 'stopped', why: 'round-limit', rounds: 20, maxRounds: 20 } }).goal, 'round-limit');
+  for (const why of ['paused', 'blocked', 'round-limit']) {
+    const s = { ...codex, goal: { state: 'stopped', why, rounds: 4, maxRounds: 20 } };
+    assert.equal(standingOf(s).activeGoal, undefined);
+    assert.equal(wordsFor(s, false, false), undefined);
+  }
 });
 
 console.log(`\nsessions-view-unit: ${passed} 过 / ${failed} 败`);

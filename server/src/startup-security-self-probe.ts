@@ -3,7 +3,8 @@ import { randomBytes } from 'node:crypto';
 import { request, type IncomingMessage, type Server } from 'node:http';
 import type { RequestHandler } from 'express';
 import { marketAliasOrigins, marketPublicOrigin } from './surfaces.ts';
-import { acceptsIndexedText, indexedReport } from './session-sources.ts';
+import { acceptsIndexedText, acceptsWindowGoal, indexedReport } from './session-sources.ts';
+import { goalByHand, isGoalCommand } from './services/owner-voice.ts';
 
 const internalRequests = new WeakSet<IncomingMessage>();
 export const isStartupProbeRequest = (req: IncomingMessage): boolean => internalRequests.has(req);
@@ -318,6 +319,24 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
           !acceptsIndexedText({ ...chat, why: 'dialog' }, id, machine);
       });
       const row: Row = { id: 'market.node-sessions.indexed-text', surface: 'market', method: 'CHECK', path: '/api/node-sessions/messages', verdict: ok ? 'pass' : 'fail', status: null, reason: ok ? null : 'indexed-text-capability' };
+      state.rows.push(row);
+      log({ source: 'self-probe', ...row });
+    }
+    // 窗口目标安全门禁自检：非本人手点一律拒 409 owner_voice_by_hand；没报 goal、无 say 或重号的窗口不出 goal 能力，不碰节点。
+    {
+      const machine = { id: 'probe', name: 'probe', seen_at: 1 };
+      const codexId = 'codex:019b67d2-1071-70a6-b254-0123456789ab';
+      const ccId = 'claude-code:probe-1';
+      const ok = isGoalCommand('/goal probe') && isGoalCommand('/目标 停') && !isGoalCommand('/goals')
+        && goalByHand('/goal probe', undefined)?.code === 'owner_voice_by_hand'
+        && goalByHand('/目标 停', undefined)?.code === 'owner_voice_by_hand'
+        && goalByHand('接着做', undefined) === undefined
+        && acceptsWindowGoal({ id: codexId, harness: 'codex', delivery: 'native', machine, state: 'idle', can: ['read', 'say', 'goal'] }, codexId, machine)
+        && acceptsWindowGoal({ id: ccId, harness: 'claude-code', machine, state: 'idle', can: ['read', 'say', 'goal'] }, ccId, machine)
+        && !acceptsWindowGoal({ id: codexId, harness: 'codex', delivery: 'native', machine, state: 'idle', can: ['read', 'say'] }, codexId, machine)
+        && !acceptsWindowGoal({ id: ccId, harness: 'claude-code', machine, state: 'idle', can: ['read', 'goal'] }, ccId, machine)
+        && !acceptsWindowGoal({ id: ccId, harness: 'claude-code', machine, state: 'idle', can: ['read', 'say', 'goal'], ambiguous: true }, ccId, machine);
+      const row: Row = { id: 'market.node-sessions.window-goal-gate', surface: 'market', method: 'CHECK', path: '/api/node-sessions/messages', verdict: ok ? 'pass' : 'fail', status: null, reason: ok ? null : 'window-goal-gate' };
       state.rows.push(row);
       log({ source: 'self-probe', ...row });
     }

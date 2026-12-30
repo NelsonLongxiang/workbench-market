@@ -24,6 +24,9 @@ const REFUSED: Record<string, string> = {
   'not-joined': '这个会话没有接入组网，不能从这里说话。',
   'browser-refused': '这个浏览器在那台电脑上被点了「不允许」，这句没有送过去。十分钟后可以再试一次。',
   command: '「/」「!」开头的是命令，要去它自己的窗口里打，这句没有送过去。',
+  'no-goal': '这个窗口会话不支持目标，这句没有发出去。',
+  'owner-voice-required': '只有市场属主本人亲手点才能操作目标，这句没有送过去。',
+  'owner-deputy-not-open': '代办不能操作窗口会话，这句没有送过去。',
 };
 /** 没动到别的电脑上的窗口，那台说的是为什么。除了最后一样，一个键都没按。stop：要办的是停下这一轮，不是说一句 */
 const untouched = (why: unknown, stop = false): string | undefined => {

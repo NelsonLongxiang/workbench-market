@@ -21,12 +21,12 @@ import { actOnSession, clientOptions, SEAT_SESSION_DELEGATE, SESSION_ID, session
 import { unnumberedQueuedOf } from './session-page.ts';
 import type { OwnerHandsService } from './owner-hands.ts';
 import type { SessionFilesService } from './session-files.ts';
-import { goalByHand, type Browser, type OwnerVoiceService } from './owner-voice.ts';
+import { goalByHand, isGoalCommand, type Browser, type OwnerVoiceService } from './owner-voice.ts';
 import type { OwnerDeputyService } from './owner-deputy.ts';
 import type { GrantService } from './grant.ts';
 import type { PrincipalService } from './principal.ts';
 import type { SessionWatchService } from './session-watches.ts';
-import { acceptsIndexedText, indexedReport } from '../session-sources.ts';
+import { acceptsIndexedText, acceptsWindowGoal, indexedReport } from '../session-sources.ts';
 import { besidesTask } from '../task-lines.ts';
 import { machineStatsOf, readMachineStatsHistory, recordMachineStats, sessionMemoryOf } from './machine-stats.ts';
 import { detectImageType, IMAGE_MAX_BYTES } from './session-images.ts';
@@ -116,8 +116,8 @@ const questionsOf = (v: unknown): JsonObject[] | undefined => {
 const ABILITIES = ['read', 'say', 'stop'];
 /** 那一行亲口写着才有的：看它写的文件、给会话改名、撤回排着的话。没写 can 的旧节点不算 */
 const TOLD = ['files', 'rename', 'recall'];
-/** 说得了话的才有意义：能插进手上这一轮，能排到这一轮完了再读，能发图（严格按节点报的 can，不按家名写死） */
-const WAYS = ['steer', 'queue', 'image'];
+/** 说得了话的才有意义：能插进手上这一轮，能排到这一轮完了再读，能发图，能立长期目标（0.8.44 起，严格按节点报的 can，不按家名写死） */
+const WAYS = ['steer', 'queue', 'image', 'goal'];
 /** 插不了话、停不下来、撤不回的，各写着为什么。没见过的代号不给，页面就不写 */
 const cannotOf = (v: unknown, can: readonly string[], keys: readonly string[] = ['steer', 'stop', 'recall']): JsonObject | undefined => {
   const told = object(v) ? keys.flatMap((what) => (CANNOT.includes(v[what] as string) && !can.includes(what) ? [[what, v[what]]] : [])) : [];
@@ -145,7 +145,8 @@ function rowOf(raw: unknown, tells = false, withStats = false): JsonObject | nul
   const chat = indexedReport(raw.id);
   const allowed = chat && !acceptsIndexedText(raw, raw.id, machine) ? ['read'] : ABILITIES;
   const says = Array.isArray(raw.can) ? raw.can : undefined;
-  const does = allowed.filter((what) => says?.includes(what) ?? own), can = [...does, ...[...TOLD, ...(does.includes('say') ? WAYS : [])].filter((what) => says?.includes(what))];
+  const id = raw.id;
+  const does = allowed.filter((what) => says?.includes(what) ?? own), can = [...does, ...[...TOLD, ...(does.includes('say') ? WAYS : [])].filter((what) => says?.includes(what) && (what !== 'goal' || own || acceptsWindowGoal(raw, id, machine)))];
   // Windows 上开着的 Claude Code 窗口，话是从会话之间的管道送进去的，它当成别的会话说的。Codex、Pi Web 也写 native，那两家算他本人说的
   const asPeer = raw.delivery === 'native' && raw.id.startsWith('claude-code:') && can.includes('say');
   // 打得开的，清单上只要最后一句的开头，它写在最前面的「当前任务」四行不算；打不开的，页面上就靠这一句。
@@ -154,6 +155,7 @@ function rowOf(raw: unknown, tells = false, withStats = false): JsonObject | nul
   const said = clip(opens && !chat && typeof last === 'string' ? besidesTask(last) : last, opens && !chat && !machine?.seen_at ? 300 : 2000);
   const cannot = cannotOf(raw.cannot, can, own ? ['recall'] : ['steer', 'stop', 'recall']);
   const memory = sessionMemoryOf(raw.memory);
+  const goal = goalOf(raw.goal);
   return {
     id: raw.id,
     name: clip(raw.name, 200) ?? raw.id,
@@ -165,7 +167,9 @@ function rowOf(raw: unknown, tells = false, withStats = false): JsonObject | nul
     // here 只给第 76 批上线前就开着、一直没刷新的页面看：没有它，那种页面会说哪个都打不开。2026-12-29 起去掉
     can, here: own, why: clip(raw.why, 40), machine, ...(waiting.length ? { waiting } : {}),
     // 上一轮是怎么断的，只给代号；宿主的原话节点也不给
-    ...(own ? { failed: object(raw.failed) ? clip(raw.failed.code, 64) : undefined, goal: goalOf(raw.goal) ?? (tells ? null : undefined), ...(cannot ? { cannot } : {}) } : { mute: chat ? undefined : MUTE.find((x) => x === raw.mute), cannot }),
+    ...(own
+      ? { failed: object(raw.failed) ? clip(raw.failed.code, 64) : undefined, goal: goal ?? (tells ? null : undefined), ...(cannot ? { cannot } : {}) }
+      : { mute: chat ? undefined : MUTE.find((x) => x === raw.mute), ...(can.includes('goal') && goal ? { goal } : {}), cannot }),
     ...(asPeer ? { as_peer: true } : {}), ...(!own && typeof raw.asksFirst === 'boolean' ? { asks_first: raw.asksFirst, folder: clip(raw.folder, 1024) } : {}), ...(permits.length ? { permits } : {}),
     ...(said ? { said: { text: said, at: instant((raw.said as JsonObject).at) } } : {}),
     queued: Number.isSafeInteger(raw.queued) && (raw.queued as number) > 0 ? raw.queued : undefined,
@@ -394,6 +398,12 @@ export class NodeSessionService extends NodeDelegateService {
   private async typeInto(client: Pick<SessionClient, 'prompt'>, session: string, mode: 'steer' | 'queue', text: string, requestId: string, secret: string, images?: readonly string[]): Promise<UserResult<JsonObject>> {
     const said = await client.prompt(session, { mode, text, requestId, ...(images?.length ? { images } : {}) });
     if (!said.ok) return nodeFailure(said, secret);
+    if (said.delivered === 'command') {
+      const { kind, text: reply } = object(said.result) ? said.result : {};
+      if (kind !== 'success' && kind !== 'error') return fail(502, 'node_session_node_response', '节点没说那条命令办成没有');
+      return { ok: true, delivered: 'command', done: kind === 'success', result: typeof reply === 'string' ? reply.slice(0, 2000) : '', window: true, replayed: said.replayed === true };
+    }
+    if (isGoalCommand(text)) return fail(502, 'node_session_node_response', '节点没有按目标命令处理这句');
     if (said.delivered !== 'steered' && said.delivered !== 'queued') return fail(502, 'node_session_node_response', '节点返回了无效操作结果');
     const until = said.delivered === 'queued' && ['step', 'turn', 'click'].includes(said.until as string) ? { until: said.until } : {};
     return { ok: true, delivered: said.delivered, ...until, window: true, replayed: said.replayed === true };
@@ -492,28 +502,40 @@ export class NodeSessionService extends NodeDelegateService {
         const may = who();
         return 'ok' in may ? may : fail(403, 'owner_voice_by_hand', '发图只认市场属主本人在页面上亲手点');
       }
+      const says = op.kind === 'steer' || op.kind === 'queue';
+      const held = says && goalByHand(op.text, own);
+      if (held) {
+        const may = who();
+        return 'ok' in may ? may : held;
+      }
       const indexed = indexedReport(session);
-      if (indexed && (op.kind === 'steer' || op.kind === 'queue') && !own?.browser) {
+      if (indexed && says && !own?.browser) {
         const may = who();
         return 'ok' in may ? may : fail(403, 'node_session_read_only', '这个会话只接受属主本人从浏览器发来的文字');
       }
       const node = await this.open(who, peerId);
       if ('ok' in node) return node;
-      const held = (op.kind === 'steer' || op.kind === 'queue') && goalByHand(op.text, own);
-      if (held) return held;
       const typed = !SESSION_ID.test(session) && (op.kind === 'steer' || op.kind === 'queue') ? op : undefined;
       if (typed && !own?.browser) return fail(403, 'owner_voice_by_hand', '别的电脑上开着的窗口只认市场属主本人亲手点：这句没有送过去。');
-      if (indexed && typed) {
-        // 页面打开后可能归档、离线或出现同号副本。派发前按当前清单再核对，保留原请求编号。
+      const goalCmd = (op.kind === 'steer' || op.kind === 'queue') && isGoalCommand(op.text);
+      if (goalCmd && images?.length) return fail(422, 'command', '命令不能和图片一起发，目标没动。');
+      if (typed && (indexed || goalCmd)) {
+        // 页面打开后可能归档、离线、出现同号副本或不再支持目标。派发前按当前清单再核对，保留原请求编号。
         const listed = await node.client().sessions();
         if (!listed.ok) return nodeFailure(listed, node.secret);
         const gone = node.still();
         if (gone) return gone;
         const matches = Array.isArray(listed.sessions) ? listed.sessions.filter((r) => object(r) && r.id === session) : [];
-        const row = matches.length === 1 && listed.truncated !== true ? rowOf(matches[0]) : null;
-        if (!row || !(row.can as string[]).includes('say')) return fail(403, 'node_session_read_only', '这个会话目前无法接收消息，文字已保留。');
-        if (images?.length && !(row.can as string[]).includes('image')) return fail(409, 'no-images', '这个会话收不了图');
-        this.rememberRecall(peerId, session, (row.can as string[]).includes('recall'));
+        const raw = (indexed ? matches.length === 1 && listed.truncated !== true : matches.length === 1) ? matches[0] : null;
+        const row = raw && raw.ambiguous !== true ? rowOf(raw) : null;
+        if (indexed) {
+          if (!row || !(row.can as string[]).includes('say')) return fail(403, 'node_session_read_only', '这个会话目前无法接收消息，文字已保留。');
+          if (images?.length && !(row.can as string[]).includes('image')) return fail(409, 'no-images', '这个会话收不了图');
+        }
+        if (goalCmd && (!row || !(row.can as string[]).includes('goal'))) {
+          return fail(409, 'no-goal', '这个窗口会话不支持目标，这句没有发出去。');
+        }
+        if (row) this.rememberRecall(peerId, session, (row.can as string[]).includes('recall'));
       }
       const voice = this.ctx.get('ownerVoice') as OwnerVoiceService;
       const client = await voice.through(sessionClient(node.client(clientOptions(op))), own, node.peer, node.actor);

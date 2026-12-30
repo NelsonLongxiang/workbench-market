@@ -45,7 +45,7 @@ export interface SessionWatch {
 }
 export interface SessionRow {
   id: string; name: string; harness: string; state: string;
-  /** 在这里能对它办的：翻看（read）、说一句（say）、停下这一轮（stop）、看它写的文件（files）、改名（rename）、撤回排着的话（recall）。别的电脑上的还写着，说的话能插进手上这一轮（steer）、能排到这一轮完（queue） */
+  /** 在这里能对它办的：翻看（read）、说一句（say）、停下这一轮（stop）、看它写的文件（files）、改名（rename）、撤回排着的话（recall）、立长期目标（goal）。别的电脑上的还写着，说的话能插进手上这一轮（steer）、能排到这一轮完（queue） */
   can: readonly string[];
   /** 插不了话（steer）、停不下来（stop）、撤不回（recall）的，为什么：那台给的代号 */
   cannot?: { steer?: string; stop?: string; recall?: string };
@@ -295,14 +295,27 @@ export const drafted = ({ at }: Pick<Asks, 'at'>, { held = [] }: Pick<Row, 'held
 /** 它自己最后有动静是什么时候；几时放了东西等他的不算。空着的看最后一句是几时说的：宿主插的提示、重启也会改记录的时刻，不算它动过 */
 export const movedAt = (r: Pick<Row, 'state' | 'said' | 'at' | 'left' | 'asks'>): number | undefined => (r.state === 'idle' ? r.left?.at ?? r.asks?.at ?? r.said?.at ?? r.at : r.at ?? r.said?.at);
 /** 窗口要知道的：它在不在干活、停没停、清单是几时的、它那里还排着几句。停在一道题上等他答的不算停；断了联系的不知道停没停，也不替它说「已停止」。
- *  goal：它停着的目标，一条命令（/goal resume）就接着转；blocked 是它自己说做不下去、停在那里的，要先答它；那台说不出来的不写，窗口照记录认。asleep：从这里叫不醒它，命令也送不到 */
-export const standingOf = (r: Row, asleep = false): { running: boolean; stopped: boolean; rests: boolean; aborted?: true; at?: number; asked: number; goal?: boolean | 'blocked'; queued?: number } => ({
-  running: r.state === 'working' && !unheard(r), stopped: (r.state === 'idle' || r.state === 'stopped') && !needsOf(r).some((n) => n.stops), at: r.at, asked: r.asked,
-  // 歇着：没停在弹窗上，那台队里也没有排着的话。对它说过的都该在记录里了
-  rests: (r.state === 'idle' || (r.state === 'stopped' && r.why !== 'dialog')) && !unheard(r) && !r.queued, ...(r.queued ? { queued: r.queued } : {}),
-  ...(reportedChat(r) && r.state === 'stopped' && ['interrupted', 'error', 'limit'].includes(r.why ?? '') ? { aborted: true } : {}),
-  ...(asleep || helpless(r) || far(r) ? { goal: false } : r.goal === undefined ? {} : { goal: r.goal?.why === 'blocked' ? 'blocked' : r.goal?.why === 'paused' || r.goal?.why === 'disarmed' }),
-});
+ *  goal：它停着的目标，一条命令（/goal resume）就接着转；blocked 是它自己说做不下去、停在那里的，要先答它；round-limit（仅支持目标的窗口）恢复会再加 20 轮；那台说不出来的不写，窗口照记录认。
+ *  activeGoal：支持目标的窗口（can 含 goal）当前正在转的目标轮数，供页面显示第几轮并提供「停目标」。asleep：从这里叫不醒它，命令也送不到 */
+export const standingOf = (r: Row, asleep = false): { running: boolean; stopped: boolean; rests: boolean; aborted?: true; at?: number; asked: number; goal?: boolean | 'blocked' | 'round-limit'; activeGoal?: { rounds: number; maxRounds: number }; queued?: number } => {
+  const remote = far(r), windowGoal = remote && r.can.includes('goal');
+  const stoppedGoal: boolean | 'blocked' | 'round-limit' | undefined = asleep || helpless(r)
+    ? false
+    : remote
+      ? (!windowGoal || r.goal?.state !== 'stopped' ? false : r.goal.why === 'blocked' ? 'blocked' : r.goal.why === 'round-limit' ? 'round-limit' : r.goal.why === 'paused' || r.goal.why === 'disarmed')
+      : r.goal === undefined ? undefined : r.goal?.why === 'blocked' ? 'blocked' : r.goal?.why === 'paused' || r.goal?.why === 'disarmed';
+  const activeGoal = !asleep && !helpless(r) && windowGoal && r.goal?.state === 'active'
+    ? { rounds: r.goal.rounds, maxRounds: r.goal.maxRounds }
+    : undefined;
+  return {
+    running: r.state === 'working' && !unheard(r), stopped: (r.state === 'idle' || r.state === 'stopped') && !needsOf(r).some((n) => n.stops), at: r.at, asked: r.asked,
+    // 歇着：没停在弹窗上，那台队里也没有排着的话。对它说过的都该在记录里了
+    rests: (r.state === 'idle' || (r.state === 'stopped' && r.why !== 'dialog')) && !unheard(r) && !r.queued, ...(r.queued ? { queued: r.queued } : {}),
+    ...(reportedChat(r) && r.state === 'stopped' && ['interrupted', 'error', 'limit'].includes(r.why ?? '') ? { aborted: true } : {}),
+    ...(stoppedGoal === undefined ? {} : { goal: stoppedGoal }),
+    ...(activeGoal ? { activeGoal } : {}),
+  };
+};
 /** 这一轮停下了。记着有事等他的也算：那是另一回事 */
 export const resting = (r: Row): boolean => r.state === 'idle';
 /** 说完的一件摆多久：一天没看的就不再占着最前面；写着出了事的，摆到你看过为止 */
@@ -781,6 +794,8 @@ export function phrasesFor(r: Row, now = Date.now()): readonly string[] {
 }
 /** 空着、没有目标的会话，「接着做」只多做一轮。要它一轮接一轮自己做下去，得给它立个目标；立目标只认他本人的话，所以整段写好，他看过再发 */
 export const ENDLESS = '照你的系统提示词，给自己建一个长期目标，只管你该管的那一段，内容你自己写：什么算成果、下一件从哪里取。每轮先看上一轮的真实结果，改一条自己的规则，再接下一件。连着三轮没有新成果就换方法，再不行就收住，告诉我缺什么。写业务系统、对外发送仍等我点头。现在就开始。';
+/** 别的电脑上报了 can: goal 的窗口会话（0.8.44 起）：走 /goal 命令，一次最多 20 轮，整段填进输入框，他看过再发，发出去的字和他看到的一字不差 */
+export const WINDOW_ENDLESS = '/goal 接着把手上这件事做完，最多 20 轮：每轮先看上一轮的真实结果，有意见先改，改完再复查，做到全部完成为止。连着两轮没有新进展、缺东西，或要改业务系统、对外发送时，停下来等我。';
 /** 目标的轮数用完了，要他说加几轮，会话自己先加上再接着转 */
 export const MORE_ROUNDS = '目标再加 20 轮，接着做。';
 /** 他这一句送去之前，先叫那台办的一条目标命令。done、refused：办成了、那台答办不了的时候，写在输入框上面的 */
@@ -791,10 +806,11 @@ export function pauseFirst(words: string, goal: Goal | null | undefined): Plan |
   if (words.trim().replace(/[。！!]$/, '') !== PHRASES[3] || !(goal?.state === 'active' || (goal?.state === 'stopped' && goal.why === 'disarmed'))) return undefined;
   return { command: '/goal pause', done: '目标先按停了，它不会自己开下一轮。', refused: '目标没停住：那台说现在停不了，可能它已经停着，或者做完了。' };
 }
-/** 停着的会话，常用的话后面再给哪一段：没有目标的叫它自己一直做，轮数用完的再加几轮。别的电脑上的窗口没有这种目标，不给。一条命令就接着转的、它说做不下去的有「恢复目标」，不另给；说了也送不到、做不了的也不给。
+/** 停着的会话，常用的话后面再给哪一段：没有目标的叫它自己一直做，轮数用完的再加几轮。别的电脑上的窗口只给节点报了 can: goal 的，填 /goal 整段（最多 20 轮），轮数用完的走「恢复目标」不另给；没报 goal 的不给。一条命令就接着转的、它说做不下去的有「恢复目标」，不另给；说了也送不到、做不了的也不给。
  *  seen：那台说不出目标走到哪的，照记录看有没有没做完的 */
 export function wordsFor(r: Row, seen: boolean, asleep: boolean): string | undefined {
-  if (!standingOf(r).stopped || r.waiting?.length || asleep || helpless(r) || far(r)) return undefined;
+  if (!standingOf(r).stopped || r.waiting?.length || asleep || helpless(r)) return undefined;
+  if (far(r)) return r.can.includes('goal') && (!r.goal || r.goal.why === 'complete') ? WINDOW_ENDLESS : undefined;
   if (r.goal === undefined ? !seen : !r.goal || r.goal.why === 'complete') return ENDLESS;
   return r.goal?.why === 'round-limit' ? MORE_ROUNDS : undefined;
 }
