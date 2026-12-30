@@ -1,18 +1,19 @@
 import { sessionGeneration, subscribeSession } from './session-watch';
 import React from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { retiredExtensionPath, retiredRedirect } from './page-paths';
+import { pageKind, retiredExtensionPath, retiredRedirect } from './page-paths';
+import { watchStalls } from './page-stalls';
 import type { BuiltInRoutePluginId } from './cordis-shell/route-manifest';
 import { ShellHostProvider, useShellExtensionShown, useShellLayout, useShellRoutes } from './cordis-shell/ShellContext';
 import { shellSeed } from './cordis-shell/boot-browser';
 import DialogHost from './cordis-shell/DialogHost';
-import { prepareModules, recoverPage } from './cordis-shell/page-resources';
+import { entry, prepareModules, recoverPage } from './cordis-shell/page-resources';
 import type { LayoutPluginId } from './cordis-shell/layout-plan';
 import { extensionRouteOverlaps, framelessUseRoutes, shellRoutesAfterExtensions, shellRoutesBeforeExtensions } from './cordis-shell/route-plan';
 import PageBoundary from './components/PageBoundary';
 import Shell from './components/Shell';
 import { KeyOutlined } from '@ant-design/icons';
-import { api } from './api';
+import { api, postPageStall } from './api';
 import MarketHome from './pages/market/Market';
 import AcceptHandoff from './pages/AcceptHandoff';
 import { adminActive, adminTokenPresent, adminLogin, checkAdminToken, getAdminToken, refreshAdminIdentity, setAdminToken, subscribeAdminToken } from './admin-token';
@@ -273,6 +274,13 @@ export default function App() {
     if (!import.meta.hot) return prepareModules(pages);
   }, []);
   const location = useLocation();
+  // 各页卡顿自己量、自己报。用布局副作用：它和画出新页面在同一个任务里，这一下的卡才算得到新页面头上
+  const toPage = React.useRef<ReturnType<typeof watchStalls>>();
+  React.useLayoutEffect(() => {
+    const build = entry(document);
+    if (build) toPage.current ??= watchStalls((report) => postPageStall(build, report));
+    toPage.current?.(pageKind(location.pathname));
+  }, [location.pathname]);
   const admin = React.useSyncExternalStore(subscribeAdminToken, adminActive);
   // 身份世代：没登录了、换了人就加一。下面整棵按它做 key，各页的状态一起丢掉、按现在的人重读（session-watch.ts）
   const gen = React.useSyncExternalStore(subscribeSession, sessionGeneration);

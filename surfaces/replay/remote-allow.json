@@ -20,7 +20,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "2484", "etag": "W/\"9b4-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "2510", "etag": "W/\"9ce-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "added": [],
               "removed": [],
@@ -32,6 +32,7 @@
                 "/api/auth/logout",
                 "/api/attention/answer",
                 "/api/a2a/seat-token",
+                "/api/health/page-stalls",
                 "/^[/]api[/]owner[/]personal-tokens(?:[/][0-9a-f-]{36})?$/",
                 "/^\\/api\\/apps\\/[a-z0-9-]{1,64}\\/(data|files)(\\/|$)/",
                 "/^\\/api\\/sop\\/runs(\\/\\d+(\\/(finish|files|files\\/refs))?)?$/",
@@ -79,7 +80,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "2484", "etag": "W/\"9b4-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "2510", "etag": "W/\"9ce-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "added": [],
               "removed": [],
@@ -91,6 +92,7 @@
                 "/api/auth/logout",
                 "/api/attention/answer",
                 "/api/a2a/seat-token",
+                "/api/health/page-stalls",
                 "/^[/]api[/]owner[/]personal-tokens(?:[/][0-9a-f-]{36})?$/",
                 "/^\\/api\\/apps\\/[a-z0-9-]{1,64}\\/(data|files)(\\/|$)/",
                 "/^\\/api\\/sop\\/runs(\\/\\d+(\\/(finish|files|files\\/refs))?)?$/",
@@ -206,7 +208,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "2484", "etag": "W/\"9b4-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "2510", "etag": "W/\"9ce-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "added": [],
               "removed": [],
@@ -218,6 +220,7 @@
                 "/api/auth/logout",
                 "/api/attention/answer",
                 "/api/a2a/seat-token",
+                "/api/health/page-stalls",
                 "/^[/]api[/]owner[/]personal-tokens(?:[/][0-9a-f-]{36})?$/",
                 "/^\\/api\\/apps\\/[a-z0-9-]{1,64}\\/(data|files)(\\/|$)/",
                 "/^\\/api\\/sop\\/runs(\\/\\d+(\\/(finish|files|files\\/refs))?)?$/",

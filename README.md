@@ -290,7 +290,8 @@ POST             /api/vault/generate|strength   生成密码或口令短语 / �
 GET              /api/vault/health|history      安全体检（复用项不回明文）/ 活动记录（新→旧 200 条）
 GET              /api/export                    全量导出（缺省掩码；?reveal=1 取真值要完整管理员：口令、管理员登录或 owner 授予，浏览器来的要同源，否则 403；只持 admin 授予的系统管理员也 403）
 POST             /api/import?mode=merge|replace 导入
-GET              /api/health                    存活：版本与运行时长（配了 LayerFS 时回缓存的上次就绪结果；带 `redis` 只读 PING 探活项；`a2a` 块：入站签名开关的生效值、名片有效期、幂等窗口、出站积压与回执时长、拒收计数——只有计数，查无 SOP 与没有绑定并成 `not-found` 一个桶，计数进程内、重启清零）
+GET              /api/health                    存活：版本与运行时长（配了 LayerFS 时回缓存的上次就绪结果；带 `redis` 只读 PING 探活项；`a2a` 块：入站签名开关的生效值、名片有效期、幂等窗口、出站积压与回执时长、拒收计数——只有计数，查无 SOP 与没有绑定并成 `not-found` 一个桶，计数进程内、重启清零；`page_stalls`：各页打开和停留时主线程卡多久，读法见 docs/09 的 9.4）
+POST             /api/health/page-stalls        网页自己报各页卡顿（登录的人打开哪一页就报哪一页；只收固定页名和毫秒数，不落库、不记是谁）
 GET              /api/health/ready              就绪：含 `redis` 只读 PING 探活项与 LayerFS 探测（结果缓存 10 秒），LayerFS 不健康 503
 ```
 
@@ -519,6 +520,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   db-schema-injected.ts（只为调用方传入的 SQLite 连接建表，不导入或打开主库）
   design-standard.ts（MCP design_standard 工具的 design token 标准只读读取）
   design-tokens-css.ts（DESIGN.md 生成的 tokens.css 服务端出口）
+  page-stalls.ts（各页卡顿：网页自己报来的，每页每段留最近 20 次，给 /api/health 的 `page_stalls`；进程内、重启清零，旧版网页报来的只数个数）
   endpoint-stats.ts（端点数，和其中回了 5xx 的次数；按天，只有次数）
   endpoint-key.ts（端点计数的键：按路由模板记，路径参数写成占位，票、一次性编号、用户名都不进统计；只有 slug 和工具名在请求成功时保留原值；门户一律记成 /go/:id；旧行读的时候按同一条规则合并）
   errors.ts（错误类型）

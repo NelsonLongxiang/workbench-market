@@ -45,7 +45,8 @@ export function prepareModules(pages: readonly Load[]) {
   };
 }
 
-function entry(root: ParentNode) {
+/** 网页的入口文件：文件名带内容指纹，换一版就换一个。开发时没有 */
+export function entry(root: ParentNode) {
   const src = root.querySelector('script[type="module"][src]')?.getAttribute('src');
   return src && /^\/assets\/index-[\w-]+\.js$/.test(src) ? src : null;
 }

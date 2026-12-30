@@ -127,6 +127,7 @@ def walk(p):
     names = pg.locator('nav[aria-label="工作"] .wm-nav-item').all_inner_texts()
     check('菜单：「会话」跟在「事项」后面', [n.strip() for n in names][1:3] == ['事项', '会话'], names)
     tap(pg.locator('nav[aria-label="工作"] .wm-nav-item', has_text='会话'), '会话')
+    pg.evaluate("() => new Promise((done) => setTimeout(() => { const t = performance.now(); while (performance.now() - t < 400); done(); }))")   # 占住主线程 0.4 秒
     said(pg).first.wait_for()
     check('进来就打开了等他的、在这里回得了的那一个，不用先点', opened(pg, '点检排班'), pg.locator('.wm-ss-head h2').inner_text())
     check('它在等你定的事写在窗口最上面', '班次怎么排' in pg.get_by_test_id('session-waiting').inner_text())
@@ -315,8 +316,13 @@ def walk(p):
     check('清单里写的还是它最后说的那句，不因为往前翻换成早先的', '合成新话' in row(pg, '巡检记录整理').inner_text(), row(pg, '巡检记录整理').inner_text())
     pg.reload(); said(pg).first.wait_for()
     check('刷新页面还是这个会话', opened(pg, '巡检记录整理') and cfg['talk'] in pg.url, pg.url)
+    stalls = lambda: json.load(urllib.request.urlopen(M + '/api/health'))['page_stalls']; here = lambda: stalls()['pages'].get('sessions', {})
+    check('网页自己量卡顿、自己报：不登录读健康检查就有，点进来时占住的那 0.4 秒在里面', until(pg, lambda: here().get('enter', {}).get('worst_ms', 0) >= 400) and here()['enter']['n'] == 1 and stalls()['older'] == 0, stalls())
     check('全程没有脚本错误，也没有往外面取过东西', not pg.errors and not outside, [pg.errors, outside])
     pg.context.close()
+    pg = page(cfg['person'], clock=True); pg.goto(M + '/'); land(pg); pg.clock.fast_forward(11_000); pg.clock.fast_forward(40_000)
+    home = lambda: stalls()['pages'].get('home', {}); early = until(pg, lambda: 'load' in home()) and 'use' not in home(); pg.goto('about:blank')
+    check('普通同事打开的网页也报；停在一页上的那段时间，离开的那一下报出去', early and until(pg, lambda: home().get('use', {}).get('n') == 1), stalls()); pg.context.close()
 
     # 打了字、还没点发出。跨版跳到另一页后，返回同一个会话时原输入仍在，不能附带发送。
     pg = page(cfg['owner'])

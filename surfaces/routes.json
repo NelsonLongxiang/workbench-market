@@ -354,6 +354,7 @@
       "PUT /api/workbenches/:id/vars/:key  <- <anonymous>",
       "DELETE /api/workbenches/:id/vars/:key  <- <anonymous>",
       "GET /api/health  <- <anonymous>",
+      "POST /api/health/page-stalls  <- <anonymous>",
       "GET /api/health/ready  <- <anonymous>",
       "GET /login  <- <anonymous>",
       "POST /api/auth/login  <- <anonymous>",
