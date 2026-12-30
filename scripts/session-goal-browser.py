@@ -97,6 +97,11 @@ def walk(p):
             if test(): return True
             pg.clock.fast_forward(3_000); pg.wait_for_timeout(150)
         return until(pg, test, 1500)
+    def narrow(pg, test=None):
+        """把会话那一块一点点收窄，收到 test 成立为止：字有多宽随机器上的字体，不能写死一个宽度。不给 test 就放回原来那么宽"""
+        put = lambda w: (pg.evaluate("(w) => { document.querySelector('.wm-ss-chat').style.width = w && `${w}px`; }", w), pg.wait_for_timeout(80))
+        w = pg.locator('.wm-ss-chat').bounding_box()['width']; put('')
+        while test and not test() and w > 240: w -= 30; put(w)
     def looks(pg, bad, name, sel, seen=None):
         """两档视口里都在窗口里、点得中、不横着溢出，深浅两套都看得清；不对的记进 bad"""
         for w, h in ((1366, 768), (1093, 614)):
@@ -106,9 +111,9 @@ def walk(p):
         dim = pale_in_both(pg, sel); bad.extend([[name, '看不清', dim]] if dim else [])
         if SHOTS: set_theme(pg, 'dark'); pg.wait_for_timeout(200); shot(pg, f'{name}-dark'); set_theme(pg, 'light')
         pg.set_viewport_size({'width': 1366, 'height': 768})
-    def dozes(pg, test):
-        """说到 test 认得的那一句，那台正好叫不醒 42；返回的函数让它醒着"""
-        pg.route(SAY, lambda r: (ctl(asleep=[[42, 'memory']]) if r.request.method == 'POST' and test((r.request.post_data_json or {}).get('text', '')) else None, r.fallback()))
+    def dozes(pg, test, who=42):
+        """说到 test 认得的那一句，那台正好叫不醒 who；返回的函数让它醒着"""
+        pg.route(SAY, lambda r: (ctl(asleep=[[who, 'memory']]) if r.request.method == 'POST' and test((r.request.post_data_json or {}).get('text', '')) else None, r.fallback()))
         return lambda: (ctl(asleep=[]), pg.unroute(SAY))
     def answers_late(pg):
         """光问目标的那一声照常送到、照常答，答复晚点才到；返回的两个函数：答了几条、放它们到"""
@@ -165,8 +170,8 @@ def walk(p):
           set_ and [g['body']['text'] for g in got] == [f'/goal {whole(MINE)}'] and got[0]['body']['speaker']['kind'] == 'owner' and got[0]['by'] in (1, 2) and behind == (0, [], MINE, 0, 0, True), [line(pg), got, behind])
     let_go(); same = until(pg, lambda: line(pg) == '目标在转 1/256 轮' and '目标在转 1/256 轮' in head(pg) and '目标在转 1/256 轮' in row(pg, STORE).inner_text())
     check('清单跟上以后，那一条、标题、清单上写的是同一句；能停、能改，回执不再多摆一行', same and keys(pg) == ['停目标', '改'] and aim(pg) == MINE and T(pg, 'seat-conversation-receipt').count() == 0 and button(pg).count() == 0 and box(pg).inner_text().strip() == '', [line(pg), head(pg), row(pg, STORE).inner_text(), keys(pg), aim(pg)])
-    more = T(pg, 'seat-conversation-aim-full'); short = pg.locator('.wm-chat-aim-words > .wm-chat-offer'); fits = more.count(); pg.set_viewport_size({'width': 1093, 'height': 614}); until(pg, lambda: more.count() == 1); more.click(); full = aim(pg), short.is_visible()
-    pg.set_viewport_size({'width': 1366, 'height': 768}); pg.wait_for_timeout(300); wide = more.inner_text(); more.click()
+    more = T(pg, 'seat-conversation-aim-full'); short = pg.locator('.wm-chat-aim-words > .wm-chat-offer'); fits = more.count(); narrow(pg, lambda: more.count() == 1); more.click(); full = aim(pg), short.is_visible()
+    narrow(pg); pg.wait_for_timeout(300); wide = more.inner_text(); more.click()
     check('原话一行放得下的没有「看全」；窗口窄了放不下才有，点开就只摆全文。开着的时候窗口又变宽，照样收得回去', fits == 0 and full == (whole(MINE), False) and wide == '收短' and until(pg, lambda: more.count() == 0) and aim(pg) == MINE and short.is_visible(), [fits, full, wide, more.count(), aim(pg)])
 
     # —— 改 ——
@@ -232,6 +237,9 @@ def walk(p):
     T(pg, 'session-todo').get_by_role('button', name='不跳').first.click(); answered = turn(pg, lambda: len(ctl()['made']) > did); ctl(row=['甲', 42, {'status': 'running', 'waiting': None}])
     check('正写着，它停下来让他选一个：题目摆在窗口最上面，两档视口里两样都点得到；不打断他打字，先答了那道，写的还在', asked == (True, NEXT, 'goal-words') and bad == [] and answered and editor(pg).count() == 1 and words(pg) == NEXT, [asked, bad, answered, editor(pg).count()])
     T(pg, 'goal-close').click()
+    at(pg, BEARING); offered = until(pg, lambda: button(pg).count() == 1); write(pg); T(pg, 'goal-words').fill(ELSE); awake = dozes(pg, lambda text: text.startswith('/goal '), 43); T(pg, 'goal-set').click()
+    why = until(pg, lambda: len(faults(pg)) == 1 and '叫不醒' in faults(pg)[0]); stays = words(pg); T(pg, 'goal-words').fill(''); T(pg, 'goal-close').click(); shut = until(pg, lambda: editor(pg).count() == 0 and T(pg, 'session-phrases').count() == 1); none = button(pg).count(); awake()
+    check('立的时候那台叫不醒它：写明，写的字还在；「一直做下去」也先收起，免得再点一次还是不成', offered and why and stays == ELSE and shut and none == 0, [offered, why, stays, shut, none])
 
     # —— 别的电脑上的窗口 ——
     codex = 'codex' + WINDOW; can = ['read', 'say', 'steer', 'queue', 'stop']

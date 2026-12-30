@@ -260,19 +260,18 @@ with sync_playwright() as p:
 
         # ---------- 3. 过滤 ----------
         try:
-            row = page.locator('.ant-table-row').filter(has_text='E2E 测试工作台')
+            # 每筛一次都重新取一遍清单：等到结果出来为止，不等一个死数（机器慢的时候，0.8 秒里清单还没回来）
+            row, rows = page.locator('.ant-table-row').filter(has_text='E2E 测试工作台'), page.locator('.ant-table-row')
             page.get_by_placeholder('搜索名称 / 地址 / 描述').fill('E2E 测试工作台')
             page.keyboard.press('Enter')
-            page.wait_for_timeout(800)
-            assert row.count() == 1, f'关键词过滤后行数={row.count()}'
+            expect(rows).to_have_count(1, timeout=15000)
+            expect(row).to_have_count(1)
             page.get_by_placeholder('搜索名称 / 地址 / 描述').fill('不存在的关键词xyz')
             page.keyboard.press('Enter')
-            page.wait_for_timeout(800)
-            assert '暂无工作台' in page.inner_text('body'), '空态未出现'
+            expect(page.get_by_text('暂无工作台')).to_be_visible(timeout=15000)
             page.get_by_placeholder('搜索名称 / 地址 / 描述').fill('')
             page.keyboard.press('Enter')
-            page.wait_for_timeout(800)
-            assert row.count() == 1
+            expect(row).to_have_count(1, timeout=15000)
             record('关键词过滤（命中/空态/恢复）', True)
         except Exception as e:
             record('关键词过滤', False, str(e)); shot('market-filter')
