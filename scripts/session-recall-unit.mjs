@@ -73,6 +73,7 @@ await test('noRecallText 与 lostMessageText：覆盖全部规定代号，unsure
   assert.ok(noRecallText('no-server')?.includes('共用服务'));
   assert.ok(noRecallText('older')?.includes('旧的'));
   assert.ok(noRecallText('dialog')?.includes('弹着一道题或者一个框'));
+  assert.equal(noRecallText('exited'), '它没开着，撤不了。');
   assert.equal(noRecallText(undefined), undefined);
 
   const table = [

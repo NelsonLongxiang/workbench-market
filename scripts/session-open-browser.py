@@ -9,7 +9,7 @@
   · 开好了就到它的窗口，写着在哪个文件夹、动手前问不问；第一句没说成的，字在输入框里，写明为什么；
   · 它在忙时说的一句排着；停下以后写明它还没看、要再说一句，再说了它按先后接着看；
   · 它动手前停下来问：要跑的命令、要改的内容原样摆全，藏着的字看得见；点一下它就往下做；以后都照办的先说清楚管到哪；全景上也看得到；
-  · 最近关掉的点一下接上，原来说过的都在；开着的那个在那台关掉了，也能就地接上；
+  · 最近关掉的点一下接上，原来说过的都在；窗口在那台关掉了的，清单上还在，写「没开着」、收在最后一段，不算停了、不算等他；还能接着用的，就地接上；
   · 都要他亲手点：页面里的脚本点的，一样都不办；
   · 两档桌面视口里主按钮不用滚就看得见，点得到的地方不小于 32×32，不横着滚，浅色深色都看得清；普通员工直接打开地址，一次都不去问。"""
 import json, re, sys, time, traceback, urllib.request
@@ -164,11 +164,19 @@ def walk(p):
     new.click(); T('open-session').wait_for()
     check('没说完的第一句不是说给它的，还留着；接上了的不再列', words.input_value() == '这句先放着。' and T('open-to-shut').inner_text() == '最近关掉的 9 个', [words.input_value(), T('open-to-shut').all_inner_texts()])
     AWAY = 'claude-code:c4'; desk = {'id': MAC, 'name': '合成 Mac', 'seenAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
-    ctl(opening=offer([]), away={'machine': desk, 'state': 'stopped', 'why': 'exited', 'mute': 'exited', 'can': ['read']}); pg.goto(M + '/sessions?s=' + urllib.request.quote(AWAY)); mute, up = T('session-mute'), T('session-take-up'); mute.wait_for(); until(pg, lambda: pg.asked[-1:] == ['GET']); pg.wait_for_timeout(300); early = up.count()
-    ctl(opening=offer([{'id': AWAY, 'name': '装配图校对', 'folder': at('图纸归档'), 'at': now()}])); pg.clock.fast_forward(35_100); up.wait_for()
-    check('开着的那个在那台关掉了：写着已经结束；那台过一会儿才列出来的，自己再问一次，给「接着用」', mute.inner_text() == '它已经结束了，在这里只能看。' and early == 0 and up.get_by_role('button').all_inner_texts() == ['接着用'], [mute.all_inner_texts(), early, up.all_inner_texts()])
-    up.get_by_role('button').click(); box = pg.locator('[data-composer-card] [aria-label*=发送]:visible')
-    check('点一下就地接上，输入框回来了', until(pg, lambda: mute.count() == up.count() == 0 and box.count() == 1, 9000) and bar(pg)[0] == '装配图校对', [mute.all_inner_texts(), up.count(), box.count(), bar(pg)])
+    heads = lambda: [c for c in flat(T('sessions-many').get_by_role('button')) if re.search('等你|停了|断了|没开着', c)]; pg.goto(M + '/sessions'); until(pg, lambda: len(heads()) == 3); was = heads()
+    GONE, BACK = {'machine': desk, 'state': 'stopped', 'why': 'exited', 'mute': 'exited', 'can': ['read'], 'waiting': [{'what': '孔距照总图，还是照部件图？', 'since': desk['seenAt']}]}, {'id': AWAY, 'name': '装配图校对', 'folder': at('图纸归档'), 'at': now()}
+    ctl(opening=offer([]), away=GONE); mute, up, gone, find = T('session-mute'), T('session-take-up'), T('sessions-closed'), T('sessions-find')
+    pg.goto(M + '/'); T('home-talk').first.wait_for(); home = pg.locator('.wm-main').inner_text(); pg.goto(M + '/sessions'); said(pg).first.wait_for(); gone.wait_for()
+    folded = [' '.join(gone.inner_text().split()), gone.get_by_test_id('session-row').count()]; last = flat(pg.locator('.wm-ss-part > h2'))[-1]; until(pg, lambda: heads() == was); heading = heads(); find.fill('装配图'); row(pg, '装配图校对').wait_for(); found = flat(pg.locator('.wm-ss-part > h2'))
+    card = row(pg, '装配图校对').evaluate("(e) => { const c = e.closest('.wm-state-card'); return [c.dataset.tone, c.querySelector('.wm-ss-sign').textContent, c.querySelectorAll('.wm-ss-ask, [data-testid=session-n]').length] }"); find.fill('')
+    check('窗口在那台关掉了的，清单上还在：收在最后一段，按名字找得到；签上写没开着，不上色；它记着等他定的，要等它再打开，首页和「等你」里都不提，页头也不数', folded == ['没开着 1', 0] and last == '没开着 1' and found == ['没开着 1'] and card == ['plain', '没开着', 0] and '装配图校对' not in home and heading == was != [], [folded, last, found, card, '装配图校对' in home, was, heading])
+    pg.goto(M + '/sessions?s=' + urllib.request.quote(AWAY)); mute.wait_for(); until(pg, lambda: pg.asked[-1:] == ['GET']); pg.wait_for_timeout(300); early = [up.count(), mute.inner_text(), bar(pg), gone.get_by_test_id('session-row').count()]
+    ctl(opening=offer([BACK])); pg.clock.fast_forward(35_100); up.wait_for()
+    check('点开它：写着没开着、到哪台上重新打开；那台过一会儿才列出来的，自己再问一次，给「接着用」，两条路都写着', early == [0, '它没开着。要接着说，到「合成 Mac」上重新打开。', ['装配图校对', '没开着'], 1] and mute.inner_text() == '它没开着。要接着说，点「接着用」，或者到「合成 Mac」上重新打开。' and up.get_by_role('button').all_inner_texts() == ['接着用'], [early, mute.all_inner_texts(), up.all_inner_texts()])
+    n = len(made()); ctl(lag=3_000); up.get_by_role('button').click(); box = pg.locator('[data-composer-card] [aria-label*=发送]:visible'); until(pg, lambda: len(made()) == n + 1); pg.wait_for_timeout(600)
+    late = [up.get_by_role('button').is_enabled(), flat(T('by-hand-doing')), box.count()]
+    check('点一下就地接上：那台晚几秒才报上来，这几秒按钮点不了第二次，写着正在接上；一报上来输入框就回来，不等下一次例行的读', late == [False, ['正在接上…'], 0] and until(pg, lambda: mute.count() == up.count() == 0 and box.count() == 1, 9000) and bar(pg)[0] == '装配图校对' and len(made()) == n + 1, [late, mute.all_inner_texts(), up.count(), box.count(), bar(pg), len(made()) - n]); ctl(lag=0)
 
     # —— 在那台 DSH 上开 ——
     ctl(opening=offer()); new.click(); T('open-session').wait_for(); words.fill(''); T('open-spot').last.click(); titles = pg.locator('[data-testid=open-session] h3').all_inner_texts(); space = flat(folder); folder.first.click(); role = T('open-role').inner_text().strip(); folder.nth(1).click(); plain = T('open-role').inner_text().strip(); folder.first.click()
@@ -193,6 +201,9 @@ def walk(p):
         check(f'{w}×{h}：主按钮不用滚就看得见，选的那几样至少露着一半高；不横着滚，点得中，浅色深色都看得清', fits[:2] == [True, True] and fits[2] >= h * .4 and across(pg) == [] and small(pg, '.wm-main') == [] and pale(pg, '.wm-main') == [], [fits, across(pg), small(pg, '.wm-main')[:6], pale(pg, '.wm-main')])
         T('open-to-shut').click(); pg.wait_for_timeout(300)
         check(f'{w}×{h}：最近关掉的那几张也点得中、看得清', small(pg, '[data-testid=session-window]') == [] and pale(pg, '[data-testid=session-window]') == [], [small(pg, '[data-testid=session-window]')[:6], pale(pg, '[data-testid=session-window]')])
+        ctl(opening=offer([BACK]), away=GONE); pg.goto(M + '/sessions?s=' + urllib.request.quote(AWAY)); T('session-take-up').wait_for(); until(pg, lambda: said(pg).count() > 0); pg.wait_for_timeout(300)
+        room = pg.evaluate("() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), pane = r('[data-testid=session-window]'), b = r('[data-testid=session-take-up] button'), t = r('[data-testid=session-mute]'); return [b.bottom <= Math.min(innerHeight, pane.bottom), t.bottom <= b.top + 1, Math.round(r('.wm-ss-chat').height)] }")
+        check(f'{w}×{h}：没开着的那个：去哪打开、「接着用」都不用滚就看得见，对话没被挤没；点得中，浅色深色都看得清', room[:2] == [True, True] and room[2] >= h * .4 and across(pg) == [] and small(pg, '[data-testid=session-window]') == [] and pale(pg, '[data-testid=session-window]') == [], [room, across(pg), small(pg, '[data-testid=session-window]')[:6], pale(pg, '[data-testid=session-window]')]); ctl(opening=offer(), away=False)
         ctl(row=['甲', ID, {'state': 'stopped', 'why': 'dialog', 'mtimeMs': now(), 'asks': [{'key': 'k8', 'at': EDIT['at'] - 5, 'kind': 'execute', 'title': 'x', 'command': COMMAND + '\n' + '\n'.join(f'echo 第 {i} 步，核一遍再往下' for i in range(30)), 'options': OPTIONS}, EDIT]}]); pg.goto(M + '/sessions?s=' + urllib.request.quote(ID)); T('session-permit').first.wait_for(); until(pg, lambda: said(pg).count() > 0); pg.wait_for_timeout(500)
         size = pg.evaluate("() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), a = r('[data-testid=permit-answer]'), t = r('.wm-ss-todo'), c = r('[data-testid=permit-command]'); return { button: a.top >= t.top && a.bottom <= t.bottom, lines: Math.floor((Math.min(c.bottom, t.bottom) - c.top) / 20), talk: Math.round(r('[data-composer-seat]').top - r('.wm-ss-chat').top), inside: r('[data-composer-card]').bottom <= innerHeight } }")
         check(f'{w}×{h}：命令很长：按钮和头几行一起看得见，剩下的自己滚；对话和输入框没被挤没', size['button'] and size['lines'] >= 3 and size['talk'] >= 40 and size['inside'] and across(pg) == [] and small(pg, '.wm-ss-todo') == [] and pale(pg, '.wm-ss-todo') == [], [size, across(pg), small(pg, '.wm-ss-todo')[:6], pale(pg, '.wm-ss-todo')])

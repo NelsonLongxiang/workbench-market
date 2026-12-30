@@ -404,10 +404,12 @@ const rows = allRows([{ node: node('peer_a', '甲机:1'), sessions: [
   session('s4', { name: '日报席', state: 'stopped', why: 'limit' }), session('s5', { name: '巡检席', state: 'lost' }), session('s6', { name: '怪席', state: 'paused' }),
   session('s7', { name: '客服席', waiting: [{ what: '要不要停 Ａ 计划' }] }), session('s8', { name: '没有时间的席', at: undefined }), session('s9', { name: '合同席', at: ago(4), said: { text: '三份都看完了', at: ago(4) } }), session('s10', { name: '翻译席' }),
 ] }]);
-test('先等你的、说完了你还没看的，再停了、断了、在干活、其他、空着，最后是三天没动的；每段里最近的在前，没有的段不出现', () => {
+test('先等你的、说完了你还没看的，再停了、断了、在干活、其他、空着，再是三天没动的，窗口关掉了的在最后；每段里最近的在前，没有的段不出现', () => {
   assert.deepEqual(parts(rows, { marks: { ...SEEN, since: ago(6) }, now: NOW }).map((p) => [p.title, p.rows.map((r) => r.id)]), [
     ['等你', ['s7']], ['说完了你还没看', ['s9']], ['停了', ['s4']], ['断了', ['s5']], ['在干活', ['s3', 's2']], ['其他', ['s6']], ['空着', ['s10', 's1']], ['三天没动的', ['s8']]]);
   assert.deepEqual(parts(rows.filter((r) => r.state === 'working'), look).map((p) => p.title), ['在干活']);
+  const shut = (id, hours) => session(id, { state: 'stopped', why: 'exited', mute: 'exited', can: ['read'], at: ago(hours) });
+  assert.deepEqual(parts([...listOf(shut('c1', 90), shut('c2', 2)), ...rows], look).slice(-2).map((p) => [p.title, p.rows.map((r) => r.id)]), [['三天没动的', ['s8']], ['没开着', ['c2', 'c1']]]);
 });
 test('按名字、机器（短的、全名、地址都行）、在等什么、问了什么找，大小写和全角半角不分；找不到就是空的', () => {
   const found = (find) => parts(rows, { ...look, find }).flatMap((p) => p.rows.map((r) => r.id));
@@ -1164,9 +1166,10 @@ test('停不了的写明为什么、去哪停；没说的、说了别的都不�
   const round = (more) => inRound(farRow(more)), permit = { key: 'p1', tool: 'Bash', at: ago(3) };
   assert.deepEqual([round({ state: 'working' }), round({ state: 'stopped', permits: [permit] }), round({ state: 'idle' }), round({ state: 'stopped', permits: [] }), round({})], [true, true, false, false, false]);
 });
-test('只能看的，写明为什么：那台没打开、窗口不对、结束了、「终端」不收字、那台不认他从这里说的话；没说为什么的照旧', () => {
+test('只能看的，写明为什么：那台没打开、窗口不对、没开着、「终端」不收字、那台不认他从这里说的话；没说为什么的照旧', () => {
   const at = (mute, heard = true) => muteText(farRow({ can: ['read'], ...(mute ? { mute } : {}) }), heard);
-  assert.deepEqual([at('off'), at('window'), at('exited'), at(undefined, false), at(), at('new-one')], ['那台电脑上还没打开「替你打字」，在这里只能看。要说话，去它自己的窗口里说。', '它不在能代打的窗口里（Mac 上只认「终端」和 tmux），在这里只能看。要说话，去它自己的窗口里说。', '它已经结束了，在这里只能看。',
+  assert.deepEqual(['exited', 'off'].map((mute) => muteText(farRow({ can: ['read'], mute }), true, true)), ['它没开着。要接着说，点「接着用」，或者到「机器一」上重新打开。', at('off')], '那台列着它、从这里就能接着用的');
+  assert.deepEqual([at('off'), at('window'), at('exited'), at(undefined, false), at(), at('new-one')], ['那台电脑上还没打开「替你打字」，在这里只能看。要说话，去它自己的窗口里说。', '它不在能代打的窗口里（Mac 上只认「终端」和 tmux），在这里只能看。要说话，去它自己的窗口里说。', '它没开着。要接着说，到「机器一」上重新打开。',
     '那台现在不认你从这里说的话，在这里只能看。要说话，去它自己的窗口里说。', '这个会话在这里只能看。要说话，去它自己的窗口里说。', '这个会话在这里只能看。要说话，去它自己的窗口里说。']);
   assert.equal(at('access'), '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，在这里只能看。点过以后一两分钟，这里就又能说了。要说话，去它自己的窗口里说。');
   // 弹着一道题、一个框的：题和要批的上面就能答，先答；这里答不了的，写去哪答
@@ -1176,7 +1179,7 @@ test('只能看的，写明为什么：那台没打开、窗口不对、结束�
   for (const more of [{ waiting: [{ what: '选哪家？\n1. 近的\n2. 远的', since: ago(3) }] }, { held: [{ id: 1, by: '合成备料席', at: ago(3), todo: { title: '领两套轴承' } }] }]) assert.equal(asks(more), at('dialog'), '上面写着、可是在这里答不了的，或者说的是另一件');
   const other = (harness, mute, heard = true) => muteText(farRow({ harness, can: ['read'], ...(mute ? { mute } : {}) }), heard);
   assert.deepEqual([other('codex'), other('pi-web'), other('codex', 'off'), other('pi-web', undefined, false), other('codex', 'exited')], ['Codex 的会话在这里只能看。要说话，去 机器一 的 Codex 里说。', 'Pi Web 的会话在这里只能看。要说话，去 机器一 的 Pi Web 里说。',
-    '那台电脑上还没打开「替你打字」，在这里只能看。要说话，去 机器一 的 Codex 里说。', '那台现在不认你从这里说的话，在这里只能看。要说话，去 机器一 的 Pi Web 里说。', '它已经结束了，在这里只能看。'], '一个程序管着好些会话的，写去哪台的哪一个里说');
+    '那台电脑上还没打开「替你打字」，在这里只能看。要说话，去 机器一 的 Codex 里说。', '那台现在不认你从这里说的话，在这里只能看。要说话，去 机器一 的 Pi Web 里说。', '它没开着。要接着说，到「机器一」上重新打开。'], '一个程序管着好些会话的，写去哪台的哪一个里说');
 });
 test('目标、「让它自己一直做」是 DSH 的命令，别的电脑上的窗口不给', () => {
   for (const g of [undefined, null, goal('disarmed'), goal('round-limit', 9)]) assert.deepEqual([standingOf(farRow({ goal: g })).goal, wordsFor(farRow({ goal: g }), true, false)], [false, undefined], JSON.stringify(g));
@@ -1294,6 +1297,31 @@ test('窗口刚读到它在做什么：比清单新的先照窗口的，在等�
   assert.deepEqual([seen(quiet)[1], seen(quiet, live())[1]], ['断了｜这台 8 分钟没报了', '在干活'], '刚从那台读到了，它就没断');
   const row = farRow(), [own] = listOf(session('s'));
   for (const [r, l] of [[row, live({ heard: NOW - 20_000 })], [row, live({ key: 'peer_a claude-code:9' })], [row, undefined], [own, live({ key: own.key })]]) assert.equal(withLive(r, l), r);
+});
+/** 窗口关掉了的，那台报上来是这样 */
+const CLOSED = { state: 'stopped', why: 'exited', mute: 'exited', can: ['read'] };
+test('窗口关掉了的写「没开着」：不上色、不算停了，三天没动、那台后来没消息了也还是它，页头不数。从网页上开的没有窗口，进程没了照旧写停了', () => {
+  const see = (more) => { const r = onList(farRow(more)); return [partOf(r, look), badgeOf(r, look).tone, sign(r), top([r])]; }, silent = { state: 'lost', why: undefined, machine: { id: 'm1', name: '机器一', seen_at: NOW - 20 * MIN } };
+  assert.deepEqual([CLOSED, { ...CLOSED, at: ago(100) }, { ...CLOSED, mute: undefined }, { ...CLOSED, said: { text: '三份都看完了', at: ago(1) } }].map(see), Array(4).fill(['closed', 'plain', '没开着', '']));
+  assert.deepEqual([see({ ...CLOSED, ...silent }), see(silent)], [['closed', 'plain', '没开着｜这台 20 分钟没报了', ''], ['lost', 'broken', '断了｜这台 20 分钟没报了', '1 个断了']]);
+  assert.deepEqual(see({ state: 'stopped', why: 'exited', failed: 'interrupted', asks_first: true, folder: '/work/图纸' }), ['stopped', 'broken', '停了｜进程没了', '1 个停了']);
+});
+test('没开着的收在最后一段，按名字找得到；钉住的还在常用里。不替它提要办的事：它问过的、停在那里等点的、拟好的话都办不了了；请他办的事和它开没开着无关，照旧提', () => {
+  const at = (more, id) => onList(farRow({ ...CLOSED, ...more }, id)), one = at({ name: '图纸归档' }, 'claude-code:7'), keyed = { what: '用哪一版？', since: ago(1), key: 'k1', questions: [{ id: 'a', question: '用哪一版？', options: [{ label: '新的' }, { label: '旧的' }] }] };
+  assert.deepEqual([ids([one, ...listOf(session('old', { at: ago(90) }), session('new'))]), ids([one], { ...look, find: '归档' }), ids([one], { ...look, marks: { ...SEEN, pins: [one.key] } })], [[['idle', 'new'], ['old', 'old'], ['closed', 'claude-code:7']], [['closed', 'claude-code:7']], [['pinned', 'claude-code:7']]]);
+  const held = (todo) => [{ id: 1, session: 'claude-code:1', by: '合成备料席', at: ago(3), ...(todo ? { todo: { title: '领两套轴承' } } : { text: '照甲的做' }) }], choice = { at: ago(1), questions: keyed.questions };
+  const quiet = [{ waiting: [{ what: '留不留旧表？', since: ago(3) }] }, { waiting: [{ what: PICK }] }, { waiting: [keyed] }, { held: held(false) }].map((more) => at(more)).concat({ ...at(), choice }, { ...at(), dialog: ago(1), dialog_since: ago(1) });
+  assert.deepEqual(quiet.map((r) => [needsOf(r, NOW).length, partOf(r, look), sign(r)]), Array(6).fill([0, 'closed', '没开着']));
+  const todo = at({ held: held(true), waiting: [{ what: '留不留旧表？', since: ago(3) }] });
+  assert.deepEqual([needsOf(todo, NOW).map((n) => n.ask), partOf(todo, look), badgeOf(todo, look).tone, sign(todo), homeGo(todo), top([todo])], [['领两套轴承'], 'waiting', 'plain', '没开着｜1 件等你定', '去看', '1 个在等你']);
+});
+test('窗口刚读到它关掉了：马上写没开着，说话的地方也收起来，不等那台再报；读到它又开着了，照窗口的。从网页上开的不变', () => {
+  const live = (more) => ({ key: farRow().key, state: 'idle', heard: NOW, at: NOW - 1_000, ...more }), gone = live({ state: 'stopped', why: 'exited' }), ALLOWED = ['read', 'files', 'rename', 'say', 'steer', 'queue', 'goal'];
+  const after = (more, l) => { const r = onList(withLive(farRow(more), l)); return [sign(r), r.can.join(), elsewhere(r), muteText(r, true)]; }, CANNOT = '这个会话在这里只能看。要说话，去它自己的窗口里说。', SHUT = '它没开着。要接着说，到「机器一」上重新打开。';
+  assert.deepEqual([after({ can: ALLOWED }, gone), after({ ...BOXED, can: ALLOWED }, gone)], Array(2).fill(['没开着', 'read,files', true, SHUT]));
+  assert.deepEqual([after(CLOSED), after(CLOSED, gone), after(CLOSED, live()), after(CLOSED, live({ state: 'working' }))], [['没开着', 'read', true, SHUT], ['没开着', 'read', true, SHUT], ['空着', 'read', true, CANNOT], ['在干活', 'read', true, CANNOT]]);
+  assert.deepEqual(after({ asks_first: false }, gone).slice(0, 3), ['停了｜进程没了', 'read,say', false]);
+  assert.match(after({ can: ['read'], mute: 'off' }, live())[3], /^那台电脑上还没打开「替你打字」/, '别的原因说不了话的，读到它在动，照旧说不了');
 });
 test('帮我盯：标题下小字（未看过/已看过/超时一小时）与只读窗口说明', () => {
   assert.equal(watchCanNudge({ id: 'session-11223344-5566-4788-8900-aabbccddeeff', can: ['read', 'say'] }), true);

@@ -36,7 +36,7 @@ export const untouched = (why: unknown, way: keyof typeof WAYS = 'say'): string 
   return new Map([
     ['off', `那台电脑上没开「替你打字」，${no}`],
     ['window', `它不在能代打的窗口里，${no}${there}`],
-    ['exited', `它已经结束了，${no}`],
+    ['exited', `它没开着，${no}`],
     ['dialog', `那个窗口里弹着一道题或者一个框，要先去那边点。${no}`],
     ['draft', `那个窗口里有你打了一半没发的字，先去发掉或删掉。${no}`],
     ['view', `那个窗口停在别的画面，看不到输入框。${no}`],

@@ -130,7 +130,7 @@ def walk(p):
 
     # —— 题弹在窗口里，没替他按进去的 ——
     NOT_IN = [('draft', '你在那个窗口里已经答了一半，没有答上。去那个窗口里答完。'), ('view', '在这里答不了这道题，去那个窗口里答。'), ('unsent', '按下去了，看不出它收下没有。去那个窗口看一眼，先别再点。'), ('off', '那台电脑上没开「替你打字」，没有答上。'), ('window', '它不在能代打的窗口里，没有答上。要答，去它自己的窗口里答。'),
-              ('exited', '它已经结束了，没有答上。'), ('access', '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，没有答上。'), ('closed', '那个会话已经不在它的窗口里了，没有答上。'), ('new-one', '没有答上，去那个窗口里答。')]
+              ('exited', '它没开着，没有答上。'), ('access', '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，没有答上。'), ('closed', '那个会话已经不在它的窗口里了，没有答上。'), ('new-one', '没有答上，去那个窗口里答。')]
     window(asked('k-w', SHELF[:2]), harness='antigravity', mute='dialog', can=['read']); look(pg); until(pg, lambda: item(pg, WALL).count() == 1); wall = item(pg, WALL); tap(wall, 0); tap(wall, 3)
     for why, words in NOT_IN:
         n = len(made()); ctl(misses=[[409, 'window', {'why': why}]]); wall.get_by_test_id('choose-send').click(); pg.wait_for_timeout(300); pg.clock.fast_forward(5_100); tried = until(pg, lambda: len(made()) == n + 1); told = until(pg, lambda: f'「{WALL}」{words}' in toasts(pg), 3000); says = toasts(pg)

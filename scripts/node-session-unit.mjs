@@ -166,7 +166,7 @@ await test('停下别的电脑上的一轮：真停了才说停了；跟着停�
 });
 await test('没停成的写明为什么、去哪停，不说成一句话没送过去；停不了的那几种，和窗口里一直摆着的是同一句', async () => {
   const stop = (id = fresh(WINDOW)) => done(sessionChannel('peer_a', id).act({ action: 'stop' }, live()), 9), there = (why) => noStopText(why);
-  const window = { off: /没开「替你打字」，没有停它。$/, window: /，没有停它。要停，去它自己的窗口里停。$/, exited: /已经结束了，没有停它。$/, dialog: /弹着一道题或者一个框，要先去那边点。没有停它。$/, draft: /打了一半没发的字，先去发掉或删掉。没有停它。$/, view: /看不到输入框。没有停它。$/, closed: /已经不在它的窗口里了，没有停它。$/, access: /「终端」现在不收字.*，没有停它。$/, 'new-one': /^没有停它，去那边看一眼。$/, constructor: /^没有停它，去那边看一眼。$/ };
+  const window = { off: /没开「替你打字」，没有停它。$/, window: /，没有停它。要停，去它自己的窗口里停。$/, exited: /^它没开着，没有停它。$/, dialog: /弹着一道题或者一个框，要先去那边点。没有停它。$/, draft: /打了一半没发的字，先去发掉或删掉。没有停它。$/, view: /看不到输入框。没有停它。$/, closed: /已经不在它的窗口里了，没有停它。$/, access: /「终端」现在不收字.*，没有停它。$/, 'new-one': /^没有停它，去那边看一眼。$/, constructor: /^没有停它，去那边看一眼。$/ };
   for (const [why, words] of Object.entries(window)) { start(no(409, 'window', { why })); const got = await stop(); assert.deepEqual([got.ok, sent.length], [false, 1], why); assert.match(got.text, words); }
   for (const why of ['no-entry', 'no-server', 'older']) { start(no(409, 'no-stop', { why })); assert.deepEqual([(await stop()).text, there(why).startsWith('要停下它，去它')], [there(why), true]); }
   for (const [why, words] of [['off', window.off], ['window', window.window], ['access', window.access], ['exited', window.exited], ['dialog', window.dialog], ['ambiguous', /^有两台电脑都报了这个会话/], ['lost', /^那台电脑没有消息了，没有停它。$/], ['new-one', /^从这里停不了它。要停，去它自己的窗口里停。$/], [undefined, /^从这里停不了它。/]]) { start(no(409, 'no-stop', why ? { why } : {})); assert.match((await stop()).text, words); }
@@ -226,7 +226,7 @@ await test('窗口关了（换了一个会话）：马上收住，不在后面�
   assert.equal(sent.length, 2);
 });
 await test('明说没打进去的，写明为什么，不自己再送；再点是另一句', async () => {
-  const said = { off: /没开「替你打字」/, window: /不在能代打的窗口里/, exited: /已经结束了/, dialog: /弹着一道题或者一个框，要先去那边点/, draft: /打了一半没发的字/, view: /看不到输入框/, closed: /已经不在它的窗口里/, access: /「终端」现在不收字/, unsent: /去那个窗口看一眼/ };
+  const said = { off: /没开「替你打字」/, window: /不在能代打的窗口里/, exited: /^它没开着，/, dialog: /弹着一道题或者一个框，要先去那边点/, draft: /打了一半没发的字/, view: /看不到输入框/, closed: /已经不在它的窗口里/, access: /「终端」现在不收字/, unsent: /去那个窗口看一眼/ };
   for (const [answer, words] of [...Object.entries(said).map(([why, w]) => [no(409, 'window', { why }), w]), [no(409, 'window'), /去那边看一眼/], [no(403, 'browser-refused'), /点了「不允许」.*十分钟后/], [no(422, 'command'), /开头的是命令/], [no(503, 'audit'), /稍后再试/]]) {
     const id = fresh(WINDOW); start(answer);
     const got = await done(sessionChannel('peer_a', id).act(say('接着做', 'steer'), live(), waits()), 9);

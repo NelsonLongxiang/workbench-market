@@ -40,6 +40,7 @@ const mkRow = (overrides) => ({
   at: overrides.at ?? NOW - 60_000,
   ...(overrides.memory ? { memory: overrides.memory } : {}),
   ...(overrides.asleep ? { asleep: overrides.asleep } : {}),
+  ...(overrides.mute ? { why: overrides.why, mute: overrides.mute } : {}),
 });
 
 // 1. mergeStats: WSL 不覆盖外层 Windows 整机数，hosts 按 home 并集
@@ -119,14 +120,16 @@ const mkRow = (overrides) => ({
   assert.deepEqual(machineBadgeCounts([cards[2], cards[3]]), { red: 0, orange: 0 });
 }
 
-// 3. 会话内存汇总：shared 同 group 只算一次、estimate 写「约」、睡着 DSH 写「睡着，不占」
+// 3. 会话内存汇总：shared 同 group 只算一次、estimate 写「约」、睡着 DSH 写「睡着，不占」、窗口关掉了的写「没开着，不占」
 {
   const rows = [
     mkRow({ id: 's-big', name: '大模型会话', harness: 'claude-code', state: 'working', memory: { mib: 1536, how: 'measured' } }),
     mkRow({ id: 's-sh1', name: '共享甲', harness: 'antigravity', state: 'working', memory: { mib: 900, how: 'shared', group: 'grp-1' }, at: NOW - 10_000 }),
     mkRow({ id: 's-sh2', name: '共享乙', harness: 'antigravity', state: 'working', memory: { mib: 900, how: 'shared', group: 'grp-1' }, at: NOW - 30_000 }),
     mkRow({ id: 's-est', name: '估算会话', harness: 'codex', state: 'working', memory: { mib: 420, how: 'estimate' } }),
-    mkRow({ id: 's-sleep', name: '睡着的 DSH', harness: 'dsh', state: 'idle', asleep: true }),
+    mkRow({ id: 's-sleep', name: '睡着的 DSH', harness: 'dsh', state: 'idle', asleep: true, at: NOW - 10_000 }),
+    mkRow({ id: 's-shut', name: '关掉的窗口', harness: 'claude-code', state: 'stopped', why: 'exited', mute: 'exited', at: NOW - 60_000 }),
+    mkRow({ id: 's-none', name: '没报数的窗口', harness: 'claude-code', state: 'idle', at: NOW }),
   ];
   const { items, activeCount, totalMiB } = buildMachineSessions(rows);
   // shared 只算一次：1536 + 900 + 420 = 2856
@@ -137,6 +140,8 @@ const mkRow = (overrides) => ({
     ['shared', '2 个会话共用', '900 MB'],
     ['estimate', '估算会话', '约 420 MB'],
     ['asleep', '睡着的 DSH', '睡着，不占'],
+    ['asleep', '关掉的窗口', '没开着，不占'],
+    ['unknown', '没报数的窗口', '未测'],
   ]);
   assert.equal(items[1].groupRows?.length, 2);
 }
