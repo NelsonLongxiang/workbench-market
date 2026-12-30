@@ -22,6 +22,7 @@ import { unnumberedQueuedOf } from './session-page.ts';
 import type { OwnerHandsService } from './owner-hands.ts';
 import type { SessionFilesService } from './session-files.ts';
 import { goalByHand, type Browser, type OwnerVoiceService } from './owner-voice.ts';
+import type { OwnerDeputyService } from './owner-deputy.ts';
 import type { GrantService } from './grant.ts';
 import type { PrincipalService } from './principal.ts';
 import type { SessionWatchService } from './session-watches.ts';
@@ -277,11 +278,11 @@ export class NodeSessionService extends NodeDelegateService {
       const uniquePeerName = peerName && (peerNameCounts.get(peerName) ?? 0) === 1 ? peerName : undefined;
       return [{ node, marketName: wbName ?? uniquePeerName }];
     });
-    const voice = this.ctx.get('ownerVoice') as OwnerVoiceService, hands = this.ctx.get('ownerHands') as OwnerHandsService, files = this.ctx.get('sessionFiles') as SessionFilesService;
+    const voice = this.ctx.get('ownerVoice') as OwnerVoiceService, hands = this.ctx.get('ownerHands') as OwnerHandsService, files = this.ctx.get('sessionFiles') as SessionFilesService, deputy = this.ctx.get('ownerDeputy') as OwnerDeputyService;
     const nodes = await Promise.all(found.map(async ({ node, marketName }) => {
       const until = await this.lasts(node);
       return {
-        id: node.id, address: new URL(node.root_url).host, url: node.root_url, ...(marketName ? { name: marketName } : {}), voice: await voice.heard(node, principal), hands: await hands.holds(node, principal), files: await files.holds(node, principal),
+        id: node.id, address: new URL(node.root_url).host, url: node.root_url, ...(marketName ? { name: marketName } : {}), voice: await voice.heard(node, principal), hands: await hands.holds(node, principal), files: await files.holds(node, principal), deputy: await deputy.ready(node, principal),
         paired: until !== undefined, until,
       };
     }));

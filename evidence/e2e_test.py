@@ -1129,10 +1129,10 @@ with sync_playwright() as p:
             _t7 = page.request.get(BASE + '/api/mcp/tools', headers=_ah7).json()
             _l7 = _t7 if isinstance(_t7, list) else (_t7.get('tools') or [])
             assert len(_l7) > 0, '/api/mcp/tools 为空'
-            # 能给一个会话的：不用给就能用的、只凭委托用的、要到台上给的都不在这里摆；进会话的五个只有登录着的属主本人给得出去，拿口令来的也不摆
-            _own7 = {'session_list', 'session_read', 'session_say', 'session_watch_list', 'session_watch_note'}
+            # 能给一个会话的：不用给就能用的、只凭委托用的、要到台上给的都不在这里摆；进会话的六个只有登录着的属主本人给得出去，拿口令来的也不摆
+            _own7 = {'session_list', 'session_read', 'session_say', 'session_watch_list', 'session_watch_note', 'session_watch_add_rounds'}
             _n7 = len([t for t in _l7 if not (t.get('always_allowed') or t.get('delegated_only') or t.get('bench_scoped') or t.get('name') in _own7)])
-            assert _own7 <= {t.get('name') for t in _l7}, '目录里没有进会话的五个工具'
+            assert _own7 <= {t.get('name') for t in _l7}, '目录里没有进会话的六个工具'
             # #375：页面接入全局管理身份——全局口令（顶栏钥匙写的就是它）在位时，不用页内口令框、不点载入就自动载入
             page.goto(BASE + '/mcp-gateways')
             page.wait_for_load_state('networkidle')

@@ -75,7 +75,7 @@ async function main() {
 
   const listed = await admin('GET', '/api/mcp/tools');
   // 能给一个会话的：不用给的、只凭本人代办委托用的、要到台上给的（数据视图的工具，这里给会被拒）、只有属主本人登录了才给得出去的（进会话的几样）都不算
-  const OWNER_GIVES = new Set(['session_list', 'session_read', 'session_say', 'session_watch_list', 'session_watch_note']);
+  const OWNER_GIVES = new Set(['session_list', 'session_read', 'session_say', 'session_watch_list', 'session_watch_note', 'session_watch_add_rounds']);
   const grantable = (listed.json ?? []).filter((t) => !t.always_allowed && !t.delegated_only && !t.bench_scoped && !OWNER_GIVES.has(t.name)).map((t) => t.name);
   const tokenAll = await session('ctx-all', grantable);
   const tokenNone = await session('ctx-none', []);

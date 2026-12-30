@@ -325,8 +325,8 @@ with sync_playwright() as p:
     def rest(path): return ctx.request.get(M + path, headers=admin).json()
     def stored(): return next(x['grants'] for x in rest('/api/mcp/sessions') if x['id'] == lv['id'])
     tools = rest('/api/mcp/tools'); sort = {t['name']: t['category'] for t in tools}
-    five = ['session_list', 'session_read', 'session_watch_list', 'session_say', 'session_watch_note'] # 进会话的：只有登录着的属主本人给得出去，管理口令来改的不摆
-    can = {t['name'] for t in tools if not (t.get('always_allowed') or t.get('delegated_only') or t.get('bench_scoped'))} - set(five)
+    six = ['session_list', 'session_read', 'session_watch_list', 'session_say', 'session_watch_note', 'session_watch_add_rounds'] # 进会话的：只有登录着的属主本人给得出去，管理口令来改的不摆
+    can = {t['name'] for t in tools if not (t.get('always_allowed') or t.get('delegated_only') or t.get('bench_scoped'))} - set(six)
     box, note = pg.locator('.ant-modal').filter(has_text='授权编辑：sess-levels'), pg.locator('.ant-message-notice')
     lines, diff, save = box.locator('[data-testid=grant-row]'), box.get_by_test_id('grant-diff'), box.get_by_test_id('grant-save')
     def edit(): pg.locator('[data-testid=mcp-grants-edit][data-name=sess-levels]').first.click(); lines.first.wait_for(); painted(pg)
@@ -363,7 +363,7 @@ with sync_playwright() as p:
         return found, pg.locator('.ant-message-notice'), found.locator('[data-testid=grant-row]'), found.get_by_test_id('grant-diff'), found.get_by_test_id('grant-save')
     ctx = ctx_for(cfg['session_owner']); pg = ctx.new_page(); pg.set_viewport_size({'width': 1366, 'height': 768}); pg.set_default_timeout(8000); box, note, lines, diff, save = dialog()
     pg.goto(f'{M}/mcp-gateways'); edit(); first = level('session'); give('every', 'write'); together = level('session'); give('session', 'write'); code = keep(); done('存好了'); now = stored()
-    check('登录着的属主本人：「进会话」单独一行；「全部一起」给到「能改」不带上它，点了这一行才给，存得下', [first, together, code] == ['none', 'none', 200] and set(five) <= set(now) and len(now) > 15, (first, together, code, now))
+    check('登录着的属主本人：「进会话」单独一行；「全部一起」给到「能改」不带上它，点了这一行才给，存得下', [first, together, code] == ['none', 'none', 200] and set(six) <= set(now) and len(now) > 15, (first, together, code, now))
     ctx.close(); ctx = b.new_context(viewport={'width': 1366, 'height': 768}); pg = ctx.new_page(); pg.set_default_timeout(8000); box, note, lines, diff, save = dialog()
     enter('/mcp-gateways'); edit(); strays_ = box.get_by_test_id('grant-strays').locator('[data-token]'); seen = strays_.all(); told = box.get_by_test_id('grant-strays').inner_text()
     here = [x.get_attribute('data-token') for x in seen]; box.locator('[data-testid=grant-strays] [data-token=session_say]').click(); code = keep(); done('存好了'); now = stored()

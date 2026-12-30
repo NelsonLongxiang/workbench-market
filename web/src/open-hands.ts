@@ -9,8 +9,8 @@ import type { NodeRow } from './sessions-view.ts';
 
 const PAIR = '/api/node-sessions/pair';
 
-/** hands：说的话算他本人的、换模型、重置会话；files：看会话文件夹里的文件；handed：连它在回话里亲手交给他的那个也看，放在哪儿都行；sessions：看会话、替人发话，早就有的那一份 */
-export type Use = 'hands' | 'files' | 'handed' | 'sessions';
+/** hands：说的话算他本人的、换模型、重置会话；files：看会话文件夹里的文件；handed：连它在回话里亲手交给他的那个也看，放在哪儿都行；deputy：帮我盯轮数用完替他加轮数；sessions：看会话、替人发话，早就有的那一份 */
+export type Use = 'hands' | 'files' | 'handed' | 'deputy' | 'sessions';
 /** 向那台要的一样。asking：正在要；waiting：等他到那台的页面上点，对着短码；approved：开通了；denied：他在那边点了「拒绝」；gone：过了时间没点；failed：没要成，text 写着为什么 */
 export interface Wanted { use: Use; state: 'asking' | 'waiting' | 'approved' | 'denied' | 'gone' | 'failed'; handle?: string; code?: string; url?: string; till?: number; text?: string }
 
@@ -19,6 +19,7 @@ const SOON = 60 * 86_400_000;
 /** 这一台要他点哪几样：他来开的那一样（first）最前，还没开的别的几样跟着，免得他改天再去点一趟。
  *  handed 比 files 大，两样只要一样；他头一次点到文件夹外面的才要 */
 export const toOpen = ({ hands, files, until }: NodeRow, first: Use, now: number): Use[] => {
+  if (first === 'deputy') return ['deputy'];
   const uses: Use[] = [first];
   if (hands === false) uses.push('hands');
   if (files === false && first !== 'handed') uses.push('files');
@@ -27,7 +28,7 @@ export const toOpen = ({ hands, files, until }: NodeRow, first: Use, now: number
 };
 
 /** 那台的页面照先后摆，小窗里也照这个 */
-const ORDER: readonly Use[] = ['hands', 'files', 'handed', 'sessions'];
+const ORDER: readonly Use[] = ['hands', 'files', 'handed', 'deputy', 'sessions'];
 
 const NONE: readonly Wanted[] = [];
 const rows = new Map<string, readonly Wanted[]>(), listening = new Set<() => void>();

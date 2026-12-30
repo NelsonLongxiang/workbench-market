@@ -40,6 +40,7 @@ import { SeatSessionService } from './services/seat-sessions.ts';
 import { NodeDecisionService } from './services/node-decisions.ts';
 import { NodeSessionService } from './services/node-sessions.ts';
 import { OwnerVoiceService } from './services/owner-voice.ts';
+import { OwnerDeputyService } from './services/owner-deputy.ts';
 import { SessionAgentService } from './services/session-agents.ts';
 import { SessionDraftService } from './services/session-drafts.ts';
 import { SessionWatchService } from './services/session-watches.ts';
@@ -107,6 +108,7 @@ await Promise.all([
   NodeSessionService,
   OwnerHandsService,
   OwnerVoiceService,
+  OwnerDeputyService,
   SessionDraftService,
   SessionAgentService,
   SessionWatchService,

@@ -268,6 +268,7 @@
       "POST /api/node-sessions/model  -> node-session.model  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/rename  -> node-session.rename  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/watch  -> node-session.watch  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "GET /api/node-sessions/watch-rounds  -> node-session.watch-rounds  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/files  -> node-session.file-list  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/file  -> node-session.file-read  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/pair  -> node-session.pair  admin  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
@@ -474,6 +475,7 @@
     "session_list  read",
     "session_read  read",
     "session_say  write",
+    "session_watch_add_rounds  write",
     "session_watch_list  read",
     "session_watch_note  write",
     "skill_download  read",
@@ -984,7 +986,14 @@
         "only": [
           "owner"
         ],
-        "why": "开关会话「帮我盯」只有属主本人能做，智能体只能读名单、写看过记录"
+        "why": "开关会话「帮我盯」只有属主本人能做，智能体只能读名单、写看过记录、按条件替属主加轮数"
+      },
+      {
+        "action": "node-session.watch-rounds",
+        "only": [
+          "owner"
+        ],
+        "why": "查看「帮我盯」替属主加轮数的留痕只给属主本人看"
       },
       {
         "action": "node-session.file-list",

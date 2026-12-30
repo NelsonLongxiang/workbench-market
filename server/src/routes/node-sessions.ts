@@ -15,9 +15,10 @@
  *   POST /api/node-sessions/model                 换一个。只收本人在页面上亲手点的
  *   POST /api/node-sessions/rename                给会话改名（services/session-rename.ts）。只收本人在页面上亲手点的，一个 request_id 只改一次
  *   POST /api/node-sessions/watch                 开关会话的「帮我盯」（services/session-watches.ts）。只收市场属主本人在页面上亲手点的
+ *   GET  /api/node-sessions/watch-rounds          看「帮我盯」替属主加轮数的记录（services/session-watches.ts），新的在前
  *   GET  /api/node-sessions/files?node&session&path&at   会话那台电脑上的一个路径是什么：文件夹列名字，文件给大小和时间（services/session-files.ts）
  *   GET  /api/node-sessions/file?node&session&path&at    一个文件的字节，一律按附件给
- *   POST /api/node-sessions/pair                  给一个节点配一份委托（use：voice 是属主本人的话，hands 是他亲手办的几样：说话、换模型、重置，files 是看会话文件夹里的文件，handed 再加上会话亲手交给他的，sessions 是看会话、替人说话那一份），start 出要对的短码和去哪点，节点上点过「允许」以后 poll 领
+ *   POST /api/node-sessions/pair                  给一个节点配一份委托（use：voice 是属主本人的话，hands 是他亲手办的几样：说话、换模型、重置，deputy 是帮我盯替属主加轮数，files 是看会话文件夹里的文件，handed 再加上会话亲手交给他的，sessions 是看会话、替人说话那一份），start 出要对的短码和去哪点，节点上点过「允许」以后 poll 领
  * 只认请求里的登录凭据认出的本人：管理口令、本机命令行、个人令牌都不是人。是不是属主在服务里判，等过节点之后再判一次。
  * 写请求照旧先过写请求总门（属主本来就是管理员），不进它的放行单。
  */
@@ -36,6 +37,7 @@ import { modelChoice, type SessionModelService } from '../services/session-model
 import { cleanRename, type SessionRenameService } from '../services/session-rename.ts';
 import type { SessionWatchService } from '../services/session-watches.ts';
 import type { OwnerHandsService } from '../services/owner-hands.ts';
+import type { OwnerDeputyService } from '../services/owner-deputy.ts';
 import type { FileFlow, SessionFilesService, SessionHandedService } from '../services/session-files.ts';
 import type { NodeDelegateService } from '../services/node-delegate.ts';
 import { ownWords, type Browser, type OwnerVoiceService, type OwnWords } from '../services/owner-voice.ts';
@@ -198,6 +200,16 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
     return svc<SessionWatchService>('sessionWatches').set(person, node, session, body.enabled);
   }));
 
+  app.get('/api/node-sessions/watch-rounds', { action: 'node-session.watch-rounds', kind: 'read', statusNotVerdict: JUDGED_HERE }, route(async (req, person) => {
+    const no = sessions().permit(person);
+    if ('ok' in no) return no;
+    const node = req.query.node === undefined ? undefined : nodeOf(req.query.node);
+    const session = req.query.session === undefined ? undefined : sessionOf(req.query.session);
+    if (session && !node) throw new HttpError(400, '按 session 查加轮记录时必须同时指定 node', { code: 'node_invalid' });
+    const limit = page(req.query.limit, 'limit', 1, 200);
+    return svc<SessionWatchService>('sessionWatches').listRoundAdds({ node, session, limit }) as { ok: boolean };
+  }));
+
   /** 哪台、哪个会话、哪个路径。路径照会话写的原样递过去，落在哪、给不给看由节点定；空的是会话的文件夹 */
   const fileOf = ({ node, session, path = '', at }: express.Request['query']) => {
     if (!isFilePath(path)) throw new HttpError(400, 'path 写法不对', { code: 'path_invalid' });
@@ -211,7 +223,7 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
   }));
 
   const uses = new Map<string, () => NodeDelegateService>([
-    ['voice', () => svc<OwnerVoiceService>('ownerVoice')], ['hands', () => svc<OwnerHandsService>('ownerHands')], ['files', files], ['handed', () => svc<SessionHandedService>('sessionHanded')], ['sessions', sessions],
+    ['voice', () => svc<OwnerVoiceService>('ownerVoice')], ['hands', () => svc<OwnerHandsService>('ownerHands')], ['deputy', () => svc<OwnerDeputyService>('ownerDeputy')], ['files', files], ['handed', () => svc<SessionHandedService>('sessionHanded')], ['sessions', sessions],
   ]);
   // 配的是谁就只认谁，所以只收登录着的本人，管理口令和本机命令行都不行
   app.post('/api/node-sessions/pair', { action: 'node-session.pair', kind: 'admin', statusNotVerdict: JUDGED_HERE }, route((req, person) => {

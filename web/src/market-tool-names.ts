@@ -44,12 +44,13 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
     change_requests: '看有哪些变更申请',
     change_request_create: '提一个变更申请',
   } },
-  { key: 'session', title: '进会话', note: '看各节点的会话、用它自己的名字对会话说一句，或替属主盯会话。只有属主本人给得出去，「全部一起」不带它', byOwner: true, says: {
+  { key: 'session', title: '进会话', note: '看各节点的会话、用它自己的名字对会话说一句，或替属主盯会话与按条件加轮数。只有属主本人给得出去，「全部一起」不带它', byOwner: true, says: {
     session_list: '看有哪些会话',
     session_read: '读一个会话说了什么',
     session_watch_list: '看哪些会话在帮人盯着',
     session_say: '用自己的名字说一句',
     session_watch_note: '记下盯会话这一趟看了什么',
+    session_watch_add_rounds: '替属主给帮我盯会话加 20 轮',
   } },
   { key: 'design', title: '设计规范', note: '页面该怎么做的那一份', says: {
     design_standard: '读设计规范',

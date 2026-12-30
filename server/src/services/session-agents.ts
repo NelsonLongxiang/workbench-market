@@ -16,11 +16,12 @@ import { db } from '../db.ts';
 import { HttpError } from '../errors.ts';
 import type { A2aPeerService, PeerRow } from './a2a-peers.ts';
 import type { McpService } from './mcp.ts';
-import { fail, type JsonObject } from './node-delegate.ts';
+import { fail, object, type JsonObject } from './node-delegate.ts';
 import { isSessionId, type Actor, type NodeSessionService } from './node-sessions.ts';
+import type { OwnerDeputyService } from './owner-deputy.ts';
 import { SESSION_ID, type SessionOperation } from './seat-sessions.ts';
 import { nodeAt, wordsFrom } from './session-drafts.ts';
-import type { SessionWatchService } from './session-watches.ts';
+import { cleanWatchAchievement, WATCH_ADD_ROUNDS_DAILY_MAX, WATCH_ADD_ROUNDS_DELTA, WATCH_ADD_ROUNDS_TEXT, type SessionWatchService } from './session-watches.ts';
 import { MAX_PLACE } from './session-page.ts';
 
 const TEN_MINUTES = 10 * 60_000, KEEP = 30 * 86_400_000;
@@ -93,6 +94,7 @@ export class SessionAgentService extends Service {
 
   private get sessions(): NodeSessionService { return this.ctx.get('nodeSessions') as NodeSessionService; }
   private get watches(): SessionWatchService { return this.ctx.get('sessionWatches') as SessionWatchService; }
+  private get ownerDeputy(): OwnerDeputyService { return this.ctx.get('ownerDeputy') as OwnerDeputyService; }
   private sweep(now: number): void { db.prepare(`UPDATE session_says SET text = '' WHERE text <> '' AND created_at < ?`).run(now - KEEP); }
 
   /** 会话侧智能体工具都从这里进（mcpInvokeTool 已经核过授权）。没有登记过的身份不行，网关关着也一样 */
@@ -106,6 +108,7 @@ export class SessionAgentService extends Service {
     };
     if (tool === 'session_watch_list') return this.watchList(args, who);
     if (tool === 'session_watch_note') return this.watchNote(args, author, who);
+    if (tool === 'session_watch_add_rounds') return this.watchAddRounds(args, by, author, who);
     return tool === 'session_say' ? this.say(args, by, author, who) : tool === 'session_read' ? this.read(args, by, who) : this.list(args, by, who);
   }
 
@@ -151,6 +154,150 @@ export class SessionAgentService extends Service {
     if (!isSessionId(args.session)) return refuse(400, 'session_agent_session_invalid', '会话编号写法不对：照 session_list 里的 id 写全');
     const watch = this.watches.note(author, nodeId, args.session, args.action, args.next_check_at, args.said);
     return { ok: true, watch };
+  }
+
+  /**
+   * 替属主给「帮我盯」的 DSH 会话加 20 轮：
+   * - 参数严格仅收 node、session、achievement（≤120 字）、achievement_seq（非负整数）；拒绝正文、轮数、说话人、开关等任何多余字段；
+   * - 送出去的话固定由服务端写死（WATCH_ADD_ROUNDS_TEXT）；
+   * - 逐道现查：调用者授权、开关开着且是有效属主本人开的、节点已开通代办发话、目标确因轮数用完停下、achievement_seq 确是该会话自己说的新成果且晚于上次加轮、北京时间当天不到 3 次；
+   * - 先在 BEGIN IMMEDIATE 事务里占名额再发；结果不明（502/504/异常）按占用算且不重送；两个并发请求只成一个。
+   */
+  private async watchAddRounds(args: JsonObject, by: Caller, author: string, who: () => Actor | UserFailure): Promise<JsonObject> {
+    const checkCaller = (): void => {
+      const may = who();
+      if ('ok' in may) passOn(may);
+    };
+    checkCaller();
+    const forbiddenTextKeys = new Set(['text', 'message', 'prompt', 'body', 'content', 'rounds', 'delta', 'count', 'speaker', 'via', 'by', 'author']);
+    const allowed = new Set(['node', 'session', 'achievement', 'achievement_seq']);
+    for (const k of Object.keys(args)) {
+      if (k === 'enabled') return refuse(403, 'session_watch_toggle_forbidden', '智能体不能替属主开关「帮我盯」');
+      if (forbiddenTextKeys.has(k)) return refuse(400, 'session_watch_rounds_text_forbidden', '加轮话术和轮数由服务端写死，不收智能体传入正文、轮数或说话人');
+      if (!allowed.has(k)) return refuse(400, 'session_watch_args_invalid', `不支持参数：${k}`);
+    }
+    const { node, session } = this.target(args);
+    if (!SESSION_ID.test(session)) {
+      return refuse(409, 'session_watch_rounds_dsh_only', '只有节点自己的 DSH 会话支持替属主加轮数，外部窗口不支持');
+    }
+    const achievement = cleanWatchAchievement(args.achievement);
+    const seq = args.achievement_seq;
+    if (!Number.isSafeInteger(seq) || (seq as number) < 0 || (seq as number) >= MAX_PLACE) {
+      return refuse(400, 'session_watch_achievement_seq_invalid', 'achievement_seq 须为非负整数（照 session_read 里的 seq 写）');
+    }
+    const achievementSeq = seq as number;
+
+    // 预检本地门禁（开关开着且是有效属主本人开的、未并发占中、成果序号晚于上次、北京时间当天不到 3 次）
+    const pre = this.watches.precheckRoundAdd(node, session, achievementSeq);
+
+    // 核节点名片与代办发话授权（不占名额）
+    const reached = await this.sessions.reach(who, node);
+    if ('ok' in reached) return passOn(reached);
+    const hasDeputy = await this.ownerDeputy.holds(reached.peer, pre.owner.principal);
+    if (!hasDeputy) {
+      return refuse(409, 'owner_deputy_not_paired', '这个节点还没开通「代办加轮」授权，请属主在会话页开通后再试');
+    }
+
+    // 现查节点上的会话清单：必须是目标因轮数用完（round-limit）而停下，且未在运行
+    const listed = await this.sessions.sessions(`mcp:${by.name}`, node, who);
+    if (!listed.ok) return passOn(listed);
+    const row = (listed.sessions as JsonObject[]).find((r) => String(r.id) === session);
+    if (!row) {
+      return refuse(404, 'session_watch_rounds_session_missing', '节点上找不到这个会话，不能加轮');
+    }
+    const goal = object(row.goal) ? row.goal : undefined;
+    if (row.state === 'working' || !goal || goal.state !== 'stopped' || goal.why !== 'round-limit') {
+      return refuse(409, 'session_watch_rounds_not_round_limit', '这个会话当前不是因为目标轮数用完而停下的，不能加轮');
+    }
+
+    // 现查节点上的成果消息：必须存在于这个会话、是会话自己说的（assistant/message）且带非空正文
+    const evPage = await this.sessions.act(
+      `mcp:${by.name}`,
+      node,
+      session,
+      { kind: 'read', said: false, steps: true, page: { before: achievementSeq + 1, limit: 1, chars: 400 } },
+      who,
+    );
+    if (!evPage.ok) return passOn(evPage);
+    const ev = (evPage.events as JsonObject[]).find((x) => x.seq === achievementSeq);
+    if (!ev) {
+      return refuse(404, 'session_watch_rounds_achievement_not_found', '这个会话里找不到这条成果消息（seq 不存在）');
+    }
+    if (ev.type !== 'assistant/message') {
+      return refuse(409, 'session_watch_rounds_achievement_not_session', '成果消息必须是会话自己说的话，不能用人或工具的消息');
+    }
+    const blocks = Array.isArray(ev.content) ? ev.content as { type?: string; text?: string }[] : [];
+    if (!blocks.some((b) => b.type === 'text' && typeof b.text === 'string' && b.text.trim().length > 0)) {
+      return refuse(409, 'session_watch_rounds_achievement_empty', '这条成果消息没有可核对的文字内容，不能作为新成果');
+    }
+
+    // 读当前会话最新 seq 作为本次加轮基线，防止事后拿加轮前就已存在的旧消息冒充新成果
+    const latestPage = await this.sessions.act(
+      `mcp:${by.name}`,
+      node,
+      session,
+      { kind: 'read', said: false, steps: true, page: { limit: 1, chars: 100 } },
+      who,
+    );
+    if (!latestPage.ok) return passOn(latestPage);
+    const latestEv = (latestPage.events as JsonObject[]).at(-1);
+    const newestSeq = latestEv && Number.isSafeInteger(latestEv.seq) ? Number(latestEv.seq) : achievementSeq;
+    const baselineSeq = Math.max(achievementSeq, newestSeq);
+
+    // 原子占名额（BEGIN IMMEDIATE 内复核调用者、开关、有效属主、并发锁、成果序号与当天 3 次上限）
+    const slot = this.watches.reserveRoundAdd({
+      mcpSession: by.id,
+      author,
+      node,
+      session,
+      achievement,
+      achievementSeq,
+      baselineSeq,
+      checkCaller,
+    });
+
+    // 发送前经 OwnerDeputyService（内含 outboundOff 与属主/节点复核）用固定正文送出，绝不重送
+    let sent: UserResult<JsonObject>;
+    try {
+      sent = await this.ownerDeputy.prompt(
+        reached.peer,
+        slot.owner,
+        { principal: `mcp:${by.name}`, display_name: author },
+        { session, mode: 'queue', text: WATCH_ADD_ROUNDS_TEXT, requestId: slot.id },
+      );
+    } catch {
+      this.watches.finishRoundAdd(slot.id, 'unknown', 'send_error');
+      return refuse(502, 'session_watch_rounds_unknown', `没等到那台的答复，不知道这 ${WATCH_ADD_ROUNDS_DELTA} 轮送到没有；已占今天第 ${slot.daySeq} 次名额且不自动重送，请先用 session_read 查看。`);
+    }
+
+    if (!sent.ok) {
+      // 502 / 503 / 504（且非 outbound_off）结果不明：按占用算，不重送；明确 4xx 或 outbound_off 确认未送出，释放名额但留痕
+      const uncertain = (sent.status === 502 || sent.status === 504 || (sent.status === 503 && sent.code !== 'outbound_off'));
+      if (uncertain) {
+        this.watches.finishRoundAdd(slot.id, 'unknown', sent.code || 'unknown');
+        return refuse(sent.status, 'session_watch_rounds_unknown', `没等到那台的答复，不知道这 ${WATCH_ADD_ROUNDS_DELTA} 轮送到没有；已占今天第 ${slot.daySeq} 次名额且不自动重送，请先用 session_read 查看。`);
+      }
+      this.watches.finishRoundAdd(slot.id, 'refused', sent.code || 'refused');
+      return passOn(sent);
+    }
+
+    const delivered = sent.woken ? 'woken' : String(sent.delivered ?? 'queued');
+    this.watches.finishRoundAdd(slot.id, 'sent', delivered);
+    return {
+      ok: true,
+      id: slot.id,
+      node,
+      session,
+      rounds: WATCH_ADD_ROUNDS_DELTA,
+      day_key: slot.dayKey,
+      day_seq: slot.daySeq,
+      rounds_added_today: slot.daySeq,
+      rounds_daily_limit: WATCH_ADD_ROUNDS_DAILY_MAX,
+      delivered,
+      state: 'sent',
+      achievement,
+      achievement_seq: achievementSeq,
+    };
   }
 
   private async list({ node, find }: JsonObject, by: Caller, who: () => Actor | UserFailure): Promise<JsonObject> {
