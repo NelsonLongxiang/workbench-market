@@ -166,8 +166,8 @@ export const CHOICE_ID_RE = /^ch_[0-9a-f]{24}$/;
 export const CHOICE_LIST_MAX = 100;
 const CHOICE_LIST_DEFAULT = 20;
 
-/** 推荐标记后缀（与 web/src/choice-view.ts 的 BEST 一致） */
-const REC_SUFFIX = /\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$/i;
+/** 推荐标记后缀（与 web/src/choice-view.ts 的 BEST 一致；调用前已 trim，不写 \s* 防回溯） */
+const REC_SUFFIX = /(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)$/i;
 
 const CATEGORY_LABELS: Record<string, string> = {
   'session-question': '会话选择题',

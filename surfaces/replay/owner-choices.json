@@ -1,0 +1,203 @@
+{
+  "domain": "owner-choices",
+  "what": "经验库「我的选择」：/api/knowledge/choices 与 /api/knowledge/choices/:id。只认同源登录的启用本人，管理口令、令牌、跨站 403，未登录 401，别人的记录 404。response 由 scripts/route-replay-test.mjs --record 写入，不手改。",
+  "routes": ["GET /api/knowledge/choices", "GET /api/knowledge/choices/:id"],
+  "scenarios": [
+    {
+      "name": "person",
+      "what": "启用的人 alpha（与另一个人 beta 对照），库里预置各一条合成选择记录。",
+      "env": { "ADMIN_TOKEN": "replay-synthetic-admin" },
+      "clock": "2030-01-01T00:00:00Z",
+      "fixtures": ["identity-fake"],
+      "seed": [
+        { "table": "principals", "row": { "id": "user:alpha", "id_key": "user:alpha", "kind": "person", "display_name": "合成alpha", "status": "active" } },
+        { "table": "principal_identities", "row": { "provider": "fake", "external_id": "alpha", "external_key": "alpha", "principal_id": "user:alpha", "created_at": "2026-12-30T00:00:00Z" } },
+        { "table": "principals", "row": { "id": "user:beta", "id_key": "user:beta", "kind": "person", "display_name": "合成beta", "status": "active" } },
+        { "table": "principal_identities", "row": { "provider": "fake", "external_id": "beta", "external_key": "beta", "principal_id": "user:beta", "created_at": "2026-12-30T00:00:00Z" } },
+        {
+          "table": "owner_choices",
+          "row": { "id": "ch_111111111111111111111111", "principal": "user:alpha", "dedupe_key": "session-question:peer_01:session-11223344:k1:q1", "source": "session-question", "category": "session-question", "asker": "合成会话", "node": "peer_01", "session": "session-11223344", "session_name": "合成会话", "harness": "dsh", "question": "合成问题：是否先灰度？", "detail": "", "options_json": "[{\"label\":\"先灰度\",\"recommended\":true},{\"label\":\"直接全量\"}]", "recommended": "先灰度", "advice": "", "selected_json": "[\"先灰度\"]", "custom_text": "", "choice_action": "pick", "followed_rec": 1, "delivered_status": "taken", "source_ref": "k1:q1", "created_at": 1893456000000 }
+        },
+        {
+          "table": "owner_choices",
+          "row": { "id": "ch_222222222222222222222222", "principal": "user:beta", "dedupe_key": "draft-todo:draft_222222222222222222222222", "source": "draft-todo", "category": "draft-todo", "asker": "合成助手", "node": "peer_01", "session": "session-22334455", "session_name": "他人会话", "harness": "dsh", "question": "他人问题：不应对 alpha 可见", "detail": "", "options_json": "[{\"label\":\"同意\",\"recommended\":true}]", "recommended": "同意", "advice": "建议同意", "selected_json": "[\"同意\"]", "custom_text": "", "choice_action": "pick", "followed_rec": 1, "delivered_status": "sent", "source_ref": "draft_222222222222222222222222", "created_at": 1893456001000 }
+        }
+      ],
+      "steps": [
+        {
+          "id": "anon-list",
+          "route": "GET /api/knowledge/choices",
+          "class": "unauthorized",
+          "what": "未登录列选择：401",
+          "request": { "method": "GET", "path": "/api/knowledge/choices", "headers": { "x-forwarded-for": "192.0.2.10" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "65", "etag": "W/\"41-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": { "error": "owner_choices_login_required", "message": "请先登录" }
+          }
+        },
+        {
+          "id": "admin-token-list",
+          "route": "GET /api/knowledge/choices",
+          "class": "unauthorized",
+          "what": "管理口令列选择：403",
+          "request": { "method": "GET", "path": "/api/knowledge/choices", "headers": { "x-admin-token": "replay-synthetic-admin", "sec-fetch-site": "same-origin" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "123", "etag": "W/\"7b-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": { "error": "owner_choices_admin_token_denied", "message": "「我的选择」只给登录的本人看，管理口令看不了" }
+          }
+        },
+        {
+          "id": "cross-site-list",
+          "route": "GET /api/knowledge/choices",
+          "class": "unauthorized",
+          "what": "跨站带本人 cookie：403",
+          "request": { "method": "GET", "path": "/api/knowledge/choices", "headers": { "cookie": "session_id=fake-internal-alpha-0001", "sec-fetch-site": "cross-site" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "76", "etag": "W/\"4c-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": { "error": "owner_choices_cross_origin_denied", "message": "跨站请求被拒" }
+          }
+        },
+        {
+          "id": "list-bad-source",
+          "route": "GET /api/knowledge/choices",
+          "class": "invalid",
+          "what": "来源参数非法：400",
+          "request": { "method": "GET", "path": "/api/knowledge/choices?source=bogus", "headers": { "cookie": "session_id=fake-internal-alpha-0001", "sec-fetch-site": "same-origin" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "66", "etag": "W/\"42-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": { "error": "source_invalid", "message": "来源筛选参数不正确" }
+          }
+        },
+        {
+          "id": "alpha-list",
+          "route": "GET /api/knowledge/choices",
+          "class": "normal",
+          "what": "本人列自己的选择：只返回 alpha 的 1 条",
+          "request": { "method": "GET", "path": "/api/knowledge/choices", "headers": { "cookie": "session_id=fake-internal-alpha-0001", "sec-fetch-site": "same-origin" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "882", "etag": "W/\"372-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": {
+              "items": [
+                {
+                  "id": "ch_111111111111111111111111",
+                  "source": "session-question",
+                  "category": "session-question",
+                  "category_label": "会话选择题",
+                  "asker": "合成会话",
+                  "session": "session-11223344",
+                  "session_name": "合成会话",
+                  "harness": "dsh",
+                  "harness_label": "DSH",
+                  "question": "合成问题：是否先灰度？",
+                  "detail": "",
+                  "options": [{ "label": "先灰度", "recommended": true }, { "label": "直接全量" }],
+                  "recommended": "先灰度",
+                  "advice": "",
+                  "selected": ["先灰度"],
+                  "custom": "",
+                  "action": "pick",
+                  "action_label": "选了选项",
+                  "followed_recommended": true,
+                  "created_at": "YYYY-MM-DDThh:mm:ss.fffZ",
+                  "created_at_ms": 1893456000000
+                }
+              ],
+              "total": 1,
+              "all_count": 1,
+              "sessions": [{ "session": "session-11223344", "label": "合成会话", "harness": "dsh", "count": 1 }],
+              "askers": [{ "asker": "合成会话", "count": 1 }],
+              "categories": [{ "category": "session-question", "label": "会话选择题", "count": 1 }],
+              "next_cursor": null
+            }
+          }
+        },
+        {
+          "id": "anon-read",
+          "route": "GET /api/knowledge/choices/:id",
+          "class": "unauthorized",
+          "what": "未登录读单条：401",
+          "request": { "method": "GET", "path": "/api/knowledge/choices/ch_111111111111111111111111", "headers": { "x-forwarded-for": "192.0.2.10" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "65", "etag": "W/\"41-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": { "error": "owner_choices_login_required", "message": "请先登录" }
+          }
+        },
+        {
+          "id": "read-bad-id",
+          "route": "GET /api/knowledge/choices/:id",
+          "class": "invalid",
+          "what": "编号格式不对：404",
+          "request": { "method": "GET", "path": "/api/knowledge/choices/not-valid", "headers": { "cookie": "session_id=fake-internal-alpha-0001", "sec-fetch-site": "same-origin" } },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "74", "etag": "W/\"4a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": { "error": "owner_choice_not_found", "message": "没有这一条选择记录" }
+          }
+        },
+        {
+          "id": "alpha-read-own",
+          "route": "GET /api/knowledge/choices/:id",
+          "class": "normal",
+          "what": "本人读自己的单条详情：200",
+          "request": { "method": "GET", "path": "/api/knowledge/choices/ch_111111111111111111111111", "headers": { "cookie": "session_id=fake-internal-alpha-0001", "sec-fetch-site": "same-origin" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "616", "etag": "W/\"268-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": {
+              "choice": {
+                "id": "ch_111111111111111111111111",
+                "source": "session-question",
+                "category": "session-question",
+                "category_label": "会话选择题",
+                "asker": "合成会话",
+                "session": "session-11223344",
+                "session_name": "合成会话",
+                "harness": "dsh",
+                "harness_label": "DSH",
+                "question": "合成问题：是否先灰度？",
+                "detail": "",
+                "options": [{ "label": "先灰度", "recommended": true }, { "label": "直接全量" }],
+                "recommended": "先灰度",
+                "advice": "",
+                "selected": ["先灰度"],
+                "custom": "",
+                "action": "pick",
+                "action_label": "选了选项",
+                "followed_recommended": true,
+                "created_at": "YYYY-MM-DDThh:mm:ss.fffZ",
+                "created_at_ms": 1893456000000
+              }
+            }
+          }
+        },
+        {
+          "id": "alpha-read-others",
+          "route": "GET /api/knowledge/choices/:id",
+          "class": "invalid",
+          "what": "读别人的单条：404（与不存在一致）",
+          "request": { "method": "GET", "path": "/api/knowledge/choices/ch_222222222222222222222222", "headers": { "cookie": "session_id=fake-internal-alpha-0001", "sec-fetch-site": "same-origin" } },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "74", "etag": "W/\"4a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token, Authorization", "x-powered-by": "Express" },
+            "body": { "error": "owner_choice_not_found", "message": "没有这一条选择记录" }
+          }
+        }
+      ]
+    }
+  ]
+}
