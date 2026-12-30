@@ -367,7 +367,7 @@ with sync_playwright() as p:
     ctx.close(); ctx = b.new_context(viewport={'width': 1366, 'height': 768}); pg = ctx.new_page(); pg.set_default_timeout(8000); box, note, lines, diff, save = dialog()
     enter('/mcp-gateways'); edit(); strays_ = box.get_by_test_id('grant-strays').locator('[data-token]'); seen = strays_.all(); told = box.get_by_test_id('grant-strays').inner_text()
     here = [x.get_attribute('data-token') for x in seen]; box.locator('[data-testid=grant-strays] [data-token=session_say]').click(); code = keep(); done('存好了'); now = stored()
-    kept_four = {t for t in five if t != 'session_say'}
-    check('管理口令来改：看得到它有这五个，写明只有属主本人给得出去；收回一个照样行，另外四个留着', set(five) <= set(here) and told.count('只有属主本人给得出去') == 5 and code == 200 and 'session_say' not in now and kept_four <= set(now), (here, told, code, now))
+    kept_five = {t for t in six if t != 'session_say'}
+    check('管理口令来改：看得到它有这六个，写明只有属主本人给得出去；收回一个照样行，另外五个留着', set(six) <= set(here) and told.count('只有属主本人给得出去') == 6 and code == 200 and 'session_say' not in now and kept_five <= set(now), (here, told, code, now))
     ctx.close(); b.close()
 print(f'\nbench-mcp-ui-browser: {ok} 过 / {fail} 败'); sys.exit(1 if fail else 0)
