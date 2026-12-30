@@ -7,6 +7,7 @@ import { addPhrase, allRows, answered, answeredBy, askText, AT_DIALOG, badgeOf, 
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
 import { notWoken } from '../web/src/seat-session.ts';
+import { aboutOf as besideOf, lineOf, taskOn } from '../web/src/session-line.ts';
 import { reportCommands, reportStatus } from '../web/src/session-report.ts';
 
 let passed = 0, failed = 0;
@@ -1427,6 +1428,43 @@ test('窗口会话长期目标（0.8.44 can: goal）：没报 goal 不出按钮�
     assert.equal(standingOf(s).activeGoal, undefined);
     assert.equal(wordsFor(s, false, false), undefined);
   }
+});
+
+console.log('清单上的一行写什么');
+/** 一行里三样只写一样的那几样，和两个按钮 */
+const shows = (r, l = look) => { const { ask, before, answered, about, said, offers } = lineOf(r, l); return JSON.parse(JSON.stringify({ ask, before, answered, about, said, offers })); };
+test('有事等他的写那件事，别的会话替他答了的写谁怎么答的、问的是哪句，都没有的写它最后说的', () => {
+  const said = { text: '**八台**排好了。', at: ago(2) }, marks = { ...newMarks(NOW), since: ago(100) }, asks = { ask: '先发五台', at: ago(2), about: '还差三台' }, handled = [{ seq: 5, at: ago(3), who: '乙', text: '两套。', ask: '领几套？', asked: 4, askedAt: ago(4) }, { seq: 9, at: ago(1), who: '甲', text: '先停。', ask: '**停**不停？', asked: 6, askedAt: ago(2) }];
+  const of = (more) => withTail(listOf(session('s', { said, at: ago(2) }))[0], more && { ...more, said, at: ago(2) }, marks, NOW), l = { marks, now: NOW };
+  assert.deepEqual([shows(of(), l), shows(of({ asks }), l), shows({ ...of(), handled }, l), shows({ ...of({ asks }), handled }, l)], [
+    { said: '八台排好了。', offers: false }, { ask: '先发五台', before: '前面说的是：还差三台', offers: false },
+    { answered: '甲替你答了：「先停。」', about: '停不停？', offers: false }, { ask: '先发五台', before: '前面说的是：还差三台', offers: false }]);
+  assert.deepEqual([shows(listOf(session('t'))[0]), lineOf({ ...of(), handled }, l).at, lineOf(of({ asks }), l).at], [{ offers: false }, ago(1), ago(2)], '什么都没说过的不写；替他答了的写几时答的');
+});
+test('「就按这个」「改」：它最后在问他、又写了建议的那件才有；这里说不了话的、问过以后又办了别的、行上写的是另一件的，没有', () => {
+  const task = { parts: [['下一步', '补三台']], offer: '先发五台' }, asks = { ask: task.offer, at: ago(2), task };
+  const of = (more, tail) => withTail(listOf(session('s', { at: ago(2), ...more }))[0], { asks: { ...asks, ...tail }, at: ago(2) }, { ...newMarks(NOW), since: ago(100) }, NOW);
+  assert.deepEqual([of(), of({ can: ['read'] }), of({}, { past: true }), of({}, { task: undefined }), of({ waiting: [{ what: '停三号泵吗？', since: ago(1) }] })].map((r) => [needsOf(r, NOW).length, taskOn(r, NOW), lineOf(r, look).offers]), [[1, task, true], [1, undefined, false], [1, undefined, false], [1, undefined, false], [2, undefined, false]]);
+});
+test('来源那一行：签没写完的说明、哪台机器、从网页开的在哪个文件夹、排着几句；文件夹就是名字的不写第二遍，动手前问不问只在窗口里写', () => {
+  const of = (more) => besideOf(listOf(session('s', more))[0], { now: NOW }), full = (more) => besideOf(listOf(session('s', more))[0], { full: true, now: NOW }).rest;
+  assert.deepEqual([of({}), of({ queued: 2, folder: '/合成/台账' }), of({ name: '台账', folder: '/合成/台账' }), of({ state: 'stopped', why: 'error', queued: 1 })],
+    [{ words: '', rest: 'peer_a.example' }, { words: '', rest: 'peer_a.example · 台账 · 排着 2 句' }, { words: '', rest: 'peer_a.example' }, { words: '出错', rest: 'peer_a.example · 排着 1 句' }]);
+  assert.deepEqual([full({}), full({ asks_first: true }), full({ asks_first: false }), of({ asks_first: false }).rest], ['peer_a.example', 'peer_a.example · 动手前先问你', 'peer_a.example · 不问你，直接动手', 'peer_a.example']);
+});
+test('几件等他、还剩多久，都照清单给的那个时刻算，不各看各的钟', () => {
+  const asks = { ask: '先发五台？', at: ago(2) }, choice = { what: '用哪种泵？', key: 'k1', since: ago(1), until: NOW + 600_000, questions: [{ question: '用哪种泵？', options: [{ label: '甲' }, { label: '乙' }] }] };
+  const of = (more) => lineOf(withTail(listOf(session('s', { at: ago(2), ...more }))[0], { asks, at: ago(2) }, { ...newMarks(NOW), since: ago(100) }, NOW), look);
+  assert.deepEqual([of({ waiting: [{ what: '停三号泵吗？', since: ago(1) }] }).count, of({ state: 'stopped', why: 'dialog', waiting: [choice] }).words], ['2 件等你定', '还剩 10 分钟']);
+});
+test('同一份清单再读一遍，每一行写的都一样、每一样都是字、数或记号：没变的行才认得出来，不重画', () => {
+  const lists = () => [{ node: node('peer_a', '192.0.2.65:1'), sessions: [
+    session('a', { state: 'working', at: ago(0.1), watch: { enabled: true }, folder: '/合成/台账', queued: 1 }), session('b', { waiting: [{ what: '停三号泵吗？', since: ago(1) }, { what: '周五前定：备件先领几套', since: ago(2), by: '周五' }] }),
+    session('c', { said: { text: '排好了。', at: ago(3) } }), session('d', { state: 'stopped', why: 'error', harness: 'codex', can: ['read'], machine: { id: 'm9', name: '机器九' } })] }];
+  const once = () => allRows(lists()).map((r) => lineOf(r, look)), [first, second] = [once(), once()];
+  assert.deepEqual(first, second);
+  assert.deepEqual([...new Set(first.flatMap((line) => Object.values(line).map((v) => typeof v)))].sort(), ['boolean', 'number', 'string', 'undefined']);
+  assert.deepEqual(first.map((x) => [x.name, x.part, x.sign, x.watched, x.count]), [['会话a', 'working', '在干活', true, ''], ['会话b', 'waiting', '空着', false, '2 件等你定'], ['会话c', 'idle', '空着', false, ''], ['会话d', 'stopped', '停了', false, '']]);
 });
 
 console.log(`\nsessions-view-unit: ${passed} 过 / ${failed} 败`);

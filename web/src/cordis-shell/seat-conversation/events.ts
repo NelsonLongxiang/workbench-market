@@ -106,6 +106,16 @@ export function drawFrom(held: readonly SessionEvent[], { more, ends }: Pick<Kno
   return whole;
 }
 
+/**
+ * 刚打开从哪一件画起：最近一次有人对它说的那一轮、和它后来自己接着转的，都画；不够 rounds 轮、least 件的，往前再带几轮，一屏才摆得满。
+ * 更早的手上有，往上翻再画出来：一打开就把读到的都画上，看不到的几十块也要排版，页面要停一下。没有那样一轮的、本来就不多的，从头画（-Infinity）。
+ */
+export function openFrom(held: readonly SessionEvent[], { more, ends }: Pick<Known, 'more' | 'ends'>, least: number, rounds: number): number {
+  const { turns } = turnsOf(held, more, ends), near = held[Math.max(0, held.length - least)]?.seq ?? -Infinity;
+  const said = turns.map((t) => t.begun && t.events.some((e) => isInput(e) && !!saidIn(e))).lastIndexOf(true);
+  return turns.slice(1, Math.max(0, Math.min(said, turns.length - rounds) + 1)).reverse().find((t) => !t.idle && t.events[0].seq <= near)?.events[0].seq ?? -Infinity;
+}
+
 /** 从 since 画起，看不看得懂：最近一次有人对它说的那句、连同那一轮的开头，都画着。更早的还没读到（more）时，头一轮的开头算没有 */
 export const opened = (held: readonly SessionEvent[], more = true, since = -Infinity): boolean =>
   turnsOf(held, more, new Map()).turns.some((t) => t.begun && t.events[0].seq >= since && t.events.some((e) => isInput(e) && !!saidIn(e)));

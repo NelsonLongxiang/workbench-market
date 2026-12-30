@@ -1753,7 +1753,7 @@ button.wm-ss-row { cursor: pointer; }
 .wm-ss-name b { order: 1; flex: 1 1 6.5em; min-width: min(100%, 6.5em); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--wm-font-weight-body-strong); }
 .wm-ss-name .wm-ss-sign { order: 2; padding-inline: 6px; }
 .wm-ss-watch-tag { order: 3; flex: none; display: inline-flex; align-items: center; padding: 1px 5px; border: 1px solid var(--wm-color-primary); border-radius: var(--wm-radius-sm); background: var(--wm-color-primary-subtle); color: var(--wm-color-primary); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-caption-strong); line-height: 18px; white-space: nowrap; }
-.wm-ss-name .ant-typography { order: 4; flex: none; margin-left: auto; font-size: var(--wm-font-size-caption); white-space: nowrap; }
+.wm-ss-name :is(.ant-typography, time) { order: 4; flex: none; margin-left: auto; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); white-space: nowrap; }
 [data-tone=plain] .wm-ss-name b { color: var(--wm-color-text-secondary); font-weight: var(--wm-font-weight-body); }
 .wm-ss-quiet { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); overflow-wrap: anywhere; }
 .wm-ss-quiet > b { color: var(--wm-state-ink); font-weight: var(--wm-font-weight-body-strong); }

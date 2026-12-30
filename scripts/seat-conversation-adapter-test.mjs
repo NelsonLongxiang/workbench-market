@@ -254,6 +254,42 @@ await test('再读一遍：多出来的接在后面，翻出来的旧内容还�
   assert.equal(s.seat.binding.eventSource.getSnapshot().revision, revision);
   await s.close();
 });
+await test('刚打开只画最近几轮：最近一次有人说的那句起都画，不够三轮、二十件的往前再带；读到的都在手上，往上翻先画手上的，画完了才去问节点；新来的照样接在后面', async () => {
+  const opens = async (log, size = 100) => { const s = await open(); Object.assign(s.datasource, { log, size, after: true }); await s.seat.refresh(); return s; };
+  const short = (n, from = 0) => Array.from({ length: n }, (_, k) => (k % 2 ? answer : said)(from + k, `合成短句 ${from + k}`, { time: T0 + (from + k) * 1000 }));
+  const s = await opens(short(130)), older = () => s.seat.binding.session.loadOlder(), state = () => [heard(s)[0], heard(s).length, s.snap().hasMore, s.snap().historyWasPartial, s.snap().long, s.datasource.asks.length];
+  assert.deepEqual(state(), [110, 20, true, true, false, 1]);
+  s.datasource.log.push(...short(2, 130));
+  await s.seat.refresh();
+  assert.deepEqual([heard(s), s.snap().hasMore], [range(110, 132), true]);
+  await older();
+  assert.deepEqual([heard(s), s.snap().hasMore, s.datasource.asks.length], [range(31, 132), true, 2], '手上的先画，没去问；头一件是答话，问它的那句还没读到，先不画');
+  await older();
+  assert.deepEqual([heard(s), s.snap().hasMore, s.datasource.asks.at(-1)], [range(0, 132), false, { before: 30, limit: 100 }]);
+  await s.close();
+  // 一页就读全了、只是先不都画的：一样写明上面还有，翻完了写「到头了」
+  const page = await opens(short(60)); assert.deepEqual([heard(page)[0], page.snap().hasMore, page.snap().historyWasPartial], [40, true, true]);
+  await page.seat.binding.session.loadOlder(); assert.deepEqual([heard(page), page.snap().hasMore, page.snap().historyWasPartial, page.datasource.asks.length], [range(0, 60), false, true, 1]);
+  await page.close();
+  // 一轮里调了几十个工具：光画一轮，窗口空着半截，带上前面两轮
+  const round = (n, from, steps, more = {}) => [said(from, `第 ${n} 批`, { time: T0 + from * 1000, ...more }), ...Array.from({ length: steps }, (_, i) => [answer(from + 1 + 2 * i, '', { time: T0 + (from + 1 + 2 * i) * 1000, calls: [[`r${n}-${i}`, 'read', { file_path: '/合成' }]] }), result(from + 2 + 2 * i, `r${n}-${i}`, '对', { time: T0 + (from + 2 + 2 * i) * 1000 })]).flat(), answer(from + 1 + 2 * steps, `第 ${n} 批核完了`, { time: T0 + (from + 1 + 2 * steps) * 1000 })];
+  const long = await opens([0, 1, 2, 3, 4].flatMap((n) => round(n, n * 20, 9)));
+  assert.deepEqual([long.texts().filter((t) => t.startsWith('user:')), long.turns().length], [['user:第 2 批', 'user:第 3 批', 'user:第 4 批'], 3]);
+  await long.close();
+  // 数到第三轮正好是宿主塞的提示、过了两分钟也没人理的：不从它画起，再往前带一轮
+  const tip = said(40, '合成提示', { time: T0 + 40_000, from: 'host' }), later = [...round(3, 60, 9), ...round(4, 80, 9)].map((e) => ({ ...e, time: e.time + 120_000 }));
+  const told = await opens([...round(0, 0, 9), ...round(1, 20, 9), tip, ...later]);
+  assert.deepEqual([told.texts()[0], told.snap().hasMore], ['user:第 1 批', true]);
+  await told.close();
+  // 他说了一句以后，它照着目标自己又转了四轮：从他那句画起，看得到是在做哪件事
+  const own = await opens([...round(0, 0, 9), ...round(1, 20, 9), ...[2, 3, 4, 5].flatMap((n) => round(n, n * 20, 9, { from: 'goal' }))], 200);
+  assert.deepEqual([own.texts()[0], own.texts().includes('assistant-step:第 1 批核完了'), own.texts().at(-1), own.snap().hasMore], ['user:第 1 批', true, 'assistant-step:第 5 批核完了', true]);
+  await own.close();
+  // 本来就没几句的、翻了几段也没见到有人说话的，读到多少画多少
+  const few = await opens(short(18)), none = await opens(round(0, 0, 90).slice(1));
+  assert.deepEqual([heard(few), few.snap().hasMore, few.snap().historyWasPartial, none.rows().length > 80], [range(0, 18), false, false, true]);
+  await few.close(); await none.close();
+});
 await test('中间隔了一整页以上、或者会话换了记录（原地重置）：整窗换成最新一页，不把接不上的拼在一起', async () => {
   const s = await open();
   const chat = growing(s, 10);
@@ -266,11 +302,14 @@ await test('中间隔了一整页以上、或者会话换了记录（原地重�
   assert.deepEqual(heard(s), [900]);
   await s.close();
 });
-/** 开着的窗口里一直在干活：每一轮一句话、各步一个工具，最后答一句（done 为假就还没答）。每多一轮重读一次。calm(true) 是没人碰了，给个判断的只收它点头的 */
+/** 开着的窗口里一直在干活：每一轮一句话、各步一个工具，最后答一句（done 为假就还没答）。每多一轮重读一次。calm(true) 是没人碰了，给个判断的只收它点头的。
+ *  base 是打开时就有的：刚打开只画最近几轮，先往上翻一次，手上的都画着了再往下 */
 async function working(rounds, steps, { done = true, extra = {}, base = [] } = {}) {
   let calm = null;
   const s = await open({ above: () => calm, ...extra }), log = [...base], put = (make) => log.push(make(log.length, { time: T0 + log.length * 1000 }));
   Object.assign(s.datasource, { log, size: 100, after: true });
+  const older = () => s.seat.binding.session.loadOlder();
+  if (base.length) { await s.seat.refresh(); const asks = s.datasource.asks.length; await older(); assert.equal(s.datasource.asks.length, asks); }
   for (let n = 0; n < rounds; n++) {
     put((k, at) => said(k, `第 ${n} 轮：合成的一句`, at));
     for (let i = 0; i < steps; i++) {
@@ -281,7 +320,7 @@ async function working(rounds, steps, { done = true, extra = {}, base = [] } = {
     await s.seat.refresh();
   }
   const keys = () => s.all().map((n) => n.key), start = () => [...s.ui.binding('seat-1').target('chat').getSnapshot().timeline.turns.values()].map((t) => [t.turn, t.status, t.start?.time]);
-  return { ...s, log, keys, start, calm: (is) => { calm = is === true ? () => true : is || null; }, older: () => s.seat.binding.session.loadOlder() };
+  return { ...s, log, keys, start, calm: (is) => { calm = is === true ? () => true : is || null; }, older };
 }
 await test('开了一整天、一直在干活的窗口：看的人停在最新一句上好一会儿了，前面的收起来不画，留末尾几轮；轮和步还是原来的号，手上的一件没丢', async () => {
   const task = '【当前任务】\n下一步：合成第一步\n\n先办第一步。', heard = [];
@@ -506,16 +545,18 @@ await test('线路慢的：头一页少要一点，先画出来；最后三句�
   s.datasource.readPage = async (ask) => { const page = await readPage(ask); if (ask.limit === 1) await gate; return page; };
   await s.seat.refresh();
   const long = [19, 20, 21, 22, 23, 50, 51, 52, 54, 56], full = () => whole(s).filter((seq) => long.includes(seq)), { revision } = shown(s);
-  assert.deepEqual([s.datasource.asks, s.rows().length > 20, full(), s.snap().openState], [[{ limit: 40, chars: 2000 }, { before: 52, limit: 1 }, { before: 55, limit: 1 }, { before: 57, limit: 1 }], true, [], 'open'], '还没取全就看得到了');
+  assert.deepEqual([s.datasource.asks, s.rows().length >= 20, full(), s.snap().openState], [[{ limit: 40, chars: 2000 }, { before: 52, limit: 1 }, { before: 55, limit: 1 }, { before: 57, limit: 1 }], true, [], 'open'], '还没取全就看得到了');
   release(); await frame();
   assert.deepEqual([full(), shown(s).revision], [[51, 54, 56], revision + 1], '一起换上，只重画一遍');
   s.datasource.asks.length = 0;
+  await s.seat.binding.session.loadOlder();
+  assert.deepEqual(s.datasource.asks, [], '手上还有没画的，先画');
   await s.seat.binding.session.loadOlder();
   assert.deepEqual([s.datasource.asks, full()], [[{ before: 20, limit: 40 }], [19, 51, 54, 56]]);
   await s.close();
   const t = await open();
   longChat(t);
-  await t.seat.refresh(); await frame();
+  await t.seat.refresh(); await frame(); await t.seat.binding.session.loadOlder();
   assert.deepEqual([t.datasource.asks, whole(t).filter((seq) => long.includes(seq)).length], [[{ limit: 100 }], long.length]);
   await t.close();
 });

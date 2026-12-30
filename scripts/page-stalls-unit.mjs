@@ -2,7 +2,7 @@
 /** 各页卡顿的单测：网页那头怎么量（web/src/page-stalls.ts）、市场这头怎么收（server/src/page-stalls.ts）。钟是假的，全是合成值。 */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { OPEN_MS, USE_MS, stallMeter, watchStalls } from '../web/src/page-stalls.ts';
+import { OPEN_MS, USE_MS, pageShown, stallMeter, watchStalls } from '../web/src/page-stalls.ts';
 import { pageKind } from '../web/src/page-paths.ts';
 import { notePageStall, pageStalls, resetPageStalls } from '../server/src/page-stalls.ts';
 
@@ -32,19 +32,28 @@ function fake() {
 test('整个网页刚装载：装载期间的也算，满 10 秒报一次，次次相加、最长的一下另记', () => {
   const { meter, sent, wait, busy, deliver } = fake();
   busy(180); wait(300); meter.enter('sessions'); deliver();
-  busy(402.4); deliver(); wait(2_000); busy(90); wait(OPEN_MS);
-  assert.deepEqual(sent, [{ page: 'sessions', open: { fresh: true, total: 672, longest: 402 } }]);
+  busy(402.4); deliver(); wait(2_000); meter.shown('sessions'); busy(90); wait(OPEN_MS);
+  assert.deepEqual(sent, [{ page: 'sessions', open: { fresh: true, total: 672, longest: 402, shown: 2_882 } }], '等了多久从网页开始装载算起');
 });
 
 test('从别的页点过来：点的那一下里画出来的算新页面的，之前的算旧页面的', () => {
   const { meter, sent, wait, busy } = fake();
-  meter.enter('home'); wait(OPEN_MS + 40_000); busy(70); wait(1_000);
-  busy(500, () => meter.enter('sessions')); wait(100); busy(60); wait(OPEN_MS);
+  meter.enter('home'); wait(1_200); meter.shown('home'); wait(OPEN_MS + 38_800); busy(70); wait(1_000);
+  busy(500, () => meter.enter('sessions')); wait(100); meter.shown('sessions'); busy(60); wait(OPEN_MS);
   assert.deepEqual(sent.map(({ page, open, use }) => [page, open ? { ...open } : { ...use }]), [
-    ['home', { fresh: true, total: 0, longest: 0 }],
+    ['home', { fresh: true, total: 0, longest: 0, shown: 1_200 }],
     ['home', { seconds: 42, total: 70, longest: 70 }],
-    ['sessions', { fresh: false, total: 560, longest: 500 }],
+    ['sessions', { fresh: false, total: 560, longest: 500, shown: 110 }],
   ]);
+});
+
+test('主要内容几时摆出来：只认这一页自己说的头一次；离开再回来重新算；满 10 秒还没摆出来，记到那时；不会说的页没有这一项', () => {
+  const { meter, sent, wait } = fake(), waits = () => sent.splice(0).filter((r) => r.open).map((r) => [r.page, 'shown' in r.open, r.open.shown]);
+  meter.enter('sessions'); wait(300); meter.shown('home'); wait(200); meter.shown('sessions'); wait(400); meter.shown('sessions'); wait(OPEN_MS);
+  assert.deepEqual(waits(), [['sessions', true, 500]]);
+  meter.enter('home'); wait(OPEN_MS); assert.deepEqual(waits(), [['home', true, 10_000]]);
+  meter.enter('sessions'); wait(70); meter.shown('sessions'); wait(OPEN_MS); assert.deepEqual(waits(), [['sessions', true, 70]]);
+  meter.enter('attention'); wait(OPEN_MS); assert.deepEqual(waits(), [['attention', false, undefined]]);
 });
 
 test('头 10 秒没看完就走了、切到后台了，那一次不报', () => {
@@ -58,7 +67,7 @@ test('停在这一页：满 5 分钟报一次，离开时再报；不到半分�
   const { meter, sent, wait, busy } = fake();
   meter.enter('sessions'); wait(OPEN_MS); busy(120); wait(USE_MS); busy(80); wait(45_000); meter.hide(); meter.show(); wait(20_000); busy(400); meter.hide();
   assert.deepEqual(sent.map((r) => r.open ?? r.use), [
-    { fresh: true, total: 0, longest: 0 }, { seconds: 300, total: 120, longest: 120 }, { seconds: 45, total: 80, longest: 80 },
+    { fresh: true, total: 0, longest: 0, shown: 10_000 }, { seconds: 300, total: 120, longest: 120 }, { seconds: 45, total: 80, longest: 80 },
   ]);
 });
 
@@ -79,7 +88,7 @@ test('同一页里换会话、换标签不算重新点开；认不出的页不�
 });
 
 test('接到浏览器上：打开网页之前的也收，切到后台和关掉各结一段；浏览器没有这个接口就不量', (t) => {
-  assert.equal(watchStalls(() => {}), undefined); // Node 自己就没有
+  assert.equal(watchStalls(() => {}), undefined); pageShown('sessions'); // Node 自己就没有；页面照样说，没人听也不出错
   const kept = Object.fromEntries(['PerformanceObserver', 'document', 'window'].map((k) => [k, globalThis[k]]));
   t.after(() => Object.assign(globalThis, kept));
   let clock = 0, timers = [], late = [], observer;
@@ -96,8 +105,8 @@ test('接到浏览器上：打开网页之前的也收，切到后台和关掉�
   const pass = (ms) => { clock += ms; timers.forEach((x, i) => { if (x.at <= clock) { delete timers[i]; x.run(); } }); };
   const sent = [], toPage = watchStalls((report) => sent.push(report));
   assert.deepEqual(observer.what, { type: 'longtask', buffered: true });
-  clock = 200; toPage('sessions'); observer.give({ duration: 90 }); pass(OPEN_MS);
-  assert.deepEqual(sent.splice(0), [{ page: 'sessions', open: { fresh: true, total: 90, longest: 90 } }]);
+  clock = 200; toPage('sessions'); observer.give({ duration: 90 }); pass(450); pageShown('sessions'); pass(OPEN_MS);
+  assert.deepEqual(sent.splice(0), [{ page: 'sessions', open: { fresh: true, total: 90, longest: 90, shown: 650 } }]);
   pass(40_000); late.push({ duration: 250 }); document.hidden = true; on.visibilitychange();
   assert.deepEqual(sent.splice(0), [{ page: 'sessions', use: { seconds: 40, total: 250, longest: 250 } }]);
   pass(60_000); document.hidden = false; on.visibilitychange(); pass(35_000); on.pagehide?.();
@@ -120,6 +129,18 @@ test('市场这头：给次数、中位数和最长的一下，只留最近 20 �
   assert.deepEqual(pageStalls().pages.sessions, { enter: { n: 20, total_ms: 100, longest_ms: 60, worst_ms: 60 } });
 });
 
+test('会说几时摆出来的页，另给等了多久的中位数和最久的一次；从别的页点过来的、刚装载的分开算；没说的不算 0', () => {
+  resetPageStalls();
+  const waited = (shown, fresh = false) => notePageStall({ build, page: 'sessions', open: { fresh, total: 0, longest: 0, shown } }, now);
+  assert.deepEqual([70, 2_558, 90, 0].map((ms) => waited(ms)), ['kept', 'kept', 'kept', 'kept']);
+  waited(3_100, true); notePageStall(open(0, 0), now); notePageStall({ build, page: 'team', open: { fresh: false, total: 0, longest: 0 } }, now);
+  const calm = { total_ms: 0, longest_ms: 0, worst_ms: 0 };
+  assert.deepEqual(pageStalls().pages, {
+    sessions: { enter: { n: 5, ...calm, shown_ms: 80, shown_worst_ms: 2_558 }, load: { n: 1, ...calm, shown_ms: 3_100, shown_worst_ms: 3_100 } },
+    team: { enter: { n: 1, ...calm } },
+  });
+});
+
 test('旧版网页报来的只数个数，不混进这一版', () => {
   resetPageStalls(); assert.equal(notePageStall(open(9_000, 900, { build: '/assets/index-OldOld12.js' }), now), 'older');
   assert.deepEqual(pageStalls(), { older: 1, pages: {} });
@@ -130,6 +151,7 @@ test('只认固定的页名和毫秒数：别的一律不收，也不出现在�
   const wrong = [
     undefined, null, 'x', [], {}, { build }, { build, page: 'sessions' }, { ...open(1, 1), page: 'private-page' }, { ...open(1, 1), page: '/sessions?s=abc' },
     ...['__proto__', 'constructor', 'toString', ['sessions'], { toString: () => 'sessions' }, 7].map((page) => ({ ...open(1, 1), page })),
+    ...['70', null, -1, Number.NaN, 3_600_001, [70]].map((shown) => ({ build, page: 'sessions', open: { fresh: false, total: 1, longest: 1, shown } })),
     { build, page: 'sessions', open: 'x' }, { build, page: 'sessions', open: [] }, open('100', 1), open(100, '1'), open(-1, -1), open(100, 101), open(Number.NaN, 1), open(Infinity, 1), open(3_600_001, 1),
     { ...open(1, 1), use: { seconds: 60, total: 1, longest: 1 } }, { build, page: 'sessions', open: { total: 1, longest: 1 } }, { build, page: 'sessions', open: { fresh: 'yes', total: 1, longest: 1 } },
     { build, page: 'sessions', use: { total: 1, longest: 1 } }, { build, page: 'sessions', use: { seconds: 0, total: 1, longest: 1 } },
