@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, firstUp, forget, goalLine, goalOpen, goOf, harnessText, inlineOnly, inPlace, lastSaid, letAllGo, letAsk, letGo, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noStopText, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, placesOf, plain, readsWhen, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toneOf, unanswered, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, WATCH_STALE, WATCH_STALE_MS, WATCH_WAITING, watchCanNudge, watchLine, watchRoundLine, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, compareHarness, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, filterRows, firstUp, forget, goalLine, goalOpen, goOf, HARNESS_ORDER, harnessCounts, harnessText, includesDsh, inlineOnly, inPlace, lastSaid, letAllGo, letAsk, letGo, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noStopText, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, placesOf, plain, readsWhen, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toggleHarness, toneOf, unanswered, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, WATCH_STALE, WATCH_STALE_MS, WATCH_WAITING, watchCanNudge, watchLine, watchRoundLine, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
 import { notWoken } from '../web/src/seat-session.ts';
@@ -1275,6 +1275,114 @@ test('帮我盯：标题下小字（未看过/已看过/超时一小时）与只
     last_round_add: { by: '全局统筹', at: day(3, 25) - 86_400_000, rounds: 20, achievement: '昨日成果', achievement_seq: 9, day_seq: 1, day_key: '2026-12-23', today: false, state: 'sent', result: 'queued' },
   }, baseNow);
   assert.ok(addedEarlier?.text.includes('全局统筹替你加了 20 轮') && !addedEarlier?.text.includes('今天第'));
+});
+
+test('harness 多选筛选：固定顺序、多选切换、空选等于全部、DSH 判定与组合筛选', () => {
+  assert.deepEqual([...HARNESS_ORDER], ['dsh', 'claude-code', 'codex', 'antigravity', 'pi-web']);
+  assert.deepEqual(['zeta', 'pi-web', 'codex', 'alpha', 'dsh', 'antigravity', 'claude-code'].sort(compareHarness),
+    ['dsh', 'claude-code', 'codex', 'antigravity', 'pi-web', 'alpha', 'zeta']);
+
+  // 多选切换：依次点亮 Claude Code 和 Codex，再点 Codex 取消，再点 Claude Code 回到全部（空数组）
+  let picked = toggleHarness([], 'claude-code');
+  assert.deepEqual(picked, ['claude-code']);
+  picked = toggleHarness(picked, 'codex');
+  assert.deepEqual(picked, ['claude-code', 'codex']);
+  picked = toggleHarness(picked, 'codex');
+  assert.deepEqual(picked, ['claude-code']);
+  picked = toggleHarness(picked, 'claude-code');
+  assert.deepEqual(picked, []);
+
+  // includesDsh：全选（空）或包含 dsh 时为真，仅选非 DSH 来源时为假
+  assert.equal(includesDsh([]), true);
+  assert.equal(includesDsh(['dsh']), true);
+  assert.equal(includesDsh(['claude-code', 'dsh']), true);
+  assert.equal(includesDsh(['claude-code']), false);
+  assert.equal(includesDsh(['claude-code', 'codex']), false);
+
+  const watch = { enabled: true, enabled_by: 'user:owner', enabled_at: NOW };
+  const office = { id: 'm-office', name: '合成办公室电脑', seen_at: NOW };
+  const rows = allRows([
+    {
+      node: node('peer_a', '192.0.2.10:80'),
+      sessions: [
+        session('d1', { harness: 'dsh', watch }),
+        session('d2', { harness: 'dsh' }),
+        session('c1', { harness: 'claude-code', machine: office, watch }),
+        session('x1', { harness: 'codex', machine: office }),
+        session('a1', { harness: 'antigravity', machine: office }),
+        session('p1', { harness: 'pi-web', machine: office }),
+        session('z1', { harness: 'zebra', machine: office }),
+      ],
+    },
+  ]);
+
+  // 全部（sources 为空）
+  assert.deepEqual(filterRows(rows, { sources: [] }).map((r) => r.id), ['d1', 'd2', 'c1', 'x1', 'a1', 'p1', 'z1']);
+  // 多选 Claude Code + Codex
+  assert.deepEqual(filterRows(rows, { sources: ['claude-code', 'codex'] }).map((r) => r.id), ['c1', 'x1']);
+  // 机器 + 多选 harness
+  assert.deepEqual(filterRows(rows, { where: '合成办公室电脑', sources: ['claude-code', 'codex'] }).map((r) => r.id), ['c1', 'x1']);
+  assert.deepEqual(filterRows(rows, { where: '.10', sources: ['claude-code', 'codex'] }).map((r) => r.id), []);
+  // 在帮你盯 + 多选 harness
+  assert.deepEqual(filterRows(rows, { watched: true, sources: ['claude-code', 'codex'] }).map((r) => r.id), ['c1']);
+  assert.deepEqual(filterRows(rows, { watched: true, sources: ['dsh', 'claude-code'] }).map((r) => r.id), ['d1', 'c1']);
+});
+
+test('harness 计数与刷新稳定：按机器和在帮你盯计算，搜名字时不写个数，0 会话的已选来源保留原位', () => {
+  const watch = { enabled: true, enabled_by: 'user:owner', enabled_at: NOW };
+  const office = { id: 'm-office', name: '合成办公室电脑', seen_at: NOW };
+  const rows = allRows([
+    {
+      node: node('peer_a', '192.0.2.10:80'),
+      sessions: [
+        session('p1', { harness: 'pi-web', machine: office }),
+        session('z1', { harness: 'zebra', machine: office }),
+        session('d1', { harness: 'dsh', watch }),
+        session('d2', { harness: 'dsh' }),
+        session('c1', { harness: 'claude-code', machine: office, watch }),
+        session('c2', { harness: 'claude-code', machine: office }),
+        session('x1', { harness: 'codex', machine: office }),
+        session('a1', { harness: 'antigravity', machine: office }),
+      ],
+    },
+  ]);
+
+  // 即使输入 rows 乱序，输出按钮仍按固定次序，且多选本身不影响各 harness 计数
+  assert.deepEqual(
+    harnessCounts(rows, { sources: ['claude-code', 'codex'], find: '' }),
+    [
+      { source: 'dsh', count: 2, active: false },
+      { source: 'claude-code', count: 2, active: true },
+      { source: 'codex', count: 1, active: true },
+      { source: 'antigravity', count: 1, active: false },
+      { source: 'pi-web', count: 1, active: false },
+      { source: 'zebra', count: 1, active: false },
+    ],
+  );
+
+  // 按机器筛：计数跟着机器变，按钮位置不变
+  assert.deepEqual(
+    harnessCounts(rows, { where: '.10', sources: ['codex'], find: '   ' }).map((x) => [x.source, x.count, x.active]),
+    [['dsh', 2, false], ['claude-code', 0, false], ['codex', 0, true], ['antigravity', 0, false], ['pi-web', 0, false], ['zebra', 0, false]],
+  );
+
+  // 按「在帮你盯」筛：只数开着帮我盯的会话
+  assert.deepEqual(
+    harnessCounts(rows, { watched: true, sources: [], find: '' }).map((x) => [x.source, x.count]),
+    [['dsh', 1], ['claude-code', 1], ['codex', 0], ['antigravity', 0], ['pi-web', 0], ['zebra', 0]],
+  );
+
+  // 按名字找时：不写个数（count 为 undefined）
+  const searching = harnessCounts(rows, { sources: ['claude-code'], find: '会话' });
+  assert.deepEqual(searching.map((x) => [x.source, x.count, x.active]),
+    [['dsh', undefined, false], ['claude-code', undefined, true], ['codex', undefined, false], ['antigravity', undefined, false], ['pi-web', undefined, false], ['zebra', undefined, false]]);
+
+  // 刷新后某个已选 harness 一时没有会话：按钮留着，且顺序不变、仍为选中态
+  const afterRefresh = rows.filter((r) => r.harness !== 'codex');
+  assert.deepEqual(
+    harnessCounts(afterRefresh, { sources: ['codex'], find: '' }).map((x) => [x.source, x.count, x.active]),
+    [['dsh', 2, false], ['claude-code', 2, false], ['codex', 0, true], ['antigravity', 1, false], ['pi-web', 1, false], ['zebra', 1, false]],
+  );
 });
 
 console.log(`\nsessions-view-unit: ${passed} 过 / ${failed} 败`);

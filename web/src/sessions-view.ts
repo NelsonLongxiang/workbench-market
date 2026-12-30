@@ -154,6 +154,53 @@ export const withDrafts = (rows: readonly Row[], drafts: readonly Held[]): Row[]
 });
 
 export const harnessText = (h: string): string => h === 'dsh' ? 'DSH' : REPORT_SOURCES.find((s) => s.id === h)?.name ?? h;
+/** harness 筛选按钮的固定次序；不认识的排最后。 */
+export const HARNESS_ORDER = ['dsh', 'claude-code', 'codex', 'antigravity', 'pi-web'] as const;
+export interface SessionSift { where?: string; sources: readonly string[]; watched?: boolean; find: string }
+export interface HarnessChoice { source: string; count?: number; active: boolean }
+export function compareHarness(a: string, b: string): number {
+  const ia = HARNESS_ORDER.indexOf(a as typeof HARNESS_ORDER[number]);
+  const ib = HARNESS_ORDER.indexOf(b as typeof HARNESS_ORDER[number]);
+  if (ia !== -1 && ib !== -1) return ia - ib;
+  if (ia !== -1) return -1;
+  if (ib !== -1) return 1;
+  return a.localeCompare(b, 'en');
+}
+/** 切换一个 harness 的选中态；再点取消，全部取消为空数组（等于全部）。 */
+export const toggleHarness = (selected: readonly string[], source: string): string[] =>
+  (selected.includes(source) ? selected.filter((s) => s !== source) : [...selected, source]).sort(compareHarness);
+/** 未选任何来源（即全部）或包含 DSH 时，DSH 专属区块（打开这台、没入网）照常显示。 */
+export const includesDsh = (sources: readonly string[]): boolean => sources.length === 0 || sources.includes('dsh');
+/** 按机器、多选 harness、「在帮你盯」组合筛选会话清单。 */
+export function filterRows<T extends Pick<Row, 'where' | 'harness' | 'watch'>>(
+  rows: readonly T[],
+  sift: Pick<SessionSift, 'where' | 'sources' | 'watched'>,
+): T[] {
+  return rows.filter((r) => (!sift.where || r.where === sift.where)
+    && (!sift.sources.length || sift.sources.includes(r.harness))
+    && (!sift.watched || !!r.watch?.enabled));
+}
+/** 计算各 harness 筛选按钮的固定次序、选中态与个数：按机器和「在帮你盯」筛后计数，正在按名字找时不写个数；已选但当前 0 会话的来源也保留在原位。 */
+export function harnessCounts(
+  rows: readonly Pick<Row, 'where' | 'harness' | 'watch'>[],
+  sift: SessionSift,
+): HarnessChoice[] {
+  const all = [...new Set([...rows.map((r) => r.harness), ...sift.sources])].sort(compareHarness);
+  const showCount = !sift.find.trim();
+  const counts = new Map<string, number>();
+  if (showCount) {
+    for (const r of rows) {
+      if ((!sift.where || r.where === sift.where) && (!sift.watched || !!r.watch?.enabled)) {
+        counts.set(r.harness, (counts.get(r.harness) ?? 0) + 1);
+      }
+    }
+  }
+  return all.map((source) => ({
+    source,
+    ...(showCount ? { count: counts.get(source) ?? 0 } : {}),
+    active: sift.sources.includes(source),
+  }));
+}
 /** 通过客户端索引发现的会话始终按需取页。是否能发送另看每条的 say 权限。 */
 export const reportedChat = (r: Pick<SessionRow, 'id' | 'harness'>): boolean => indexedReport(r.id, r.harness);
 /** 在全景、会话和书签里都指向原来那台机器。 */
