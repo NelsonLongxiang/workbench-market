@@ -10,10 +10,11 @@ import { Service } from '@deepseek-ai/cordis';
 import type { UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { defineConfig } from '../config.ts';
 import { HttpError } from '../errors.ts';
-import { fail, object, PAGE_TIMEOUT_MS, PROMPT_TIMEOUT_MS, type Hand, type JsonObject } from './node-delegate.ts';
+import { fail, object, PAGE_TIMEOUT_MS, PROMPT_TIMEOUT_MS, type JsonObject } from './node-delegate.ts';
 import { clip, exact, type NodeSessionService } from './node-sessions.ts';
 import type { OwnerHandsService } from './owner-hands.ts';
 
+const OLD = fail(409, 'session_model_node_version', '那台的 A2A-NET 还没升级，还不能从这里换模型');
 /** 一台最多列这么多个模型，一个模型最多这么多档 */
 const MODELS_MAX = 200, EFFORTS_MAX = 20;
 export interface ModelChoice { readonly provider: string; readonly model: string; readonly effort?: string }
@@ -45,22 +46,11 @@ export class SessionModelService extends Service {
   }
 
   private get sessions(): NodeSessionService { return this.ctx.get('nodeSessions') as NodeSessionService; }
+  private get hands(): OwnerHandsService { return this.ctx.get('ownerHands') as OwnerHandsService; }
   private lets(provider: unknown): boolean { return !this.providers.length || this.providers.includes(String(provider)); }
 
-  /** 人、节点、他亲手办事的那份委托都过了才去办；办完再按现状核一遍，才把内容交出去 */
-  private async byHand(person: string, node: string, lost: string, run: (hand: Hand) => Promise<UserResult<JsonObject>>): Promise<UserResult<JsonObject>> {
-    const at = await this.sessions.reach(() => this.sessions.permit(person), node);
-    if ('ok' in at) return at;
-    const hand = await (this.ctx.get('ownerHands') as OwnerHandsService).hand(at.peer, at.actor, lost);
-    if (typeof hand !== 'function') return hand;
-    const done = await run(hand);
-    if (done.ok) return at.still() ?? done;
-    // 旧版没有这个地址，答的是没有代号的 404
-    return done.code === 'node-refused' && (done.status === 404 || done.status === 405) ? fail(409, 'session_model_node_version', '那台的 A2A-NET 还没升级，还不能从这里换模型') : done;
-  }
-
   async look(person: string, node: string, session: string): Promise<UserResult<JsonObject>> {
-    const seen = await this.byHand(person, node, '这台还没开通换模型，或者收回了。', async (hand) => {
+    const seen = await this.hands.byHand(person, node, '这台还没开通换模型，或者收回了。', OLD, async (hand) => {
       const got = await hand('model?' + new URLSearchParams({ id: session }), undefined, PAGE_TIMEOUT_MS);
       if (!got.ok) return got;
       if (!Array.isArray(got.models)) return fail(502, 'node_session_node_response', '节点返回的模型清单不成样子');
@@ -73,7 +63,7 @@ export class SessionModelService extends Service {
 
   async change(person: string, node: string, session: string, choice: ModelChoice, requestId: string): Promise<UserResult<JsonObject>> {
     const no: UserFailure | null = this.lets(choice.provider) ? null : fail(403, 'session_model_provider', '这里不能换成这一家的模型。');
-    const made = no ?? await this.byHand(person, node, '这台还没开通换模型，或者收回了。没有换。', async (hand) => {
+    const made = no ?? await this.hands.byHand(person, node, '这台还没开通换模型，或者收回了。没有换。', OLD, async (hand) => {
       const got = await hand('model', { id: session, ...choice, request_id: requestId }, PROMPT_TIMEOUT_MS);
       if (!got.ok) return got;
       const current = nowOf(got.current);

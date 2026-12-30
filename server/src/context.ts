@@ -46,6 +46,7 @@ import { SessionDraftService } from './services/session-drafts.ts';
 import { SessionWatchService } from './services/session-watches.ts';
 import { OwnerHandsService } from './services/owner-hands.ts';
 import { SessionModelService } from './services/session-model.ts';
+import { SessionResetService } from './services/session-reset.ts';
 import { SessionRenameService } from './services/session-rename.ts';
 import { SessionFilesService, SessionHandedService } from './services/session-files.ts';
 import { SessionOpenService } from './services/session-open.ts';
@@ -116,6 +117,7 @@ await Promise.all([
   SessionWatchService,
   SessionOpenService,
   SessionModelService,
+  SessionResetService,
   SessionRenameService,
   SessionFilesService,
   SessionHandedService,

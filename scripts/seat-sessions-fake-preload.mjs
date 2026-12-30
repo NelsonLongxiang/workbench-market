@@ -48,6 +48,12 @@ globalThis.fetch = async (input, init) => {
     if (method === 'GET') return json({ ok: true, id: session, current: { provider: 'workshop', model: 'pump-3', effort: 'low' }, models: [{ provider: 'workshop', id: 'pump-3', name: 'Pump 3', efforts, defaultEffort: 'high' }, { provider: 'elsewhere', id: 'rotor-9', name: 'Rotor 9', efforts: [] }] });
     if (body.speaker?.kind === 'owner') return json({ ok: true, id: session, was: { provider: 'workshop', model: 'pump-3', effort: 'low' }, current: { provider: body.provider, model: body.model, effort: body.effort } });
   }
+  // 原地重置（0.8.30 起）：看会动到什么、开始；有话排着的，要说清放回去还是撤掉才做
+  if (url.pathname === '/__dsh_a2a/user/session/reset' && given === hands && (body.id ?? url.searchParams.get('id')) === session) {
+    const last = { operation: 'reset-synthetic-0', at: 1_790_000_000_000, step: 'done', endedAt: 1_790_000_020_000, backup: 'synthetic-0.jsonl', missing: [{ what: 'words', was: 'replay synthetic sentence', key: 'k-synthetic' }] };
+    if (method === 'GET') return json({ ok: true, id: session, can: true, turns: 12, messages: 340, keeps: 8, queued: 2, schedules: ['synthetic schedule'], goal: { objective: 'replay synthetic goal', phase: 'active' }, model: { provider: 'workshop', model: 'pump-3', reasoningEffort: 'high' }, permission: 'synthetic', last });
+    if (body.speaker?.kind === 'owner') return body.queue ? json({ ok: true, id: session, operation: 'reset-synthetic-1', request_id: body.request_id }, 202) : json({ ok: false, code: 'queued', error: '2 synthetic sentences are waiting' }, 409);
+  }
   if (['/__dsh_a2a/user/session/files', '/__dsh_a2a/user/session/file'].includes(url.pathname) && given === files) {
     // 和 0.8.39 起的一样：一条说是什么，一条给字节；文件夹外面的，要再点一样才给
     const path = url.searchParams.get('path'), folder = '/synthetic/work', at = { ok: true, id: session, folder, path }, mtimeMs = 1_790_000_000_000;

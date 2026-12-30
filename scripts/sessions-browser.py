@@ -619,7 +619,7 @@ def walk(p):
     ctl(mac=20_000); pg = page(cfg['owner']); pg.goto(M + '/'); land(pg); DIALOG = '排班提醒整理'; mine = pg.get_by_test_id('home-talk').filter(has=pg.locator('b', has_text=DIALOG))
     check('停在它自己窗口弹窗上的：全景上就在「要你动手」那张单子里，写明要到哪台上去点', [t.split('\n')[:5] for t in pg.get_by_test_id('home-todo').get_by_test_id('home-talk').all_inner_texts() if DIALOG in t] == [['停着等你', DIALOG, 'Claude Code', '合成 Mac', '它的窗口里有一题等你选，到那台上去点']] and branded(mine, 'Claude Code'), pg.get_by_test_id('home-talk').all_inner_texts())
     mine.click(); told, state, gone = pg.get_by_test_id('session-waiting'), pg.get_by_test_id('session-state'), pg.get_by_test_id('session-let-go'); told.wait_for(); small, pale = pg.evaluate(SMALL, '[data-testid=session-window]'), pale_in_both(pg, '[data-testid=session-window]')
-    check('点过去：写明到哪台上、找叫什么的哪家窗口，答完自己消失；在这里只看得到状态，不画点不了的按钮；点得中、两种配色都看得清', opened(pg, DIALOG) and told.inner_text().split('\n') == ['它的窗口里有一题等你选，到那台上去点 3 小时前', f'到 合成 Mac 上，找叫「{DIALOG}」的 Claude Code 窗口，在里面答。答完，这一条自己消失。'] and state.inner_text() == '合成 Mac' and branded(pg.locator('.wm-ss-head'), 'Claude Code') and bar_says(pg) == ['停着等你'] and pg.get_by_test_id('session-n').count() == 0 and pg.get_by_test_id('session-said').inner_text() == '这是 Claude Code 的会话，在这里只看得到它的状态。要跟它说话，去它自己的窗口里说。' and pg.locator('.wm-ss-acts .ant-btn').all_inner_texts() == ['帮我盯', '钉在最上面', '不用管了'] and small == [] and pale == [], [told.all_inner_texts(), state.inner_text(), pg.get_by_test_id('session-said').all_inner_texts(), small, pale])
+    check('点过去：写明到哪台上、找叫什么的哪家窗口，答完自己消失；在这里只看得到状态，不画点不了的按钮；点得中、两种配色都看得清', opened(pg, DIALOG) and told.inner_text().split('\n') == ['它的窗口里有一题等你选，到那台上去点 3 小时前', f'到 合成 Mac 上，找叫「{DIALOG}」的 Claude Code 窗口，在里面答。答完，这一条自己消失。'] and state.inner_text() == '合成 Mac' and branded(pg.locator('.wm-ss-head'), 'Claude Code') and bar_says(pg) == ['停着等你'] and pg.get_by_test_id('session-n').count() == 0 and pg.get_by_test_id('session-said').inner_text() == '这是 Claude Code 的会话，在这里只看得到它的状态。要跟它说话，去它自己的窗口里说。' and pg.locator('.wm-ss-acts .ant-btn').all_inner_texts() == ['帮我盯', '钉住', '不用管了'] and small == [] and pale == [], [told.all_inner_texts(), state.inner_text(), pg.get_by_test_id('session-said').all_inner_texts(), small, pale])
     held = until(pg, lambda: DIALOG in in_part(pg, 'waiting') and '图纸归档' in in_part(pg, 'working'))
     gone.click()
     let = until(pg, lambda: DIALOG in in_part(pg, 'stopped') and DIALOG not in in_part(pg, 'waiting'))
@@ -1074,7 +1074,7 @@ def walk(p):
     do = lambda name: pg.locator('li', has=pg.locator('b', has_text=re.compile(f'^{name}$'))).get_by_test_id('session-row-do').get_by_role('button')
     pg.goto(M + '/sessions'); said(pg).first.wait_for(); row(pg, '工单归档').click(); before = waits()
     ctl(say=[104, 'they', '把供应商名录对一下。', 'user']); ctl(say=[104, 'it', '对完了，有两家半年没供过货。\n\n要不要先从名录里拿掉？\n\n依据是上半年的到货单。']); look_again()
-    check('它说完了、在问他要不要：进「等你」，写着问的那一句；问得太短的后面带上它前面说的；页头也数上', before == [] and until(pg, lambda: waits() == ['供应商名录整理']) and lines_of('供应商名录整理')[-2:] == [near('乙'), '要不要先从名录里拿掉？前面说的是：对完了，有两家半年没供过货。'] and '1 个在等你' in top(pg), [before, parts(pg), lines_of('供应商名录整理'), top(pg)])
+    check('它说完了、在问他要不要：进「等你」，写着问的那一句；问得太短的后面带上它前面说的；页头也数上', before == [] and until(pg, lambda: waits() == ['供应商名录整理'] and lines_of('供应商名录整理')[-2:] == [near('乙'), '要不要先从名录里拿掉？前面说的是：对完了，有两家半年没供过货。'] and '1 个在等你' in top(pg)), [before, parts(pg), lines_of('供应商名录整理'), top(pg)])
     ctl(say=[104, 'they', '[A2A direct] (task direct-3) 已验证来源 仓库组 from "仓库助理" (routed to 巡检队) sent:\n\n又来了一家报价。', 'a2a-relay']); ctl(say=[104, 'it', '收到，报价存好了。'])
     # 盯着清单：读到新的以后、看清它停在哪以前，那一行有没有离开过「等你」
     pg.evaluate("(name) => { window.__left = 0; new MutationObserver(() => { const b = [...document.querySelectorAll('[data-testid=sessions-waiting] [data-testid=session-row] b')]; window.__left += !b.some((e) => e.textContent === name) }).observe(document.querySelector('.wm-ss-scroll'), { childList: true, subtree: true, characterData: true }) }", '供应商名录整理')
@@ -1401,7 +1401,7 @@ def walk(p):
     ctl(say=[104, 'it', TASK + '\n建议改成：先并**同名**的，剩下的下周再说。' + BODY])
     long = '。停机前先把二号泵切上去，值班的每小时看一次轴承座温度，涨过两度就提前停' ; choose('w1', WHEN.replace('备件已经到现场', '备件已经到现场' + long).replace('每小时看一次温度', '每小时看一次温度' + long).replace('哪个时段停下来检查？', '联轴器一侧有异响，备件和人都对过了，哪个时段停下来检查？'), SETS)
     for w, h in [(1366, 768), (1093, 614), (1920, 940)]:
-        pg = page(cfg['owner'], w, h); pg.goto(M + '/sessions'); said(pg).first.wait_for()
+        pg = page(cfg['owner'], w, h); pg.goto(M + '/sessions'); said(pg).first.wait_for(); pg.locator('.wm-ss-scroll .wm-state-card').first.wait_for()  # 会话可能比清单先打开
         pg.add_style_tag(content='::-webkit-scrollbar { width: 15px; height: 15px }')  # Windows 上滚动条要占地方，苹果电脑上不占
         if h == 768:
             # 两段、六张都写满两行字：段标题、卡片、间隔加起来不超过清单的高度
@@ -1414,7 +1414,7 @@ def walk(p):
         for name in ('DSH', 'Claude Code', 'Codex'): src_row(pg, name).click()
         open_sources(pg, False); three = pg.evaluate(LINE); marks = src_picked(pg)[2]; all_sources(pg); none = pg.evaluate(LINE); machine(pg, near('甲'))
         check(f'{w}×{h}：机器、来源、按名字找在一行，字和标志都摆得全；选了机器，「打开这台」在下一行，一样宽', line == [1, True, [True] * 3, [True] * 3] and three == none == [1, True, [True] * 3, []] and len(marks) == 3, [line, three, none, marks])
-        check(f'{w}×{h}：标题那一行的四个按钮都在右边一行，不把名字和状态挤没了', pg.locator('.wm-ss-head .ant-btn').count() == 4 and title_row(pg)['acts'] and title_row(pg)['state'] <= 40 and title_row(pg)['high'] <= 82, title_row(pg))
+        check(f'{w}×{h}：标题那一行的五个按钮都在右边一行，不把名字和状态挤没了', pg.locator('.wm-ss-head .ant-btn').count() == 5 and title_row(pg)['acts'] and title_row(pg)['state'] <= 40 and title_row(pg)['high'] <= 82, title_row(pg))
         inside = pg.evaluate("() => ['[data-composer-card]', '[data-testid=session-phrases]'].every((s) => { const r = document.querySelector(s).getBoundingClientRect(); return r.top > 0 && r.bottom <= innerHeight && r.right <= innerWidth })")
         check(f'{w}×{h}：说话框和常用的话不用滚就看得见，页面不横着滚', inside and pg.evaluate("() => { const m = document.querySelector('.wm-main'); return m.scrollWidth <= m.clientWidth && m.scrollHeight <= m.clientHeight + 1 }"))
         edge = pg.evaluate("() => { const at = (s) => document.querySelector(s).getBoundingClientRect().bottom; return at('[data-conversation-scroll]') - at('[data-composer-card]') }")

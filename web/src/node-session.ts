@@ -128,7 +128,8 @@ export async function getTail(node: string, session: string, signal: AbortSignal
   const page = await readBehind('tail', node, session, { chars: 4000, said: true }, signal);
   if (!page.ok) return page;
   const { events, next } = page.data, { tail, more } = tailOf(events);
-  if (!more || next === undefined || (events[0]?.time ?? 0) <= since) return { ok: true, data: tail };
+  if (next === undefined) return { ok: true, data: { ...tail, whole: true } };
+  if (!more || (events[0]?.time ?? 0) <= since) return { ok: true, data: tail };
   const older = await readBehind('tail', node, session, { before: next, limit: 100, chars: 4000, said: true }, signal);
   return { ok: true, data: older.ok ? tailOf([...older.data.events, ...events]).tail : tail };
 }
@@ -173,7 +174,8 @@ export async function getThose(node: string, session: string, signal: AbortSigna
 
 /** 几毫秒再问一次他在那台电脑上点「允许」没有、最多等多久（那边的框五分钟没人点就收起来了）；没应答的送几次；一个编号那台记多久 */
 const ASK_EVERY = 3_000, ASK_FOR = 5 * 60_000, TRIES = 3, SAME_FOR = 9 * 60_000;
-const pause = (ms: number, stop: AbortSignal) => new Promise<void>((go) => { if (stop.aborted) return go(); const t = setTimeout(go, ms); stop.addEventListener('abort', () => { clearTimeout(t); go(); }, { once: true }); });
+/** 歇这么多毫秒；不用等了的马上回来 */
+export const pause = (ms: number, stop: AbortSignal) => new Promise<void>((go) => { if (stop.aborted) return go(); const t = setTimeout(go, ms); stop.addEventListener('abort', () => { clearTimeout(t); go(); }, { once: true }); });
 export type Sent = Awaited<ReturnType<typeof call>>;
 /** 同一件事拿同一个编号送到有个准信为止：要他去那台电脑上点「允许」的（waits），每 3 秒再问一次；没收到答复的（unsure 说哪些算），自己再送几次。
  *  asked：那边问过他；lost：最后连着几次没收到答复 */

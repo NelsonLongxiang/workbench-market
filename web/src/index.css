@@ -1818,30 +1818,23 @@ button.wm-ss-row { cursor: pointer; }
 .wm-ss-watch-open { flex: none; height: auto; padding: 0 var(--wm-space-1); font-size: var(--wm-font-size-caption); line-height: var(--wm-line-height-caption); }
 .wm-ss-acts { display: flex; flex-wrap: nowrap; justify-content: flex-end; gap: var(--wm-space-2); margin-left: auto; }
 .wm-ss-acts .ant-btn { flex: none; white-space: nowrap; }
-/* 窄双栏：按钮只占第一行，第二行可以一直写到右边。更窄时把状态签移到按钮下方。 */
+/* 窄双栏：按钮只占第一行，状态签移到按钮下方，名字旁边只留「改名」；「停下这一轮」只写「停下」。 */
 @media (min-width: 992px) and (max-width: 1199px) {
   .wm-ss-find { --wm-mark-size: 14px; font-size: var(--wm-font-size-caption); }
   .wm-ss-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-2); }
   /* 件数按钮独占一列，32px 点击范围不与第一排操作重叠。 */
   .wm-ss-head:has(> .wm-ss-n) { grid-template-columns: auto minmax(0, 1fr) auto auto; }
   .wm-ss-head > .wm-ss-n { grid-area: 1 / 4 / 3 / 5; }
-  /* 名字旁边放不下了：状态签移到按钮下方，和更窄时一样 */
-  .wm-ss-head:has(> .wm-ss-n) .wm-ss-who { display: contents; }
-  .wm-ss-head:has(> .wm-ss-n) .wm-ss-who :is(.wm-ss-title, .wm-ss-rename) { grid-area: 1 / 2; }
-  .wm-ss-head:has(> .wm-ss-n) .wm-ss-who .wm-ss-sign { grid-area: 2 / 3; justify-self: end; }
-  .wm-ss-head:has(> .wm-ss-n) .wm-session-origin { margin-right: 6em; }
   .wm-ss-head .wm-session-identity { --wm-mark-size: 28px; display: contents; }
   .wm-ss-head .wm-session-identity > :is(svg, img) { margin: 0; }
-  .wm-ss-who { grid-area: 1 / 2; }
-  .wm-ss-head .wm-session-origin { grid-area: 2 / 2 / 3 / 4; }
-  .wm-ss-acts { grid-area: 1 / 3; gap: var(--wm-space-1); }
-  .wm-ss-acts .ant-btn { padding-inline: var(--wm-space-1); }
-}
-@media (min-width: 992px) and (max-width: 1060px) {
   .wm-ss-who { display: contents; }
   .wm-ss-who :is(.wm-ss-title, .wm-ss-rename) { grid-area: 1 / 2; }
   .wm-ss-who .wm-ss-sign { grid-area: 2 / 3; justify-self: end; }
-  .wm-ss-head .wm-session-origin { margin-right: 6em; }
+  .wm-ss-head .wm-session-origin { grid-area: 2 / 2 / 3 / 4; margin-right: 6em; }
+  .wm-ss-acts { grid-area: 1 / 3; gap: var(--wm-space-1); }
+  .wm-ss-title { gap: var(--wm-space-1); }
+  .wm-ss-acts .ant-btn, .wm-ss-title .ant-btn { padding-inline: var(--wm-space-1); }
+  .wm-ss-wide { display: none; }
 }
 /* 窗口最上面的「当前任务」：一件一行，放不下的截断，点了「看全」才折行。窗口里不够放时是它自己缩、自己滚，对话、输入框和「发出」一直留着 */
 .wm-ss-task { flex: 0 9 auto; display: flex; flex-direction: column; min-height: 41px; padding: var(--wm-space-1) var(--wm-space-4); border-bottom: 1px solid var(--wm-color-border); font-size: var(--wm-font-size-body-sm); }
@@ -2144,6 +2137,17 @@ body .ant-drawer-close { width: 32px; height: 32px; }
 .wm-hands > li > div > b { font-weight: var(--wm-font-weight-body-strong); }
 .wm-hands > li > div > span { color: var(--wm-state-ink); font-size: var(--wm-font-size-body-sm); }
 .wm-hands code { color: var(--wm-state-ink); font-size: var(--wm-font-size-subtitle); font-weight: var(--wm-font-weight-body-strong); letter-spacing: 0.08em; }
+/* 「重置」的小窗（components/ResetSession.tsx）：会动到什么摆成三行；要他看一眼的一句一条，按钮在右边。「先不重置」固定在最左，看完才出来的按钮不会跑到它底下 */
+.wm-reset-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--wm-space-2) var(--wm-space-4); margin: 0 0 var(--wm-space-3); }
+.wm-reset-facts > dt { color: var(--wm-color-text-secondary); }
+.wm-reset-facts > dd { margin: 0; overflow-wrap: anywhere; }
+.wm-reset-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2) var(--wm-space-3); margin-bottom: var(--wm-space-3); padding: var(--wm-space-2) var(--wm-space-3); color: var(--wm-color-text); }
+.wm-reset-note > span { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+/* 小窗里的卡片点不动，鼠标放上去不描边 */
+.ant-modal .wm-state-card:hover { box-shadow: none; }
+.wm-hands .wm-reset-was { max-height: 9em; overflow-y: auto; white-space: pre-wrap; }
+.wm-reset-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--wm-space-2); }
+.wm-reset-foot > span { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--wm-space-2); margin-left: auto; }
 body .ant-modal { --wm-modal-top: min(100px, 8vh); top: var(--wm-modal-top); }
 body .ant-modal.ant-modal .ant-modal-content { display: flex; flex-direction: column; max-height: calc(100vh - var(--wm-modal-top) - var(--wm-space-6)); }
 body .ant-modal.ant-modal .ant-modal-body { min-height: 0; margin: calc(-1 * var(--wm-space-1)) calc(-1 * var(--wm-space-6)); padding: var(--wm-space-1) var(--wm-space-6); overflow-y: auto; }

@@ -268,6 +268,8 @@
       "POST /api/node-sessions/permits  -> node-session.permit  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/model  -> node-session.model-look  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/model  -> node-session.model  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "GET /api/node-sessions/reset  -> node-session.reset-look  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "POST /api/node-sessions/reset  -> node-session.reset  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/rename  -> node-session.rename  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/watch  -> node-session.watch  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/watch-rounds  -> node-session.watch-rounds  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
@@ -979,6 +981,20 @@
           "owner"
         ],
         "why": "换模型只有属主本人能做：换了从下一次请求起就用新的，也成了那台给新会话用的默认"
+      },
+      {
+        "action": "node-session.reset-look",
+        "only": [
+          "owner"
+        ],
+        "why": "一个会话能不能重置、会动到什么只给属主本人看：里面有它的目标，和没放回去的话"
+      },
+      {
+        "action": "node-session.reset",
+        "only": [
+          "owner"
+        ],
+        "why": "重置会话只有属主本人能做：它的记录清空，只剩最近几轮的交接；智能体、替他说话的都没有这个口子"
       },
       {
         "action": "node-session.rename",

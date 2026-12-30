@@ -60,11 +60,11 @@ export function canOpenSeatSession(mine: unknown, team: Team, member: Member): b
 }
 
 /** status 为 0：没收到答复（断网、超时） */
-/** last：这一页要关了，关掉以后也要送到 */
-export async function call(url: string, signal: AbortSignal, body?: object, last = false) {
+/** last：这一页要关了，关掉以后也要送到；most：最多等多少毫秒 */
+export async function call(url: string, signal: AbortSignal, body?: object, last = false, most = body ? WRITE_MS : READ_MS) {
   try {
     const response = await fetch(url, {
-      credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(body ? WRITE_MS : READ_MS)]),
+      credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(most)]),
       ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}), keepalive: last,
       headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     });

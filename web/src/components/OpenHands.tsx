@@ -1,4 +1,4 @@
-/** 「开通换模型」「开通看文件」的小窗：这台要他点的几样各是什么、要对的短码、点到哪了。「允许」在那台自己的页面上点，点完回来这里自己就好，都开通了小窗自己收起来。
+/** 「开通换模型」「开通重置会话」「开通看文件」的小窗：这台要他点的几样各是什么、要对的短码、点到哪了。「允许」在那台自己的页面上点，点完回来这里自己就好，都开通了小窗自己收起来。
  *  要哪几样、问到哪了在 web/src/open-hands.ts；关了小窗，点了也照样算 */
 import { useEffect, useSyncExternalStore } from 'react';
 import { App, Button, Modal } from 'antd';
@@ -17,13 +17,20 @@ const NOW: Record<Wanted['state'], readonly [tone: string, sign: string, more?: 
   denied: ['broken', '没有允许', '在那边点了「拒绝」。'], gone: ['broken', '不算了', '十分钟没点，或者市场刚更新过，要再要一次。'], failed: ['broken', '没要成'],
 };
 
-/** where：哪一台；what：他来开的是哪一样；onClose：收起来 */
-export default function OpenHands({ node, where, what, onClose }: { node: string; where: string; what: Use; onClose: () => void }) {
-  const { message } = App.useApp(), all = useSyncExternalStore(opening.subscribe, () => opening.get(node));
+/** 他来开的是哪一样。换模型和重置会话是同一份委托，从哪边来的，小窗就叫哪个名字 */
+export type Purpose = Use | 'reset';
+const FILE = ['开通看文件', '开通了，刚才点的那个文件这就打开。'] as const;
+const FOR: Partial<Record<Purpose, readonly [title: string, done: string]>> = {
+  hands: ['开通换模型', '开通了。点「发出」旁边的模型名字，就能换。'], reset: ['开通重置会话', '开通了。'],
+  deputy: ['开通代办加轮', '开通了。开着「帮我盯」的会话轮数用完、有新成果时，会替你加 20 轮。'],
+};
+/** where：哪一台；what：他来开的是哪一样；onClose：收起来，done 是都开通了 */
+export default function OpenHands({ node, where, what, onClose }: { node: string; where: string; what: Purpose; onClose: (done: boolean) => void }) {
+  const { message } = App.useApp(), all = useSyncExternalStore(opening.subscribe, () => opening.get(node)), [title, word] = FOR[what] ?? FILE;
   const next = all.find(({ state }) => state === 'waiting'), done = all.length > 0 && all.every(({ state }) => state === 'approved');
-  const close = () => { opening.close(node); onClose(); };
-  useEffect(() => { if (done) { void message.success(what === 'hands' ? '开通了。点「发出」旁边的模型名字，就能换。' : what === 'deputy' ? '开通了。开着「帮我盯」的会话轮数用完、有新成果时，会替你加 20 轮。' : '开通了，刚才点的那个文件这就打开。', 6); close(); } }, [done]);
-  return <Modal open title={`${what === 'hands' ? '开通换模型' : what === 'deputy' ? '开通代办加轮' : '开通看文件'} · ${where}`} width={600} onCancel={close} footer={<>
+  const close = () => { opening.close(node); onClose(done); };
+  useEffect(() => { if (done) { void message.success(word, 6); close(); } }, [done]);
+  return <Modal open title={`${title} · ${where}`} width={600} onCancel={close} footer={<>
     <Button onClick={close}>{next ? '先不开' : '关掉'}</Button>
     <Button type="primary" href={next?.url} target="_blank" rel="noopener noreferrer" disabled={!next} data-testid="open-hands-go">去那台点「允许」</Button>
   </>}>

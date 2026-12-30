@@ -13,6 +13,8 @@
  *   POST /api/node-sessions/permits               答一个会话停下来问的：动手前问的那一步选一个（option，从网页上开的会话才有），让他选的几题一题一份（answers）。也只收亲手点的
  *   GET  /api/node-sessions/model?node&session    一个会话现在用哪个模型、能换成哪几个（services/session-model.ts）
  *   POST /api/node-sessions/model                 换一个。只收本人在页面上亲手点的
+ *   GET  /api/node-sessions/reset?node&session    一个会话现在能不能原地重置、会动到什么，上一次重置到哪一步了（services/session-reset.ts）
+ *   POST /api/node-sessions/reset                 重置它：清空记录，留最近几轮的交接。只收本人在页面上亲手点的，一个 request_id 只重置一次；有话排着的要写 queue：keep 放回去，drop 撤掉
  *   POST /api/node-sessions/rename                给会话改名（services/session-rename.ts）。只收本人在页面上亲手点的，一个 request_id 只改一次
  *   POST /api/node-sessions/watch                 开关会话的「帮我盯」（services/session-watches.ts）。只收市场属主本人在页面上亲手点的
  *   GET  /api/node-sessions/watch-rounds          看「帮我盯」替属主加轮数的记录（services/session-watches.ts），新的在前
@@ -34,6 +36,7 @@ import type { SessionAgentService } from '../services/session-agents.ts';
 import type { SessionDraftService } from '../services/session-drafts.ts';
 import { answersOf, openWhat, type SessionOpenService } from '../services/session-open.ts';
 import { modelChoice, type SessionModelService } from '../services/session-model.ts';
+import { waitingWords, type SessionResetService } from '../services/session-reset.ts';
 import { cleanRename, type SessionRenameService } from '../services/session-rename.ts';
 import type { SessionWatchService } from '../services/session-watches.ts';
 import type { OwnerHandsService } from '../services/owner-hands.ts';
@@ -55,7 +58,7 @@ async function give(req: express.Request, res: express.Response, { headers, flow
 }
 
 export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (req: express.Request) => boolean): void {
-  const sessions = () => svc<NodeSessionService>('nodeSessions'), drafts = () => svc<SessionDraftService>('sessionDrafts'), opening = () => svc<SessionOpenService>('sessionOpen'), models = () => svc<SessionModelService>('sessionModel'), renames = () => svc<SessionRenameService>('sessionRename'), files = () => svc<SessionFilesService>('sessionFiles');
+  const sessions = () => svc<NodeSessionService>('nodeSessions'), drafts = () => svc<SessionDraftService>('sessionDrafts'), opening = () => svc<SessionOpenService>('sessionOpen'), models = () => svc<SessionModelService>('sessionModel'), resets = () => svc<SessionResetService>('sessionReset'), renames = () => svc<SessionRenameService>('sessionRename'), files = () => svc<SessionFilesService>('sessionFiles');
   /** 认人：不是同源、没登录的在这里就回掉 */
   const route = (fn: (req: express.Request, person: string, res: express.Response) => Promise<{ ok: boolean; status?: number } | FileFlow>): express.RequestHandler =>
     (req, res, next) => { void (async () => {
@@ -175,13 +178,20 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
     return opening().answer(person, node, session, what, requestId, dsh ? undefined : browserOf(req, person));
   }));
 
-  /** 只有节点自己的 DSH 会话能换；别家的在它自己那里换 */
+  /** 换模型、重置只有节点自己的 DSH 会话能办；别家的在它自己那里办 */
   const dshOf = (v: unknown): string => { const id = sessionOf(v); if (!SESSION_ID.test(id)) throw new HttpError(400, 'session 写法不对', { code: 'session_invalid' }); return id; };
   app.get('/api/node-sessions/model', { action: 'node-session.model-look', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => models().look(person, nodeOf(req.query.node), dshOf(req.query.session))));
   app.post('/api/node-sessions/model', { action: 'node-session.model', kind: 'write', statusNotVerdict: JUDGED_HERE }, route((req, person) => {
     const body = bodyOf(req), node = nodeOf(body.node), session = dshOf(body.session), requestId = requestOf(body.request_id), choice = modelChoice(body);
     byHand(req, body, '换模型');
     return models().change(person, node, session, choice, requestId);
+  }));
+
+  app.get('/api/node-sessions/reset', { action: 'node-session.reset-look', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => resets().look(person, nodeOf(req.query.node), dshOf(req.query.session))));
+  app.post('/api/node-sessions/reset', { action: 'node-session.reset', kind: 'write', statusNotVerdict: JUDGED_HERE }, route((req, person) => {
+    const body = bodyOf(req), node = nodeOf(body.node), session = dshOf(body.session), requestId = requestOf(body.request_id), queue = waitingWords(body.queue);
+    byHand(req, body, '重置会话');
+    return resets().begin(person, node, session, queue, requestId);
   }));
 
   app.post('/api/node-sessions/rename', { action: 'node-session.rename', kind: 'write', statusNotVerdict: JUDGED_HERE }, route((req, person) => {
