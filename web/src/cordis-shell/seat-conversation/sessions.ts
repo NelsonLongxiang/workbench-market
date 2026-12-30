@@ -94,8 +94,10 @@ export interface SeatSnapshot {
   readonly left: number | null;
   /** 往前补读了几段，还没见到最近一次有人对它说的那句 */
   readonly long: boolean;
-  /** 停着，它的目标还没做完；blocked 是它自己说做不下去的 */
-  readonly goal: boolean | 'blocked';
+  /** 停着，它的目标还没做完；blocked 是它自己说做不下去的，round-limit 是窗口目标轮数用完 */
+  readonly goal: boolean | 'blocked' | 'round-limit';
+  /** 正在转的窗口目标轮数（can 含 goal 且 goal.state === 'active'） */
+  readonly activeGoal: { readonly rounds: number; readonly maxRounds: number } | null;
   /** 停着，说了它还没看的有几句：要等人再说一句，它才接着看 */
   readonly parked: number;
   /** 它停下来让他选的一次。摆不摆由页面定（setChoice） */
@@ -140,7 +142,7 @@ const FIRST: PageAsk = { limit: 40, chars: 2000 }, FILL = 3;
 const MOST = 600, KEEP = 200, WHOLE = 1000;
 
 /** 页面从别处知道的：它在不在干活、停没停（在等人的不算停）、歇没歇着（rests，对它说过的都该在记录里了）；at 是它的记录最后动过的时刻（它那台机器的钟），asked 是几时去问的（这个浏览器的钟），queued 是那台说它那里还排着几句 */
-export interface Standing { readonly running: boolean; readonly stopped: boolean; readonly rests?: boolean; readonly aborted?: true; readonly at?: number; readonly asked: number; readonly goal?: boolean | 'blocked'; readonly queued?: number }
+export interface Standing { readonly running: boolean; readonly stopped: boolean; readonly rests?: boolean; readonly aborted?: true; readonly at?: number; readonly asked: number; readonly goal?: boolean | 'blocked' | 'round-limit'; readonly activeGoal?: { readonly rounds: number; readonly maxRounds: number }; readonly queued?: number }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /** 同一件事，两次要的长短不一样：短的那份正好是长的那份的开头，也算一样 */
@@ -263,7 +265,7 @@ export function createSeatSessions<Scope>(options: {
     sessionId, pendingSubmissions: [], running: false, subagent: null, removed: false,
     openState: 'loading', openError: null, hasMore: false, historyWasPartial: false, loadingOlder: false,
     historyLoadStatus: 'idle', promptError: null, unsent: null, missed: null, empty: false, confirm: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false,
-    left: null, long: false, goal: false, parked: 0, choice: null, voice: null, receipt: null, readError: null,
+    left: null, long: false, goal: false, activeGoal: null, parked: 0, choice: null, voice: null, receipt: null, readError: null,
     queuedItems: [], canRecall: !!options.canRecall, cannotRecall: options.cannotRecall ?? null, recallingId: null, recallNotice: null, canImages: !!options.canImages,
   });
   const patch = (change: Partial<SeatSnapshot>) => snapshot.set({ ...snapshot.getSnapshot(), ...change });
@@ -300,8 +302,9 @@ export function createSeatSessions<Scope>(options: {
   const draw = () => {
     const entries = drawEvents(held, { more: next !== undefined, ends, sentAs, sentImages: eventImagePreviews, since }), end = entries.at(-2)?.event;
     const left = standing?.stopped && end?.type === LEFT ? end.seq : null;
-    const was = snapshot.getSnapshot(), at = tucked(), long = (was.long || (at > 0 && held[at].type === 'assistant/message' && !standing?.running)) && older() && !opened(held, next !== undefined, since), goal = standing?.stopped ? standing.goal ?? goalOpen(held) : false, parked = parkedNow();
-    if (was.left !== left || was.long !== long || was.goal !== goal || was.parked !== parked) patch({ left, long, goal, parked });
+    const was = snapshot.getSnapshot(), at = tucked(), long = (was.long || (at > 0 && held[at].type === 'assistant/message' && !standing?.running)) && older() && !opened(held, next !== undefined, since), goal = standing?.stopped ? standing.goal ?? goalOpen(held) : false, activeGoal = standing?.activeGoal ?? null, parked = parkedNow();
+    const activeSame = was.activeGoal?.rounds === activeGoal?.rounds && was.activeGoal?.maxRounds === activeGoal?.maxRounds;
+    if (was.left !== left || was.long !== long || was.goal !== goal || !activeSame || was.parked !== parked) patch({ left, long, goal, activeGoal, parked });
     const task = options.onTask && taskOf(held);
     if (task?.seq !== wrote?.seq || task?.offer !== wrote?.offer) options.onTask?.(wrote = task);
     const choice = options.onChoice && choiceIn(held);

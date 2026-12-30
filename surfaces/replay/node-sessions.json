@@ -163,7 +163,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "1058", "etag": "W/\"422-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "1458", "etag": "W/\"5b2-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "sessions": [
@@ -201,6 +201,18 @@
                       "options": [{ "key": "once", "kind": "allow_once", "name": "Allow" }, { "key": "no", "kind": "reject_once", "name": "Reject" }]
                     }
                   ],
+                  "at": 1790000060000
+                },
+                {
+                  "id": "codex:019b67d2-1071-70a6-b254-012345678901",
+                  "name": "合成 Codex 目标窗",
+                  "harness": "codex",
+                  "state": "idle",
+                  "can": ["read", "say", "stop", "steer", "queue", "goal"],
+                  "here": false,
+                  "machine": { "id": "m-synthetic", "name": "合成电脑", "seen_at": 1893455970000 },
+                  "goal": { "state": "active", "rounds": 1, "maxRounds": 20 },
+                  "said": { "text": "replay synthetic codex last words", "at": 1790000060000 },
                   "at": 1790000060000
                 }
               ],
@@ -2519,6 +2531,58 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "23", "etag": "W/\"17-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": { "ok": true, "rounds": [] }
+          }
+        },
+        {
+          "id": "window-goal-command",
+          "route": "POST /api/node-sessions/messages",
+          "class": "normal",
+          "what": "报了 can: goal 的窗口会话发 /goal pause：返回 delivered: command 与目标轮数",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] } },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/messages",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "codex:019b67d2-1071-70a6-b254-012345678901", "action": "queue", "text": "/goal pause", "own": true, "request_id": "replay-wg-pause" }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "115",
+              "etag": "W/\"73-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": { "ok": true, "delivered": "command", "done": true, "result": "目标停着，第 1/20 轮", "window": true, "replayed": false }
+          }
+        },
+        {
+          "id": "window-goal-unsupported",
+          "route": "POST /api/node-sessions/messages",
+          "class": "invalid",
+          "what": "没报 goal 的窗口会话发 /goal：市场自拒 409 no-goal",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] } },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/messages",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "claude-code:synthetic-1", "action": "queue", "text": "/goal 接着做", "own": true, "request_id": "replay-wg-nogoal" }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "113",
+              "etag": "W/\"71-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": { "ok": false, "status": 409, "code": "no-goal", "error": "这个窗口会话不支持目标，这句没有发出去。" }
           }
         }
       ]

@@ -225,7 +225,8 @@ const theyWithImages = (text, images, time, from = 'a2a-owner-proxy') => {
 function typeInto(row, { id, text, images, mode, speaker, browser, request_id: ask }, now) {
   const no = (status, code, more) => [status, { ok: false, code, error: 'nothing was typed', ...more }];
   if (!speaker) return no(403, 'owner-voice-required');
-  if (/^[/!]/.test(text)) return no(422, 'command');
+  const goalMatch = !images?.length ? /^\/(?:goal|目标)(?=$|\s)(.*)$/s.exec(String(text ?? '').trim()) : null;
+  if (/^[/!]/.test(text) && !(goalMatch && row.can.includes('goal'))) return no(422, 'command');
   if (!/^[\w-]{32,64}$/.test(browser?.id ?? '') || !browser.name || browser.name.length > 80) return no(400, 'browser');
   if (!row.can.includes('say')) return no(409, 'window', { why: row.mute });
   if (images?.length && !row.can.includes('image')) return [409, { ok: false, code: 'no-images', error: id.startsWith('codex:') ? 'Codex 收不了图' : '这个会话收不了图' }];
@@ -233,7 +234,41 @@ function typeInto(row, { id, text, images, mode, speaker, browser, request_id: a
   const why = barred(browser), how = why ? undefined : windows.shift();
   if (why) return no(...why);
   if (how === 'silent') return no(504, 'machine-silent');
+  if (how === 'command') return no(422, 'command');
   if (how && !['lost', 'gone', 'click'].includes(how)) return no(409, 'window', { why: how });
+  if (goalMatch && row.can.includes('goal')) {
+    const asked = goalMatch[1].trim(), cur = row.goal;
+    let result;
+    if (asked === 'pause' || asked === '停') {
+      if (!cur) result = { kind: 'error', text: '没有目标' };
+      else {
+        row.goal = { ...cur, state: 'stopped', why: 'paused' };
+        row.state = 'idle'; row.mtimeMs = now;
+        result = { kind: 'success', text: `目标停着，第 ${row.goal.rounds}/${row.goal.maxRounds} 轮` };
+      }
+    } else if (asked === 'resume') {
+      if (!cur) result = { kind: 'error', text: '没有目标' };
+      else if (cur.why === 'complete') result = { kind: 'error', text: `目标做完了，第 ${cur.rounds}/${cur.maxRounds} 轮` };
+      else {
+        const maxRounds = cur.rounds >= cur.maxRounds ? cur.rounds + 20 : cur.maxRounds;
+        row.goal = { state: 'active', rounds: cur.rounds, maxRounds };
+        row.state = 'working'; row.mtimeMs = now;
+        result = { kind: 'success', text: `目标在做，第 ${row.goal.rounds}/${row.goal.maxRounds} 轮` };
+      }
+    } else if (asked === '') {
+      result = { kind: 'success', text: cur ? `目标在做，第 ${cur.rounds}/${cur.maxRounds} 轮` : '没有目标' };
+    } else {
+      if (cur && cur.why !== 'complete') result = { kind: 'error', text: '已经有一个没做完的目标：先撤掉它，或者用 /goal edit 改' };
+      else {
+        row.goal = { state: 'active', rounds: 1, maxRounds: 20 };
+        row.state = 'working'; row.mtimeMs = now;
+        result = { kind: 'success', text: '目标在做，第 1/20 轮' };
+      }
+    }
+    const told = { ok: true, id, delivered: 'command', result, request_id: ask };
+    typed.set(ask, told);
+    return how === 'lost' ? (res) => res.destroy() : [200, told];
+  }
   // 打进窗口的，在它的记录里就是人说的一句。从网页上开的没有窗口：记录里写明是他本人，每次一变那台马上就报，清单上写的和窗口读到的是一样的
   const web = row.asksFirst !== undefined, line = Object.assign(theyWithImages(text, images, now, web ? { kind: 'user', speaker } : 'user'), { _said: ask, _at: now }), works = doing(id).state === 'working' || !!row.asks?.length, line_up = (web && held.get(id)) || [], busy = works || line_up.length > 0 || how === 'click';
   // 那一行写着能插（steer）、能排（queue）的，照他选的送；选的做不到，就照做得到的。没写的是 0.8.41 以前：不管选哪样都一样送，从网页上开的才说得出几时读

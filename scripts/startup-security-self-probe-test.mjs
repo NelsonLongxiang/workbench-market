@@ -106,7 +106,7 @@ async function fixture({nodeSessionsBroken=false,ownerVoiceBroken=false,openBrok
 {
  const f=await fixture({control:true});try{const initial=await(await fetch('http://127.0.0.1:'+f.port+'/api/health')).json();check('pending health does not claim pass',initial.self_probe.passed===false&&initial.self_probe.at===null);const result=await f.start();check('normal surfaces pass all enforced table rows',result.passed===true&&result.failed.length===0&&result.rows.length>0&&result.rows.every(r=>r.verdict==='pass'));
  const wire=result.rows.filter(r=>r.method!=='CHECK');
- check('indexed text capability is checked locally once',result.rows.length===wire.length+1&&result.rows.some(r=>r.method==='CHECK'&&r.id==='market.node-sessions.indexed-text'&&r.verdict==='pass'));
+ check('indexed text and window goal capabilities are checked locally once',result.rows.length===wire.length+2&&result.rows.some(r=>r.method==='CHECK'&&r.id==='market.node-sessions.indexed-text'&&r.verdict==='pass')&&result.rows.some(r=>r.method==='CHECK'&&r.id==='market.node-sessions.window-goal-gate'&&r.verdict==='pass'));
  check('all probe requests use actual loopback surface ports and fixed paths',f.requests.length===wire.length&&f.requests.every(r=>wire.some(x=>x.path.split('?')[0]===r.path)&&r.internal));
  check('write refusal probes and no-Origin contrast write zero rows',f.db.prepare('SELECT COUNT(*) n FROM workbenches').get().n===0);check('anonymous probes send no credentials or business args',f.requests.every(r=>!r.headers.authorization&&!r.headers.cookie&&!r.headers['x-admin-token']));check('per-row audit is self-probe and never contains private marker or payload',f.logs.length===result.rows.length&&f.logs.every(r=>r.source==='self-probe')&&!JSON.stringify(f.logs).includes(noAuth)&&!JSON.stringify(f.logs).includes('x-wm-self-probe'));check('ready service accepts ordinary traffic',(await fetch('http://127.0.0.1:'+f.port+'/business')).status===200);}finally{await f.close();}
 }
@@ -316,7 +316,7 @@ for(const nodeEnv of ['development','test']){
  const t0=Date.now(),r=await probe.run({market:server,gatewayOn:true,nodeEnv:'test'});
  const wire=r.rows.filter(x=>x.surface==='market'&&x.method!=='CHECK');
  check('a market surface that never listens still fails closed (bounded wait)',r.passed===false&&wire.length>0&&wire.every(x=>x.reason==='surface-not-listening')&&Date.now()-t0<15000);
- check('only the local indexed capability check can pass without a listening market',r.rows.filter(x=>x.surface==='market'&&x.verdict==='pass').map(x=>x.id).join()==='market.node-sessions.indexed-text');
+ check('only the local node-session capability checks can pass without a listening market',r.rows.filter(x=>x.surface==='market'&&x.verdict==='pass').map(x=>x.id).join()==='market.node-sessions.indexed-text,market.node-sessions.window-goal-gate');
 }
 {
  // The actual session_id strip is exercised by the real-index positive/mutation test; this fixture stays memory-only.

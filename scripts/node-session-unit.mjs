@@ -293,6 +293,20 @@ await test('首页上点一个回答，那台要他点「允许」：写明去�
   start(SILENT); assert.match((await done(pickAnswer('d1', 0, OWN))).text, UNSURE);
   start([200, { ok: true }]); assert.equal((await done(decideDraft('d1', 'drop'))).ok, true);
 });
+await test('窗口会话 /goal 命令：办成回 decision，办不了照实写，没报 goal 的回 409 no-goal', async () => {
+  start([200, { ok: true, delivered: 'command', done: true, result: '目标在做，第 1/20 轮', window: true, replayed: false }]);
+  assert.deepEqual(await done(sessionChannel('peer_a', fresh('codex:019b67d2-1071-70a6-b254-0123456789ab')).act(say('/goal 接着做', 'queue'), live())),
+    { ok: true, data: '目标在做，第 1/20 轮', decision: true });
+  start([200, { ok: true, delivered: 'command', done: true, result: 'the goal is paused, round 3/20', window: true, replayed: false }]);
+  assert.deepEqual(await done(sessionChannel('peer_a', fresh(WINDOW)).act(say('/goal pause', 'queue'), live())),
+    { ok: true, data: '目标停着，第 3/20 轮。', decision: true });
+  start([200, { ok: true, delivered: 'command', done: false, result: '已经有一个没做完的目标：先撤掉它，或者用 /goal edit 改', window: true, replayed: false }]);
+  assert.deepEqual(await done(sessionChannel('peer_a', fresh(WINDOW)).act(say('/goal 新目标', 'queue'), live())),
+    { ok: false, text: '已经有一个没做完的目标：先撤掉它，或者用 /goal edit 改', unavailable: false, answered: true });
+  start(no(409, 'no-goal'));
+  assert.deepEqual(await done(sessionChannel('peer_a', fresh(WINDOW)).act(say('/goal 接着做', 'queue'), live())),
+    { ok: false, text: '这个窗口会话不支持目标，这句没有发出去。', unavailable: false });
+});
 
 mock.timers.reset();
 console.log(`\nnode-session-unit: ${passed} 过 / ${failed} 败`);

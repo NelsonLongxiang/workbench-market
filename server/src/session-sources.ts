@@ -17,3 +17,10 @@ export function acceptsIndexedText(raw: Record<string, unknown>, id: string, mac
     (raw.delivery === undefined || raw.delivery === 'native') && Array.isArray(raw.can) &&
     raw.can.includes('say') && raw.can.includes('read');
 }
+
+/** 0.8.44 起：非 DSH 窗口会话报了 can: goal 且允许 say、未重号、未归档时，才在市场收口后保留 goal 能力；索引会话仍须满足 acceptsIndexedText。 */
+export function acceptsWindowGoal(raw: Record<string, unknown>, id: string, machine?: Record<string, unknown>): boolean {
+  if (raw.archived === true || raw.ambiguous === true) return false;
+  if (!Array.isArray(raw.can) || !raw.can.includes('say') || !raw.can.includes('goal')) return false;
+  return indexedReport(id) ? acceptsIndexedText(raw, id, machine) : true;
+}

@@ -50,7 +50,7 @@ import { changeModel, readModels } from '../session-model';
 import { cleanRenameInput, RENAME_NAME_MAX, renameSession } from '../session-rename';
 import { OPENERS, pathParts } from '../session-open';
 import { addPhrase, answeredBy, badgeOf, beside, choosing, countText, elsewhere, ENDLESS, far, filterRows, firstUp, fromWeb, goalLine, harnessCounts, harnessText, includesDsh, inPlace, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, movedAt, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteStopped, offerText, outsideRows, partOf, parts, pauseFirst, PHRASES, phrasesFor, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
-  pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toggleHarness, toneOf, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, watchCanNudge, watchLine, watchRoundLine, withPin, withSeen, wordsFor, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type SessionSift, type SessionWatch, type TaskSaid } from '../sessions-view';
+  pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toggleHarness, toneOf, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, watchCanNudge, watchLine, watchRoundLine, WINDOW_ENDLESS, withPin, withSeen, wordsFor, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type SessionSift, type SessionWatch, type TaskSaid } from '../sessions-view';
 import { letAskGo } from '../todo-send';
 import type { Todo } from '../todo-view';
 import { doneWithUndo } from '../undo-message';
@@ -470,7 +470,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
   </>;
 }
 
-function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, was, onRead, onActed, onStopped, onChoice, onTold, onSaid, asleep, onAsleep, onStop, onHalting, onFile, hold, drafts, onDrafted, words, onPlaced, fold, onFold }: Acts & { row: Row; onStop: (stop: (() => () => void) | null) => void; onHalting: (on: boolean) => void }) {
+function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, onTaken, why, was, onRead, onActed, onStopped, onChoice, onTold, onSaid, asleep, onAsleep, onStop, onHalting, onFile, hold, drafts, onDrafted, words, onPlaced, fold, onFold }: Acts & { row: Row; onStop: (stop: (() => () => void) | null) => void; onHalting: (on: boolean) => void }) {
   const { message } = App.useApp();
   const { show, close } = useDialog<ConversationStopParams>('dsh-conversation-stop');
   useEffect(() => () => close(), [close]);
@@ -491,8 +491,9 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
   useEffect(() => setHow(asking || windowHold ? 'steer' : 'queue'), [asking, windowHold]);
   const canRecall = row.can.includes('recall'), cannotRecall = noRecallText(row.cannot?.recall), canImage = row.can.includes('image');
   /** 说成了一句、停了一轮、窗口又读了一遍：清单里它的状态也马上再读，标题上写的和窗口里看到的是同一刻的 */
-  const acted = useRef(onActed), stopped = useRef(onStopped), drafted = useRef(onDrafted), told = useRef(onTold), spoke = useRef(onSaid), slept = useRef(onAsleep), choose = useRef<(words: string, was: string) => void>(undefined), latest = useRef(row), openHands = useRef(() => {}), files = row.can.includes('files');
+  const acted = useRef(onActed), taken = useRef(onTaken), stopped = useRef(onStopped), drafted = useRef(onDrafted), told = useRef(onTold), spoke = useRef(onSaid), slept = useRef(onAsleep), choose = useRef<(words: string, was: string) => void>(undefined), latest = useRef(row), openHands = useRef(() => {}), files = row.can.includes('files');
   acted.current = onActed;
+  taken.current = onTaken;
   stopped.current = onStopped;
   drafted.current = onDrafted;
   told.current = onTold;
@@ -509,7 +510,7 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
   const [task, setTask] = useState<TaskSaid>(), low = useLow();
   const { conversation, problem } = useConversation(box, row.key, async (dsh, container) => {
     const source = conversationDataSource(sessionChannel(row.node, row.id, fromWeb(row)));
-    const done = (r: SessionResult<string>) => { if (r.ok) { saidAt.current = Date.now(); acted.current(); } return r; };
+    const done = (r: SessionResult<string>) => { if (r.ok) { saidAt.current = Date.now(); if (r.decision && slow) taken.current(); else acted.current(); } return r; };
     const mounted = await dsh.mountConversation(container, {
       id: row.id, name: row.name, slow, shelf: unseenIn(me, row.key), standing: standing.current, desk, onTask: setTask, onChoice: (choice) => onChoice(latest.current, choice), onChoose: (words, was) => choose.current?.(words, was), files, onFile: (file) => onFile(latest.current, file), canRecall: latest.current.can.includes('recall'), cannotRecall: noRecallText(latest.current.cannot?.recall), onRecalled: () => acted.current(), images: latest.current.can.includes('image'),
       // 能从这里换模型的，只有节点自己的 DSH 会话。没成的，多半是委托刚在那台上收回了：马上再读一遍，换回「开通换模型」的按钮
@@ -550,12 +551,12 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
         },
       },
       confirmStop: () => new Promise((yes) => { show({ confirm: async () => yes(true), cancel: () => yes(false) }); }),
-      plan: (text) => pauseFirst(text, latest.current.goal),
+      plan: (text) => pauseFirst(text, !far(latest.current) || latest.current.can.includes('goal') ? latest.current.goal : null),
     });
     readAt.current = Date.now(); acted.current();
     return mounted;
   });
-  useEffect(() => { conversation?.setStanding(standing.current); }, [conversation, row.state, row.at, row.asked, row.waiting?.length, asleep]);
+  useEffect(() => { conversation?.setStanding(standing.current); }, [conversation, row.state, row.at, row.asked, row.waiting?.length, row.goal?.state, row.goal?.why, row.goal?.rounds, row.goal?.maxRounds, row.can.includes('goal'), asleep]);
   useEffect(() => { conversation?.setFiles(files); }, [conversation, files]);
   useEffect(() => { conversation?.setRecall(canRecall, cannotRecall); }, [conversation, canRecall, cannotRecall]);
   useEffect(() => { conversation?.setImages(canImage); }, [conversation, canImage]);
@@ -593,7 +594,7 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
     if (recent.current.at(-1)?.seq !== was || Date.now() - listedAt.current >= 5_000) { listedAt.current = Date.now(); acted.current(); }
   }, 2_000, conversation !== null);
   /** 目标的事只认他本人的话。那台认的（voice 是 true）就放进输入框；当代办的（false），复制好，到它自己的 DSH 里说；还不知道的不给 */
-  const more = useSyncExternalStore(onState, () => conversation && wordsFor(row, !!conversation.state.getSnapshot().goal, asleep)), called = more === ENDLESS ? '让它自己一直做' : '再加 20 轮，接着做';
+  const more = useSyncExternalStore(onState, () => conversation && wordsFor(row, !!conversation.state.getSnapshot().goal, asleep)), called = more === ENDLESS || more === WINDOW_ENDLESS ? '让它自己一直做' : '再加 20 轮，接着做';
   const [copied, setCopied] = useState<boolean>();
   /** 旁边开着文件、窗口又矮的，只摆头两句现成话（index.css 的 .wm-ss-say），点了「更多」才都摆出来 */
   const [every, setEvery] = useState(false);
@@ -602,7 +603,7 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, why, 
   /** 还没说过话的，给头一句的现成话 */
   const blank = useSyncExternalStore(onState, () => !!conversation?.state.getSnapshot().empty);
   /** 点一下就填进输入框的现成话：还没动过的换成新点的这句 */
-  const ready = [DONE, ...PHRASES, ...OPENERS, ENDLESS, MORE_ROUNDS, ...taskWords(task), ...taskWords(row.asks?.task)];
+  const ready = [DONE, ...PHRASES, ...OPENERS, ENDLESS, WINDOW_ENDLESS, MORE_ROUNDS, ...taskWords(task), ...taskWords(row.asks?.task)];
   const put = (words: string) => conversation?.edit((draft) => addPhrase(draft, words, ready));
   /** 停不了它的，去哪停 */
   const there = says && !row.can.includes('stop') ? noStopText(row.cannot?.stop) : undefined;
