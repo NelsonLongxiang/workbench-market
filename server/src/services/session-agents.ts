@@ -55,7 +55,7 @@ export const noSecrets = (text: string): string => text.replace(SECRET, '［遮�
 
 const iso = (ms: unknown): string | undefined => (typeof ms === 'number' ? new Date(ms).toISOString() : undefined);
 /** 从前往后装，装满为止；一条就装不下的也给这一条 */
-function fitting<T>(all: readonly T[]): T[] {
+export function fitting<T>(all: readonly T[]): T[] {
   let left = ANSWER_MAX;
   const end = all.findIndex((x, n) => (left -= Buffer.byteLength(JSON.stringify(x), 'utf8') + 1) < 0 && n > 0);
   return end < 0 ? [...all] : all.slice(0, end);

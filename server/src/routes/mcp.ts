@@ -24,6 +24,7 @@ import { buildGrantView, collectScopedWorkbenchIds, type YglUpstreamTool } from 
 import { SEAT_SUBJECT_PREFIX } from '../services/seat-tokens.ts';
 import { DELEGATED_ONLY_NAMES } from '../delegated-tools.ts';
 import { SESSION_AGENT_TOOLS } from '../session-agent-mcp-tools.ts';
+import { OWNER_LESSON_TOOLS } from '../owner-lesson-mcp-tools.ts';
 import { isSystemAdminOnly } from '../admin-tier.ts';
 import { actorPrincipal, requestPerson } from '../request-person.ts';
 import { isActivePerson } from '../work-item-access.ts';
@@ -131,16 +132,17 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
     res.json({ ok: true, upstreams: clean.map((u) => ({ prefix: u.prefix, kind: u.kind ?? 'http', url: u.url, ygl_home: u.ygl_home, enabled: u.enabled !== false, ...(u.kind === 'ygl-trees' ? { allowed_tools: u.allowed_tools } : {}) })) });
   });
 
-  /** 看得到各节点会话、能对会话说话的几个：要登录着的属主本人才给得出去。系统管理员、管理口令都不行，他们自己也看不了会话，不能先给出去再借它的令牌看 */
+  /** 看得到各节点会话、能对会话说话的，和读他的选择、写他的经验的：要登录着的属主本人才给得出去。系统管理员、管理口令都不行，他们自己也看不了，不能先给出去再借它的令牌看 */
+  const OWNER_GIVEN: ReadonlySet<string> = new Set([...SESSION_AGENT_TOOLS, ...OWNER_LESSON_TOOLS]);
   const ownerMustGive = (added: string[], actor: string): string[] => {
     const by = actorPrincipal(actor);
-    return by && isActivePerson(by) && svc<GrantService>('grants').isOwner(by) ? [] : added.filter((t) => SESSION_AGENT_TOOLS.has(t));
+    return by && isActivePerson(by) && svc<GrantService>('grants').isOwner(by) ? [] : added.filter((t) => OWNER_GIVEN.has(t));
   };
-  const OWNER_GIVES = '看得到各节点的会话、能对会话说话的工具，只有市场属主本人登录了才能给出去';
+  const OWNER_GIVES = '进会话的工具，读属主的选择、写他的经验的工具，只有市场属主本人登录了才能给出去';
   /** 同一条规矩登记给统一判定：这一次要新给出去的里有那几个的，按只认属主的动作判。会话原来就有的不算 */
-  const givesSessions = (sessionId: number, wanted: unknown): boolean => {
+  const givesHis = (sessionId: number, wanted: unknown): boolean => {
     const held = parseToolList((svc<McpService>('mcp').sessionById(sessionId) as { grants: string } | undefined)?.grants ?? '[]');
-    return Array.isArray(wanted) && wanted.some((t) => SESSION_AGENT_TOOLS.has(t) && !held.includes(t));
+    return Array.isArray(wanted) && wanted.some((t) => OWNER_GIVEN.has(t) && !held.includes(t));
   };
   /** 编号从地址里取：拒绝经错误处理返回时，req.params 已经不是这条路由的了 */
   const numberIn = (req: express.Request): number => Number(/\/(\d+)\//.exec(req.originalUrl)?.[1]);
@@ -218,7 +220,7 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
   });
 
   app.put('/api/mcp/sessions/:id/grants', { action: 'mcp.grants-update', kind: 'admin',
-    refine: [{ action: 'mcp.grants-update-sessions', kind: 'admin', why: '新给出去的里有进会话的工具：只有登录着的属主本人给得出去', when: (req) => givesSessions(numberIn(req), req.body?.grants) }] }, (req, res, next) => {
+    refine: [{ action: 'mcp.grants-update-sessions', kind: 'admin', why: '新给出去的里有进会话的，或者读他的选择、写他的经验的工具：只有登录着的属主本人给得出去', when: (req) => givesHis(numberIn(req), req.body?.grants) }] }, (req, res, next) => {
     if (!adminGuard(req, res)) return;
     const id = Number(req.params.id);
     const sess = svc<McpService>('mcp').sessionById(id);
@@ -319,7 +321,7 @@ export function registerMcpRoutes(app: HttpService, deps: McpDeps): void {
 
   // 批准 = 申请的工具并入会话 grants（并集）+ 改申请状态 + 审计行，同一事务；已吊销会话不能批
   app.post('/api/mcp/access-requests/:id/approve', { action: 'mcp.access-approve', kind: 'decide',
-    refine: [{ action: 'mcp.access-approve-sessions', kind: 'decide', why: '申请的里有进会话的工具：只有登录着的属主本人批得了', when: (req) => { const r = svc<McpService>('mcp').accessRequestById(numberIn(req)) as AccessRequestRow | undefined; return !!r && givesSessions(r.session_id, parseToolList(r.tools)); } }] }, (req, res, next) => {
+    refine: [{ action: 'mcp.access-approve-sessions', kind: 'decide', why: '申请的里有进会话的，或者读他的选择、写他的经验的工具：只有登录着的属主本人批得了', when: (req) => { const r = svc<McpService>('mcp').accessRequestById(numberIn(req)) as AccessRequestRow | undefined; return !!r && givesHis(r.session_id, parseToolList(r.tools)); } }] }, (req, res, next) => {
     if (!adminGuard(req, res)) return;
     // MCP 工具都在业务域：批准访问申请只给完整的管理员，系统管理员不行（不能先建会话、再替它申请、自己批）
     if (isSystemAdminOnly(req)) return void res.status(403).json({ error: 'system_admin_business_tools', message: 'MCP 工具都碰业务：系统管理员不能批准访问申请，要属主或完整的管理员' });

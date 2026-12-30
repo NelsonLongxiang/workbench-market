@@ -808,6 +808,12 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-kn-body th, .wm-kn-body td { padding: var(--wm-space-1) var(--wm-space-3); border: 1px solid var(--wm-color-border); text-align: left; vertical-align: top; }
 .wm-kn-body th { background: var(--wm-color-page); font-weight: var(--wm-font-weight-body-strong); white-space: nowrap; }
 .wm-kn-panel-head { display: flex; justify-content: flex-end; margin-bottom: var(--wm-space-2); }
+.wm-kn-panel-head:has(> [data-back]) { justify-content: flex-start; }
+/* 属主有七格：放大到 125% 也只占两行，清单多露出一条。三位数加四个字要写得下，所以边距收紧、不带箭头 */
+.wm-kn-tiles .wm-tiles-box { margin-bottom: 0; }
+.wm-kn-tiles .wm-tiles { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.wm-kn-tiles .wm-tile { padding-inline: var(--wm-space-3); }
+.wm-kn-tiles .wm-tile-go { display: none; }
 /* 长清单的摘要只用 CSS 截断。antd 的 ellipsis 会给每一行量一次是否截断，每量一次整页重排一次：
    500 行要重排一千多次，慢的机器上主线程卡一分钟，右栏也就一直停在加载。 */
 .wm-clamp-1 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -846,6 +852,19 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-kn-choice-picked-line { font-size: var(--wm-font-size-body); }
 .wm-kn-choice-custom { display: flex; flex-direction: column; gap: var(--wm-space-1); }
 .wm-kn-choice-custom-body { white-space: pre-wrap; word-break: break-word; }
+/* 经验库「我的经验」：左边一条一张卡片，底色说它在哪一档，和会话页同一套（.wm-state）；右边每一次选择整块都能点 */
+.wm-ls-list { display: grid; gap: var(--wm-space-2); margin: 0; padding: 0; list-style: none; }
+.wm-ls-list > li { min-width: 0; }
+.wm-ls-row, .wm-ls-from { display: grid; gap: var(--wm-space-1); width: 100%; box-sizing: border-box; padding: var(--wm-space-2) var(--wm-space-3); color: var(--wm-color-text); font: inherit; text-align: left; cursor: pointer; }
+.wm-ls-row { border: 0; background: transparent; }
+.wm-ls-from { border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-md); }
+.wm-ls-from:hover { border-color: var(--wm-color-primary); color: var(--wm-color-text); }
+.wm-ls-from-head { display: flex; align-items: center; gap: var(--wm-space-2); min-width: 0; }
+.wm-ls-from-head > b { flex: 1; min-width: 0; }
+.wm-ls-row > .wm-ls-from-head { align-items: start; }
+.wm-ls-row .wm-caption, .wm-ls-from .wm-caption { color: var(--wm-color-text-secondary); }
+.wm-ls-head { display: flex; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-2) var(--wm-space-3); border: 1px solid var(--wm-state); border-radius: var(--wm-radius-md); background: var(--wm-state-bg); }
+.wm-ls-head > .ant-btn { flex: none; margin-left: auto; }
 /* 答复卡上「记成经验」那一块：勾选默认收着，勾上才展开三项，竖着排（驾驶舱右栏窄也放得下） */
 .wm-remember-vis { display: flex; flex-direction: column; gap: var(--wm-space-1); } /* 谁能看三个选项一律竖排：驾驶舱右栏窄也一行一个，和 /attention 一致 */
 .wm-remember-label { display: block; margin-bottom: var(--wm-space-1); color: var(--wm-color-text-secondary); }

@@ -2,21 +2,23 @@
  *  数据来自 GET /api/knowledge（#717，只含这个人看得到的，新的在前）。顶上那一句照原型；下面按四类筛（地址带 ?k=），一条一行，点了看详情。
  *  这个实例没接上经验库的来源：中性地说「经验库未接入」；经验库还没同步成过：整页说「还在准备」；最近一轮没同步上：列表照常，上面轻提示可能不是最新的。读不到按状态码说（knowledge-view.ts 的 problemOf）。
  *  条目的编号只用在地址里，不写在页面的字上。 */
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Card, Empty, Grid, List, Skeleton, Space, Tag, theme, Typography } from 'antd';
 import FilterTiles, { type Tile, type TileTone } from '../../components/FilterTiles';
 import { KnowledgeBody } from './KnowledgeItem';
 import OwnerChoicesPanel from './OwnerChoicesPanel';
-import { AppstoreOutlined, BookOutlined, BulbOutlined, CheckOutlined, CheckSquareOutlined, SafetyOutlined } from '@ant-design/icons';
+import OwnerLessonsPanel from './OwnerLessonsPanel';
+import { AppstoreOutlined, BookOutlined, BulbOutlined, CheckOutlined, CheckSquareOutlined, CompassOutlined, SafetyOutlined } from '@ant-design/icons';
 import WmPage from '../../components/WmPage';
 import RelTime from '../../components/RelTime';
-import { getKnowledge, getOwnerChoices, getProjectDepts } from '../../api';
+import { getAuthMe, getKnowledge, getOwnerChoices, getOwnerLessons, getProjectDepts } from '../../api';
 import {
   KNOWLEDGE_EMPTY, KNOWLEDGE_INTRO, KNOWLEDGE_KINDS, SOURCE_DEGRADED, SOURCE_NOT_CONNECTED, SOURCE_NOT_READY, asList, emptyKindText, itemsOf, kindLabel, problemOf, statusOf, tabFromQuery,
   type KnowledgeKind, type KnowledgeTab,
 } from '../../knowledge-view';
 import { asChoiceList } from '../../owner-choices-view';
+import { asLessons, inGroup, type Lesson } from '../../owner-lessons-view';
 
 export const KIND_ICON: Record<KnowledgeKind, ReactNode> = { claim: <SafetyOutlined />, kb: <BookOutlined />, skill: <BulbOutlined />, verify: <CheckOutlined /> };
 const KIND_COLOR: Record<string, string> = { claim: 'green', kb: 'blue', skill: 'purple', verify: 'cyan' };
@@ -25,7 +27,7 @@ const TONE_COLOR: Record<string, string | undefined> = { success: 'success', err
 export const statusTag = (status: string | null) => { const s = statusOf(status); return s ? <Tag color={TONE_COLOR[s.tone]} data-testid="kn-item-status">{s.text}</Tag> : null; };
 
 type State = { query: string; phase: 'ok'; data: ReturnType<typeof asList> } | { query: string; phase: 'error'; status: number };
-type PageTab = KnowledgeTab | 'choices';
+type PageTab = KnowledgeTab | 'choices' | 'lessons';
 
 /** 汇总格每类的一句提示（研究 10.2 R4）：短，一行放得下 */
 const KIND_HINT: Record<KnowledgeKind, string> = { claim: '复核过的结论', kb: '拍过板的取舍', skill: '公司的标准做法', verify: '数据规范检查' };
@@ -40,9 +42,9 @@ export default function Knowledge() {
   const tone = { success: ['var(--wm-color-success-bg)', 'var(--wm-color-success)'], info: ['var(--wm-color-info-bg)', 'var(--wm-color-info)'], purple: [token['purple-1'], token['purple-6']] } as const;
   const [q, setQ] = useSearchParams();
   const rawK = q.get('k');
-  const isChoicesTab = rawK === 'choices';
+  const own = rawK === 'choices' || rawK === 'lessons' ? rawK : null;
   const tab: KnowledgeTab = tabFromQuery(rawK);
-  const pageTab: PageTab = isChoicesTab ? 'choices' : tab;
+  const pageTab: PageTab = own ?? tab;
   const cursor = q.get('cursor') ?? '';
   const [retry, setRetry] = useState(0);
   const query = String(retry) + ':' + tab + ':' + cursor;
@@ -58,6 +60,17 @@ export default function Knowledge() {
     });
     return () => { live = false; };
   }, []);
+  // 「我的经验」只给市场属主本人：不是他就不去读。切到这一页时悄悄重读一遍；删掉、放回来的那一条照应答换上，在路上的旧应答不要了
+  const [owner, setOwner] = useState<boolean | null>(null);
+  useEffect(() => { let live = true; void getAuthMe().then((m) => { if (live) setOwner(!!m?.authenticated && !!m.roles?.some((r) => r.id === 'owner')); }, () => { if (live) setOwner(false); }); return () => { live = false; }; }, []);
+  const [lessons, setLessons] = useState<{ status: number | null; all: readonly Lesson[] }>({ status: null, all: [] });
+  const round = useRef(0);
+  const readLessons = useCallback(async (): Promise<void> => {
+    const n = ++round.current, r = await getOwnerLessons();
+    if (n === round.current) setLessons((was) => (r.status === 200 ? { status: 200, all: asLessons(r.body) } : was.status === 200 ? was : { status: r.status, all: [] }));
+  }, []);
+  const putLesson = useCallback((x: Lesson) => { round.current += 1; setLessons((was) => ({ ...was, all: was.all.map((y) => (y.id === x.id ? x : y)) })); }, []);
+  useEffect(() => { if (owner && (own === 'lessons' || !round.current)) void readLessons(); }, [owner, own, readLessons]);
 
   const go = (category: PageTab, key?: string | null) => {
     setQ({ ...(category === 'all' ? {} : { k: category }), ...(key ? { cursor: key } : {}) });
@@ -75,9 +88,11 @@ export default function Knowledge() {
   const wide = !!Grid.useBreakpoint().lg;
   const firstKey = s?.phase === 'ok' ? itemsOf(s.data.items, tab)[0]?.key : undefined;
   const sel = wide ? (q.get('item') || firstKey || null) : null;
-  const selectedChoice = q.get('choice') || null;
+  const selectedChoice = q.get('choice') || null, selectedLesson = q.get('lesson') || null;
   const pick = useCallback((key: string) => setQ((prev) => { const next = new URLSearchParams(prev); next.set('item', key); return next; }, { replace: true }), [setQ]);
-  const pickChoice = useCallback((id: string) => setQ((prev) => { const next = new URLSearchParams(prev); next.set('k', 'choices'); next.set('choice', id); return next; }, { replace: true }), [setQ]);
+  // 自己换了一条、翻了页，就不再是从哪条经验点过来的那一次
+  const pickChoice = useCallback((id: string | null) => setQ({ k: 'choices', ...(id ? { choice: id } : {}) }, { replace: true }), [setQ]);
+  const pickLesson = useCallback((id: string) => setQ({ k: 'lessons', lesson: id }, { replace: true }), [setQ]);
   // 标题仍是链接：两栏时直接点只选中不跳走，按住 Ctrl、⌘ 或中键照样新开一页
   const plainClick = (e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; preventDefault: () => void }) => {
     if (wide && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) e.preventDefault();
@@ -93,6 +108,7 @@ export default function Knowledge() {
     label: '我的选择',
     hint: '每次选定与拍板',
   } : null;
+  const mine: Tile[] = [...(choicesTile ? [choicesTile] : []), ...(lessons.status === 200 ? [{ key: 'lessons', icon: <CompassOutlined />, tone: 'success' as const, count: inGroup(lessons.all, 'use').length, label: '我的经验', hint: '从我的选择总结' }] : [])];
 
   const kinds = <List size="small" dataSource={KNOWLEDGE_KINDS} rowKey="key" renderItem={(k) => (
     <List.Item data-testid="kn-kind" data-kind={k.key}>
@@ -104,7 +120,7 @@ export default function Knowledge() {
   )} />;
 
   const hasKnowledgeItems = s?.phase === 'ok' && s.data.source !== 'not_connected' && s.data.source !== 'not_ready' && s.data.counts.all > 0;
-  const fullWidth = isChoicesTab || hasKnowledgeItems;
+  const fullWidth = own !== null || hasKnowledgeItems;
 
   const buildTiles = (): Tile[] => {
     if (hasKnowledgeItems && s?.phase === 'ok') {
@@ -112,27 +128,29 @@ export default function Knowledge() {
       return [
         { key: 'all', icon: <AppstoreOutlined />, tone: 'neutral', count: counts.all, label: '全部', hint: '各类都在' },
         ...KNOWLEDGE_KINDS.map((k) => ({ key: k.key, icon: KIND_ICON[k.key], tone: TILE_TONE[k.tone], count: counts[k.key], label: k.label, hint: KIND_HINT[k.key] })),
-        ...(choicesTile ? [choicesTile] : []),
+        ...mine,
       ];
     }
-    if (choicesTile) {
+    if (mine.length > 0) {
       return [
         { key: 'all', icon: <AppstoreOutlined />, tone: 'neutral', count: 0, label: '经验库', hint: '沉淀下来的四类' },
-        choicesTile,
+        ...mine,
       ];
     }
     return [];
   };
 
   let body: ReactNode;
-  if (isChoicesTab) {
+  if (own) {
     const tiles = buildTiles();
     body = (
       <Space direction="vertical" size={16} className="wm-w-full">
         {tiles.length > 0 && (
-          <FilterTiles testid="kn-tabs" label="按类看" value="choices" onChange={(k) => go(k === 'choices' ? 'all' : k as PageTab)} tiles={tiles} />
+          <div className="wm-kn-tiles"><FilterTiles testid="kn-tabs" label="按类看" value={own} onChange={(k) => go(k === own ? 'all' : k as PageTab)} tiles={tiles} /></div>
         )}
-        <OwnerChoicesPanel selectedId={selectedChoice} onSelect={pickChoice} onCountChange={setChoicesCount} />
+        {own === 'choices'
+          ? <OwnerChoicesPanel selectedId={selectedChoice} onSelect={pickChoice} onCountChange={setChoicesCount} from={selectedLesson} />
+          : <OwnerLessonsPanel status={owner === false ? 403 : lessons.status} all={lessons.all} selectedId={selectedLesson} onSelect={pickLesson} onChange={putLesson} onRetry={() => void readLessons()} />}
       </Space>
     );
   } else if (!s) {
@@ -151,7 +169,7 @@ export default function Knowledge() {
     const tiles = buildTiles();
     body = tiles.length > 0
       ? <Space direction="vertical" size={16} className="wm-w-full">
-          <FilterTiles testid="kn-tabs" label="按类看" value="all" onChange={(k) => go(k as PageTab)} tiles={tiles} />
+          <div className="wm-kn-tiles"><FilterTiles testid="kn-tabs" label="按类看" value="all" onChange={(k) => go(k as PageTab)} tiles={tiles} /></div>
           {emptyCard}
         </Space>
       : emptyCard;
@@ -188,7 +206,7 @@ export default function Knowledge() {
     const column = <Space direction="vertical" size={16} className="wm-w-full">{list}{pager}</Space>;
     body = <Space direction="vertical" size={16} className="wm-w-full">
       {source === 'degraded' && <Alert type="info" showIcon data-testid="kn-degraded" message={SOURCE_DEGRADED} />}
-      <FilterTiles testid="kn-tabs" label="按类看" value={pageTab} onChange={(k) => go(k === pageTab && k !== 'all' ? 'all' : k as PageTab)} tiles={tiles} />
+      <div className="wm-kn-tiles"><FilterTiles testid="kn-tabs" label="按类看" value={pageTab} onChange={(k) => go(k === pageTab && k !== 'all' ? 'all' : k as PageTab)} tiles={tiles} /></div>
       {wide && shown.length > 0 && sel
         ? <div className="wm-one wm-wi" data-testid="kn-workspace">
           <div className="wm-wi-list">{column}</div>
@@ -205,7 +223,7 @@ export default function Knowledge() {
 
   return <WmPage extra={canProjects ? <Link to="/knowledge/projects" data-testid="kn-projects-link"><Button type="text" size="small">项目对应的领域</Button></Link> : undefined}>
     <Typography.Paragraph className="wm-page-intro wm-reading" data-testid="kn-intro">{KNOWLEDGE_INTRO}</Typography.Paragraph>
-    {/* 有内容或看「我的选择」时宽屏两栏铺满；读取中、出错、没接上这些状态照旧放在阅读宽度里 */}
+    {/* 有内容、看「我的选择」「我的经验」时宽屏两栏铺满；读取中、出错、没接上这些状态照旧放在阅读宽度里 */}
     {fullWidth ? body : <div className="wm-reading">{body}</div>}
   </WmPage>;
 }

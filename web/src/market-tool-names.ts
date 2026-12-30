@@ -52,6 +52,12 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
     session_watch_note: '记下盯会话这一趟看了什么',
     session_watch_add_rounds: '替属主给帮我盯会话加 20 轮',
   } },
+  { key: 'lesson', title: '属主的选择和经验', note: '读属主做过的选择，写成经验，再拿后来的选择判它准不准。只有属主本人给得出去，「全部一起」不带它', byOwner: true, says: {
+    owner_choice_list: '读属主做过的选择',
+    owner_lesson_list: '查属主的经验',
+    owner_lesson_write: '把几次选择写成一条经验',
+    owner_lesson_judge: '拿后来的选择判经验准不准',
+  } },
   { key: 'design', title: '设计规范', note: '页面该怎么做的那一份', says: {
     design_standard: '读设计规范',
   } },

@@ -90,7 +90,7 @@ try {
   ok('零授权会话 access_info 可调', !info.isError && info.payload?.session === 'agent-bare', info.text.slice(0, 120));
   const catalog = info.payload?.catalog ?? [];
   const adminTools = (await call('GET', '/api/mcp/tools', null, AT)).body ?? [];
-  ok('目录与注册表一致，共 54 个工具', catalog.length === 54 && adminTools.length === 54, `catalog=${catalog.length} admin=${adminTools.length}`);
+  ok('目录与注册表一致，共 58 个工具', catalog.length === 58 && adminTools.length === 58, `catalog=${catalog.length} admin=${adminTools.length}`);
   ok('目录每项带 name/description/category/granted', catalog.every((t) => t.name && typeof t.description === 'string' && ['read', 'write', 'admin'].includes(t.category) && typeof t.granted === 'boolean'));
   ok('零授权：只有免授权的十四个 granted=true', catalog.filter((t) => t.granted).map((t) => t.name).sort().join() === 'access_info,access_request,invoke,knowledge_tree_get,knowledge_tree_propose_branch,knowledge_tree_search,knowledge_tree_write,result_read,session_draft_list,session_draft_put,session_draft_withdraw,skill_read,skill_search,skills_list');
   ok('类别标注：app_data_list=read · app_data_submit=write · workbench_register=admin',

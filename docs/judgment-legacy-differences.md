@@ -316,6 +316,7 @@
 | 智能体替属主拟好的话：看在等他发的、不用了、点错了要回来（`node-session.draft-list`、`node-session.draft-decide`） | 属主本人 | 用不用只有他能定；发出去走的是上面「说一句」那一条。放草稿不在这里：那是智能体的 MCP 工具，按工具授予。2026-12-26 新增的动作，不是存量差异 |
 | 智能体用自己的名字对会话说过哪些话（`node-session.says`） | 属主本人 | 话里是各处的业务内容。看清单、读、说不在这里：那是智能体的 MCP 工具，只有登录着的属主本人能授予。2026-12-27 新增的动作，不是存量差异 |
 | 能在哪开会话、开一个或者把关掉的接着用、答会话停下来问的：动手前问的那一步、让他选的几题（`node-session.open-list`、`node-session.open`、`node-session.permit`） | 属主本人 | 开出来的会话能在那台电脑上改文件、跑命令，批了的它就照做，答了的就当是他选的。写的两样还只收他在页面上亲手点的，智能体没有口子。2026-12-27 新增的动作，不是存量差异 |
+| 从属主的选择里总结出来的经验：看、删掉一条或放回来（`knowledge.lessons`、`knowledge.lesson-remove`） | 属主本人 | 每一条都带着他选了什么、写了什么；删过的那一类智能体不能再写，所以只有他能删。写一条、判一条不在这里：那是智能体的 MCP 工具，只有登录着的属主本人能授予。2026-12-30 新增的动作，不是存量差异 |
 
 ### 按请求细分的动作
 
@@ -327,4 +328,4 @@
 | SOP 发布、下架 | 任务中心这个台是 `sop.publish-task-center` / `sop.deprecate-task-center` | 只有这个台的发布、下架要管理员，别的只过写请求总门 |
 | 台切版本、删台 | 任务中心元台是 `app.rollback-task-center` / `app.delete-task-center` | 只有这个台要管理员，别的只过写请求总门 |
 | 设置管理口令 | 还没设过时是 `admin-token.first-set` | 首次设置的规则和修改不一样 |
-| 给 MCP 会话授工具、批准它的申请 | 新给出去的里有进会话的工具（`session_list`、`session_read`、`session_say`）时是 `mcp.grants-update-sessions` / `mcp.access-approve-sessions` | 这几个只有登录着的属主本人给得出去，别的工具照旧是完整的管理员都行。2026-12-27 新增，不是存量差异 |
+| 给 MCP 会话授工具、批准它的申请 | 新给出去的里有进会话的工具（`session_list`、`session_read`、`session_say` 等），或者读属主的选择、写他的经验的工具（`owner_choice_list`、`owner_lesson_*`）时是 `mcp.grants-update-sessions` / `mcp.access-approve-sessions` | 这几个只有登录着的属主本人给得出去，别的工具照旧是完整的管理员都行。2026-12-27 新增，12-30 加上后一组，不是存量差异 |

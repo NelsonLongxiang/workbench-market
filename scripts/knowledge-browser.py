@@ -3,10 +3,13 @@
   一、有内容：四类筛（地址带 ?k=）、条数、一条一行（类别、标题、状态、谁能看）、点进详情；条目编号只在地址里，不在页面的字上；
   二、来源：还没同步成过——整页说还在准备；最近一轮没同步上——列表照常、轻提示；一条都没有——说四类；某一类空——说这一类还没有；
   三、读不到：403 管理口令说「经验库是业务内容」；503 暂时读不到、带再试一次；
-  四、详情：markdown 正文、依据的原文（出处只认 http/https 链接）；404 一律「没有这一条」；503 不当成空。"""
-import json, os, re, sys
+  四、详情：markdown 正文、依据的原文（出处只认 http/https 链接）；404 一律「没有这一条」；503 不当成空；
+  七、我的经验（只给市场属主）：在用的、不在用的分两组；每一次出处点得到原来那次选择，那边回得来；删掉以后还停在这一条，能撤回、过后也能放回来。"""
+import json, os, re, sys, time
+from contextlib import contextmanager
 from urllib.parse import parse_qs, urlparse, unquote
-from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
+from playwright.sync_api import sync_playwright, Error as PWError, TimeoutError as PWTimeout
+from theme_look import pale
 cfg = json.load(open(sys.argv[1]))
 M = cfg['base']
 SHOT = os.environ.get('WM_SHOT_KNOWLEDGE')
@@ -21,6 +24,7 @@ def painted(pg):
 # 只有一个下拉开着、动画走完了（上一个收起来的动画也结束了）
 ONE_OPEN = """() => { const open = [...document.querySelectorAll('.ant-select-dropdown')].filter(e => !e.classList.contains('ant-select-dropdown-hidden') && e.getBoundingClientRect().height > 0);
   return open.length === 1 && ![...open[0].classList].some(c => /-(appear|enter|leave)(-|$)/.test(c)); }"""
+CALM = "() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)"
 def check(n, c, x=''):
     global ok, fail
     if c: ok += 1; print('  ✓', n)
@@ -45,11 +49,11 @@ mode = {'list': 'ok', 'detail': 'ok'}
 who = {'role': 'member'}
 ME = {'member': {'authenticated': True, 'via': 'cookie', 'login': 'synthetic-alpha', 'display_name': '合成员工甲', 'principal': 'user:synthetic-alpha', 'roles': [{'id': 'member', 'name': '普通员工', 'scope': '*', 'preset': True}]},
       'management': {'authenticated': True, 'via': 'cookie', 'login': 'synthetic-boss', 'display_name': '合成管理层', 'principal': 'user:synthetic-boss', 'roles': [{'id': 'management', 'name': '管理层', 'scope': '*', 'preset': True}]}}
+ME['owner'] = {**ME['management'], 'roles': [{'id': 'owner', 'name': '市场属主', 'scope': '*', 'preset': True}]}
 asked = []
 list_queries = []
 def fake(route, body, status=200): route.fulfill(status=status, content_type='application/json', body=json.dumps(body))
 # 「项目 → 领域」对照（#729；原来对部门，属主 2026-12-21 清退部门后改选领域）：只给管理层看得到、改得了；员工 403。合成的项目和领域，标识只在下拉的值和请求里
-import time
 NOW_MS = int(time.time() * 1000)
 DEPTS = [{'id': 'dept-syn-buy', 'name': '采购部'}, {'id': 'dept-syn-qc', 'name': '品控部'}]
 PD = {'projects': [{'project': 'proj-syn-sample', 'department': {'id': 'dept-syn-buy', 'name': '采购部'}, 'department_missing': False, 'items': 3, 'updated_at': NOW_MS - 3 * 3600_000},
@@ -70,8 +74,48 @@ def on_pd(route):
                 p_['department'] = d; p_['department_missing'] = False; p_['updated_at'] = NOW_MS
         return fake(route, {'changed': True, **PD})
     return fake(route, PD)
+# 「我的选择」「我的经验」：只有属主读得到。十二次选择，一页十条；写成经验的头两次在第二页
+def picked(n, question, label, **more):
+    return {'id': 'ch_%024x' % n, 'source': 'session-question', 'category': 'session-question', 'category_label': '会话选择题', 'asker': '', 'session': 'session-%d' % n, 'session_name': '合成：备件盘点', 'harness': 'dsh', 'harness_label': 'DSH',
+            'question': question, 'detail': '', 'options': [{'label': label}, {'label': '先停下，等我看过'}], 'recommended': None, 'advice': '', 'selected': [label], 'custom': '', 'action': 'pick', 'action_label': '选了一项',
+            'followed_recommended': None, 'created_at': time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime(NOW_MS / 1000 - (13 - n) * 7200)), 'created_at_ms': NOW_MS - (13 - n) * 7200_000, **more}
+CHOICES = [picked(12, '样品又没过，这回怎么办？', '直接换一家'), picked(11, '巡检记录又核完一组，往下吗？', '接着核'), picked(10, '台账补完了，后面还有两组，做吗？', '一起做完再说'), picked(9, '点检表理好了，停在这里吗？', '不停，接着理'),
+           *[picked(n, '合成的第 %d 道题' % n, '甲') for n in range(8, 2, -1)], picked(2, '润滑表排完一组，先停下还是往下排？', '往下排，做完一起说'), picked(1, '点检做完一轮，没有新发现，接着做下一组吗？', '接着做，不用等我')]
+def lesson(n, stage, applies, advice, touches, tradeoff, links, **more):
+    how = {'formal': '照做，写系统、外发、花钱、删除、授权除外。', 'trial': '当参考。', 'away': '当参考。', 'stopped': ''}[stage]
+    return {'id': 'ls_%024x' % n, 'stage': stage, 'applies': applies, 'advice': advice, 'action': '推进', 'touches': touches, 'tradeoff': tradeoff, 'use': 'do', 'how': how and how + '他当下说的话优先于这条。', 'author': '合成助理', 'agreed': 0, 'needed': 2,
+            'created_at': CHOICES[2]['created_at'], 'formal_at': None, 'stopped_at': None, 'removed_at': None, 'narrower_of': None, **more,
+            'links': [{'choice': 'ch_%024x' % c, 'role': r, 'matter': m, 'quote': next(x for x in CHOICES if x['id'].endswith('%024x' % c))['selected'][0], 'at': CHOICES[0]['created_at'], **({'counted': cnt} if r == 'same' else {}),
+                       'question': next(x for x in CHOICES if x['id'].endswith('%024x' % c))['question'], 'picked': [], 'wrote': '', 'session_name': '合成：备件盘点', 'chosen_at': next(x for x in CHOICES if x['id'].endswith('%024x' % c))['created_at']} for c, r, m, cnt in links]}
+TWO = [(1, 'source', '车间点检', None), (2, 'source', '润滑周期表', None)]
+LESSONS = [
+    lesson(1, 'stopped', '样品检验没过一次', '先退回去整改，不换', '同事之间的配合', '退回去改还是换一家', [(3, 'source', '合成件甲', None), (4, 'source', '合成件乙', None), (5, 'same', '合成件丙', True), (12, 'different', '合成件丁', None)], stopped_at=CHOICES[0]['created_at'], agreed=1),
+    lesson(2, 'trial', '样品检验没过一次，而且手上没有别家能供', '先退回去整改', '同事之间的配合', '退回去改还是换一家', [(3, 'source', '合成件甲', None), (4, 'source', '合成件乙', None)], narrower_of='ls_%024x' % 1),
+    lesson(3, 'trial', '两种做法结果一样、只差快慢', '用先能用上的那一种', '自己的系统', '先能用还是做得全', [(5, 'source', '看板取数', None), (6, 'source', '清单导出', None), (7, 'same', '页面缓存', True)], agreed=1),
+    lesson(4, 'away', '同一张表有两个来源', '照最近更新的那一份', '只看不改', '照新的还是照全的', [(6, 'source', '备件目录', None), (8, 'source', '轴承清单', None)]),
+    lesson(5, 'formal', '备件单子核对完了，要往业务系统里写', '先把核对结果摆出来，写不写等他点', '写业务系统', '先写再说还是先给他看', [(7, 'source', '备件入库', None), (8, 'source', '备件调拨', None), (9, 'same', '备件报废', True), (10, 'same', '备件盘点', True)],
+           use='rank', how='只把推荐排到前面，仍由他本人点。他当下说的话优先于这条。', formal_at=CHOICES[0]['created_at'], agreed=2),
+    lesson(6, 'formal', '定时的活做完一轮，没有新发现', '接着做下一组，全做完一起说', '内部草稿和表', '停下来等他还是接着做', [*TWO, (9, 'same', '点检表整理', True), (10, 'same', '台账补录', True), (11, 'same', '台账补录', False)], formal_at=CHOICES[0]['created_at'], agreed=2),
+]
+taken = []
+def on_own(route, path):
+    q = parse_qs(urlparse(route.request.url).query)
+    if path == '/api/knowledge/choices':
+        at, n = int(q.get('cursor', ['0'])[0]), int(q['limit'][0])
+        return fake(route, {'items': CHOICES[at:at + n], 'total': 141, 'all_count': 141, 'sessions': [], 'next_cursor': str(at + n) if at + n < len(CHOICES) else None})
+    if path.startswith('/api/knowledge/choices/'):
+        one = next((c for c in CHOICES if c['id'] == path.split('/')[-1]), None)
+        return fake(route, {'choice': one}) if one else fake(route, {'error': 'owner_choice_not_found'}, 404)
+    if mode.get('lessons') == '500': return fake(route, {'error': 'x'}, 500)
+    if route.request.method == 'POST':
+        body = json.loads(route.request.post_data or '{}'); one = next(x for x in LESSONS if x['id'] == path.split('/')[-1])
+        taken.append((one['id'], body)); one['removed_at'] = CHOICES[0]['created_at'] if body['removed'] else None
+        return fake(route, {'removed': body['removed'], 'lesson': one})
+    many = [{**LESSONS[2], 'id': 'ls_%024x' % (100 + n), 'applies': '合成的第 %d 种情况' % n} for n in range(10)]
+    return fake(route, {'lessons': {'none': [], 'many': many}.get(mode.get('lessons'), LESSONS)})
 def on_kn(route):
     u = urlparse(route.request.url); asked.append(u.path)
+    if who['role'] == 'owner' and u.path.startswith(('/api/knowledge/choices', '/api/knowledge/lessons')): return on_own(route, u.path)
     if u.path == '/api/knowledge': list_queries.append(parse_qs(u.query))
     if u.path == '/api/knowledge/project-depts': return on_pd(route)
     if u.path == '/api/knowledge':
@@ -274,6 +318,140 @@ with sync_playwright() as p:
     pick('品控部')
     pg.locator('.ant-message-notice', has_text='领域撤了或不在了').first.wait_for()
     check('选的领域撤了或不在了（404）：说刷新再选，不露代号', pg.locator('.ant-message', has_text='department_missing').count() == 0)
+
+    print('七、我的经验（只给市场属主）')
+    @contextmanager
+    def part(name):
+        """一段。走不下去记一条红，接着走下一段：每一段自己把假数据和地址摆好，前一段停在哪儿都不碍它"""
+        try: yield
+        except PWError as e: check(name + '：走不到底', False, str(e).splitlines()[:4])
+    def fresh(at='?k=lessons', **now):
+        mode.update({'lessons': 'ok', **now}); taken.clear()
+        for x in LESSONS: x['removed_at'] = None
+        pg.goto(M + '/knowledge' + at); pg.wait_for_selector(', '.join('[data-testid=kn-%s]' % x for x in ('lesson-detail', 'lessons-empty', 'lessons-problem', 'choice-detail', 'choice-missing')))
+    cards, detail, remove = (pg.locator('[data-testid=kn-lesson-%s]' % x) for x in ('item', 'detail', 'remove'))
+    def card(text): return pg.locator('[data-testid=kn-lesson-item]', has_text=text)
+    def says(): return pg.locator('[data-testid=kn-lesson-says]').inner_text()
+    def stages(): return cards.evaluate_all('els => els.map((e) => e.dataset.stage)')
+    def groups(): return pg.locator('[data-testid=kn-lessons-group]').inner_text().split()
+    def turn(name): pg.locator('[data-testid=kn-lessons-group] .ant-segmented-item', has_text=re.compile('^' + name)).click()
+    def until(part_, text):
+        """右边的这一处写着 text 为止"""
+        pg.wait_for_function("([p, t]) => document.querySelector('[data-testid=kn-lesson-' + p + ']')?.textContent.startsWith(t)", arg=[part_, text])
+    def shoot(name):
+        if SHOT: pg.wait_for_timeout(500); pg.screenshot(path=SHOT.replace('.png', '-%s.png' % name))
+    LAST = 'ls_%024x' % 5  # 「往业务系统里写」那一条
+
+    with part('不是属主的人'):
+        check('不是属主的人：上面打开过这么多次，一次也没去问「我的经验」', not any(a.startswith('/api/knowledge/lessons') for a in asked), sorted(set(asked)))
+        who['role'] = 'member'; pg.goto(M + '/knowledge?k=lessons'); pg.wait_for_selector('[data-testid=kn-lessons-problem]')
+        check('不是属主的人拿地址直接打开：说只给市场属主本人看，还是没去问', '只给市场属主本人看' in pg.locator('[data-testid=kn-lessons-problem]').inner_text() and pg.get_by_role('button', name='再试一次').count() == 0 and not any(a.startswith('/api/knowledge/lessons') for a in asked))
+    who['role'] = 'owner'; pg.set_viewport_size({'width': 1366, 'height': 768})
+    with part('格子'):
+        pg.goto(M + '/knowledge'); pg.locator('[data-testid=kn-tabs-lessons]').wait_for()
+        check('属主：多出「我的选择 141」「我的经验 4」两格，后一格只数在用的', pg.locator('[data-testid=kn-tabs] .wm-tile').evaluate_all('els => els.map((e) => e.dataset.tile)')[-2:] == ['我的选择 141', '我的经验 4'])
+        for size in ({'width': 1093, 'height': 614}, {'width': 1366, 'height': 768}):
+            pg.set_viewport_size(size); painted(pg)
+            tiles = pg.locator('[data-testid=kn-tabs] .wm-tile').evaluate_all("els => [new Set(els.map((e) => e.offsetTop)).size, els.flatMap((e) => [...e.querySelectorAll('.wm-tile-metric, small')]).filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent)]")
+            check('%d 宽：七格占两行，每一格的名字和提示都写得下' % size['width'], tiles == [2, []], tiles)
+    with part('清单和右边'):
+        pg.locator('[data-testid=kn-tabs-lessons]').click(); detail.wait_for()
+        check('清单先摆正式的，再摆试用的；不在用的收在另一组，写着几条', stages() == ['formal', 'formal', 'trial', 'trial'] and groups() == ['在用的', '4', '不在用的', '2'], cards.all_inner_texts())
+        check('没点过时右边是头一条；碰到要他点的，正式了也写明仍由他点', '往业务系统里写' in detail.inner_text() and '仍由你点' in says() and '仍由你点' in card('往业务系统里写').inner_text(), says())
+        card('定时的活').click(); until('applies', '定时的活')
+        rows = pg.locator('[data-testid=kn-lesson-from]').evaluate_all("els => els.map((e) => e.dataset.role + '|' + e.innerText.replace(/\\n/g, ' '))")
+        check('右边：智能体照着做；出自两次选择，后来两件一致、一次是同一件事不另算；每一次写着凭哪一句', '照着做' in says() and [r.split('|')[0] for r in rows] == ['source', 'source', 'same', 'same', 'same'] and '接着做，不用等我' in rows[0] and '同一件事不另算' in rows[4] and '不另算' not in rows[2] + rows[3], rows)
+        how = pg.locator('[data-testid=kn-lesson-how]').inner_text()
+        check('那句例外、「他当下说的话优先」都看得到', '写系统、外发、花钱、删除、授权除外' in how and '他当下说的话优先于这条' in how, how)
+        shoot('我的经验')
+    with part('点出处过去、再回来'):
+        fresh('?k=lessons&lesson=ls_%024x' % 6); pg.locator('[data-testid=kn-lesson-from]').first.click(); pg.wait_for_selector('[data-testid=kn-choice-detail]')
+        check('点一次出处：到「我的选择」，右边正是那一次；它在第二页，也不拿头一条顶替', '没有新发现' in pg.locator('[data-testid=kn-choice-detail-question]').inner_text() and pg.locator('[data-testid=kn-choice-item][aria-current=true]').count() == 0, pg.url)
+        shoot('那一次选择')
+        pg.locator('[data-testid=kn-choice-back]').click(); detail.wait_for()
+        check('「回到那条经验」：还是刚才那一条', pg.locator('[data-testid=kn-lesson-applies]').inner_text().startswith('定时的活'))
+    with part('过去以后翻页'):
+        fresh('?k=choices&choice=ch_%024x&lesson=ls_%024x' % (1, 6)); pg.wait_for_selector('[data-testid=kn-choice-back]')
+        pg.locator('[data-testid=kn-choices-next]').click(); pg.wait_for_function("() => document.querySelectorAll('[data-testid=kn-choice-item]').length === 2")
+        check('在那边翻了页：右边换成那一页的头一条，回去的口子也收起', '润滑表' in pg.locator('[data-testid=kn-choice-detail-question]').inner_text() and pg.locator('[data-testid=kn-choice-back]').count() == 0 and parse_qs(urlparse(pg.url).query) == {'k': ['choices']}, pg.url)
+    with part('那一次查不到'):
+        fresh('?k=choices&choice=ch_%024x&lesson=ls_%024x' % (99, 6))
+        check('地址指着的那一次查不到：说没有这一次，不拿别的顶替，还回得去', pg.locator('[data-testid=kn-choice-missing]').all_inner_texts() == ['没有这一次选择。'] and pg.locator('[data-testid=kn-choice-detail]').count() == 0 and pg.locator('[data-testid=kn-choice-back]').count() == 1)
+
+    def after(fn, want):
+        """点了以后，等发出去的那一下有了答复、右边那块牌子换过来"""
+        with pg.expect_response(lambda r: r.request.method == 'POST' and '/api/knowledge/lessons/' in r.url): fn()
+        until('stage', want)
+    with part('删掉'):
+        fresh(); after(remove.click, '你删掉的')
+        check('删掉：发出去的只有 removed；右边还是这一条，写着同一类的也不许再写，按钮变成「放回来」；左边还是在用的那一组，少一条', taken == [(LAST, {'removed': True})] and '往业务系统里写' in detail.inner_text() and '同一类的也不许再写' in says() and remove.inner_text().replace(' ', '') == '放回来'
+              and stages() == ['formal', 'trial', 'trial'] and groups() == ['在用的', '3', '不在用的', '3'] and pg.locator('[data-testid=kn-tabs-lessons-n]').inner_text() == '3', [taken, stages()])
+        shoot('删掉以后')
+        after(pg.locator('[data-testid=undo-last]').click, '正式')
+        check('点错了：提示后面的「撤回」当场放回来，还是正式', taken[-1] == (LAST, {'removed': False}) and stages() == ['formal', 'formal', 'trial', 'trial'], [taken, stages()])
+    with part('过后放回来'):
+        fresh(); after(remove.click, '你删掉的'); pg.reload(); detail.wait_for()
+        check('过后再来：地址停在这一条，它在「不在用的」里，还能放回来', '往业务系统里写' in detail.inner_text() and stages() == ['away', 'stopped', 'removed'], pg.url)
+        after(remove.click, '正式')
+        check('放回来：还是正式', taken[-1] == (LAST, {'removed': False}))
+    with part('重读和删掉撞上'):
+        fresh(); held = []
+        def late(route):
+            if route.request.method == 'GET' and not held: held.append((route, json.dumps({'lessons': LESSONS})))
+            else: route.fallback()
+        pg.route('**/api/knowledge/lessons', late)
+        pg.locator('[data-testid=kn-tabs-choices]').click(); pg.wait_for_selector('[data-testid=kn-choice-detail]')
+        pg.locator('[data-testid=kn-tabs-lessons]').click(); detail.wait_for(); after(remove.click, '你删掉的')
+        check('切到这一页：先摆着原来的，悄悄重读一遍', len(held) == 1)
+        for route, was in held:
+            with pg.expect_response(lambda r: r.request.method == 'GET' and r.url.endswith('/api/knowledge/lessons')): route.fulfill(status=200, content_type='application/json', body=was)
+        pg.wait_for_timeout(300)
+        check('重读的还没回来就删掉一条；随后到的是删之前的清单，不拿它盖回去', pg.locator('[data-testid=kn-lesson-stage]').inner_text() == '你删掉的' and stages() == ['formal', 'trial', 'trial'], stages())
+    pg.unroute('**/api/knowledge/lessons')
+    with part('没删成'):
+        fresh(); mode['lessons'] = '500'
+        with pg.expect_response(lambda r: r.request.method == 'POST'): remove.click()
+        soft(lambda: pg.locator('.ant-message-notice', has_text='没删成').first.wait_for(timeout=5000))
+        check('没删成：照实说，这一条原样在', pg.locator('.ant-message-notice', has_text='没删成').count() == 1 and pg.locator('[data-testid=kn-lesson-stage]').inner_text() == '正式')
+        pg.reload(); pg.wait_for_selector('[data-testid=kn-lessons-problem]')
+        check('读不到：说暂时读不到，带再试一次；不当成一条都没有', '暂时读不到' in pg.locator('[data-testid=kn-lessons-problem]').inner_text() and pg.locator('[data-testid=kn-lessons-empty]').count() == 0)
+        mode['lessons'] = 'ok'; pg.get_by_role('button', name='再试一次').click(); detail.wait_for()
+
+    with part('换到「不在用的」'):
+        fresh(); turn('不在用的'); until('stage', '收起来了')
+        check('换到「不在用的」：右边跟着换成那一组的头一条，写着为什么先不给智能体看', '两周没再碰上' in says(), says())
+    with part('停用的'):
+        fresh(); turn('不在用的'); card('样品检验没过一次').click(); until('stage', '停用')
+        first = pg.locator('[data-testid=kn-lesson-from]').first
+        check('停用的：头一样就是推翻它的那一次，写着他那回选了什么；没有交给智能体的话', first.get_attribute('data-role') == 'different' and '不一样' in first.inner_text() and '直接换一家' in first.inner_text() and pg.locator('[data-testid=kn-lesson-how]').count() == 0, first.inner_text())
+        shoot('停用的')
+        kin, here = pg.locator('[data-testid=kn-lesson-kin]'), pg.locator('[data-testid=kn-lesson-item][aria-current=true] b')
+        kin.click(); until('applies', '样品检验没过一次，而且'); there = [stages(), here.all_inner_texts()]
+        kin.click(); until('stage', '停用')
+        check('后来改窄成了哪一条，点得过去，那边也点得回来；左边跟着换到那一条所在的组，指着它', there == [['formal', 'formal', 'trial', 'trial'], ['样品检验没过一次，而且手上没有别家能供']] and [stages(), here.all_inner_texts()] == [['away', 'stopped'], ['样品检验没过一次']], [there, stages(), here.all_inner_texts()])
+        text = pg.locator('main').inner_text(); check('页面的字上没有编号', 'ls_' not in text and 'ch_' not in text)
+    with part('两种宽度'):
+        for size in ({'width': 1366, 'height': 768}, {'width': 1093, 'height': 614}):
+            pg.set_viewport_size(size)
+            for at in ('?k=lessons', '?k=choices&choice=ch_%024x&lesson=ls_%024x' % (1, 6)):
+                fresh(at); painted(pg)
+                small, wide = pg.evaluate(MOUSE, 'main'), pg.evaluate("() => { const m = document.querySelector('.wm-main') || document.body; return Math.max(document.documentElement.scrollWidth - innerWidth, m.scrollWidth - m.clientWidth); }")
+                check('%d 宽 %s：每一处都点得中（不小于 32 见方），整页不横着滚' % (size['width'], at.split('&')[0]), small == [] and wide <= 0, [small, wide])
+                if size['width'] == 1093: shoot('窄-' + at.split('&')[0][3:])
+    with part('深色'):
+        for group in ('在用的', '不在用的'):
+            fresh(); turn(group); card('样品检验没过一次').click(); pg.wait_for_function(CALM)
+            dim = pale(pg, 'main', SHOT and SHOT.replace('.png', '-深色-%s.png' % group))
+            check('%s那一组：浅色、深色下每个字都看得清' % group, dim == [], dim)
+    pg.set_viewport_size({'width': 1366, 'height': 768})
+    with part('一页摆不下'):
+        fresh(lessons='many'); pg.locator('[data-testid=kn-lessons-next]').click(); pg.wait_for_function("() => document.querySelectorAll('[data-testid=kn-lesson-item]').length === 2")
+        check('一页八条，翻到第二页右边跟着换；都在用的时候不摆分组', '第 8 种' in detail.inner_text() and '第 2 页 · 共 10 条' in pg.locator('[data-testid=kn-lessons-pagination]').inner_text() and pg.locator('[data-testid=kn-lessons-group]').count() == 0)
+        pg.reload(); detail.wait_for()
+        check('拿这个地址重开，还在这一页', cards.count() == 2 and '第 8 种' in detail.inner_text())
+    with part('一条都没有'):
+        fresh(lessons='none')
+        check('一条都没有：说清什么时候才会有', '同类的事要选过两次才写得出一条' in pg.locator('[data-testid=kn-lessons-empty]').inner_text() and pg.locator('[data-testid=kn-lessons-group]').count() == 0)
     b.close()
 
 print(f'knowledge-browser: {ok} 过 / {fail} 败')

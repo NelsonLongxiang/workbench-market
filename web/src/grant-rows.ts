@@ -82,7 +82,7 @@ export function toolRows(tools: readonly GrantTool[], owner: boolean): GrantRow[
 }
 
 /** 「全部一起」那一行；管理类的、要单独给的不在这里一下给完，要一组一组给。换成「不给」是都收回 */
-export const everyRow = (rows: readonly GrantRow[]): GrantRow => ({ key: 'every', title: '全部一起', note: `下面每一组都换成这一挡；登记、上架这类管理的${rows.some((r) => r.alone) ? `，还有「${rows.find((r) => r.alone)!.title}」` : ''}，一组一组给`, items: rows.flatMap((r) => (r.alone ? r.items.map((x) => ({ ...x, beside: true })) : r.items)) });
+export const everyRow = (rows: readonly GrantRow[]): GrantRow => ({ key: 'every', title: '全部一起', note: `下面每一组都换成这一挡；登记、上架这类管理的${rows.some((r) => r.alone) ? `，还有${rows.flatMap((r) => (r.alone ? [`「${r.title}」`] : [])).join('')}` : ''}，一组一组给`, items: rows.flatMap((r) => (r.alone ? r.items.map((x) => ({ ...x, beside: true })) : r.items)) });
 
 export const cardKind = (url: string): CardKind => (url.startsWith('/apps/') ? 'app' : url.startsWith('/sop/') ? 'sop' : 'other');
 /** 哪些工具对这种台有用，和服务端认目标的规矩一样（server/src/mcp-scope.ts 的 resolveScopedGrantSlug） */

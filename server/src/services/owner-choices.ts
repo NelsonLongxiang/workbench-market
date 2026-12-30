@@ -1063,6 +1063,13 @@ export class OwnerChoiceService extends Service {
     };
   }
 
+  /** 从旧到新，接着某一条往后读（总结经验的智能体一页页读，owner-lessons.ts）；严格按本人 principal 过滤 */
+  after(principal: string, from: { at: number; id: string } | undefined, limit: number): OwnerChoiceView[] {
+    const { at, id } = from ?? { at: 0, id: '' };
+    return (db.prepare('SELECT * FROM owner_choices WHERE principal = ? AND (created_at > ? OR (created_at = ? AND id > ?)) ORDER BY created_at, id LIMIT ?')
+      .all(principal, at, at, id, limit) as unknown as ChoiceRow[]).map(toView);
+  }
+
   /** 读取单条详情（严格按本人 principal 过滤；别人的或不存在的均返回 null） */
   get(principal: string, id: string): OwnerChoiceView | null {
     if (!CHOICE_ID_RE.test(id)) return null;
