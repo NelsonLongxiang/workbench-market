@@ -694,6 +694,11 @@ export class OwnerChoiceService extends Service {
         if (!title && item.title) title = item.title;
         if (item.creator_principal) asker = this.displayNameOf(item.creator_principal) || item.creator_principal;
       }
+    } else if (source === 'mcp-access') {
+      const r = db.prepare(`SELECT tools, reason FROM mcp_access_requests WHERE id = ?`).get(Number(sourceId)) as { tools: string; reason: string } | undefined;
+      let names: unknown = [];
+      try { names = JSON.parse(r?.tools ?? '[]'); } catch { /* 写坏了的当没写 */ }
+      detail = [Array.isArray(names) && names.length ? `要的工具：${names.join('、')}` : '', r?.reason ? `理由：${r.reason}` : ''].filter(Boolean).join('\n');
     } else if (source === 'seat-asks') {
       defaultOptions = ['answer'];
       const colon = sourceId.indexOf(':');

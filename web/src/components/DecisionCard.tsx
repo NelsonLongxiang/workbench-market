@@ -23,7 +23,7 @@ import { cardWording, splitAskTitle } from '../home-view';
 import { reasonsFor } from '../reasons';
 import { seatLabel, teamLabel, waitingLabel } from '../people';
 import { fallbackPlace, pageLink } from '../page-paths';
-import { REVIEW_NEEDS, branchProposalCard, branchProposalDetailOf, changeCard, changeDetailOf, confirmText, grantCard, grantDetailOf, grantDoneText, withDoneText, hostDecisionCard, hostDecisionOf, LEVEL_TONE, reviewAnswerLabel, runCard, runDetailOf, taskKindLabel } from '../review-view';
+import { REVIEW_NEEDS, branchProposalCard, branchProposalDetailOf, changeCard, changeDetailOf, confirmText, grantCard, grantDetailOf, grantDoneText, marketGrantCard, withDoneText, hostDecisionCard, hostDecisionOf, LEVEL_TONE, reviewAnswerLabel, runCard, runDetailOf, taskKindLabel } from '../review-view';
 
 
 // 待办类别照模板的状态色（属主 12-19「整体风格和样式都需要跟模版保持一致」）：在问你＝要跟进；验收、审核、核准＝待复核；过目不分状态
@@ -98,7 +98,7 @@ export default function DecisionCard({ item, admin, onDone, more = true, lead = 
   const run = runDetailOf(item);
   const rc = run ? runCard(run, teamLabel) : null;
   const grant = grantDetailOf(item);
-  const gc = grant ? grantCard(grant) : null;
+  const gc = grant ? grantCard(grant) : marketGrantCard(item);
   const ktProp = branchProposalDetailOf(item);
   const kpc = ktProp ? branchProposalCard(ktProp) : null;
   const via = answerViaOf(item);
@@ -123,7 +123,7 @@ export default function DecisionCard({ item, admin, onDone, more = true, lead = 
     ? `${waitingLabel(change.requested_by, { people: [item.creator ?? {}], name: item.waiting_for_name }) || '有人'} 申请`
     : run
     ? ''
-    : grant
+    : gc
     ? ''
     : kpc
     ? kpc.who

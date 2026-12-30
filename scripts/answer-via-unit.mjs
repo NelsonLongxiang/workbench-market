@@ -2,8 +2,9 @@
 /** 条目自带答复入口（answer_via 约定）的纯函数单测（web/src/attention-view.ts）和 AI 会话申请工具那张卡怎么写（web/src/review-view.ts）。
  *  全是合成值。 */
 import { answerChoices, answerRoute, answerViaOf, decideCount, safeApiPath, viaBody, viaChoices, viaError, viaInput, viaPath } from '../web/src/attention-view.ts';
-import { grantCard, grantDetailOf, grantDoneText, withDoneText } from '../web/src/review-view.ts';
+import { grantCard, grantDetailOf, grantDoneText, marketGrantCard, withDoneText } from '../web/src/review-view.ts';
 import { BENCH_TOOL_SAYS, benchToolSays, benchToolText } from '../web/src/bench-tool-names.ts';
+import { MARKET_TOOL_SAYS } from '../web/src/market-tool-names.ts';
 import { BENCH_TOOL_DEFS } from '../server/src/bench-mcp-tools.ts';
 
 let pass = 0, fail = 0;
@@ -91,6 +92,20 @@ ok('没办成：有 message 原样给；没有按状态说', viaError(400, { err
   ok('拍板卡上写中文，代号留在括号里', two.lines[0] === '只读：看留过哪些快照（dataset_snapshots）' && two.warn === '会改数据：留一份快照（dataset_snapshot）；把数据集退回到某份快照（dataset_restore）', JSON.stringify(two));
   const all = grantCard(grantDetailOf(item(via, { detail: { session: 's', bench: 'b', reason: 'r', tools } })));
   ok('会改数据的一个不落地列出来，不收成「等 N 个」', writes.length > 4 && writes.every((t) => all.warn.includes(`（${t.tool}）`)) && !/等 \d+ 个/.test(all.warn) && /等 \d+ 个$/.test(all.lines[0]), JSON.stringify(all));
+}
+
+{
+  const card = (detail, source = 'mcp-access') => marketGrantCard({ source, detail });
+  const c = card({ session: '合成规划员（synthetic-planner）', reason: ' 想照着他以前选的先排一遍 ', tools: [
+    { tool: 'owner_choice_list', category: 'read' }, { tool: 'owner_lesson_write', category: 'write' }, { tool: 'workbench_vars_get', category: 'read', at: '合成台' }, { tool: 'workbench_vars_set', category: 'write', at: '台 #7' }, { tool: 'other.put' }, 7, null, { tool: 7 }] });
+  ok('申请市场自己的工具：哪个会话、要几个、各是干什么的、拿去干什么，都写成人话；代号留在括号里', c.title === 'AI 会话「合成规划员（synthetic-planner）」想用市场的 5 个工具' && c.lines.length === 2
+    && c.lines[0] === '只读：读属主做过的选择（owner_choice_list）；读工作台的变量（workbench_vars_get），只在「合成台」' && c.lines[1] === '申请理由：想照着他以前选的先排一遍', JSON.stringify(c));
+  ok('会改数据的单独提醒；别处接进来的不知道会不会改，也算在里面；只对一张台生效的写明是哪张', c.warn === '会改数据：把几次选择写成一条经验（owner_lesson_write）；写工作台的变量（workbench_vars_set），只在「台 #7」；other.put' && c.opens === '' && c.cardLink === null, JSON.stringify(c));
+  const names = Object.keys(MARKET_TOOL_SAYS), all = card({ session: 's', tools: names.map((tool) => ({ tool, category: 'read' })) });
+  ok('要的再多也一个不落：给出去的是对整个市场的，只读的也列全；没写理由的说没写', names.length > 20 && names.every((n) => all.lines[0].includes(`${MARKET_TOOL_SAYS[n]}（${n}）`)) && all.lines[1] === '没写申请理由' && all.warn === '', JSON.stringify(all));
+  const w = card({ session: '', reason: 7, tools: [{ tool: 'app_sync', category: 'write' }] });
+  ok('全是会改的：不留一行空的「只读」；名字、理由的形状不对，照实说没写', w.title === 'AI 会话「没写名字」想用市场的 1 个工具' && JSON.stringify(w.lines) === '["没写申请理由"]' && w.warn === '会改数据：从仓库同步自产台（app_sync）', JSON.stringify(w));
+  ok('旧应答没带 detail 的、别的来源的不走这张卡；tools 坏了不崩', [undefined, null, 'x', 0].every((d) => card(d) === null) && card({ tools: [] }, 'bench-mcp') === null && card({ tools: 'x' }).title === 'AI 会话「没写名字」想用市场的工具');
 }
 
 console.log(`\n${pass} 过，${fail} 没过`);
