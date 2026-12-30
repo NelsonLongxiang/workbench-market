@@ -9,9 +9,11 @@
  */
 import { choiceIn } from '../../asked-view.ts';
 import type { Choice } from '../../choice-view.ts';
+import type { GoalBook } from '../../goal-book.ts';
 import { byHand, newerIn, requestId as anyId, type PageAsk, type QueuedFrom, type QueuedMessage, type SessionBlock, type SessionEvent, type SessionPage, type SessionResult } from '../../seat-session.ts';
+import { goalAsked, goalIn, goalSaid, type GoalSaid } from '../../session-goal.ts';
 import { noImages } from '../../session-images.ts';
-import { answered, goalOpen, saidIn, SOON, taskOf, unanswered, wordsIn, type Plan, type TaskSaid } from '../../sessions-view.ts';
+import { answered, goalOpen, saidIn, SOON, taskOf, unanswered, wordsIn, type GoalNow, type Plan, type TaskSaid } from '../../sessions-view.ts';
 import type { Shelf, Unseen } from '../../unseen.ts';
 import type { ConversationDataSource, ConversationPage, Waits } from '../conversation-datasource.ts';
 import { drawFrom, endOf, eventDrawer, LEFT, opened, openFrom, SeatEventSource, SEQ_SPAN, type End, type SentImagePreview } from './events.ts';
@@ -94,10 +96,10 @@ export interface SeatSnapshot {
   readonly left: number | null;
   /** 往前补读了几段，还没见到最近一次有人对它说的那句 */
   readonly long: boolean;
-  /** 停着，它的目标还没做完；blocked 是它自己说做不下去的，round-limit 是窗口目标轮数用完 */
-  readonly goal: boolean | 'blocked' | 'round-limit';
-  /** 正在转的窗口目标轮数（can 含 goal 且 goal.state === 'active'） */
-  readonly activeGoal: { readonly rounds: number; readonly maxRounds: number } | null;
+  /** 它没做完的目标走到哪、点一下能怎么办；没有是 null */
+  readonly goal: GoalNow | null;
+  /** 目标的原话；还没读到、那台说不出来的是 null */
+  readonly aim: GoalSaid | null;
   /** 停着，说了它还没看的有几句：要等人再说一句，它才接着看 */
   readonly parked: number;
   /** 它停下来让他选的一次。摆不摆由页面定（setChoice） */
@@ -106,7 +108,7 @@ export interface SeatSnapshot {
   readonly voice: boolean | null;
   /** 写在输入框上面的：接口对刚才那句的答复原话（叫醒了它、发给了当前轮、照这句办了），或者点了一个文件以后写的路径 */
   readonly receipt: string | null;
-  /** 这条回执来自远程窗口的目标命令（delivered: 'command'）；下方已有带按钮的目标状态行时不重复显示，DSH 会话恒为 false */
+  /** 那句答复说的是目标：清单跟上之前，目标那一行就写它，按钮先收着 */
   readonly goalReceipt: boolean;
   /** 已经有内容以后，某一次重读没成：内容照样留着 */
   readonly readError: SeatFailure | null;
@@ -145,8 +147,8 @@ const FEW = 20, ROUNDS = 3;
 /** 画着的超过 MOST 件，又没人在看前面的，末尾留 KEEP 件就够，更早的收起来；为了从一轮的开头画起，最多留到 WHOLE 件 */
 const MOST = 600, KEEP = 200, WHOLE = 1000;
 
-/** 页面从别处知道的：它在不在干活、停没停（在等人的不算停）、歇没歇着（rests，对它说过的都该在记录里了）；picks 是没算在干活、页面照样给他挑先后的；at 是它的记录最后动过的时刻（它那台机器的钟），asked 是几时去问的（这个浏览器的钟），queued 是那台说它那里还排着几句 */
-export interface Standing { readonly running: boolean; readonly stopped: boolean; readonly rests?: boolean; readonly picks?: true; readonly aborted?: true; readonly at?: number; readonly asked: number; readonly goal?: boolean | 'blocked' | 'round-limit'; readonly activeGoal?: { readonly rounds: number; readonly maxRounds: number }; readonly queued?: number }
+/** 页面从别处知道的：它在不在干活、停没停（在等人的不算停）、歇没歇着（rests，对它说过的都该在记录里了）；picks 是没算在干活、页面照样给他挑先后的；goal 是它没做完的目标，那台说不出来的不写，照记录认；goalId 是清单上写着的是哪一个，做完了的也算；at 是它的记录最后动过的时刻（它那台机器的钟），asked 是几时去问的（这个浏览器的钟），queued 是那台说它那里还排着几句 */
+export interface Standing { readonly running: boolean; readonly stopped: boolean; readonly rests?: boolean; readonly picks?: true; readonly aborted?: true; readonly at?: number; readonly asked: number; readonly goal?: GoalNow | null; readonly goalId?: string; readonly queued?: number }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /** 同一件事，两次要的长短不一样：短的那份正好是长的那份的开头，也算一样 */
@@ -173,6 +175,10 @@ const asSent = ({ id, placement, time, text }: Unseen, previews?: readonly SentI
 
 /** 送到了，那台答的是这条命令现在办不了 */
 const REFUSED = 'seat/command-refused';
+/** 那台说不出目标走到哪（旧版），记录里看得出还没做完的 */
+const UNFINISHED: GoalNow = { line: '它的目标还没做完，现在停着', act: 'resume' };
+/** 目标的命令办成了，别的电脑上的窗口要等那台自己报：这么久还没变的，就照清单写 */
+const CAUGHT_UP = 60_000;
 const unsupported = (what: string): SeatResult<never> => ({ ok: false, error: { code: 'seat/unsupported', message: `席位会话接口不支持${what}` } });
 
 /** `scope` 是这个会话的 Cordis 上下文：对话组件把按会话的状态挂在它上面，它拆掉时一起清 */
@@ -184,6 +190,8 @@ export function createSeatSessions<Scope>(options: {
   confirmStop?: () => Promise<boolean>;
   /** 他亲手发的这句，送去之前要不要先叫那台办一条目标命令。这句话自己总是原样送 */
   plan?: (text: string) => Plan | undefined;
+  /** 在这里立的、改的目标记在哪 */
+  goals?: GoalBook;
   /** 它自己写的「当前任务」，读到了更新的一份、或者没有了就说一声 */
   onTask?: (task: TaskSaid | undefined) => void;
   /** 它停下来让人选了、有人理了、过了时间，都说一声；手上这一段看不出来就不说 */
@@ -264,12 +272,16 @@ export function createSeatSessions<Scope>(options: {
   let giveUp: (() => void) | null = null;
   let wrote: TaskSaid | undefined;
   let chose: Choice | null | undefined;
+  /** 办成了目标的命令，清单还没跟上：几时办成的，点的时候目标走到哪 */
+  let ruled: { readonly at: number; readonly was: GoalNow | null | undefined } | null = null;
+  /** 正在写目标；另外去取来的目标原话，几时可以再去取 */
+  let aiming = false, sought: GoalSaid | undefined, seekAt = 0;
 
   const snapshot = store<SeatSnapshot>({
     sessionId, pendingSubmissions: [], running: false, subagent: null, removed: false,
     openState: 'loading', openError: null, hasMore: false, historyWasPartial: false, loadingOlder: false,
     historyLoadStatus: 'idle', promptError: null, unsent: null, missed: null, empty: false, confirm: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false,
-    left: null, long: false, goal: false, activeGoal: null, parked: 0, choice: null, voice: null, receipt: null, goalReceipt: false, readError: null,
+    left: null, long: false, goal: null, aim: null, parked: 0, choice: null, voice: null, receipt: null, goalReceipt: false, readError: null,
     queuedItems: [], canRecall: !!options.canRecall, cannotRecall: options.cannotRecall ?? null, recallingId: null, recallNotice: null, canImages: !!options.canImages,
   });
   const patch = (change: Partial<SeatSnapshot>) => snapshot.set({ ...snapshot.getSnapshot(), ...change });
@@ -303,12 +315,30 @@ export function createSeatSessions<Scope>(options: {
     const still = !standing || standing.stopped || standing.asked < halted;
     return still && (halted || (heldUp && Date.now() - heldUp >= 10_000)) ? activeQueuedCount() : 0;
   };
+  /** 目标的原话：记录里最近写的一次，和在这里刚立、刚改的那一份，认后来的。什么都还没读到的不说。清单还没跟上的，不知道现在是哪一个目标 */
+  const aimNow = (): GoalSaid | null => {
+    const read = goalSaid(held);
+    return (asked && options.goals?.best(sought && sought.seq >= (read?.seq ?? 0) ? sought : read, held.at(-1)?.seq, ruled ? undefined : standing?.goalId)) || null;
+  };
+  /** 目标的命令办成了：原话跟着变（text；null 是撤掉了，没动它的不给），那台的答复写在目标那一行，等清单跟上。
+   *  办的工夫里那台可能照旧的那句又开了一轮，读到最新的一件再记一次，从那里算起 */
+  const rule = async (text: string | null | undefined, words: string | null, was: GoalNow | null | undefined): Promise<void> => {
+    const keep = () => { if (text === null) options.goals?.drop(); else if (text !== undefined) options.goals?.keep(text, held.at(-1)?.seq ?? -1); };
+    keep();
+    // 办的时候他换了一个会话看：记下来就行
+    if (disposed) return;
+    ruled = { at: Date.now(), was };
+    if (words !== null) { receiptFor = null; patch({ receipt: words, goalReceipt: true, missed: null, unsent: null }); }
+    draw();
+    await refresh(words !== null);
+    if (!disposed) { keep(); draw(); }
+  };
   const draw = () => {
     const entries = drawEvents(held, { more: next !== undefined, ends, sentAs, sentImages: eventImagePreviews, since }), end = entries.at(-2)?.event;
     const left = standing?.stopped && end?.type === LEFT ? end.seq : null;
-    const was = snapshot.getSnapshot(), at = tucked(), long = (was.long || (at > 0 && held[at].type === 'assistant/message' && !standing?.running)) && older() && !opened(held, next !== undefined, since), goal = standing?.stopped ? standing.goal ?? goalOpen(held) : false, activeGoal = standing?.activeGoal ?? null, parked = parkedNow();
-    const activeSame = was.activeGoal?.rounds === activeGoal?.rounds && was.activeGoal?.maxRounds === activeGoal?.maxRounds;
-    if (was.left !== left || was.long !== long || was.goal !== goal || !activeSame || was.parked !== parked) patch({ left, long, goal, activeGoal, parked });
+    const was = snapshot.getSnapshot(), at = tucked(), long = (was.long || (at > 0 && held[at].type === 'assistant/message' && !standing?.running)) && older() && !opened(held, next !== undefined, since), parked = parkedNow();
+    const goal = standing?.goal !== undefined ? standing.goal : standing?.stopped && goalOpen(held) ? UNFINISHED : null, aim = goal?.edit || aiming || ruled ? aimNow() : null;
+    if (was.left !== left || was.long !== long || !same(was.goal, goal) || !same(was.aim, aim) || was.parked !== parked) patch({ left, long, goal, aim, parked });
     const task = options.onTask && taskOf(held);
     if (task?.seq !== wrote?.seq || task?.offer !== wrote?.offer) options.onTask?.(wrote = task);
     const choice = options.onChoice && choiceIn(held);
@@ -327,6 +357,8 @@ export function createSeatSessions<Scope>(options: {
   const restart = (page: SessionPage, renewed = false) => {
     epoch++;
     held = page.events; next = page.next; ready = null; since = -Infinity;
+    sought = undefined; seekAt = 0;
+    if (renewed) options.goals?.drop();
     ends.clear(); sentAs.clear(); unclaimed.clear();
     for (const said of waiting.values()) {
       // 那边的记录换过，说的时候记到哪一件就不算数了：只看换上来的这一页
@@ -339,7 +371,7 @@ export function createSeatSessions<Scope>(options: {
   /** 这一件以后的，手上都有 */
   const covers = (after: number) => next === undefined || after >= (held[0]?.seq ?? Infinity);
   /** 没权限了或席位没了：已经显示的内容一并清掉 */
-  const withdraw = () => { restart({ events: [] }); waiting.clear(); serverQueued = null; draw(); patch({ pendingSubmissions: [], queuedItems: [], receipt: null, goalReceipt: false, recallNotice: null }); };
+  const withdraw = () => { restart({ events: [] }); asked = 0; waiting.clear(); serverQueued = null; draw(); patch({ pendingSubmissions: [], queuedItems: [], receipt: null, goalReceipt: false, recallNotice: null }); };
 
   /** 说出去的话出现了没有。先认一字不差的；节点可能在正文前加一行代输入标记，过长的还会截断，几句也可能并成一件，再认「包含开头那一段」 */
   const settle = (events: readonly SessionEvent[] = held) => {
@@ -465,6 +497,32 @@ export function createSeatSessions<Scope>(options: {
       draw(); retire();
     } finally { looking = false; }
   }
+  /** 目标的原话不在手上这一段里：往前找，最多翻三页，还没有就不找了；记着的那一句比这一段还早的，也看看后来换过没有。只有开头的，再把那一条取全。没读成的过半分钟再试。
+   *  DSH 的写在宿主插的那几条里，要翻普通的页，写目标的那一块自己会去问；别的电脑上的窗口写在他说的头一句里，只翻两边说的话 */
+  async function seekAim(): Promise<void> {
+    const { goal, aim } = snapshot.getSnapshot(), mine = epoch;
+    if (!asked || !(goal?.edit || (aiming && options.slow)) || Date.now() < seekAt) return;
+    seekAt = Infinity;
+    /** 没读成、这个窗口已经换了记录的是 null */
+    const look = async (ask: PageAsk): Promise<ConversationPage | null> => {
+      const page = await datasource.readPage(ask, abort.signal);
+      if (disposed || mine !== epoch) return null;
+      if (page.problem) seekAt = Date.now() + 30_000;
+      return page.problem ? null : page;
+    };
+    let found = aim?.cut ? aim : undefined, before = next === undefined ? undefined : held[0]?.seq;
+    for (let left = 3; !found && left && before !== undefined && before > (aim?.seq ?? -1); left--) {
+      const page = await look({ before, limit: PAGE, chars: 1000, ...(options.slow ? { said: true } : {}) });
+      if (!page) return;
+      found = goalSaid(page.events); before = page.next;
+    }
+    if (found?.cut) {
+      const page = await look({ before: found.seq + 1, limit: 1 });
+      if (!page) return;
+      found = goalSaid(page.events) ?? found;
+    }
+    if (found) { sought = found; draw(); }
+  }
   /** 它歇下来一分钟了，说了也有两分钟，记录里还是没有：多半没收下（那个窗口关过、那边撤了队）。写出来，字还给他，别让人一直等。以后又出现了的照样收掉 */
   const giveBack = (now: number) => {
     if (restedAt && now - restedAt >= 60_000) for (const said of waiting.values()) said.missed ||= said.known && now - said.time >= 2 * 60_000;
@@ -542,7 +600,7 @@ export function createSeatSessions<Scope>(options: {
     shed();
     draw();
     retire();
-    void lookBack();
+    void lookBack(); void seekAim();
     const none = !held.length && next === undefined;
     // 重读成功＝人已经能核对上一次到底发没发出去，那句提示收掉
     patch({ openState: 'open', openError: null, readError: null, voice, ...(quiet ? {} : { unsent: null }), hasMore: older(), blank: none && !standing, empty: none && !!standing && !waiting.size && !buildQueuedItems().length });
@@ -650,7 +708,7 @@ export function createSeatSessions<Scope>(options: {
           return refused;
         }
       }
-      const chosen = !standing || standing.picks ? options.sendMode?.() : undefined;
+      const was = standing?.goal, chosen = !standing || standing.picks ? options.sendMode?.() : undefined;
       const how = chosen ?? mode;
       const placement: Unseen['placement'] = !chosen && !snapshot.getSnapshot().running ? 'transcript' : how === 'steer' ? 'steering' : 'queued';
       const text = texts.join('');
@@ -706,7 +764,8 @@ export function createSeatSessions<Scope>(options: {
         return result;
       }
       halted = heldUp = 0;
-      const decided = !!result.value.decision;
+      // 目标的命令，那一行先写那台的答复。光打「/goal」是问一声，答复另写一行，留着给他看
+      const decided = !!result.value.decision, rules = decided && !told && !!goalAsked(text);
       const wireId = result.value.requestId ?? requestId;
       let previews: SentImagePreview[] | undefined;
       if (stagedImages.length > 0) {
@@ -739,9 +798,9 @@ export function createSeatSessions<Scope>(options: {
         missed: null, empty: false, parked: 0, recallNotice: null,
         // 目标怎么样了先写。排在那台队里的那一条自己写着「排着」；打进窗口的，几时看得到只有那台说得清，照写
         receipt: told ?? (decided || (waits && (placement !== 'queued' || result.value.queued)) ? result.value.text : null),
-        goalReceipt: !told && decided && !!options.slow,
+        goalReceipt: rules,
       });
-      await refresh();
+      if (rules) await rule(goalIn(text), null, was); else await refresh();
       return result;
     },
     async cancel(): Promise<SeatResult<{ accepted: true; text: string }>> {
@@ -901,6 +960,12 @@ export function createSeatSessions<Scope>(options: {
     /** 在输入框上面写一句，留到下一次发 */
     note(words: string): void { if (!disposed) { receiptFor = null; patch({ receipt: words, goalReceipt: false }); } },
     setChoice(choice: Choice | null): void { if (!disposed) patch({ choice }); },
+    /** 他点开、收起了写目标的那一块：目标的原话要拿给他改 */
+    setAiming(on: boolean): void { if (!disposed) { aiming = on; draw(); void seekAim(); } },
+    /** 目标在那一块里立上了、改好了、撤掉了，照 rule 写；was 是点的时候 getSnapshot 里的 goal */
+    aimed: rule,
+    /** 打开那一块时问来的：那台说，它现在的目标写的就是这一句。是哪一个目标的，画的时候照清单记上 */
+    aimIs(text: string): void { options.goals?.keep(text, held.at(-1)?.seq ?? -1); if (!disposed) draw(); },
     /** 它交出来的文件里有没有这个：路径照它写的原样，写在第几条里。消息列表把反斜杠都换成了斜杠再问；交过几回的认最近一回 */
     handed(path: string): { path: string; at: number } | undefined {
       for (const e of [...held].reverse()) for (const file of e.files ?? []) if (file.path.replaceAll('\\', '/') === path.replaceAll('\\', '/')) return { path: file.path, at: e.seq };
@@ -910,6 +975,8 @@ export function createSeatSessions<Scope>(options: {
     setStanding(now: Standing): void {
       if (disposed) return;
       standing = now; told = ++order;
+      // 办成以后才问的清单：节点自己的会话当场就准，别的电脑上的等它变了才算跟上。说不出目标走到哪的旧版，那句答复就留着
+      if (ruled && now.asked >= ruled.at && (!options.slow || !same(now.goal, ruled.was) || now.asked - ruled.at >= CAUGHT_UP)) { ruled = null; if (snapshot.getSnapshot().goalReceipt) patch({ goalReceipt: false, ...(now.goal === undefined ? {} : { receipt: null }) }); }
       restedAt = now.rests ? restedAt || Date.now() : 0;
       heldUp = now.stopped && now.queued ? heldUp || Date.now() : 0;
       if (snapshot.getSnapshot().running !== now.running) patch({ running: now.running });

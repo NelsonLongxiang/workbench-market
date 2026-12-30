@@ -1641,6 +1641,16 @@ body .wm-chat-answer a:not([href]) { color: inherit; text-decoration: none; curs
 .wm-chat-line .wm-chat-goal { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--wm-space-2); padding-block: 0; }
 .wm-chat-goal > .wm-chat-more { margin: 0; }
 .wm-chat-goal > .wm-chat-offer { flex: 1 1 200px; max-width: max-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 它没做完的目标：走到哪的几个字不截，原话放不下的露个开头，按钮靠右。点了「看全」，全文往上长，按钮还在手底下 */
+.wm-chat-aim > svg { flex: none; color: var(--wm-color-text-secondary); }
+.wm-chat-aim > b { font-weight: var(--wm-font-weight-body-strong); }
+.wm-chat-aim-words, .wm-chat-aim-acts { display: flex; align-items: center; column-gap: var(--wm-space-2); }
+.wm-chat-aim-words { flex: 1 1 128px; min-width: 0; max-width: max-content; }
+.wm-chat-aim-words > .wm-chat-offer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wm-chat-aim-words > .wm-chat-more { flex: none; margin: 0; }
+.wm-chat-aim-acts { margin-left: auto; }
+.wm-chat-aim-acts > .wm-chat-more { margin: 0; }
+.wm-chat-aim-full { order: -1; flex: 1 0 100%; max-height: 24vh; overflow-y: auto; padding-top: var(--wm-space-1); white-space: pre-wrap; overflow-wrap: anywhere; }
 .wm-chat-more:disabled { opacity: 0.4; cursor: default; }
 .wm-chat-line .wm-chat-proxy { margin-bottom: var(--wm-space-1); padding: 0; background: none; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
 /* 要他去那台电脑上点一下「允许」的：和「等你」同一种橙色；要对的短码写大一点 */
@@ -1904,14 +1914,24 @@ button.wm-ss-row { cursor: pointer; }
 /* 上游把这一栏限在 680～920 宽、居中，两边留着空。这里跟着窗口走：字一行到 960 为止，表格用满，输入框和下面常用的话左右对齐 */
 .wm-ss-chat [data-conversation-scroll] { --dsh-chat-content-width: 100%; --dsh-composer-card-max-width: 100%; --dsh-composer-side-clearance: 0px; }
 .wm-ss-chat [data-width-handle] { display: none; }
-/* 只能看的会话（它自己的窗口在别处）：不摆输入框 */
-.wm-ss-chat.mute [data-composer-seat] { display: none; }
+/* 只能看的会话（它自己的窗口在别处）：不摆输入框。写目标的那一块开着时，它就摆在输入框的位置上 */
+.wm-ss-chat:is(.mute, .aiming) [data-composer-seat] { display: none; }
 .wm-ss-chat .wm-chat-answer > * > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 960px; }
 /* 从这里说的话它当成谁说的：紧挨着输入框 */
 .wm-ss-peer { flex: none; margin: 0; padding: var(--wm-space-2) var(--wm-space-4) 0; }
 .wm-ss-say { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); padding: var(--wm-space-2) var(--wm-space-4) var(--wm-space-3); }
 .wm-ss-say > :is(.ant-segmented, .wm-ss-when) { margin-left: auto; }
 .wm-ss-say > .wm-ss-say-more { display: none; }
+/* 写目标的那一块（components/GoalEditor.tsx）：对话至少露三行，窗口矮、放不下的在它里面滚，底下的按钮一直看得见；「不要这个目标了」离「改好」远一点 */
+.wm-ss-chat.aiming, :is(.wm-ss-todo:not([hidden]), .wm-ss-task) ~ .wm-ss-chat.aiming { flex-basis: 64px; min-height: 64px; }
+.wm-ss-aim { flex: 0 1 auto; display: grid; gap: var(--wm-space-2); min-height: 0; overflow-y: auto; padding: var(--wm-space-2) var(--wm-space-4) 0; border-top: 1px solid var(--wm-color-border); }
+.wm-ss-aim > p { margin: 0; }
+.wm-ss-aim > p > * + * { margin-left: var(--wm-space-2); }
+.wm-ss-aim > .wm-ss-aim-acts { position: sticky; bottom: 0; z-index: 1; padding-bottom: var(--wm-space-3); background: var(--wm-color-surface); }
+.wm-ss-aim-acts > .ant-btn-text { margin-left: auto; }
+/* 正写着，它停下来让他选：题目露得下一样选项和底下贴着的按钮。窗口矮，收成一行的「当前任务」先让出来，答了再摆；他点了「看全」的不动 */
+.wm-ss-todo:has(.wm-choose):has(~ .wm-ss-chat.aiming) { min-height: 176px; }
+@media (max-height: 700px) { .wm-ss-todo:not([hidden]):has(.wm-choose) ~ .wm-ss-task:not(.full):has(~ .wm-ss-chat.aiming) { display: none; } }
 /* 「开一个新会话」（components/OpenSession.tsx）：标题、底下的按钮一直在，中间自己滚 */
 .wm-ss-open { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--wm-space-3); padding: var(--wm-space-3) var(--wm-space-4); }
 .wm-ss-open h3 { margin: 0 0 var(--wm-space-1); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body-sm); font-weight: var(--wm-font-weight-body-strong); }

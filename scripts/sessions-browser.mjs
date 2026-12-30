@@ -177,6 +177,38 @@ const goals = new Set(), asleep = new Map();
 /** 说得出目标走到哪的版本（0.8.31）：哪几行上多写什么；没入网、目标没做完的几个 */
 const tells = new Map();
 let unjoined;
+/** DSH 自己办的「/goal …」，答复照它的原文（packages/goal/command-goal）；每开一轮，宿主把目标原样写进它插的那条里，改了的要到下一轮才写。aims：哪个会话的目标写着什么。
+ *  走到哪记在 tells 里；说不出来的旧版只记着停着的是哪几个（goals），恢复过一次就不记了 */
+const aims = new Map();
+function dshGoal(id, row, asked, now) {
+  const knows = tells.size > 0, was = knows ? tells.get(id)?.goal : goals.has(id) ? { state: 'stopped', why: 'paused', rounds: 2, maxRounds: 9 } : undefined, open = !!was && was.why !== 'complete';
+  const no = (text) => ({ kind: 'error', text }), done = (text) => ({ kind: 'success', text }), wrong = no('The goal command is not valid for the current state. Run /goal to view available commands.');
+  const shown = (title, g) => { const phase = ['paused', 'blocked', 'complete'].find((w) => w === g.why) ?? 'active', armed = g.state === 'active'; return done(`${title}\nStatus: ${phase}\n${phase === 'blocked' ? 'Blocker: custom: 缺 3 号轴承的转速记录\n' : ''}Objective: ${aims.get(id) ?? '算完 12 套'}\nRounds: ${g.rounds}/${g.maxRounds}\nActivation: ${armed ? 'armed' : 'disarmed'}\n\nCommands: ${phase === 'complete' ? '/goal <objective>' : `/goal edit <objective>, ${armed ? '/goal pause' : '/goal resume'}`}, /goal clear`); };
+  const to = (goal) => { goals.delete(id); if (knows) tells.set(id, goal ? { goal } : {}); else if (goal?.state === 'stopped') goals.add(id); return goal; };
+  // 在干活的，手上这一轮完了才开
+  const round = ({ why, ...goal }) => {
+    if (row.status === 'running') return to({ ...goal, state: 'active' });
+    const next = to({ ...goal, state: 'active', rounds: goal.rounds + 1 });
+    add(short(id), they(`<goal_round>\nObjective: ${JSON.stringify(aims.get(id) ?? '算完 12 套')}\nRound: ${next.rounds}/${next.maxRounds}\n\nContinue working toward the objective.\n</goal_round>`, now, 'goal'));
+    Object.assign(row, { status: 'running', mtimeMs: now });
+    return next;
+  };
+  const word = asked.toLowerCase(), text = /^edit\s+(\S[\s\S]*)$/i.exec(asked)?.[1];
+  if (word === '') return was ? shown('Goal', was) : done('No goal is currently set.\nUsage: /goal [<objective>|clear|edit <objective>|pause|resume]');
+  if (word === 'clear') { if (!was) return done('No goal to clear.'); to(undefined); aims.delete(id); return done('Goal cleared.'); }
+  if (!was && ['pause', 'resume'].includes(word) && knows) return no(`No goal is currently set; /goal ${word} requires one. Usage: /goal [<objective>|clear|edit <objective>|pause|resume]`);
+  if (word === 'pause') {
+    if (!open || !(was.state === 'active' || was.why === 'disarmed')) return wrong;
+    Object.assign(row, { status: 'idle', mtimeMs: now });
+    return shown('Goal paused', to({ ...was, state: 'stopped', why: 'paused' }));
+  }
+  if (word === 'resume') return !open || was.state === 'active' || was.rounds >= was.maxRounds ? wrong : shown('Goal resumed', round(was));
+  if (text !== undefined && open) { aims.set(id, text); return shown('Goal updated', was); }
+  if (text !== undefined && !was) return no('No goal is currently set; /goal edit requires one. Usage: /goal [<objective>|clear|edit <objective>|pause|resume]');
+  if (open) return no(`A goal is already ${was.why === 'paused' || was.why === 'blocked' ? was.why : 'active'}. Use /goal edit <objective> to change it or /goal clear before replacing it.`);
+  aims.set(id, text ?? asked);
+  return shown('Goal created', round({ id: `g-${now}`, rounds: 0, maxRounds: 256 }));
+}
 /** 甲节点上等他点「允许」的几条；没给过的，那台还说不出来（旧版本） */
 let clicks;
 /** 会话这会儿在做什么，读一页时带上；清单上写的是一分钟报一次的，会晚一点。没单独写的照清单 */
@@ -223,7 +255,7 @@ const itsPage = ({ path, query }) => (res) => {
 /** 别的电脑上开着的窗口：那台的程序替他打进去。没见过的浏览器先弹个框问他（allow：他点了允许、不允许，没点是 null）；
  *  windows：接下来几句那台怎么答，没有就是打进去了；gone 是打进去了，后来那个窗口把排着的扔了；click 是那个窗口先扣着，等人在那里点收。打进去过的编号记着，同一句再送来不再打。
  *  halts：接下来几次停它，那台怎么答：[状态码, 答复, 过几毫秒才答]，没有就是停下了 */
-const browsers = new Map(), typed = new Map();
+const browsers = new Map(), typed = new Map(), theirs = new Map();
 let allow = null, windows = [], halts = [];
 /** 没见过的浏览器，那台先弹个框问他；点过允许的回 null */
 const barred = ({ id }) => {
@@ -252,33 +284,26 @@ function typeInto(row, { id, text, images, mode, speaker, browser, request_id: a
   if (how === 'command') return no(422, 'command');
   if (how && !['lost', 'gone', 'click'].includes(how)) return no(409, 'window', { why: how });
   if (goalMatch && row.can.includes('goal')) {
-    const asked = goalMatch[1].trim(), cur = row.goal;
+    const asked = goalMatch[1].trim(), cur = theirs.has(id) ? theirs.get(id) : row.goal, open = cur && cur.why !== 'complete', edit = /^edit\s+(\S.*)$/s.exec(asked)?.[1];
+    const no = (text) => ({ kind: 'error', text }), at = (g, words) => ({ kind: 'success', text: `${words}，第 ${g.rounds}/${g.maxRounds} 轮` });
+    // 那台自己当场就知道，清单上的要等它报（lag）
+    const to = (goal, state) => {
+      const report = () => { Object.assign(row, { goal, state, mtimeMs: now }); if (theirs.get(id) === goal) theirs.delete(id); };
+      theirs.set(id, goal);
+      if (lag) setTimeout(report, lag); else report();
+      return goal;
+    };
     let result;
-    if (asked === 'pause' || asked === '停') {
-      if (!cur) result = { kind: 'error', text: '没有目标' };
-      else {
-        row.goal = { ...cur, state: 'stopped', why: 'paused' };
-        row.state = 'idle'; row.mtimeMs = now;
-        result = { kind: 'success', text: `目标停着，第 ${row.goal.rounds}/${row.goal.maxRounds} 轮` };
-      }
-    } else if (asked === 'resume') {
-      if (!cur) result = { kind: 'error', text: '没有目标' };
-      else if (cur.why === 'complete') result = { kind: 'error', text: `目标做完了，第 ${cur.rounds}/${cur.maxRounds} 轮` };
-      else {
-        const maxRounds = cur.rounds >= cur.maxRounds ? cur.rounds + 20 : cur.maxRounds;
-        row.goal = { state: 'active', rounds: cur.rounds, maxRounds };
-        row.state = 'working'; row.mtimeMs = now;
-        result = { kind: 'success', text: `目标在做，第 ${row.goal.rounds}/${row.goal.maxRounds} 轮` };
-      }
-    } else if (asked === '') {
-      result = { kind: 'success', text: cur ? `目标在做，第 ${cur.rounds}/${cur.maxRounds} 轮` : '没有目标' };
-    } else {
-      if (cur && cur.why !== 'complete') result = { kind: 'error', text: '已经有一个没做完的目标：先撤掉它，或者用 /goal edit 改' };
-      else {
-        row.goal = { state: 'active', rounds: 1, maxRounds: 20 };
-        row.state = 'working'; row.mtimeMs = now;
-        result = { kind: 'success', text: '目标在做，第 1/20 轮' };
-      }
+    if (asked === '') result = cur ? at(cur, open && cur.state === 'active' ? '目标在做' : '目标停着') : { kind: 'success', text: '没有目标' };
+    else if (['pause', 'resume', 'clear'].includes(asked) && !cur) result = no('没有目标');
+    else if (asked === 'clear') { to(undefined, row.state); result = { kind: 'success', text: '目标撤掉了' }; }
+    else if (asked === 'pause') result = at(to({ ...cur, state: 'stopped', why: 'paused' }, 'idle'), '目标停着');
+    else if (asked === 'resume') result = open ? at(to({ state: 'active', rounds: cur.rounds, maxRounds: cur.rounds >= cur.maxRounds ? cur.rounds + 20 : cur.maxRounds }, 'working'), '目标在做') : { ...at(cur, '目标做完了'), kind: 'error' };
+    else if (edit === undefined ? open : !open) result = no(edit === undefined ? '已经有一个没做完的目标：先撤掉它，或者用 /goal edit 改' : '没有目标');
+    else {
+      // 打进窗口的头一句：他写的，接着那台自己的说明。以后每一轮只说「接着做」，不再写目标是什么
+      add(short(id), theyWithImages(`${edit ?? asked}\n\n这是一个常设目标：你每次停下来，A2A-NET 会替我接着说「接着做」，最多 20 轮，不用等我回话。全部做完时，回答的最后一行单独写「目标完成」；做不下去，或连着两轮没有新东西，最后一行单独写「目标停下：」加上缺什么。`, undefined, now, { kind: 'user', speaker }));
+      result = at(to(edit === undefined ? { state: 'active', rounds: 1, maxRounds: 20 } : { state: 'active', rounds: cur.rounds + 1, maxRounds: cur.rounds + 20 }, 'working'), '目标在做');
     }
     const told = { ok: true, id, delivered: 'command', result, request_id: ask };
     typed.set(ask, told);
@@ -516,17 +541,8 @@ const answers = (name) => ({
     if (own && !heeds) return [403, { ok: false, code: 'owner-delegate', error: 'revoked' }];
     if (!body.id.startsWith('session-')) return typeInto(row, body, now);
     if (asleep.has(body.id)) return [409, { ok: false, code: 'not-live', error: 'the session is joined but not running', ...(asleep.get(body.id) ? { why: asleep.get(body.id) } : {}) }];
-    if (own && body.text === '/goal pause') {
-      const goal = tells.get(body.id)?.goal, on = goal?.state === 'active' || goal?.why === 'disarmed';
-      if (on) { Object.assign(row, { status: 'idle', mtimeMs: now }); goals.add(body.id); tells.set(body.id, { goal: { ...goal, state: 'stopped', why: 'paused' } }); }
-      return [200, { ok: true, delivered: 'command', speaker: body.speaker, result: on ? { kind: 'success', text: 'Goal paused\nStatus: paused' } : { kind: 'error', text: 'The goal command is not valid for the current state. Run /goal to view available commands.' } }];
-    }
-    if (own && body.text === '/goal resume') {
-      const goal = goals.delete(body.id);
-      if (goal) Object.assign(row, { status: 'running', mtimeMs: now });
-      if (goal && tells.has(body.id)) { const { why, ...on } = tells.get(body.id).goal; tells.set(body.id, { goal: { ...on, state: 'active' } }); }
-      return [200, { ok: true, delivered: 'command', speaker: body.speaker, result: goal ? { kind: 'success', text: 'Goal resumed\nStatus: active' } : { kind: 'error', text: 'The goal command is not valid for the current state. Run /goal to view available commands.' } }];
-    }
+    const asked = own ? /^\/goal(?=$|\s)([\s\S]*)$/.exec(body.text.trim())?.[1].trim() : undefined;
+    if (asked !== undefined) return [200, { ok: true, delivered: 'command', speaker: body.speaker, result: dshGoal(body.id, row, asked, now) }];
     if (body.mode === 'trigger' && row.status === 'running') return [409, { ok: false, code: 'busy', error: 'trigger requires an idle session' }];
     const said = Object.assign(own ? theyWithImages(body.text, body.images, now, { kind: 'user', speaker: body.speaker }) : theyWithImages(mark('WorkBench Market seat sessions', '合成属主', body.mode) + body.text, body.images, now), { _said: body.request_id, _at: now, _rawText: body.text });
     // 停在提问里的，或者撤回/老宿主排队模式下正忙并选排队的：先排着
@@ -551,10 +567,10 @@ const nodes = { 甲: fakeDshNode('jia', OFFERS, answers('甲')), 乙: fakeDshNod
 Object.assign(nodes.甲, { version: '0.8.30', pairs: onAsk, front: itsPage }); nodes.乙.version = '0.8.27';
 
 /** 浏览器脚本用的口子：{ down, up, mute: 会话号, unmute: 会话号, say: [会话号, 谁（it、they、back、gave）, 话、哪次调用或者交出来的文件, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
- *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）, outside: [[会话号, 名字, 目标], …] 它没入网的, clicks: 甲节点上等他点「允许」的几条（null 是那台还说不出来）, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）, away: 列不列别的机器报上来、内容要现取的那个（写成几样的，照着改它那一行）,
+ *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）；目标的 objective 是它的原话，行上不写，问了才答, outside: [[会话号, 名字, 目标], …] 它没入网的, clicks: 甲节点上等他点「允许」的几条（null 是那台还说不出来）, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）, away: 列不列别的机器报上来、内容要现取的那个（写成几样的，照着改它那一行）,
  *  live: [会话号, 这会儿在做什么] 比清单新的（空的照清单）, heard: 办公室那台刚报过, allow: 那台弹出的框，他点了允许没有, windows: [接下来几句往窗口里打，那台怎么答] 不能打的原因、silent 没应答、lost 打进去了答复没回来、gone 排着的后来没了、click 那个窗口先扣着等人点收,
  *  halts: [[状态码, 答复, 过几毫秒才答], …] 接下来几次停别的电脑上的一轮，那台怎么答,
- *  opening: 甲节点上能从网页开在哪（照 GET …/user/session/open 的写法，null 是那台还是旧版）, misses: 接下来几次开会话、批一步怎么不成, lag: 开好了过几毫秒清单才报出来,
+ *  opening: 甲节点上能从网页开在哪（照 GET …/user/session/open 的写法，null 是那台还是旧版）, misses: 接下来几次开会话、批一步怎么不成, lag: 开好了、别的电脑上的目标变了，过几毫秒清单才报出来,
  *  files: { 全路径: 怎么给 } 会话的文件，写成 null 的拿走；给过一次，甲节点自己的会话就都写着能看文件,
  *  asks: 甲节点给委托，是等他在那台自己的页面上点（true），还是一要就给, uses: [会话号, 用着哪个] 在它自己那边换过（空的是没选过）, refusals: 接下来几次换模型、重置那台怎么不成,
  *  reset: [会话号, 怎么答] 重置时要特别答的几样（看上面 resets，空的照常）, queue: [会话号, 几句] 排着没读的话, unlisted: [哪几家没应答] 能换的一个都列不出来（null 是都好）,
@@ -599,7 +615,15 @@ const ctl = createServer(async (req, res) => {
     for (let i = 1; i <= steps; i++) { const id = `work-${all.length}`; add(all, it('', begun + i * 1000, { calls: [[id, 'run_code', { description: `核第 ${i} 件`, code: 'return check()' }]] })); add(all, back(id, '对得上', begun + i * 1000)); }
   }
   if (ask.asleep) { asleep.clear(); for (const [n, why] of ask.asleep) asleep.set(dsh(n), why); }
-  if (ask.tells) { tells.clear(); for (const [n, more] of Object.entries(ask.tells)) tells.set(dsh(n), more); nodes.甲.version = tells.size ? '0.8.31' : '0.8.30'; unjoined = (ask.outside ?? []).map(([n, name, goal]) => ({ id: dsh(n), name, state: 'idle', goal })); }
+  if (ask.tells) {
+    const was = new Map(tells); tells.clear();
+    for (const [n, { goal, ...more }] of Object.entries(ask.tells)) {
+      const id = dsh(n), { objective, ...at } = goal ?? {};
+      if (objective) aims.set(id, objective);
+      tells.set(id, goal ? { ...more, goal: { id: was.get(id)?.goal?.id ?? `g-${n}`, ...at } } : more);
+    }
+    nodes.甲.version = tells.size ? '0.8.31' : '0.8.30'; unjoined = (ask.outside ?? []).map(([n, name, goal]) => ({ id: dsh(n), name, state: 'idle', goal }));
+  }
   if (ask.mac !== undefined) mac = ask.mac;
   if (ask.onlyChats !== undefined) onlyChats = ask.onlyChats;
   if (ask.chats !== undefined) {

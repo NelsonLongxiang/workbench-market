@@ -14,7 +14,7 @@ import type { MachineStat, SessionMemory } from './machine-panel-view.ts';
 
 /** 一个会话的目标走到哪：在转（active），或者停着（stopped）、为什么停；转了几轮、最多几轮。
  *  pickup：模型断了、那台重启过停下的，宿主自己接（0.8.32 起）：接过几次、最近一次几时、下一次几时；over 是不再自己接；why 是那台重启停下的，或者（还在转的）它自己歇一会儿 */
-export interface Goal { state: string; why?: string; rounds: number; maxRounds: number; pickup?: { times: number; at?: number; next?: number; over?: boolean; why?: string } }
+export interface Goal { id?: string; state: string; why?: string; rounds: number; maxRounds: number; pickup?: { times: number; at?: number; next?: number; over?: boolean; why?: string } }
 /** 会话「帮我盯」最近一次替属主加轮记录 */
 export interface SessionWatchRoundAdd {
   by: string;
@@ -145,8 +145,9 @@ export function outsideRows(lists: readonly NodeList[], where?: string, find = '
   return all.filter((s) => (!where || s.where === where) && hasWords(findText([s.name, s.where, s.place]), words));
 }
 
-/** 从这里没叫醒它（内存那一关没过），是几时的：和看到哪儿记在同一处，刷新还在 */
+/** 从这里没叫醒它（内存那一关没过），是几时的：和看到哪儿记在同一处，刷新还在；后来又有一句送到了，就撤掉 */
 export const noteAsleep = (key: string, at: number): Record<string, number> => ({ [`${key} asleep`]: at });
+export const noteAwake = (m: Marks, key: string): Marks => forget(m, noteAsleep(key, 0));
 /** 那以后它也没再动过：要去那台的 DSH 打开它，先问一句 */
 export const stillAsleep = (r: Pick<Row, 'key' | 'state' | 'at'>, m: Marks): boolean => r.state !== 'working' && (m.seen[`${r.key} asleep`] ?? 0) > (r.at ?? 0);
 
@@ -246,8 +247,8 @@ export function withSeen(m: Marks, read: Readonly<Record<string, number>>): Mark
   const all = Object.entries({ ...m.seen, ...Object.fromEntries(news) }).sort((a, b) => b[1] - a[1]);
   return { ...m, since: Math.max(m.since, all[SEEN_MAX]?.[1] ?? 0), seen: Object.fromEntries(all.slice(0, SEEN_MAX)) };
 }
-/** 撤回刚才记的几条 */
-export const forget = (m: Marks, keys: Readonly<Record<string, number>>): Marks => ({ ...m, seen: Object.fromEntries(Object.entries(m.seen).filter(([key]) => !(key in keys))) });
+/** 撤回刚才记的几条；一条都没记过的，原样还回去 */
+export const forget = (m: Marks, keys: Readonly<Record<string, number>>): Marks => (Object.keys(keys).some((key) => Object.hasOwn(m.seen, key)) ? { ...m, seen: Object.fromEntries(Object.entries(m.seen).filter(([key]) => !(key in keys))) } : m);
 export const withPin = (m: Marks, key: string, on: boolean): Marks => ({ ...m, pins: [...m.pins.filter((p) => p !== key), ...(on ? [key] : [])] });
 
 /** 没答完的、让人选的，不用管了：和看到哪儿记在同一处，这个会话里那以前的都不再提 */
@@ -311,27 +312,29 @@ export const drafted = ({ at }: Pick<Asks, 'at'>, { held = [] }: Pick<Row, 'held
 
 /** 它自己最后有动静是什么时候；几时放了东西等他的不算。空着的看最后一句是几时说的：宿主插的提示、重启也会改记录的时刻，不算它动过 */
 export const movedAt = (r: Pick<Row, 'state' | 'said' | 'at' | 'left' | 'asks'>): number | undefined => (r.state === 'idle' ? r.left?.at ?? r.asks?.at ?? r.said?.at ?? r.at : r.at ?? r.said?.at);
-/** 窗口要知道的：它在不在干活、停没停、清单是几时的、它那里还排着几句。停在一道题上等他答的不算停；断了联系的不知道停没停，也不替它说「已停止」。
- *  goal：它停着的目标，一条命令（/goal resume）就接着转；blocked 是它自己说做不下去、停在那里的，要先答它；round-limit（仅支持目标的窗口）恢复会再加 20 轮；那台说不出来的不写，窗口照记录认。
- *  activeGoal：支持目标的窗口（can 含 goal）当前正在转的目标轮数，供页面显示第几轮并提供「停目标」。asleep：从这里叫不醒它，命令也送不到 */
-export const standingOf = (r: Row, asleep = false): { running: boolean; stopped: boolean; rests: boolean; picks?: true; aborted?: true; at?: number; asked: number; goal?: boolean | 'blocked' | 'round-limit'; activeGoal?: { rounds: number; maxRounds: number }; queued?: number } => {
-  const remote = far(r), windowGoal = remote && r.can.includes('goal');
-  const stoppedGoal: boolean | 'blocked' | 'round-limit' | undefined = asleep || helpless(r)
-    ? false
-    : remote
-      ? (!windowGoal || r.goal?.state !== 'stopped' ? false : r.goal.why === 'blocked' ? 'blocked' : r.goal.why === 'round-limit' ? 'round-limit' : r.goal.why === 'paused' || r.goal.why === 'disarmed')
-      : r.goal === undefined ? undefined : r.goal?.why === 'blocked' ? 'blocked' : r.goal?.why === 'paused' || r.goal?.why === 'disarmed';
-  const activeGoal = !asleep && !helpless(r) && windowGoal && r.goal?.state === 'active'
-    ? { rounds: r.goal.rounds, maxRounds: r.goal.maxRounds }
-    : undefined;
-  const running = r.state === 'working' && !unheard(r);
+/** 窗口里目标那一行。line：走到哪，和清单、标题上写的是同一句；act：点一下，停下、接着转，都是一条命令。more 也是接着转，轮数用完的窗口会再加 20 轮；edit：能在这里改 */
+export interface GoalNow { readonly line: string; readonly act?: 'pause' | 'resume' | 'more'; readonly edit?: true }
+/** 停着，轮数也用完了：按停、说做不下去的时候正好用完的也是。DSH 的这时候「恢复」那台不办，要先加轮数 */
+export const spent = ({ state, why, rounds, maxRounds }: Goal): boolean => state !== 'active' && why !== 'complete' && (why === 'round-limit' || rounds >= maxRounds);
+/** 没做完的目标。命令送不到、办不了的不摆；没有的、做完了的是 null；那台说不出来的（旧版）是 undefined，窗口照记录认。
+ *  DSH 的轮数用完了，一条命令加不了：叫它自己加（MORE_ROUNDS），或者改目标 */
+export function goalNow(r: Row, asleep = false, now = Date.now()): GoalNow | null | undefined {
+  const { goal } = r, remote = far(r);
+  if (asleep || helpless(r) || (remote && !r.can.includes('goal'))) return null;
+  if (goal === undefined && !remote) return undefined;
+  if (!goal || goal.why === 'complete') return null;
+  const act = goal.state === 'active' ? 'pause' : !spent(goal) ? 'resume' : remote ? 'more' : undefined;
+  return { line: goalOf(r, now) + (goal.why === 'blocked' ? '，先答它缺什么' : ''), ...(act ? { act } : {}), edit: true };
+}
+/** 窗口要知道的：它在不在干活、停没停、清单是几时的、它那里还排着几句、目标走到哪、是哪一个（goalId，做完了的也写）。停在一道题上等他答的不算停；断了联系的不知道停没停，也不替它说「已停止」。asleep：从这里叫不醒它，命令也送不到 */
+export const standingOf = (r: Row, asleep = false): { running: boolean; stopped: boolean; rests: boolean; picks?: true; aborted?: true; at?: number; asked: number; goal?: GoalNow | null; goalId?: string; queued?: number } => {
+  const goal = goalNow(r, asleep), running = r.state === 'working' && !unheard(r);
   return {
     running, ...(picks(r) && !running ? { picks: true } : {}), stopped: (r.state === 'idle' || r.state === 'stopped') && !needsOf(r).some((n) => n.stops), at: r.at, asked: r.asked,
     // 歇着：没停在弹窗上，那台队里也没有排着的话。对它说过的都该在记录里了
     rests: (r.state === 'idle' || (r.state === 'stopped' && r.why !== 'dialog')) && !unheard(r) && !r.queued, ...(r.queued ? { queued: r.queued } : {}),
     ...(reportedChat(r) && r.state === 'stopped' && ['interrupted', 'error', 'limit'].includes(r.why ?? '') ? { aborted: true } : {}),
-    ...(stoppedGoal === undefined ? {} : { goal: stoppedGoal }),
-    ...(activeGoal ? { activeGoal } : {}),
+    ...(goal === undefined ? {} : { goal }), ...(r.goal?.id ? { goalId: r.goal.id } : {}),
   };
 };
 /** 这一轮停下了。记着有事等他的也算：那是另一回事 */
@@ -694,7 +697,7 @@ const BROKE: readonly (readonly [RegExp, string])[] = [
   [/^(UNKNOWN|error)$/, WHY.error],
 ];
 const brokeText = (code: string): string => BROKE.find(([re]) => re.test(code))?.[1] ?? `${WHY.error}（${code}）`;
-const helpless = ({ failed }: Pick<Row, 'failed'>): boolean => !!failed && [NO_KEY, NO_MODEL].includes(brokeText(failed));
+export const helpless = ({ failed }: Pick<Row, 'failed'>): boolean => !!failed && [NO_KEY, NO_MODEL].includes(brokeText(failed));
 
 /** 目标停着，是哪一种停：他按停的；那台重启过、它睡过、上一轮断了；它自己说做不下去；轮数用完 */
 const STANDS: Record<string, string> = { paused: '目标按停了', disarmed: '目标停着', blocked: '它说目标做不下去', 'round-limit': '目标的轮数用完了' };
@@ -727,6 +730,7 @@ export function goalLine(goal?: Goal | null, now = Date.now(), broke = '模型�
   const picked = pickupLine(goal, now, broke), rounds = `${goal.rounds}/${goal.maxRounds} 轮`;
   return goal.state === 'active' && !napping({ goal }) ? [`目标在转 ${rounds}`, picked].filter(Boolean).join(' · ') : picked ? `${picked} · ${rounds}` : `${STANDS[goal.why!] ?? STANDS.disarmed} ${rounds}`;
 }
+const goalOf = (r: Row, now: number): string => goalLine(r.goal, now, r.failed && brokeText(r.failed));
 /** 目标没做完、停在那里，要他说一声才接着转。他自己按停的、宿主会自己接的不算 */
 const stuck = (r: Row): boolean => r.goal?.state === 'stopped' && r.goal.why !== 'complete' && r.goal.why !== 'paused' && !healing(r);
 
@@ -741,7 +745,7 @@ const still = (r: Row, now: number): string =>
 const boxText = (r: Row, now: number): string => (r.dialog_since && !unheard(r) ? `有个框等你点，已经 ${waited(new Date(r.dialog_since).toISOString(), now)}` : '');
 const besides = (r: Row, now: number): string => {
   const heard = unheard(r);
-  return [heard ? `这台 ${waited(new Date(heard).toISOString(), r.asked)}没报了` : still(r, now), goalLine(r.goal, now, r.failed && brokeText(r.failed))].filter(Boolean).join(' · ');
+  return [heard ? `这台 ${waited(new Date(heard).toISOString(), r.asked)}没报了` : still(r, now), goalOf(r, now)].filter(Boolean).join(' · ');
 };
 /** 状态签：几个字、一种颜色。state：说的是哪一种；quiet：写着在干活，可是很久没有新记录了 */
 export interface Badge { text: string; tone: Tone; state: Part; quiet?: true }
@@ -843,10 +847,6 @@ export function phrasesFor(r: Row, now = Date.now()): readonly string[] {
   const needs = needsOf(r, now), only = needs.length === 1 && !needs[0].past ? needs[0].replies : undefined;
   return only?.length === 1 && only[0].text === DONE ? [DONE, ...PHRASES.slice(1)] : PHRASES;
 }
-/** 空着、没有目标的会话，「接着做」只多做一轮。要它一轮接一轮自己做下去，得给它立个目标；立目标只认他本人的话，所以整段写好，他看过再发 */
-export const ENDLESS = '照你的系统提示词，给自己建一个长期目标，只管你该管的那一段，内容你自己写：什么算成果、下一件从哪里取。每轮先看上一轮的真实结果，改一条自己的规则，再接下一件。连着三轮没有新成果就换方法，再不行就收住，告诉我缺什么。写业务系统、对外发送仍等我点头。现在就开始。';
-/** 别的电脑上报了 can: goal 的窗口会话（0.8.44 起）：走 /goal 命令，一次最多 20 轮，整段填进输入框，他看过再发，发出去的字和他看到的一字不差 */
-export const WINDOW_ENDLESS = '/goal 接着把手上这件事做完，最多 20 轮：每轮先看上一轮的真实结果，有意见先改，改完再复查，做到全部完成为止。连着两轮没有新进展、缺东西，或要改业务系统、对外发送时，停下来等我。';
 /** 目标的轮数用完了，要他说加几轮，会话自己先加上再接着转 */
 export const MORE_ROUNDS = '目标再加 20 轮，接着做。';
 /** 他这一句送去之前，先叫那台办的一条目标命令。done、refused：办成了、那台答办不了的时候，写在输入框上面的 */
@@ -857,14 +857,8 @@ export function pauseFirst(words: string, goal: Goal | null | undefined): Plan |
   if (words.trim().replace(/[。！!]$/, '') !== PHRASES[3] || !(goal?.state === 'active' || (goal?.state === 'stopped' && goal.why === 'disarmed'))) return undefined;
   return { command: '/goal pause', done: '目标先按停了，它不会自己开下一轮。', refused: '目标没停住：那台说现在停不了，可能它已经停着，或者做完了。' };
 }
-/** 停着的会话，常用的话后面再给哪一段：没有目标的叫它自己一直做，轮数用完的再加几轮。别的电脑上的窗口只给节点报了 can: goal 的，填 /goal 整段（最多 20 轮），轮数用完的走「恢复目标」不另给；没报 goal 的不给。一条命令就接着转的、它说做不下去的有「恢复目标」，不另给；说了也送不到、做不了的也不给。
- *  seen：那台说不出目标走到哪的，照记录看有没有没做完的 */
-export function wordsFor(r: Row, seen: boolean, asleep: boolean): string | undefined {
-  if (!standingOf(r).stopped || r.waiting?.length || asleep || helpless(r)) return undefined;
-  if (far(r)) return r.can.includes('goal') && (!r.goal || r.goal.why === 'complete') ? WINDOW_ENDLESS : undefined;
-  if (r.goal === undefined ? !seen : !r.goal || r.goal.why === 'complete') return ENDLESS;
-  return r.goal?.why === 'round-limit' ? MORE_ROUNDS : undefined;
-}
+/** 常用的话后面，给不给「再加 20 轮」：只有 DSH 停着、轮数用完的，一条命令加不了，要他说一句，它自己加。别家的一条命令就加，写在目标那一行；说了也送不到、做不了的不给 */
+export const moreRounds = (r: Row, asleep: boolean): boolean => !far(r) && !!r.goal && spent(r.goal) && standingOf(r).stopped && !r.waiting?.length && !asleep && !helpless(r);
 /** 输入框空着、或者里面就是一句现成的（ready：点一下填进去的那几句）：换成这句；写了别的就接在后面 */
 export function addPhrase(draft: string, phrase: string, ready: readonly string[] = PHRASES): string {
   const now = draft.trim();

@@ -84,11 +84,11 @@ export const ownProblem = ({ code, error }: Record<string, unknown> = {}): Sessi
   (typeof code === 'string' && code.startsWith('owner_voice_') && typeof error === 'string' ? { ok: false, text: error, unavailable: false, ...(code === 'owner_voice_refused' ? { unheard: true } : {}) } : null);
 
 /** 睡着的会话没叫醒，话没送到：照那台说的为什么写，没说的（A2A-NET 0.8.29 和更早）多半也是内存不够。
- *  在那台的 DSH 里打开它是不看内存的，装不下整台会停：内存那一关没过的（asleep），都不引他去那里 */
-export function notWoken(action: Pick<SeatAction, 'action'>, body: Record<string, unknown> | null, onList = false): SessionProblem | null {
+ *  在那台的 DSH 里打开它是不看内存的，装不下整台会停：内存那一关没过的（asleep），都不引他去那里。of：要办的是单子上的一件，还是一条目标的命令；不写是输入框里的一句 */
+export function notWoken(action: Pick<SeatAction, 'action'>, body: Record<string, unknown> | null, of?: 'list' | 'goal'): SessionProblem | null {
   if (body?.code !== 'not-live') return null;
   const said = (text: string, asleep = false): SessionProblem => ({ ok: false, text, unavailable: false, ...(asleep ? { asleep } : {}) });
-  const kept = onList ? '这件事还在单子上，' : '你这句还留在输入框，', again = onList ? '再点。' : '再发。', later = `${kept}过一会儿${again}`, stay = '先别去 DSH 打开它，会把整台拖停。';
+  const [kept, again] = of === 'list' ? ['这件事还在单子上，', '再点。'] : of === 'goal' ? ['目标没动，', '再试。'] : ['你这句还留在输入框，', '再发。'], later = `${kept}过一会儿${again}`, stay = '先别去 DSH 打开它，会把整台拖停。';
   if (action.action === 'stop') return said('它没在跑，没有要停的。');
   if (body.why === 'loading') return said(`它正在醒过来，一时还没好。${kept}过半分钟${again}`);
   if (body.why === 'reset') return said(`上一次重置还没收尾，现在说什么它都收不到。${kept}先到那台 DSH 的重置插件里收尾。`);
@@ -194,12 +194,17 @@ export async function sendSeatAction(target: SeatTarget, action: SeatAction, sig
   return actionResult(action, r.body, '助理已被叫醒，正在处理这句话。') ?? { ok: false, text: '节点未确认操作结果，请先刷新会话确认。', unavailable: true };
 }
 
+const STANDS = '已经有一个没做完的目标：先撤掉它，或者用 /goal edit 改。';
 /** 「/goal …」那台当场办的结果可能是英文的：常见的几句写成中文，别的照原文 */
 export function goalText(done: boolean, said: string): string {
   const s = said.trim();
+  if (/^Goal created/.test(s)) return '目标立上了，它开始做。';
+  if (/^Goal updated/.test(s)) return '目标改好了。';
   if (/^Goal resumed/.test(s)) return '目标恢复了，它会接着做。';
   if (/^Goal paused/.test(s)) return '目标按停了。';
+  if (/^Goal cleared/.test(s)) return '目标撤掉了。';
   if (/^No goal/.test(s)) return '它现在没有目标。';
+  if (/^A goal is already /.test(s)) return STANDS;
   if (/not valid for the current state/.test(s)) return '这条现在办不了：它的目标可能已经在做、已经做完，或者轮数用完了。轮数用完的，说一句「加几轮，继续做」。';
   const round = (prefix: RegExp, zh: string) => {
     const m = prefix.exec(s);
@@ -213,7 +218,7 @@ export function goalText(done: boolean, said: string): string {
     ?? (/^there is no goal$/.test(s) ? '没有目标。'
       : /^the goal is taken away$/.test(s) ? '目标撤掉了。'
       : /^say what the goal is$/.test(s) ? '要写目标是什么。'
-      : /^an unfinished goal stands:/.test(s) ? '已经有一个没做完的目标：先撤掉它，或者用 /goal edit 改。'
+      : /^an unfinished goal stands:/.test(s) ? STANDS
       : s || (done ? '办好了。' : '没办成，那台没说原因。'));
 }
 

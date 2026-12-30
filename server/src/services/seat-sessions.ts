@@ -62,11 +62,11 @@ export async function actOnSession(client: SessionClient, id: string, op: Sessio
   const imgs = op.images?.length ? { images: op.images } : {};
   const woke = await client.prompt(id, { mode: 'trigger', text: op.text, requestId: op.requestId, ...imgs });
   if (woke.ok) {
-    // 本人说的「/goal …」：宿主当场办了，不进对话
+    // 本人说的「/goal …」：宿主当场办了，不进对话。答复里带着目标的原话，最长 8,000 字，加上前后几行，要收得全
     if (woke.delivered === 'command') {
       const { kind, text } = object(woke.result) ? woke.result : {};
       if (kind !== 'success' && kind !== 'error') return fail(502, 'seat_session_node_response', '节点没说那条命令办成没有');
-      return { ok: true, delivered: 'command', done: kind === 'success', result: typeof text === 'string' ? text.slice(0, 2000) : '', replayed: woke.replayed === true };
+      return { ok: true, delivered: 'command', done: kind === 'success', result: typeof text === 'string' ? text.slice(0, 9000) : '', replayed: woke.replayed === true };
     }
     if (woke.delivered !== 'steered') return fail(502, 'seat_session_node_response', '节点返回了无效操作结果');
     return { ok: true, delivered, woken: woke.woken === true, replayed: woke.replayed === true };

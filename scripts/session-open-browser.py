@@ -192,7 +192,7 @@ def walk(p):
     # —— 两档桌面视口 ——
     ctl(opening=offer(), away=False); EDIT = {'key': 'k9', 'at': now(), 'kind': 'edit', 'title': 'Edit 2 files', 'changes': CHANGES, 'options': OPTIONS}
     for w, h in [(1366, 768), (1093, 614)]:
-        pg = page(cfg['owner'], w, h); T = pg.get_by_test_id; pg.goto(M + '/sessions'); said(pg).first.wait_for()
+        pg = page(cfg['owner'], w, h); T = pg.get_by_test_id; pg.goto(M + '/sessions'); said(pg).first.wait_for(); T('sessions-many').wait_for()   # 有个停着等他选的先开了，几张小卡等清单摆好才有
         pg.add_style_tag(content='::-webkit-scrollbar { width: 15px; height: 15px }')  # Windows 上滚动条要占地方
         head = pg.evaluate("() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), b = r('[data-testid=session-new]'), t = b.top + b.height / 2, many = r('[data-testid=sessions-many]'); return [b.right <= innerWidth, b.height >= 32, many.right <= b.left ? Math.abs(many.top + many.height / 2 - t) < 12 : many.bottom <= b.top, r('.wm-ss-two').top <= (innerWidth > 1200 ? 72 : 108)] }")
         check(f'{w}×{h}：「开一个新会话」在页头里，不盖住几张小卡；宽的排成一行，窄的至多两行', head == [True] * 4, head)

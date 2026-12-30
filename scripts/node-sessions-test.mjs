@@ -296,20 +296,22 @@ try {
     assert.deepEqual(Object.keys(told).filter((v) => told[v] === true), ['"0.8.30"', '"0.8.31"', '"0.9.0"', '"1.0.0"']);
     assert(Object.values(told).every((v) => v === true || v === undefined) && Object.keys(told).length === 16, JSON.stringify(told)); one.version = undefined;
   });
-  const GOAL = { id: 'goal-合成', objective: '合成目标原文-不该交出去', state: 'stopped', why: 'blocked', rounds: 3, maxRounds: 9 }, TOLD = { state: 'stopped', why: 'blocked', rounds: 3, maxRounds: 9 };
+  const GOAL = { id: 'goal-合成', objective: '合成目标原文-不该交出去', state: 'stopped', why: 'blocked', rounds: 3, maxRounds: 9 }, TOLD = { id: 'goal-合成', state: 'stopped', why: 'blocked', rounds: 3, maxRounds: 9 };
   const row = (n, more) => ({ id: `session-${String(n).padStart(8, '0')}`, name: '合成席位' + n, harness: 'dsh', state: 'idle', can: ['read', 'say'], ...more });
   const list = async (more) => {
     Object.assign(one, more);
     try { const got = await srv.call('GET', LIST + '?node=peer_01', owner); assert.equal(got.status, 200, got.text); assert(!got.text.includes('不该交出去'), got.text); return got.json; }
     finally { one.version = one.list = one.outside = undefined; }
   };
-  await check('清单写明目标走到哪：在转还是停着、为什么停、转了几轮，立的是什么目标不交出去；到了 0.8.31 的那台没写就是没有目标，更早的没写是说不出来；写得不成样子的不要，别家的不写', async () => {
+  await check('清单写明目标走到哪：在转还是停着、为什么停、转了几轮，是哪一个（编号）；立的是什么不交出去；到了 0.8.31 的那台没写就是没有目标，更早的没写是说不出来；写得不成样子的不要，别家的不写', async () => {
     const odd = ['在转', null, 7, {}, { ...GOAL, state: '没见过' }, { ...GOAL, rounds: '3' }, { ...GOAL, maxRounds: undefined }, { ...GOAL, rounds: -1 }, { ...GOAL, rounds: 1.5 }];
     const told = async (version) => (await list({ version, list: [row(1, { goal: GOAL }), row(2, { goal: { state: 'active', rounds: 0, maxRounds: 1 } }), row(3, { goal: { ...GOAL, why: undefined } }), row(4), ...odd.map((goal, i) => row(10 + i, { goal })),
       { id: other, name: '合成别家甲', harness: 'claude-code', state: 'idle', goal: GOAL }] })).sessions.map((s) => ('goal' in s ? s.goal : '没写'));
-    const three = [TOLD, { state: 'active', rounds: 0, maxRounds: 1 }, { state: 'stopped', rounds: 3, maxRounds: 9 }], rest = (none) => [...three, none, ...odd.map(() => none), '没写'];
+    const three = [TOLD, { state: 'active', rounds: 0, maxRounds: 1 }, { id: 'goal-合成', state: 'stopped', rounds: 3, maxRounds: 9 }], rest = (none) => [...three, none, ...odd.map(() => none), '没写'];
     for (const version of ['0.8.31', '0.9.0']) assert.deepEqual(await told(version), rest(null), version);
     for (const version of ['0.8.30', '0.8.31-rc.1', undefined]) assert.deepEqual(await told(version), rest('没写'), String(version));
+    const { sessions } = await list({ version: '0.8.31', list: ['长'.repeat(200), 7, ' ', { a: 1 }].map((id, i) => row(1 + i, { goal: { ...GOAL, id } })) });
+    assert.deepEqual(sessions.map((s) => s.goal.id), ['长'.repeat(100) + '…', undefined, undefined, undefined], '编号太长的截短，不是字的不要');
   });
   await check('清单写明上一轮是怎么断的：只给代号，宿主的原话不交出去；写得不成样子的不要，别家的不写', async () => {
     const failed = (code) => ({ state: 'stopped', why: 'error', failed: { code, at: 1_790_000_000_000, after: 7, message: '宿主的原话-不该交出去' } });
@@ -630,7 +632,9 @@ try {
   await check('恢复目标：本人说的「/goal …」由宿主当场办，办成没办成照实回；不是他亲手点的不发出去，写明目标没动', async () => {
     const goal = async (result) => { one.goal = result; return post(mine({ text: '/goal resume' })); };
     assert.deepEqual(await goal({ kind: 'success', text: 'Goal resumed' }), [200, { ok: true, delivered: 'command', done: true, result: 'Goal resumed', replayed: false }]);
-    assert.deepEqual(await goal({ kind: 'error', text: '长'.repeat(3000) }), [200, { ok: true, delivered: 'command', done: false, result: '长'.repeat(2000), replayed: false }]);
+    const asked = `Goal\nStatus: active\nObjective: ${'长'.repeat(8000)}\nRounds: 3/9\nActivation: armed`;
+    assert.deepEqual((await goal({ kind: 'success', text: asked }))[1].result, asked, '答复里带着目标的原话，最长的也收得全');
+    assert.deepEqual(await goal({ kind: 'error', text: '长'.repeat(10_000) }), [200, { ok: true, delivered: 'command', done: false, result: '长'.repeat(9000), replayed: false }]);
     for (const odd of [undefined, { kind: 'future' }, '好了']) assert.deepEqual(await goal(odd), [502, 'seat_session_node_response']);
     const before = one.requests.length;
     for (const text of ['/goal resume', '  /goal\npause ', '/目标 恢复']) for (const mode of ['queue', 'steer']) assert.deepEqual(await post(say(mode, { text })), [409, 'owner_voice_by_hand'], text);

@@ -27,6 +27,7 @@ import { createModels, type ModelAccess } from './seat-conversation/models.ts';
 import { createSeatSessions, store, type Observable, type SeatSnapshot, type StagedDraftImage, type Standing } from './seat-conversation/sessions.ts';
 import { stayPut } from './seat-conversation/stay-put.ts';
 import type { Choice } from '../choice-view.ts';
+import type { GoalBook } from '../goal-book.ts';
 import { requestId as anyId, type SeatTarget, type SessionEvent } from '../seat-session.ts';
 import { noImages, validateImageBatch } from '../session-images.ts';
 import { usesText } from '../session-model.ts';
@@ -51,6 +52,9 @@ export interface ConversationOptions {
   readonly plan?: (text: string) => Plan | undefined;
   /** 智能体替他拟好、等他发的话往哪放。只有「会话」页有 */
   readonly desk?: Desk;
+  /** 在这里立的、改的目标记在哪；目标那一行上点了「改」，写目标的那一块由页面打开。只有「会话」页有 */
+  readonly goals?: GoalBook;
+  readonly onAim?: () => void;
   /** 它自己写的「当前任务」由页面另外摆出来：读到了更新的一份、没有了都说一声，话里的那几行收成一行。不给就照原样写在话里 */
   readonly onTask?: (task: TaskSaid | undefined) => void;
   /** 它停下来让人选：认出来、有变化都说一声，页面定了再用 setChoice 摆出来；点了哪一样，写进输入框也由页面办（onChoose）。只有「会话」页有 */
@@ -86,6 +90,12 @@ export interface MountedConversation {
   readonly setStanding: (now: Standing) => void;
   /** 输入框上面摆哪一次的选择题；null 是不摆 */
   readonly setChoice: (choice: Choice | null) => void;
+  /** 写目标的那一块开着没有：开着就去把目标的原话读全 */
+  readonly setAiming: (on: boolean) => void;
+  /** 目标在那一块里立上了、改好了（text 是送去的全文）、撤掉了（null）；words 是那台的答复，清单跟上之前写在目标那一行；was 是点的时候目标走到哪 */
+  readonly aimed: (text: string | null, words: string, was: SeatSnapshot['goal']) => Promise<void>;
+  /** 打开那一块时问来的：那台说，它现在的目标写的就是这一句 */
+  readonly aimIs: (text: string) => void;
   /** 「发出」旁边写着用哪个模型的那一处怎么摆：能在这里换（pick）、只写着、旁边放一个开通的按钮；null 是不摆。换了摆法，框里没发的字还在 */
   readonly setModel: (seat: ModelSeat | null) => void;
   /** 会话里写着的文件能不能点开 */
@@ -98,7 +108,7 @@ export interface MountedConversation {
   readonly hold: () => void;
   /** 先写好的第一句没说成，字放进了输入框（edit）：写明为什么 */
   readonly setUnsent: (why: string) => void;
-  /** 窗口里现在的样子：它有没有停着的目标（goal）、那台把他从这里说的话当成谁说的（voice） */
+  /** 窗口里现在的样子：它没做完的目标（goal）和目标的原话（aim）、那台把他从这里说的话当成谁说的（voice） */
   readonly state: Observable<SeatSnapshot>;
   /** 放进剪贴板，按 http 打开的也行。返回放成了没有 */
   readonly copy: (text: string) => Promise<boolean>;
@@ -163,7 +173,7 @@ export const prepare = (): Promise<unknown> => packages(TASKS);
 export const mountSeatConversation = (container: HTMLElement, target: SeatTarget): Promise<MountedConversation> =>
   mountConversation(container, { id: target.seat_id, name: '席位', datasource: createSeatConversationDataSource(target) });
 
-export async function mountConversation(container: HTMLElement, { id, name, datasource: source, standing, confirmStop, plan, desk, onTask, onChoice, onChoose, slow, shelf, models: access, onFile, files, canRecall, cannotRecall, onRecalled, images: imagesAllowed }: ConversationOptions): Promise<MountedConversation> {
+export async function mountConversation(container: HTMLElement, { id, name, datasource: source, standing, confirmStop, plan, desk, goals, onAim, onTask, onChoice, onChoose, slow, shelf, models: access, onFile, files, canRecall, cannotRecall, onRecalled, images: imagesAllowed }: ConversationOptions): Promise<MountedConversation> {
   const { renderer, locale, uiSession, contextMenu, conversation, chat, tool, cards } = await packages(onTask ? TASKS : ANSWERS);
 
   const { root, fibers, use, dispose: undo } = freshContext();
@@ -338,7 +348,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
       apply(ctx: any) {
         for (const [name, value] of Object.entries(standIns(enter, openFile, models, stageImage))) ctx.provide(name, value);
         seat = createSeatSessions<unknown>({
-          sessionId: id, datasource, scope: ctx, sendMode, confirmStop, plan, onTask, onChoice, slow, shelf, above,
+          sessionId: id, datasource, scope: ctx, sendMode, confirmStop, plan, goals, onTask, onChoice, slow, shelf, above,
           faces: models && { modelSelection: models.face }, canRecall, cannotRecall, onRecalled,
           canImages: !!imagesAllowed,
           resolveDraftImage: (receiptId) => stagedDrafts.get(receiptId),
@@ -427,7 +437,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
         put('conversation.input.left', { id: 'wm.image-pick', order: 1, inject: () => ({ canImages, count: draftImageCount, onPick: (picked: readonly File[]) => { void intakeImages(picked); } }) }, ImagePickButton);
         put('conversation.input.attachments', { id: 'wm.image-tray', inject: () => ({ bindBridge }) }, ImageDraftTray);
         put('conversation.chat.user.images', { id: 'wm.user-images' }, UserMessageImages);
-        put('conversation.input.dock', { id: 'wm.say', order: 10, inject: () => ({ say, giveUp: () => seat!.giveUp(), back: (words: string) => { putDraft(words); seat!.forget(); } }) }, SayLine);
+        put('conversation.input.dock', { id: 'wm.say', order: 10, inject: () => ({ say, edit: onAim, giveUp: () => seat!.giveUp(), back: (words: string) => { putDraft(words); seat!.forget(); } }) }, SayLine);
         if (desk) put('conversation.input.dock', { id: 'wm.draft', order: 11, inject: () => ({ desk }) }, DraftLine);
         if (onChoose) put('conversation.input.dock', { id: 'wm.choice', order: 9, inject: () => ({ choose: onChoose }) }, ChoiceLine);
         put('conversation.chat.node', { key: QUIET_ROW.kind }, () => null);
@@ -494,6 +504,9 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     edit,
     setStanding: (now) => seat!.setStanding(now),
     setChoice: (choice) => seat!.setChoice(choice),
+    setAiming: (on) => seat!.setAiming(on),
+    aimed: (text, words, was) => seat!.aimed(text, words, was),
+    aimIs: (text) => seat!.aimIs(text),
     setModel,
     setFiles: (can) => { canFiles.set(can && !!onFile); if (can && onFile) clearFileNotice(); },
     setRecall: (can, cannot) => seat!.setRecall(can, cannot),

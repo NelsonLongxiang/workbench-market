@@ -181,6 +181,15 @@ def walk(p):
         check(f'{w}×{h}：没有脚本错误，没有往外面去的请求', not pg.errors and outside == [], [pg.errors, outside]); pg.context.close()
     window()
 
+    # —— 窗口里先摆着别的，它又停在一道题上 ——
+    LATER, NEXT = {'what': '旧螺栓是退库还是报废？', 'since': now(-9 * MIN)}, [{'id': 'next', 'question': '货架先拆哪一边？', 'options': [option('东边'), option('西边')]}]
+    heads = lambda pg: [t.split('\n')[0] for t in strip(pg).locator('.wm-decision-title').all_inner_texts()]; first = lambda pg, words, n: until(pg, lambda: len(heads(pg)) == n and words in heads(pg)[0])
+    row_of(FAR, state='working', why=None, waiting=[LATER]); pg = page(cfg['owner'], 1093, 614); pg.goto(M + '/sessions'); row(pg, WALL).click(); alone = until(pg, lambda: opened(pg, WALL)) and first(pg, LATER['what'], 1)
+    window(LATER, asked('k-p', PUMP)); look(pg); led = first(pg, WHEN, 2), heads(pg), strip(pg).evaluate('(e) => e.scrollTop')
+    strip(pg).hover(); window(LATER, asked('k-p', PUMP), asked('k-n', NEXT)); look(pg); under = until(pg, lambda: len(heads(pg)) == 3) and heads(pg)
+    check('窗口里先摆着一件，它又停在一道题上：那道题摆到最前，不用滚就看得到；鼠标正停在这几张卡上的时候又来一道，接在后面，手上正要点的不挪', alone and led[0] and led[2] == 0 and LATER['what'] in led[1][1] and under and [WHEN in under[0], LATER['what'] in under[1], NEXT[0]['question'] in under[2]] == [True] * 3, [alone, led, under])
+    window(); pg.context.close()
+
     # —— 那台不认他本人了；普通员工 ——
     stops(41, asked('k-9', PUMP)); ctl(voice=False); pg = page(cfg['owner']); land(pg); until(pg, lambda: item(pg, NIGHT).count() == 1); n = len(made()); tap(item(pg, NIGHT), 0); pg.wait_for_timeout(300); pg.clock.fast_forward(5_100); shut = until(pg, lambda: '没有' in toasts(pg) or '重新配对' in toasts(pg)); word = toasts(pg); look(pg)
     plain = until(pg, lambda: item(pg, NIGHT).count() == 1 and item(pg, NIGHT).get_by_test_id('choose').count() == 0 and '去' in item(pg, NIGHT).inner_text())

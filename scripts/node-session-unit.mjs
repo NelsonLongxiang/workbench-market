@@ -318,6 +318,41 @@ await test('窗口会话 /goal 命令：办成回 decision，办不了照实写�
   assert.deepEqual(await done(sessionChannel('peer_a', fresh(WINDOW)).act(say('/goal 接着做', 'queue'), live())),
     { ok: false, text: '这个窗口会话不支持目标，这句没有发出去。', unavailable: false });
 });
+await test('目标的命令没办成：没收到答复的写先看目标变了没有；没等到他点「允许」、没叫醒的写目标没动。都不说「字还在」', async () => {
+  const LOST = '没收到那台的答复，不知道办成没有。看一眼它的目标变了没有，没变就再试一次。';
+  for (const lost of ['断', SILENT, no(502, 'node-unavailable')]) { start(lost); assert.equal((await done(sessionChannel('peer_a', fresh(DSH)).act(say('/goal pause'), live()))).text, LOST); assert.equal(sent.length, 1); }
+  start('断'); assert.equal((await done(sessionChannel('peer_a', fresh(WINDOW)).act(say('/goal 排十二台'), live(), waits()), 9)).text, LOST); assert(same(ids()), '窗口的自己多送几次，还是同一个编号');
+  start(ASKS); const w = waits(), going = sessionChannel('peer_a', fresh(WINDOW)).act(say('/goal 排十二台'), live(), w);
+  await later(3_000); w.quit(); assert.equal((await done(going)).text, '没有再等，目标没动。');
+  start(ASKS); assert.equal((await done(sessionChannel('peer_a', fresh(WINDOW)).act(say('/目标 排十二台'), live(), waits()), 200)).text, '五分钟没有等到你在那台电脑上点「允许」，目标没动。');
+  start(no(409, 'not-live', { why: 'memory' })); assert.equal((await done(sessionChannel('peer_a', fresh(DSH)).act(say('/goal resume'), live()))).text, '这台内存不够，暂时叫不醒它。目标没动，过一会儿再试。先别去 DSH 打开它，会把整台拖停。');
+  const REFUSES = no(409, 'owner_voice_refused', { error: '这台现在不认你本人的话，这句没有发出去。再发一次，会按代办发。' });
+  start(REFUSES); assert.deepEqual(await done(sessionChannel('peer_a', fresh(DSH)).act(say('/goal pause'), live())), { ok: false, text: '这台现在不认你本人的话，目标没动。', unavailable: false, unheard: true });
+  start(REFUSES); assert.equal((await done(sessionChannel('peer_a', fresh(DSH)).act(say('/goal'), live()))).text, '这台现在不认你本人的话，目标没动。', '光问一声的也一样');
+  start(REFUSES); assert.equal((await done(sessionChannel('peer_a', fresh(DSH)).act(say('接着做'), live()))).text, '这台现在不认你本人的话，这句没有发出去。再发一次，会按代办发。');
+  const BY_HAND = '它的目标只认市场属主本人亲手点：这句没有发出去，目标没动。'; start(no(409, 'owner_voice_by_hand', { error: BY_HAND }));
+  assert.deepEqual(await done(sessionChannel('peer_a', fresh(DSH)).act(say('/goal pause'), live())), { ok: false, text: BY_HAND, unavailable: false }, '不是他亲手点的，照市场说的写');
+});
+await test('一条目标的命令没收到答复：再点同一条还用原来的编号；中间别的目标命令有了答复，就是另一条了，那台不会拿上回的答复来回', async () => {
+  const DONE = [200, { ok: true, delivered: 'command', done: true, result: 'Goal paused\nStatus: paused', replayed: false }];
+  for (const [between, reused] of [[[], true], [[['/goal resume', DONE]], false], [[['/goal resume', [200, { ...DONE[1], done: false, result: 'The goal command is not valid for the current state.' }]]], false], [[['接着做', WOKE]], true]]) {
+    const id = fresh(DSH); start('断');
+    await done(sessionChannel('peer_a', id).act(say('/goal pause'), live()));
+    for (const [words, answer] of between) { replies = [answer]; await done(sessionChannel('peer_a', id).act(say(words), live())); }
+    replies = [DONE]; assert.equal((await done(sessionChannel('peer_a', id).act(say('/goal pause'), live()))).ok, true);
+    assert.equal(ids().at(-1) === ids()[0], reused, JSON.stringify(between.map(([words]) => words)));
+  }
+  // 光问一声「/goal」的什么都没动：没收到答复的，下次是新的一问，免得那台拿上回的答复来回；先前那条没准信的，还是那一条
+  const ask = fresh(DSH); start('断'); assert.deepEqual(await done(sessionChannel('peer_a', ask).act(say('/goal'), live())), { ok: false, text: '没收到那台的答复。', unavailable: false });
+  replies = [DONE]; await done(sessionChannel('peer_a', ask).act(say('/goal'), live())); assert.notEqual(ids()[1], ids()[0], '再问一次是新的一问');
+  const both = fresh(DSH); start('断'); await done(sessionChannel('peer_a', both).act(say('/goal pause'), live()));
+  for (const answer of [DONE, '断']) { replies = [answer]; await done(sessionChannel('peer_a', both).act(say('/目标'), live())); }
+  replies = [DONE]; await done(sessionChannel('peer_a', both).act(say('/goal pause'), live())); assert.equal(ids()[3], ids()[0], '中间问过两声，停的还是同一条');
+  // 没准信的是一句话，中间停了一下目标：那句话还是同一句
+  const id = fresh(DSH); start('断'); await done(sessionChannel('peer_a', id).act(say('接着做'), live()));
+  replies = [DONE]; await done(sessionChannel('peer_a', id).act(say('/goal pause'), live()));
+  replies = [WOKE]; await done(sessionChannel('peer_a', id).act(say('接着做'), live())); assert.equal(ids()[2], ids()[0]);
+});
 
 mock.timers.reset();
 console.log(`\nnode-session-unit: ${passed} 过 / ${failed} 败`);

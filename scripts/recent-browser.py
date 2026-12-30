@@ -123,10 +123,10 @@ with sync_playwright() as p:
     check('存的那一段坏了：当没有，全景照常', row.count() == 0 and start.count() == 1 and pg.locator('[data-testid=home-summary]').inner_text().strip() != '')
     app(); saved(f"/use/{APP['id']}"); home(); check('再开一个台就好了', texts() == [APP['name']], texts())
     pg.route('**/api/auth/viewer', lambda r: fake(r, {'error': '账号已停用'}, 403)); pg.route('**/api/auth/logout', lambda r: fake(r, {'ok': True})); home()
-    pg.evaluate("localStorage.setItem('wm.rows', '[[\"1/v/0\",50]]'); localStorage.setItem('wm.unseen', '{\"who\":\"user:beta\",\"said\":[]}'); localStorage.setItem('wm.open', '{\"who\":\"user:beta\",\"words\":\"写到一半\"}')")
+    pg.evaluate("localStorage.setItem('wm.rows', '[[\"1/v/0\",50]]'); localStorage.setItem('wm.unseen', '{\"who\":\"user:beta\",\"said\":[]}'); localStorage.setItem('wm.open', '{\"who\":\"user:beta\",\"words\":\"写到一半\"}'); localStorage.setItem('wm.goals', '{\"who\":\"user:beta\",\"at\":{}}')")
     click(pg.locator('[data-testid=wm-me]')); click(pg.get_by_role('button', name='退出')); soft(lambda: pg.wait_for_url('**/login', timeout=4000))
-    left_over = pg.evaluate("['wm.rows', 'wm.unseen', 'wm.open'].map((k) => localStorage.getItem(k))")
-    check('退出登录：最近打开、表格选过的每页几行、对会话说了还没看到的几句、开新会话写到一半的，这台电脑上都不留', stored() is None and left_over == [None] * 3 and pg.url.endswith('/login'), (stored(), left_over, pg.url)); ctx.close()
+    left_over = pg.evaluate("['wm.rows', 'wm.unseen', 'wm.open', 'wm.goals'].map((k) => localStorage.getItem(k))")
+    check('退出登录：最近打开、表格选过的每页几行、对会话说了还没看到的几句、开新会话写到一半的、给会话立的目标，这台电脑上都不留', stored() is None and left_over == [None] * 4 and pg.url.endswith('/login'), (stored(), left_over, pg.url)); ctx.close()
 
     ctx, pg = person(); row, items = pg.locator('[data-testid=home-recent]'), pg.locator('[data-testid=home-recent-item]')
     pg.add_init_script("Storage.prototype.setItem = () => { throw new Error('quota') }; Storage.prototype.getItem = () => { throw new Error('denied') };")
