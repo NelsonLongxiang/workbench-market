@@ -53,7 +53,7 @@ import { changeModel, readModels } from '../session-model';
 import { cleanRenameInput, RENAME_NAME_MAX, renameSession } from '../session-rename';
 import { aboutOf, lineOf, taskOn } from '../session-line';
 import { OPENERS } from '../session-open';
-import { addPhrase, answeredBy, badgeOf, choosing, countText, elsewhere, ENDLESS, far, filterRows, firstUp, fromWeb, goalLine, harnessCounts, harnessText, includesDsh, inPlace, inRound, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteStopped, offerText, outsideRows, parts, pauseFirst, PHRASES, phrasesFor, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
+import { addPhrase, answeredBy, AT_BOX, badgeOf, boxed, choosing, countText, elsewhere, ENDLESS, far, filterRows, firstUp, fromWeb, goalLine, harnessCounts, harnessText, includesDsh, inPlace, inRound, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteStopped, offerText, outsideRows, parts, pauseFirst, PHRASES, phrasesFor, picks, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
   pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toggleHarness, toneOf, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, watchCanNudge, watchLine, watchRoundLine, WINDOW_ENDLESS, withPin, withSeen, wordsFor, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type SessionSift, type SessionWatch, type TaskSaid } from '../sessions-view';
 import { letAskGo } from '../todo-send';
 import { seekingText, type Todo } from '../todo-view';
@@ -407,8 +407,8 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
   };
   // 在这里打不开的，它最后说的就摆在窗口里：摆出来就算看过
   const opens = row.can.includes('read'), says = row.can.includes('say'), choice = choosing(row), needs = needsOf(row), count = countText(row);
-  /** 在这里回不了的，写明到哪去答 */
-  const there = !elsewhere(row) ? undefined : row.url ? '点右上角「去它自己的界面」，在那边答。' : `到 ${row.place} 上，找叫「${row.name}」的 ${harnessText(row.harness)} 窗口，在里面答。答完，这一条自己消失。`;
+  /** 在这里办不了的，写明去哪办：回不了它的，去那边答；它窗口里的框，在这里回得了它也只能去那边点 */
+  const go = (does: '答' | '点') => (row.url ? `点右上角「去它自己的界面」，在那边${does}。` : `到 ${row.place} 上，找叫「${row.name}」的 ${harnessText(row.harness)} 窗口，在里面${does}。${does}完，这一条自己消失。`), there = elsewhere(row) ? go('答') : undefined;
   /** 在输入框那里就办得了的：选项摆在它上面，拟好的话放在它里面，刚问的那句在对话末尾。只有这一件的，最上面不再摆一遍 */
   const below = ({ kind, past, choose }: Need) => (kind === 'choice' ? says && !choose : kind === 'draft' || kind === 'left' || (kind === 'asks' && !past)), strip = inPlace(laid.current, needs.length > 1 || !needs.every(below) ? needs : []);
   laid.current = strip.map(({ key }) => key);
@@ -424,6 +424,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
     if (need.choose && acts.host?.voice) return <QuestionCard key={key} row={row} need={need} lead={i === 0} inside again={acts.onTaken} />;
     if (need.choose) return <Asked key={key} need={need} data-testid="session-waiting">{there ?? '点右上角「在 DSH 打开」，在那边答。'}</Asked>;
     if (kind === 'choice') return <Asked key={key} need={{ ...need, options: [] }} data-testid="session-choice">{says ? '选项在下面，输入框上面：点一个就写进去。' : choice!.questions.map((q) => q.options.map((o) => nameOf(o).name).join(' / ')).join('；')}</Asked>;
+    if (kind === 'dialog') return <Asked key={key} need={{ ...need, ask: need.alone! }} data-testid="session-waiting">{go('点')}</Asked>;
     return <Asked key={key} need={need} data-testid="session-waiting">{kind === 'draft' ? '拟好的话放在下面的输入框里，看过再点「发出」。' : there ?? rest}</Asked>;
   };
   const shown = opens ? undefined : row.said?.at, latest = useRef(row), { words, rest } = aboutOf(row, { full: true });
@@ -525,7 +526,7 @@ function Conversation({ row, me, host, renewed, onOpenHands, onHostAgain, onOpen
   useEffect(() => { if (drafts?.asked) desk.set(drafts.list.filter((d) => d.session === row.id && d.text), drafts.asked); }, [desk, drafts, row.id]);
   const [task, setTask] = useState<TaskSaid>(), low = useLow();
   const { conversation, problem } = useConversation(box, row.key, async (dsh, container) => {
-    const source = conversationDataSource(sessionChannel(row.node, row.id, fromWeb(row)));
+    const source = conversationDataSource(sessionChannel(row.node, row.id, fromWeb(row), () => boxed(latest.current)));
     const done = (r: SessionResult<string>) => { if (r.ok) { saidAt.current = Date.now(); if (r.decision && slow) taken.current(); else acted.current(); } return r; };
     const mounted = await dsh.mountConversation(container, {
       id: row.id, name: row.name, slow, shelf: unseenIn(me, row.key), standing: standing.current, desk, onTask: setTask, onChoice: (choice) => onChoice(latest.current, choice), onChoose: (words, was) => choose.current?.(words, was), files, onFile: (file) => onFile(latest.current, file), canRecall: latest.current.can.includes('recall'), cannotRecall: noRecallText(latest.current.cannot?.recall), onRecalled: () => acted.current(), images: latest.current.can.includes('image'),
@@ -622,8 +623,8 @@ function Conversation({ row, me, host, renewed, onOpenHands, onHostAgain, onOpen
   /** 点一下就填进输入框的现成话：还没动过的换成新点的这句 */
   const ready = [DONE, ...PHRASES, ...OPENERS, ENDLESS, WINDOW_ENDLESS, MORE_ROUNDS, ...taskWords(task), ...taskWords(row.asks?.task)];
   const put = (words: string) => conversation?.edit((draft) => addPhrase(draft, words, ready));
-  /** 停不了它的，去哪停：和「停下这一轮」一样，手上有一轮可停才写 */
-  const there = says && inRound(row) && !row.can.includes('stop') ? noStopText(row.cannot?.stop) : undefined;
+  /** 停不了它的，去哪停：和「停下这一轮」一样，手上有一轮可停才写。窗口里弹着框的，说的话几时送进去也写在这里 */
+  const there = !says || row.can.includes('stop') ? undefined : boxed(row) ? AT_BOX : inRound(row) ? noStopText(row.cannot?.stop) : undefined;
   const choosing = choose.current = (words: string, was: string) => conversation?.edit((draft) => swapPhrase(draft, was, words, ready));
   useEffect(() => { if (conversation && words) { choosing(words, was ?? ''); if (why) conversation.setUnsent(why); onPlaced(); } }, [conversation, words]);
   return <>
@@ -645,7 +646,7 @@ function Conversation({ row, me, host, renewed, onOpenHands, onHostAgain, onOpen
         : voice === false && row.site && <ToDsh row={row} first={async () => { const done = await conversation.copy(more); setCopied(done); return done; }} data-testid="session-endless-there">
           {copied === undefined ? `${called}（复制好，去 DSH 说）` : copied ? '已复制，在那边贴上、发出' : '没复制成，再点一次'}</ToDsh>)}
       <Button className="wm-ss-say-more" onClick={() => setEvery(!every)} data-testid="session-phrases-more">{every ? '收起' : '更多'}</Button>
-      {working && (when === 'both' ? <>
+      {picks(row) && (when === 'both' ? <>
         <Segmented value={how} onChange={setHow} options={[{ value: 'queue', label: '排在后面' }, { value: 'steer', label: '现在插话' }]} data-testid="session-how" />
         {windowHold && how === 'queue' && <span className="wm-ss-when wm-ss-quiet" data-testid="session-queue-hint">等它这一轮做完再给它。你在它窗口里直接打的字会先被读到。</span>}
       </>

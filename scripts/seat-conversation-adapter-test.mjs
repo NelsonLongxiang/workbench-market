@@ -1185,6 +1185,15 @@ await test('没发成的不列；看不到会话了连清单一起清掉', async
   assert.deepEqual(sentOf(s), []);
 });
 
+await test('没算在干活、页面照样给他挑先后的（停在一个框上），照他挑的送；歇着的、在干活的照输入框说的', async () => {
+  const s = await open({ sendMode: () => 'steer' });
+  await s.seat.refresh();
+  const at = (more) => s.seat.setStanding({ running: false, stopped: false, asked: Date.now(), ...more });
+  at({ picks: true }); await say(s, '甲'); at({ stopped: true }); await say(s, '乙'); at({ running: true }); await say(s, '丙');
+  assert.deepEqual(s.datasource.calls.filter((c) => c[0] === 'send'), [['send', 'steer', '甲'], ['send', 'queue', '乙'], ['send', 'queue', '丙']]);
+  assert.deepEqual(sentOf(s), ['steering:甲', 'transcript:乙', 'queued:丙']);
+  await s.close();
+});
 await test('清单里记的是实际发出去的方式：选了「发给当前轮」就记发给当前轮', async () => {
   const s = await open({ sendMode: () => 'steer' });
   await s.seat.refresh();

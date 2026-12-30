@@ -145,8 +145,8 @@ const FEW = 20, ROUNDS = 3;
 /** 画着的超过 MOST 件，又没人在看前面的，末尾留 KEEP 件就够，更早的收起来；为了从一轮的开头画起，最多留到 WHOLE 件 */
 const MOST = 600, KEEP = 200, WHOLE = 1000;
 
-/** 页面从别处知道的：它在不在干活、停没停（在等人的不算停）、歇没歇着（rests，对它说过的都该在记录里了）；at 是它的记录最后动过的时刻（它那台机器的钟），asked 是几时去问的（这个浏览器的钟），queued 是那台说它那里还排着几句 */
-export interface Standing { readonly running: boolean; readonly stopped: boolean; readonly rests?: boolean; readonly aborted?: true; readonly at?: number; readonly asked: number; readonly goal?: boolean | 'blocked' | 'round-limit'; readonly activeGoal?: { readonly rounds: number; readonly maxRounds: number }; readonly queued?: number }
+/** 页面从别处知道的：它在不在干活、停没停（在等人的不算停）、歇没歇着（rests，对它说过的都该在记录里了）；picks 是没算在干活、页面照样给他挑先后的；at 是它的记录最后动过的时刻（它那台机器的钟），asked 是几时去问的（这个浏览器的钟），queued 是那台说它那里还排着几句 */
+export interface Standing { readonly running: boolean; readonly stopped: boolean; readonly rests?: boolean; readonly picks?: true; readonly aborted?: true; readonly at?: number; readonly asked: number; readonly goal?: boolean | 'blocked' | 'round-limit'; readonly activeGoal?: { readonly rounds: number; readonly maxRounds: number }; readonly queued?: number }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /** 同一件事，两次要的长短不一样：短的那份正好是长的那份的开头，也算一样 */
@@ -178,7 +178,7 @@ const unsupported = (what: string): SeatResult<never> => ({ ok: false, error: { 
 /** `scope` 是这个会话的 Cordis 上下文：对话组件把按会话的状态挂在它上面，它拆掉时一起清 */
 export function createSeatSessions<Scope>(options: {
   sessionId: string; datasource: ConversationDataSource; scope: Scope;
-  /** 人在页面上选的发送方式。不给就由对话组件按「当前轮在不在跑」决定 */
+  /** 人在页面上选的发送方式。对话组件只在它在干活时照选的发，别的一律算排队：页面不知道它在不在忙的、没算在干活也给他挑的（picks），照这里的发 */
   sendMode?: () => 'queue' | 'steer' | undefined;
   /** 停之前先问一句；回 false 就不停 */
   confirmStop?: () => Promise<boolean>;
@@ -650,9 +650,8 @@ export function createSeatSessions<Scope>(options: {
           return refused;
         }
       }
-      const chosen = options.sendMode?.();
+      const chosen = !standing || standing.picks ? options.sendMode?.() : undefined;
       const how = chosen ?? mode;
-      // 页面不知道它在不在忙的（席位会话的抽屉），按人选的算
       const placement: Unseen['placement'] = !chosen && !snapshot.getSnapshot().running ? 'transcript' : how === 'steer' ? 'steering' : 'queued';
       const text = texts.join('');
       const after = held.at(-1)?.seq ?? -1;
@@ -820,7 +819,8 @@ export function createSeatSessions<Scope>(options: {
         if (isLost) {
           patch({ recallNotice: { text: '已收起。', tone: 'ok' } });
         } else if (!item.text && !hasFiles) {
-          patch({ recallNotice: { text: '撤回了（刷新页面后原图未留在本地，请重新选图）。', tone: 'ok' } });
+          // 是一张图、还是一句字没留下来，这里分不出：两样都说
+          patch({ recallNotice: { text: '撤回了。原来的字和图没留在这个浏览器里，要用就重新写、重新选。', tone: 'ok' } });
         } else if (!readDraft().trim()) {
           if (item.text) writeDraft(item.text);
           if (hasFiles) void restoreImages?.(savedFiles!);

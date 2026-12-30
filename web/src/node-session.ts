@@ -37,7 +37,7 @@ export const untouched = (why: unknown, way: keyof typeof WAYS = 'say'): string 
     ['off', `那台电脑上没开「替你打字」，${no}`],
     ['window', `它不在能代打的窗口里，${no}${there}`],
     ['exited', `它已经结束了，${no}`],
-    ['dialog', `那个窗口弹着一道题，要先答它。${no}`],
+    ['dialog', `那个窗口里弹着一道题或者一个框，要先去那边点。${no}`],
     ['draft', `那个窗口里有你打了一半没发的字，先去发掉或删掉。${no}`],
     ['view', `那个窗口停在别的画面，看不到输入框。${no}`],
     ['closed', `那个会话已经不在它的窗口里了，${no}`],
@@ -199,15 +199,16 @@ export async function insist(send: () => Promise<Sent>, signal: AbortSignal, wai
 export const unasked = (waits: Waits): string => (waits.stop.aborted ? '没有再等，' : '五分钟没有等到你在那台电脑上点「允许」，');
 /** 没收到答复：可能送到了，也可能没有。别的答复都是明说的 */
 const lostIn = ({ status }: { status: number }): boolean => status === 0 || status === 502 || status === 504;
-const WHEN = new Map([['step', '送到了。它在忙，手上这一步完了就看到。'], ['turn', '送到了。它在忙，手上这一轮完了就看到。'], ['click', '送到那个窗口了，它先扣着：要你在那边点一下，它才收。']]);
-/** 排着的那句几时看得到：那台说了（until）就照它说的。没说的是旧版程序，照是哪一家写：从网页上开的、Antigravity 要等这一轮做完，开在窗口里的 Claude Code 是手上这一步 */
-const whenSeen = (until: unknown, harness: string, web: boolean): string => WHEN.get(String(until))
+const WHEN = new Map([['step', '送到了。它在忙，手上这一步完了就看到。'], ['turn', '送到了。它在忙，手上这一轮完了就看到。'], ['click', '送到那个窗口了，它先扣着：要你在那边点一下，它才收。'], 
+  ['box-step', '送到那台了，先替你留着：它窗口里那个框点掉了，马上给它。'], ['box-turn', '送到那台了，排在后面：它窗口里那个框点掉了、手上这一轮也完了，就看到。']]);
+/** 排着的那句几时看得到：那台说了（until）就照它说的，窗口里弹着框的（box），都要等框点掉。没说的是旧版程序，照是哪一家写：从网页上开的、Antigravity 要等这一轮做完，开在窗口里的 Claude Code 是手上这一步 */
+const whenSeen = (until: unknown, harness: string, web: boolean, box: boolean): string => WHEN.get(box ? `box-${until}` : '') ?? WHEN.get(String(until))
   ?? (harness === 'codex' ? '已进入 Codex 队列。如果会话已关闭，下次打开时处理。' : harness === 'pi-web' ? '已排队，当前一轮结束后处理。' : WHEN.get(web || harness !== 'claude-code' ? 'turn' : 'step')!);
 /** 不知道送到没有的那一句，一个会话记最近一句。他再发同一句还用这个编号、照头一次的送法（它这会儿闲了、忙了都不换），那台认得出是同一句，不会送两遍；
  *  在会话里见到它了就不用记了。换个会话再回来也认得 */
 const doubts = new Map<string, { key: string; how: 'steer' | 'queue'; id: string; text: string; at: number; after: number }>();
-/** 读一页、说一句、停当前轮。别的电脑上开着的窗口，话由那台的程序打进去：没应答的自己再送几次；头一次从这个浏览器说，要等他去那台电脑上点「允许」（waits）。web：是从网页上开的 */
-export function sessionChannel(node: string, session: string, web = false): SessionChannel {
+/** 读一页、说一句、停当前轮。别的电脑上开着的窗口，话由那台的程序打进去：没应答的自己再送几次；头一次从这个浏览器说，要等他去那台电脑上点「允许」（waits）。web：是从网页上开的；box：它的窗口里这会儿是不是弹着框、说的话先留着 */
+export function sessionChannel(node: string, session: string, web = false, box = () => false): SessionChannel {
   const place = `${node} ${session}`, inWindow = !session.startsWith('session-');
   let newest = -1;
   return {
@@ -238,7 +239,7 @@ export function sessionChannel(node: string, session: string, web = false): Sess
       if (wire.action === 'stop' && inWindow) return halted(r.body);
       const sent = actionResult(wire, r.body, '已叫醒它，正在处理这句话。') ?? { ok: false, text: '节点没说清结果。先看看会话里有没有这句话。', unavailable: false };
       if (!sent.ok) return sent;
-      return { ...sent, ...(action.action !== 'stop' && action.requestId ? { requestId: id } : {}), ...(sent.queued ? { data: whenSeen(r.body.until, session.split(':')[0], web) } : {}) };
+      return { ...sent, ...(action.action !== 'stop' && action.requestId ? { requestId: id } : {}), ...(sent.queued ? { data: whenSeen(r.body.until, session.split(':')[0], web, box()) } : {}) };
     },
     uploadImage: (file: File, signal: AbortSignal, reqId: string): Promise<SessionResult<UploadedSessionImage>> =>
       uploadSessionImage(node, session, file, reqId, signal),

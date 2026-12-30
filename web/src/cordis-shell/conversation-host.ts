@@ -179,9 +179,9 @@ export async function mountConversation(container: HTMLElement, { id, name, data
       return page;
     },
   };
-  /** 知道在不在干活的：选了什么写进对话组件的设置，它按在不在干活定，按钮的说法跟着变。不知道的：选了什么就一直按什么发 */
+  /** 选了排在后面还是现在插话，写进对话组件的设置：它在干活的时候，发送按钮的说法跟着变 */
   const enter = createSnapshotStore({ value: { busyEnter: 'queue' as 'queue' | 'steer' } });
-  const sendMode = () => (standing ? undefined : enter.getSnapshot().value.busyEnter);
+  const sendMode = () => enter.getSnapshot().value.busyEnter;
   /** 点了一个文件：写在第几条里，看点的那一行 */
   const canFiles = store(!!files && !!onFile);
   const canImages = store(!!imagesAllowed);

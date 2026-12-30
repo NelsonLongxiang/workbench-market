@@ -285,7 +285,7 @@ function typeInto(row, { id, text, images, mode, speaker, browser, request_id: a
     return how === 'lost' ? (res) => res.destroy() : [200, told];
   }
   // 打进窗口的，在它的记录里就是人说的一句。从网页上开的没有窗口：记录里写明是他本人，每次一变那台马上就报，清单上写的和窗口读到的是一样的
-  const web = row.asksFirst !== undefined, line = Object.assign(theyWithImages(text, images, now, web ? { kind: 'user', speaker } : 'user'), { _said: ask, _at: now }), works = doing(id).state === 'working' || !!row.asks?.length, line_up = (web && held.get(id)) || [], busy = works || line_up.length > 0 || how === 'click';
+  const web = row.asksFirst !== undefined, line = Object.assign(theyWithImages(text, images, now, web ? { kind: 'user', speaker } : 'user'), { _said: ask, _at: now }), boxed = row.cannot?.stop === 'dialog', works = doing(id).state === 'working' || boxed || !!row.asks?.length, line_up = (web && held.get(id)) || [], busy = works || line_up.length > 0 || how === 'click';
   // 那一行写着能插（steer）、能排（queue）的，照他选的送；选的做不到，就照做得到的。没写的是 0.8.41 以前：不管选哪样都一样送，从网页上开的才说得出几时读
   const can = (w) => row.can.includes(w), until = how === 'click' ? 'click' : can('steer') && (mode === 'steer' || !can('queue')) ? 'step' : can('queue') || web ? 'turn' : undefined;
   const told = { ok: true, id, delivered: busy ? 'queued' : 'steered', ...(busy && until ? { until } : {}), request_id: ask };
@@ -293,7 +293,8 @@ function typeInto(row, { id, text, images, mode, speaker, browser, request_id: a
   if (how === 'gone') { /* 不会进记录 */ } else if (busy) held.set(id, [...held.get(id) ?? [], line]); else add(short(id), line);
   // 停下以后排着的，有人再说一句才接着看：先看排在最前的那句，刚说的排在后面
   if (!works && line_up.length) { add(short(id), { ...line_up[0], time: now }); held.set(id, held.get(id).slice(1)); }
-  if (!web) lives.set(id, { state: 'working' }); else if (!row.asks?.length) Object.assign(row, { state: 'working', why: undefined, mtimeMs: now });
+  // 弹着让不让做的框的（0.8.48）：话先留着，它停在那里还是在干活都不变
+  if (!web) { if (!boxed) lives.set(id, { state: 'working' }); } else if (!row.asks?.length) Object.assign(row, { state: 'working', why: undefined, mtimeMs: now });
   typed.set(ask, told);
   return how === 'lost' ? (res) => res.destroy() : [200, told];
 }

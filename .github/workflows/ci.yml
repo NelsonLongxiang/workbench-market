@@ -717,6 +717,8 @@ jobs:
         run: node scripts/session-reset-unit.mjs
       - name: 会话页改名的单测（名称清理与 100 字上限·同请求号重试·reopen 与失败原因映射；单列一步）
         run: node scripts/session-rename-unit.mjs
+      - name: 会话页撤回一句的单测（撤得了、撤不了、它先读到了各怎么说·没收到答复的拿同一个编号再问·原话放回输入框；单列一步）
+        run: node scripts/session-recall-unit.mjs
       - name: 看会话写着的文件的单测（哪些字写的是文件、路径怎么接·编码、分页、网页关在框里·取一半断了、没给怎么说；单列一步）
         run: node scripts/file-view-unit.mjs
       - name: 会话收尾那几句是哪一种的单测（纯函数，在等人回话和问的是哪一句·定时的例行回报、没有变化；单列一步）

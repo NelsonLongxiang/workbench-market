@@ -170,6 +170,8 @@ function rowOf(raw: unknown, tells = false, withStats = false): JsonObject | nul
     can, here: own, why: clip(raw.why, 40), machine, ...(waiting.length ? { waiting } : {}),
     // 额度用完停下的，那一家说了几时恢复（0.8.47 起）
     ...(raw.why === 'limit' && instant(raw.until) ? { until: instant(raw.until) } : {}),
+    // 它的窗口里弹着一个让不让做的框，十分钟没人点：几时弹出来的（0.8.48 起）。它自己可能还在干活
+    ...(!own && instant(raw.dialogSince) ? { dialog_since: instant(raw.dialogSince) } : {}),
     // 上一轮是怎么断的，只给代号；宿主的原话节点也不给
     ...(own
       ? { failed: object(raw.failed) ? clip(raw.failed.code, 64) : undefined, goal: goal ?? (tells ? null : undefined), ...(cannot ? { cannot } : {}) }
