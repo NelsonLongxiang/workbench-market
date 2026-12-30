@@ -5,7 +5,7 @@
  */
 import { taskIn } from '../../server/src/task-lines.ts';
 import { askIn, forHim, isAbout, matterOf, same, sameAsk, takesBack } from './closing-view.ts';
-import { answerable, answered, covered, drafted, far, goesOn, noteReplied, partLeft, PHRASES, quoteOf, reportedChat, resting, saidIn, stillAsks, wordsIn, type Asked, type Asks, type By, type Handled, type Marks, type Row } from './sessions-view.ts';
+import { alone, answerable, answered, drafted, far, goesOn, noteReplied, partLeft, PHRASES, quoteOf, reportedChat, resting, saidIn, stillAsks, wordsIn, type Asked, type Asks, type By, type Handled, type Marks, type Row } from './sessions-view.ts';
 import type { SessionEvent } from './seat-session.ts';
 
 /** 跟到哪了。seq、time：最后看过的一件；by：这一轮是谁叫它做的；closed：这一轮收过尾了；open：还没答的，先问的在前；handled：替他答了的 */
@@ -177,7 +177,7 @@ const asListed = (a: Asked, r: Row): Asked => (far(r) && r.said?.at && Math.abs(
 export function watched(was: Watched | undefined, r: Row, { events, whole, anew }: { events: readonly SessionEvent[]; whole: boolean; anew?: boolean }, looked: number): Watched {
   const from = !was || anew ? NOTHING : whole ? was : { seq: was.seq, time: was.time, open: was.open, handled: was.handled }, now = follow(from, events, r.harness === 'dsh');
   // 它另外记着、请他办的事里已经有的，就照那一件：几时收起来由它自己管，收起来以后这边也不再提。清单上写着的那一句，这一次一定读到了
-  return { ...now, time: Math.max(now.time, r.said?.at ?? 0), open: now.open.filter((a) => !covered(a, r)).map((a) => asListed(a, r)), at: r.at!, looked, rested: resting(r) };
+  return { ...now, time: Math.max(now.time, r.said?.at ?? 0), open: now.open.flatMap((a) => alone(asListed(a, r), r) ?? []), at: r.at!, looked, rested: resting(r) };
 }
 
 /** 顺带提一句的摆这么久，明明白白问的摆两周：再旧的多半已经过去了 */
@@ -191,9 +191,10 @@ const settled = ({ asks }: Row, w: Watched): boolean => !!asks && !asks.task && 
  *  点过「不用管了」、在全景上回过的，不再提；最后那句正在问的也占一个位置 */
 export function withAsks(row: Row, w: Watched | undefined, m: Marks, now = Date.now()): Row {
   if (!w || row.mute === 'exited') return row;
-  const r = settled(row, w) ? { ...row, asks: undefined } : row;
+  // 清单上那句是整段的，这边已经去掉了答过的、另有一张的几件：照这边的
+  const kept = w.open.find((a) => a.at === row.asks?.at), r = settled(row, w) ? { ...row, asks: undefined } : kept?.part ? { ...row, asks: { ...row.asks!, ...kept } } : row;
   const dropped = m.seen[`${r.key} left`] ?? 0;
-  const open = w.open.filter((a) => a.at > dropped && now - a.at < (a.kind === 'aside' ? ASIDE : PLAIN) && !covered(a, r) && !drafted(a, r) && !goesOn(r, a)).flatMap((a) => stillAsks(a, r.key, m) ?? []).reverse();
+  const open = w.open.filter((a) => a.at > dropped && now - a.at < (a.kind === 'aside' ? ASIDE : PLAIN) && !drafted(a, r) && !goesOn(r, a)).flatMap((a) => alone(a, r) ?? []).flatMap((a) => stillAsks(a, r.key, m) ?? []).reverse();
   const most = SHOWN - (r.asks && !open.some((a) => a.at === r.asks!.at) ? 1 : 0), owed = open.slice(0, most), older = open.slice(most);
   const handled = w.handled.filter((h) => stillAsks({ at: h.askedAt, ask: h.ask }, r.key, m));
   return { ...r, ...(owed.length ? { owed } : {}), ...(older.length ? { older } : {}), ...(handled.length ? { handled } : {}) };

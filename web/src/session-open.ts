@@ -4,7 +4,7 @@
  * 开出来的会话能在那台电脑上改文件、跑命令，所以每一次都要他亲手点；是不是本人由服务端判。
  */
 import type { Answer } from './choice-view.ts';
-import { denied, inChinese, insist, sessionChannel, unasked, type Sent } from './node-session.ts';
+import { denied, inChinese, insist, sessionChannel, unasked, untouched, type Sent } from './node-session.ts';
 import type { DraftBook } from './open-draft.ts';
 import { call, requestId, type SessionResult } from './seat-session.ts';
 import { deskPlace, harnessText, placesOf, type Machine, type NodeList, type Place } from './sessions-view.ts';
@@ -165,14 +165,22 @@ const UNANSWERED: Record<string, string> = {
   failed: '送过去了，看不出它收下了没有。去那个窗口看一眼。',
   audit: '那台现在记不了账，没有答上。过一会儿再点。',
 };
+/** 题弹在别的电脑的窗口里，答案是替他按键按进去的，没按成，那台说的是为什么。答了一半的、看不出收没收下的，说法和说一句话的不同；别的照 node-session.ts */
+const IN_ITS_WINDOW = '没有答上，去那个窗口里答。', UNPRESSED = new Map([
+  ['draft', '你在那个窗口里已经答了一半，没有答上。去那个窗口里答完。'],
+  ['view', '在这里答不了这道题，去那个窗口里答。'],
+  ['unsent', '按下去了，看不出它收下没有。去那个窗口看一眼，先别再点。'],
+  ['dialog', IN_ITS_WINDOW],
+]);
 /** 答它停下来问的几题（choice-view.ts 的 Keyed），一次交齐，跳过的也写着。text：接在会话名后面的一句；gone：这道题已经过去了，在这里不用再答。last：关掉、刷新这一页之前的最后一下。
  *  那台电脑还没认得这个浏览器的，不在这里干等，写明短码，点过「允许」再答一次 */
 export async function answerQuestion(node: string, session: string, key: string, answers: readonly Answer[], hand: object, last = false): Promise<{ ok: true; text: string } | { ok: false; text: string; gone?: boolean }> {
-  const id = requestId(), { signal } = new AbortController(), { r } = await insist(() => call(PERMITS, signal, { node, session, key, answers, ...hand, request_id: id }, last), signal, undefined, unsure), { code = '', confirm } = r.body ?? {};
+  const id = requestId(), { signal } = new AbortController(), { r } = await insist(() => call(PERMITS, signal, { node, session, key, answers, ...hand, request_id: id }, last), signal, undefined, unsure), { code = '', confirm, why } = r.body ?? {};
   if (r.status === 200 && r.body?.taken === true) return { ok: true, text: '收下了，接着往下做。' };
   if (r.status === 200 && r.body?.delivered === 'queued') return { ok: true, text: r.body.until === 'turn' ? '在忙，手上这一轮完了就看到。' : '那边排着，轮到就看到。' };
   if (unsure(r)) return { ok: false, text: '没收到结果，不知道答上没有。看看它往下做了没有，没有就再点一次。' };
   if (code === 'gone') return { ok: false, text: '这道题已经过去了：在它那边答了，或者它已经自己往下做了。', gone: true };
   if (code === 'browser-asks') return { ok: false, text: `第一次从这个浏览器在那台电脑上办事，没有答上。去那台电脑上点「允许」${confirm ? `（短码 ${String(confirm)}）` : ''}，再点一次。` };
+  if (code === 'window') return { ok: false, text: UNPRESSED.get(String(why)) ?? untouched(why, 'answer') ?? IN_ITS_WINDOW };
   return no(r, Object.hasOwn(UNANSWERED, String(code)) ? UNANSWERED[String(code)] : undefined, '没有答上，再点一次。');
 }

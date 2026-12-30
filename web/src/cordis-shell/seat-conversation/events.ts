@@ -64,6 +64,11 @@ const FIRST_TURN = 1_000_000_000;
 /** 没有动静这么久，人才说的下一句，是前面那轮停了以后的事 */
 const LATER = 60_000;
 const isInput = (e: SessionEvent) => e.type === 'user/message';
+/** 更早的读不到了（那台把记录裁短过，备份又找不到），节点在断开的地方放这么一句。自己占一行，不跟着哪一轮折进去，话写在外面，不用点开就看得到 */
+const LOST = '更早的内容在备份里';
+const isLost = (e: SessionEvent) => isInput(e) && !saidIn(e) && inputText(e).startsWith(LOST);
+/** 折成一行的系统提示，外面写什么 */
+const noteLabel = (text: string): string => (text.startsWith(LOST) ? text.split(/[。：:\n]/)[0] : '');
 /** 到现在只有系统塞的提示：没人说话，它也没动 */
 const onlyNotes = (events: readonly SessionEvent[]) => events.every((e) => isInput(e) && !saidIn(e));
 
@@ -80,7 +85,7 @@ function turnsOf(held: readonly SessionEvent[], more: boolean, ends: ReadonlyMap
   const from = more ? Math.max(0, held.findIndex((e, i) => i > 0 && e.type === 'assistant/message' && held[i - 1].type !== 'assistant/message')) : 0;
   held.slice(from).forEach((e, i) => {
     const last = held[from + i - 1], now = turns.at(-1)?.events;
-    const begins = !i || !now || (isInput(e) && (answered(last) || ends.has(last.seq)
+    const begins = !i || !now || isLost(last) || (isInput(e) && (answered(last) || ends.has(last.seq)
       || ((e.time ?? NaN) - (last.time ?? NaN) > LATER && (!!saidIn(e) || onlyNotes(now)))));
     if (begins) turns.push({ events: [e], begun: i > 0 || !more });
     else now.push(e);
@@ -104,6 +109,16 @@ export function drawFrom(held: readonly SessionEvent[], { more, ends }: Pick<Kno
   if (begins !== undefined && begins >= held[Math.max(0, held.length - most)].seq) return whole;
   for (let i = near; i > 0 && held[i].seq > first; i--) if (held[i].type === 'assistant/message' && held[i - 1].type !== 'assistant/message' && fits(held[i])) return held[i].seq;
   return whole;
+}
+
+/**
+ * 刚打开从哪一件画起：最近一次有人对它说的那一轮、和它后来自己接着转的，都画；不够 rounds 轮、least 件的，往前再带几轮，一屏才摆得满。
+ * 更早的手上有，往上翻再画出来：一打开就把读到的都画上，看不到的几十块也要排版，页面要停一下。没有那样一轮的、本来就不多的，从头画（-Infinity）。
+ */
+export function openFrom(held: readonly SessionEvent[], { more, ends }: Pick<Known, 'more' | 'ends'>, least: number, rounds: number): number {
+  const { turns } = turnsOf(held, more, ends), near = held[Math.max(0, held.length - least)]?.seq ?? -Infinity;
+  const said = turns.map((t) => t.begun && t.events.some((e) => isInput(e) && !!saidIn(e))).lastIndexOf(true);
+  return turns.slice(1, Math.max(0, Math.min(said, turns.length - rounds) + 1)).reverse().find((t) => !t.idle && t.events[0].seq <= near)?.events[0].seq ?? -Infinity;
 }
 
 /** 从 since 画起，看不看得懂：最近一次有人对它说的那句、连同那一轮的开头，都画着。更早的还没读到（more）时，头一轮的开头算没有 */
@@ -231,7 +246,7 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
       if (imageBlocks.length > 0) {
         const text = [wordsIn(e), ...e.content.flatMap((b) => (b.type === 'text' || b.type === 'image' ? [] : [thing(b.type)]))].filter(Boolean).join('\n') + (e.content.some((b) => b.cut) ? '…' : '');
         const said = spoken(text, e.from, e.speaker);
-        const source = said ? { kind: 'user', who: said.who, origin: said.origin, rpcId } : { kind: '' };
+        const source = said ? { kind: 'user', who: said.who, origin: said.origin, rpcId } : { kind: noteLabel(text) };
         const textOut = said?.text ?? text;
         const images = imageBlocks.map((_, idx) => {
           const prev = previews?.[idx];
@@ -248,8 +263,8 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
         if (said) put(3, QUIET, { turn });
       } else {
         const text = inputText(e), said = spoken(text, e.from, e.speaker);
-        // 没人在说话的（系统塞的提示）给空的来历：消息列表折成一行，点开看原文
-        const source = said ? { kind: 'user', who: said.who, origin: said.origin, rpcId } : { kind: '' };
+        // 没人在说话的（系统塞的提示）不写来历：消息列表折成一行，点开看原文
+        const source = said ? { kind: 'user', who: said.who, origin: said.origin, rpcId } : { kind: noteLabel(text) };
         put(2, 'user/message', { id, role: 'user', content: [{ type: 'text', text: said?.text ?? text }], source, turn, ...(opens ? { step } : {}) }, append);
         if (said) put(3, QUIET, { turn });
       }
@@ -268,7 +283,7 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
       for (const e of from < 0 ? events : events.slice(0, from)) { drawn.delete(e); closed.delete(e); }
       if (from < 0) return [];
       if (idle) return kept(drawn, events[0], { notes: events.length }, () => [entry(events[0], 2, 'user/message',
-        { id: idOf(events[0]), role: 'user', content: [{ type: 'text', text: events.map(inputText).join('\n\n') }], source: { kind: events.length > 1 ? `${events.length} 条` : '' } }, append)]);
+        { id: idOf(events[0]), role: 'user', content: [{ type: 'text', text: events.map(inputText).join('\n\n') }], source: { kind: events.map((e) => noteLabel(inputText(e))).find(Boolean) ?? (events.length > 1 ? `${events.length} 条` : '') } }, append)]);
       const last = events.at(-1)!, opening = events.findIndex((e) => !isInput(e)), turn = FIRST_TURN + n - zero;
       const kind = ends.get(last.seq) ?? (rest || n < turns.length - 1 ? endOf(last) : undefined);
       const time = events.reduce<number | undefined>((t, e) => e.time ?? t, undefined);

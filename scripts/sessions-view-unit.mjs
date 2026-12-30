@@ -3,10 +3,11 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, compareHarness, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, filterRows, firstUp, forget, goalLine, goalOpen, goOf, HARNESS_ORDER, harnessCounts, harnessText, includesDsh, inlineOnly, inPlace, lastSaid, letAllGo, letAsk, letGo, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noStopText, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, placesOf, plain, readsWhen, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toggleHarness, toneOf, unanswered, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, WATCH_STALE, WATCH_STALE_MS, WATCH_WAITING, watchCanNudge, watchLine, watchRoundLine, WINDOW_ENDLESS, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, alone, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, compareHarness, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, filterRows, firstUp, forget, goalLine, goalOpen, goOf, HARNESS_ORDER, harnessCounts, harnessText, includesDsh, inlineOnly, inPlace, inRound, lastSaid, letAllGo, letAsk, letGo, letNeed, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noStopText, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, placesOf, plain, readsWhen, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toggleHarness, toneOf, unanswered, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, WATCH_STALE, WATCH_STALE_MS, WATCH_WAITING, watchCanNudge, watchLine, watchRoundLine, WINDOW_ENDLESS, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
 import { notWoken } from '../web/src/seat-session.ts';
+import { aboutOf as besideOf, lineOf, taskOn } from '../web/src/session-line.ts';
 import { reportCommands, reportStatus } from '../web/src/session-report.ts';
 
 let passed = 0, failed = 0;
@@ -1107,10 +1108,12 @@ test('它在忙的时候说一句，几时读得到：两种都行的给他挑�
   assert.deepEqual(['codex:1', 'pi-web:1', 'antigravity:1'].map((id) => readsWhen(farRow({ harness: id.split(':')[0], can: ['read', 'say', 'queue'] }, id))), ['turn', 'turn', 'turn'], '哪一家都照行上写的');
   assert.equal(readsWhen(listOf(session('session-1', { can: ['read', 'say', 'stop'] }))[0]), 'both', '节点自己的会话两种都行，行上不写');
 });
-test('停不了的写明为什么、去哪停；没说的、说了别的都不写。它闲着的时候也摆着，不说「现在」', () => {
+test('停不了的写明为什么、去哪停；没说的、说了别的都不写。手上有一轮才说得上停：在干活，或者停在要他批的一步上', () => {
   const told = ['no-entry', 'no-server', 'older'].map((why) => noStopText(why));
-  assert.deepEqual(told, ['要停下它，去它的窗口里按 Esc：这个程序没留从外面停的入口。', '要停下它，去它自己的窗口里停：这个 Codex 没开共用服务，从外面停不了，也插不了话。', '要停下它，去它自己的窗口里停：那台电脑上的程序还是旧的，换成新的才能从这里停、插话。']);
+  assert.deepEqual(told, ['要停下它，去它的窗口里按 Esc：这个程序没留从外面停的入口。', '要停下它，去它自己的窗口里停：桌面版和管理员终端里的 Codex，从外面停不了，也插不了话；在普通终端里开的可以。', '要停下它，去它自己的窗口里停：那台电脑上的程序还是旧的，换成新的才能从这里停、插话。']);
   for (const why of [undefined, '', 'off', 'window', 'access', 'exited', 'dialog', 'lost', 'ambiguous', 'new-one', 'constructor', '__proto__', 'toString']) assert.equal(noStopText(why), undefined, String(why));
+  const round = (more) => inRound(farRow(more)), permit = { key: 'p1', tool: 'Bash', at: ago(3) };
+  assert.deepEqual([round({ state: 'working' }), round({ state: 'stopped', permits: [permit] }), round({ state: 'idle' }), round({ state: 'stopped', permits: [] }), round({})], [true, true, false, false, false]);
 });
 test('只能看的，写明为什么：那台没打开、窗口不对、结束了、「终端」不收字、那台不认他从这里说的话；没说为什么的照旧', () => {
   const at = (mute, heard = true) => muteText(farRow({ can: ['read'], ...(mute ? { mute } : {}) }), heard);
@@ -1118,8 +1121,8 @@ test('只能看的，写明为什么：那台没打开、窗口不对、结束�
     '那台现在不认你从这里说的话，在这里只能看。要说话，去它自己的窗口里说。', '这个会话在这里只能看。要说话，去它自己的窗口里说。', '这个会话在这里只能看。要说话，去它自己的窗口里说。']);
   assert.equal(at('access'), '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，在这里只能看。点过以后一两分钟，这里就又能说了。要说话，去它自己的窗口里说。');
   // 弹着一道题、一个框的：题和要批的上面就能答，先答；这里答不了的，写去哪答
-  assert.equal(at('dialog'), '它的窗口里弹着一道题，或者一个要你点的框，在这里只能看。答了以后一两分钟，这里就又能说了。要说话，去它自己的窗口里说。');
-  const above = '先答上面那一件。答了以后一两分钟，这里就又能说了。', asks = (more) => muteText(farRow({ can: ['read'], mute: 'dialog', state: 'stopped', why: 'dialog', ...more }), true);
+  assert.equal(at('dialog'), '它的窗口里弹着一道题，或者一个要你点的框，在这里只能看。去它自己的窗口里答了以后，这里就能接着说。');
+  const above = '先答上面那一件。答了以后，这里就能接着说。', asks = (more) => muteText(farRow({ can: ['read'], mute: 'dialog', state: 'stopped', why: 'dialog', ...more }), true);
   assert.deepEqual([asks({ waiting: [{ what: '选哪家？', since: ago(3), key: 'k1', questions: [{ id: 'a', question: '选哪家？', options: [{ label: '近的' }, { label: '远的' }] }] }] }), asks({ permits: [{ key: 'p1', tool: 'Bash', at: ago(3) }] })], [above, above]);
   for (const more of [{ waiting: [{ what: '选哪家？\n1. 近的\n2. 远的', since: ago(3) }] }, { held: [{ id: 1, by: '合成备料席', at: ago(3), todo: { title: '领两套轴承' } }] }]) assert.equal(asks(more), at('dialog'), '上面写着、可是在这里答不了的，或者说的是另一件');
   const other = (harness, mute, heard = true) => muteText(farRow({ harness, can: ['read'], ...(mute ? { mute } : {}) }), heard);
@@ -1173,6 +1176,26 @@ test('它另外记着的、请他办的事里已经有的，不数两遍；提�
   assert.deepEqual(show(owing({ asks: { ask: ASK, at: ago(1) } }, { waiting: [{ what: `${ASK}建议先停。`, since: ago(1) }] })), [['asked', `${ASK}建议先停。`]]);
   const draft = (at) => ({ held: [{ id: 'd', session: 's', by: '甲', at }] });
   assert.deepEqual([show(owing({ owed: [OLD_ONE], ...draft(ago(2)) })), show(owing({ owed: [OLD_ONE], ...draft(ago(4)) }))], [[['draft', '甲替你拟了一句，等你发']], [['asks', OLD_ONE.ask], ['draft', '甲替你拟了一句，等你发']]]);
+});
+test('一段里列着几件，有几件它另外记着、各有自己的一张：那几件不再列，剩下的照旧摆；记着的办了、收走了，列着的那几件也不再冒出来', () => {
+  const day = (d) => `2026-12-${d}`, [write, space, rack] = ['1. 3105 台那 12 月的，写进去还是先放着？最晚 12-30。', '2. 仓储台已经满了，1 月的新表没有位子，最晚 12-31。', '3. 旧货架拆不拆？'];
+  const [r1, r2, r3] = [{ text: '写', says: write }, { text: '按你推荐的做', says: space }, { text: '按你推荐的做', says: rack }], asks = { ask: rack, at: ago(1), whole: '还在等你定的三件', replies: [r1, r2, r3] };
+  const late = { what: '到货明细补不补进 3105 台。少的那几车班组核过，都签收了。推荐补：是我们自己的台，补错了整批撤得回。', since: ago(9), by: day(30) }, full = { what: '仓储台满了，1 月的新表没有位子。推荐删四张旧表：早就并进合集了，一行不少。', since: ago(8), by: day(31) };
+  const left = (r) => needsOf(r, NOW).filter((n) => n.kind === 'asks').map((n) => [n.ask, n.replies.map((x) => x.says), n.past, n.whole]), row = (more, a = asks) => owing({ asks: a }, more);
+  assert.deepEqual(left(row({})), [[rack, [write, space, rack], undefined, asks.whole]]);
+  assert.deepEqual(left(row({ waiting: [late, full] })), [[rack, [rack], undefined, asks.whole]], '点之前看得到的还是它说的整段');
+  assert.deepEqual([left(row({ waiting: [late] }))[0][1], left(row({ waiting: [late, full] }, { ...asks, replies: [r1, r2] }))], [[space, rack], []]);
+  const held = (what, by) => left({ ...row({}), held: [{ id: 'k', session: 's', by: '甲', at: ago(2), todo: { title: what, by } }] })[0][1];
+  assert.deepEqual([held(full.what), held(late.what, new Date(2026, 11, 30, 18).getTime()), held(late.what)], [[write, rack], [space, rack], [write, space, rack]], '请他办的事里已经有的也一样');
+  assert.deepEqual(left(owing({ owed: [{ ...asks, seq: 4 }] }, { waiting: [late, full] })), [[rack, [rack], true, asks.whole]], '以前问的那张单子也一样，还写着是以前问的');
+  // 头一件说的就是记着的那件，别的两件不跟着收走；写着「前两件挂在首页」的，记着的不够这么多件，不当成全挂上了
+  const first = { ...asks, ask: `等你定的三件：${space}`, replies: [r2, r1, r3] };
+  assert.deepEqual([alone(first, { waiting: [full] }).replies, alone({ ...first, ask: '还有三件等你定，前两件挂在首页了：1. 换不换锁？' }, { waiting: [{ what: '夜班排几个人？' }, { what: '钥匙放哪？' }] }).replies.length], [[r1, r3], 3]);
+  assert.equal(alone({ ...first, ask: '三件都挂到首页了，等你定。' }, { waiting: [{ what: '夜班排几个人？' }, { what: '钥匙放哪？' }, { what: '锁换不换？' }] }), undefined);
+  // 从全景回了记着的一件、点了它的「不用管了」：记着的收走以后，列着的那两件都不再提，别的一件还在
+  const r = row({ waiting: [late, full] }), [need] = needsOf(r, NOW), gone = row({});
+  for (const marks of [noteReplied(r, need, [], NOW), letNeed(r, need, NOW)]) assert.deepEqual(left({ ...gone, asks: stillAsks(asks, r.key, withSeen(newMarks(NOW), marks)) }), [[rack, [rack], undefined, asks.whole]]);
+  assert.equal(stillAsks(asks, r.key, withSeen(newMarks(NOW), noteReplied(row({ waiting: [late] }, { ...asks, replies: [r1] }), { ...need, key: 'x' }, [], NOW)))?.replies.length, 3, '单独的一件，要说的就是它才算');
 });
 test('一段里写着好几件、只回了其中一件的：剩下的还在，写的是剩下的那一句；同一件的几样回法，回了一样就都算回过；都回过了、点过「不用管了」的没有了', () => {
   const [stop, wait, move] = [{ text: '停', says: '1. 三号泵今晚停两小时。', or: true }, { text: '先不停', says: '1. 三号泵今晚停两小时。', or: true }, { text: '周五做', says: '2. 四号泵的保养往后挪。' }];
@@ -1427,6 +1450,43 @@ test('窗口会话长期目标（0.8.44 can: goal）：没报 goal 不出按钮�
     assert.equal(standingOf(s).activeGoal, undefined);
     assert.equal(wordsFor(s, false, false), undefined);
   }
+});
+
+console.log('清单上的一行写什么');
+/** 一行里三样只写一样的那几样，和两个按钮 */
+const shows = (r, l = look) => { const { ask, before, answered, about, said, offers } = lineOf(r, l); return JSON.parse(JSON.stringify({ ask, before, answered, about, said, offers })); };
+test('有事等他的写那件事，别的会话替他答了的写谁怎么答的、问的是哪句，都没有的写它最后说的', () => {
+  const said = { text: '**八台**排好了。', at: ago(2) }, marks = { ...newMarks(NOW), since: ago(100) }, asks = { ask: '先发五台', at: ago(2), about: '还差三台' }, handled = [{ seq: 5, at: ago(3), who: '乙', text: '两套。', ask: '领几套？', asked: 4, askedAt: ago(4) }, { seq: 9, at: ago(1), who: '甲', text: '先停。', ask: '**停**不停？', asked: 6, askedAt: ago(2) }];
+  const of = (more) => withTail(listOf(session('s', { said, at: ago(2) }))[0], more && { ...more, said, at: ago(2) }, marks, NOW), l = { marks, now: NOW };
+  assert.deepEqual([shows(of(), l), shows(of({ asks }), l), shows({ ...of(), handled }, l), shows({ ...of({ asks }), handled }, l)], [
+    { said: '八台排好了。', offers: false }, { ask: '先发五台', before: '前面说的是：还差三台', offers: false },
+    { answered: '甲替你答了：「先停。」', about: '停不停？', offers: false }, { ask: '先发五台', before: '前面说的是：还差三台', offers: false }]);
+  assert.deepEqual([shows(listOf(session('t'))[0]), lineOf({ ...of(), handled }, l).at, lineOf(of({ asks }), l).at], [{ offers: false }, ago(1), ago(2)], '什么都没说过的不写；替他答了的写几时答的');
+});
+test('「就按这个」「改」：它最后在问他、又写了建议的那件才有；这里说不了话的、问过以后又办了别的、行上写的是另一件的，没有', () => {
+  const task = { parts: [['下一步', '补三台']], offer: '先发五台' }, asks = { ask: task.offer, at: ago(2), task };
+  const of = (more, tail) => withTail(listOf(session('s', { at: ago(2), ...more }))[0], { asks: { ...asks, ...tail }, at: ago(2) }, { ...newMarks(NOW), since: ago(100) }, NOW);
+  assert.deepEqual([of(), of({ can: ['read'] }), of({}, { past: true }), of({}, { task: undefined }), of({ waiting: [{ what: '停三号泵吗？', since: ago(1) }] })].map((r) => [needsOf(r, NOW).length, taskOn(r, NOW), lineOf(r, look).offers]), [[1, task, true], [1, undefined, false], [1, undefined, false], [1, undefined, false], [2, undefined, false]]);
+});
+test('来源那一行：签没写完的说明、哪台机器、从网页开的在哪个文件夹、排着几句；文件夹就是名字的不写第二遍，动手前问不问只在窗口里写', () => {
+  const of = (more) => besideOf(listOf(session('s', more))[0], { now: NOW }), full = (more) => besideOf(listOf(session('s', more))[0], { full: true, now: NOW }).rest;
+  assert.deepEqual([of({}), of({ queued: 2, folder: '/合成/台账' }), of({ name: '台账', folder: '/合成/台账' }), of({ state: 'stopped', why: 'error', queued: 1 })],
+    [{ words: '', rest: 'peer_a.example' }, { words: '', rest: 'peer_a.example · 台账 · 排着 2 句' }, { words: '', rest: 'peer_a.example' }, { words: '出错', rest: 'peer_a.example · 排着 1 句' }]);
+  assert.deepEqual([full({}), full({ asks_first: true }), full({ asks_first: false }), of({ asks_first: false }).rest], ['peer_a.example', 'peer_a.example · 动手前先问你', 'peer_a.example · 不问你，直接动手', 'peer_a.example']);
+});
+test('几件等他、还剩多久，都照清单给的那个时刻算，不各看各的钟', () => {
+  const asks = { ask: '先发五台？', at: ago(2) }, choice = { what: '用哪种泵？', key: 'k1', since: ago(1), until: NOW + 600_000, questions: [{ question: '用哪种泵？', options: [{ label: '甲' }, { label: '乙' }] }] };
+  const of = (more) => lineOf(withTail(listOf(session('s', { at: ago(2), ...more }))[0], { asks, at: ago(2) }, { ...newMarks(NOW), since: ago(100) }, NOW), look);
+  assert.deepEqual([of({ waiting: [{ what: '停三号泵吗？', since: ago(1) }] }).count, of({ state: 'stopped', why: 'dialog', waiting: [choice] }).words], ['2 件等你定', '还剩 10 分钟']);
+});
+test('同一份清单再读一遍，每一行写的都一样、每一样都是字、数或记号：没变的行才认得出来，不重画', () => {
+  const lists = () => [{ node: node('peer_a', '192.0.2.65:1'), sessions: [
+    session('a', { state: 'working', at: ago(0.1), watch: { enabled: true }, folder: '/合成/台账', queued: 1 }), session('b', { waiting: [{ what: '停三号泵吗？', since: ago(1) }, { what: '周五前定：备件先领几套', since: ago(2), by: '周五' }] }),
+    session('c', { said: { text: '排好了。', at: ago(3) } }), session('d', { state: 'stopped', why: 'error', harness: 'codex', can: ['read'], machine: { id: 'm9', name: '机器九' } })] }];
+  const once = () => allRows(lists()).map((r) => lineOf(r, look)), [first, second] = [once(), once()];
+  assert.deepEqual(first, second);
+  assert.deepEqual([...new Set(first.flatMap((line) => Object.values(line).map((v) => typeof v)))].sort(), ['boolean', 'number', 'string', 'undefined']);
+  assert.deepEqual(first.map((x) => [x.name, x.part, x.sign, x.watched, x.count]), [['会话a', 'working', '在干活', true, ''], ['会话b', 'waiting', '空着', false, '2 件等你定'], ['会话c', 'idle', '空着', false, ''], ['会话d', 'stopped', '停了', false, '']]);
 });
 
 console.log(`\nsessions-view-unit: ${passed} 过 / ${failed} 败`);

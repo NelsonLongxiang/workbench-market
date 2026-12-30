@@ -39,6 +39,9 @@ export function useMounted<T extends { dispose: () => Promise<void> }>(box: RefO
   return state;
 }
 
+/** 先把对话界面要的几个包取来装好，等定下来看哪个会话，直接画。取不到的不管：真打开的时候再取一次，那时候才说 */
+export const prepareConversation = () => { void import('./conversation-host.ts').then((host) => host.prepare()).catch(() => {}); };
+
 /** 把一个会话的对话界面装进去：每个会话一份。装好、第一页读回来之前 conversation 是 null */
 export function useConversation(box: RefObject<HTMLElement>, key: string, mount: (host: Host, container: HTMLElement) => Promise<MountedConversation>): { conversation: MountedConversation | null; problem: string } {
   const { mounted, failed } = useMounted(box, key, async (container, gone) => {

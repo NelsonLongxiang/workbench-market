@@ -28,7 +28,7 @@ import { createSeatSessions, store, type Observable, type SeatSnapshot, type Sta
 import { stayPut } from './seat-conversation/stay-put.ts';
 import type { Choice } from '../choice-view.ts';
 import { requestId as anyId, type SeatTarget, type SessionEvent } from '../seat-session.ts';
-import { NO_IMAGES_HINT, validateImageBatch } from '../session-images.ts';
+import { noImages, validateImageBatch } from '../session-images.ts';
 import { usesText } from '../session-model.ts';
 import type { Plan, TaskSaid } from '../sessions-view.ts';
 import type { Shelf } from '../unseen.ts';
@@ -145,18 +145,26 @@ function standIns(
   };
 }
 
-export const mountSeatConversation = (container: HTMLElement, target: SeatTarget): Promise<MountedConversation> =>
-  mountConversation(container, { id: target.seat_id, name: '席位', datasource: createSeatConversationDataSource(target) });
-
-export async function mountConversation(container: HTMLElement, { id, name, datasource: source, standing, confirmStop, plan, desk, onTask, onChoice, onChoose, slow, shelf, models: access, onFile, files, canRecall, cannotRecall, onRecalled, images: imagesAllowed }: ConversationOptions): Promise<MountedConversation> {
+/** 上游的几个包，一个一个装：一页里只执行一次（dsh-plugins.ts），再开一个窗口直接拿来用。答话用哪个组件画，两种窗口不一样（answers） */
+async function packages(answers: typeof TASKS) {
   const renderer = await loadDshUiRenderer();
   const locale = await plugin('@deepseek-ai/dsh-client-locale', () => import('@deepseek-ai/dsh-client-locale/client' as string));
   const uiSession = await plugin('@deepseek-ai/dsh-client-ui-session', () => import('@deepseek-ai/dsh-client-ui-session/client' as string));
   const contextMenu = await plugin('@deepseek-ai/dsh-client-ui-context-menu', () => import('@deepseek-ai/dsh-client-ui-context-menu/client' as string));
   const conversation = await plugin('@deepseek-ai/dsh-client-ui-conversation', () => import('@deepseek-ai/dsh-client-ui-conversation/client' as string));
-  const chat = await plugin('@deepseek-ai/dsh-client-ui-chat', () => import('@deepseek-ai/dsh-client-ui-chat/client' as string), onTask ? TASKS : ANSWERS);
+  const chat = await plugin('@deepseek-ai/dsh-client-ui-chat', () => import('@deepseek-ai/dsh-client-ui-chat/client' as string), answers);
   const tool = await plugin('@deepseek-ai/dsh-client-ui-tool', () => import('@deepseek-ai/dsh-client-ui-tool/client' as string), FOUND);
   const cards = await plugin('@deepseek-ai/dsh-client-ui-deliverables', () => import('@deepseek-ai/dsh-client-ui-deliverables/client' as string), CARDS);
+  return { renderer, locale, uiSession, contextMenu, conversation, chat, tool, cards };
+}
+/** 「会话」页一打开就先装好，不等清单读完、定下来看哪一个 */
+export const prepare = (): Promise<unknown> => packages(TASKS);
+
+export const mountSeatConversation = (container: HTMLElement, target: SeatTarget): Promise<MountedConversation> =>
+  mountConversation(container, { id: target.seat_id, name: '席位', datasource: createSeatConversationDataSource(target) });
+
+export async function mountConversation(container: HTMLElement, { id, name, datasource: source, standing, confirmStop, plan, desk, onTask, onChoice, onChoose, slow, shelf, models: access, onFile, files, canRecall, cannotRecall, onRecalled, images: imagesAllowed }: ConversationOptions): Promise<MountedConversation> {
+  const { renderer, locale, uiSession, contextMenu, conversation, chat, tool, cards } = await packages(onTask ? TASKS : ANSWERS);
 
   const { root, fibers, use, dispose: undo } = freshContext();
   let seat: ReturnType<typeof createSeatSessions<unknown>> | null = null;
@@ -187,7 +195,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
   const intakeImages = async (incoming: readonly File[]) => {
     if (disposed || incoming.length === 0) return;
     if (!canImages.getSnapshot()) {
-      seat?.fail(NO_IMAGES_HINT);
+      seat?.fail(noImages(id));
       return;
     }
     const checked = await validateImageBatch(incoming, attachmentBridge?.count ?? 0);
@@ -202,7 +210,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     }
   };
   const stageImage = (file: File, mediaType: string, name?: string) => {
-    if (!canImages.getSnapshot()) return { ok: false as const, error: { code: 'seat/no-images', message: NO_IMAGES_HINT } };
+    if (!canImages.getSnapshot()) return { ok: false as const, error: { code: 'seat/no-images', message: noImages(id) } };
     const receiptId = `wm-img-${anyId()}`;
     stagedDrafts.set(receiptId, { file, mediaType, name });
     return { ok: true as const, value: { receiptId } };

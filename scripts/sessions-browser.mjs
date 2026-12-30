@@ -229,7 +229,7 @@ function typeInto(row, { id, text, images, mode, speaker, browser, request_id: a
   if (/^[/!]/.test(text) && !(goalMatch && row.can.includes('goal'))) return no(422, 'command');
   if (!/^[\w-]{32,64}$/.test(browser?.id ?? '') || !browser.name || browser.name.length > 80) return no(400, 'browser');
   if (!row.can.includes('say')) return no(409, 'window', { why: row.mute });
-  if (images?.length && !row.can.includes('image')) return [409, { ok: false, code: 'no-images', error: id.startsWith('codex:') ? 'Codex 收不了图' : '这个会话收不了图' }];
+  if (images?.length && !row.can.includes('image')) return [409, { ok: false, code: 'no-images', error: 'images are not supported' }];
   if (typed.has(ask)) return [200, { ...typed.get(ask), replayed: true }];
   const why = barred(browser), how = why ? undefined : windows.shift();
   if (why) return no(...why);
@@ -344,7 +344,7 @@ const answers = (name) => ({
     const scripted = imageReplies.shift();
     if (scripted === 'lost') return (res) => res.destroy();
     if (Array.isArray(scripted)) return [scripted[0], scripted[1]];
-    if (!row.can?.includes('image')) return [409, { ok: false, code: 'no-images', error: query.id.startsWith('codex:') ? 'Codex 收不了图' : '这个会话收不了图' }];
+    if (!row.can?.includes('image')) return [409, { ok: false, code: 'no-images', error: 'images are not supported' }];
     const id = createHash('sha256').update(rawBody).digest('hex').slice(0, 32);
     return [200, { ok: true, image: id, bytes: rawBody.length }];
   },

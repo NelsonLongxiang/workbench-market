@@ -19,6 +19,7 @@ import { adminActive, subscribeAdminToken } from '../admin-token';
 import { ATTENTION_CHANGED, attentionChanged, getAttention, getAuthMe, lastAttentionOkAt } from '../api';
 import { PARTIAL_ATTENTION_EMPTY, SEAT_ASKS_MORE, STALE_UNASSIGNED_SOP_DAYS, answerChoices, attentionReadState, groupCards, isMine, splitElsewhereStale, stuckTotal, type AttentionItem } from '../attention-view';
 import { greeting, decideLine, decideFailed, DECIDE_DOWN, DECIDE_DOWN_SHORT, DECIDE_SIGNED_OUT, type Talks } from '../home-view';
+import { pageShown } from '../page-stalls';
 import { noteReplied, parts, placesOf, stillAsked, withSeen } from '../sessions-view';
 import { decideTodos, handledOf, inOrder, olderCount, todoLine } from '../todo-view';
 import { useSessions } from '../use-sessions';
@@ -113,6 +114,7 @@ export default function Home() {
 
   /** 该读的都读到了 */
   const ready = attLoaded && (owner === false || (owner === true && clear));
+  useEffect(() => { if (ready) pageShown('home'); }, [ready]);
   /** 等你拍板的一件也没有，这一块就不摆；会话也没有，首屏给「接着用」 */
   const decides = attDown || attFailed || signedOut || attention.length > 0, idle = !decides && !hands?.length && !older.length && !news.length && !done.length;
   /** 「关注」读不到、只读到一部分时，单子上还有的照说有几件 */

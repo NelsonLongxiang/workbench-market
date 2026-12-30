@@ -155,7 +155,9 @@ try {
   console.log('一、正控');
   let t = await issue(reader, 'dl-app', fid);
   ok('发票：download_url、编号、2 分钟、默认 1 次、文件的名字大小 sha256', !t.isError && /\/api\/mcp-rest\/downloads\/[A-Za-z0-9_-]{43}$/.test(t.payload?.download_url ?? '') && /^dt-[0-9a-f]{8}$/.test(t.payload?.ticket_ref ?? '') && t.payload?.max_uses === 1 && t.payload?.expires_in_seconds === 120 && t.payload?.file?.sha256 === sha(csv) && t.payload?.file?.size === csv.length && t.payload?.file?.name === '合成.csv', t.text.slice(0, 200));
-  let g = await get(pathOf(t.payload.download_url));
+  const rel = t.payload.download_path;
+  ok('另给只有路径和票的地址，写明拼在哪：经别的主机名连市场的（反向代理后面），照样取得到', /^\/api\/mcp-rest\/downloads\/[A-Za-z0-9_-]{43}$/.test(rel ?? '') && t.payload.download_url.endsWith(rel) && t.payload.next.includes('把 download_path 拼在你连市场用的那个地址后面'), J([rel?.replace(/[^/]+$/, '…'), t.payload.next]));
+  let g = await get(rel);
   ok('不带任何会话令牌 GET：200，字节逐位一致', g.status === 200 && g.buf.equals(csv), 'status=' + g.status);
   ok('响应头沿用下载防线：attachment、nosniff、ETag / X-Content-SHA256 = sha256，且 no-store、no-referrer', /^attachment/.test(g.headers.get('content-disposition') ?? '') && g.headers.get('x-content-type-options') === 'nosniff' && g.headers.get('x-content-sha256') === sha(csv) && g.headers.get('etag') === '"' + sha(csv) + '"' && g.headers.get('cache-control') === 'no-store' && g.headers.get('referrer-policy') === 'no-referrer');
 

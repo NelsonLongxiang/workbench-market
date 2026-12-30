@@ -3,7 +3,7 @@
 /** 会话发图纯逻辑与客户端调用单测（server/src/services/session-images.ts + web/src/session-images.ts + web/src/node-session.ts）。 */
 import assert from 'node:assert/strict';
 import { detectImageType, IMAGE_COUNT_MAX, IMAGE_MAX_BYTES, validateImageIds } from '../server/src/services/session-images.ts';
-import { detectImageBytes, formatImageSize, NO_IMAGES_HINT, SESSION_IMAGE_MAX_BYTES, SESSION_IMAGE_MAX_COUNT, uploadSessionImage, validateImageBatch } from '../web/src/session-images.ts';
+import { detectImageBytes, formatImageSize, SESSION_IMAGE_MAX_BYTES, SESSION_IMAGE_MAX_COUNT, uploadSessionImage, validateImageBatch } from '../web/src/session-images.ts';
 import { sessionChannel } from '../web/src/node-session.ts';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGP4z8BAEiJN9aiGUQ1DSgMAkPn/Afnh+ngAAAAASUVORK5CYII=', 'base64');
@@ -90,19 +90,15 @@ try {
   assert.equal(cut.ok, false);
   assert.match(cut.text, /留在输入框/);
 
-  // 4c) 节点返回 Codex 收不了图
-  globalThis.fetch = async () => new Response(JSON.stringify({ ok: false, code: 'no-images', error: 'Codex 收不了图' }), { status: 409, headers: { 'content-type': 'application/json' } });
-  const cx = await uploadSessionImage('peer_a', 'codex:1', new File([PNG], 'p.png', { type: 'image/png' }), 'req-3', new AbortController().signal);
-  assert.equal(cx.ok, false);
-  assert.equal(cx.text, 'Codex 收不了图');
+  // 4c) 节点说收不了图（传图、连图带话说一句都会遇到）：认编号，不照抄它那句，有的版本是英文；Codex 写出是它
+  for (const [session, words] of [['codex:1', 'Codex 收不了图'], ['session-1', '这个会话收不了图'], ['pi-web:1', '这个会话收不了图']]) for (const error of ['images are not supported', undefined, '别的说法']) {
+    globalThis.fetch = async () => new Response(JSON.stringify({ ok: false, code: 'no-images', error }), { status: 409, headers: { 'content-type': 'application/json' } });
+    const no = { ok: false, text: words, unavailable: false }, stay = new AbortController().signal;
+    assert.deepEqual(await uploadSessionImage('peer_a', session, new File([PNG], 'p.png', { type: 'image/png' }), 'req-3', stay), no, `${session} ${error}`);
+    assert.deepEqual(await sessionChannel('peer_a', session).act({ action: 'steer', text: '看图', images: [id1], own: true, time_zone: 'Asia/Shanghai' }, stay), no, `${session} ${error}`);
+  }
 
-  // 4d) 英文 no-images 兜底中文「这个会话收不了图」
-  globalThis.fetch = async () => new Response(JSON.stringify({ ok: false, code: 'no-images', error: 'no images' }), { status: 409, headers: { 'content-type': 'application/json' } });
-  const enNo = await uploadSessionImage('peer_a', 'session-1', new File([PNG], 'p.png', { type: 'image/png' }), 'req-4', new AbortController().signal);
-  assert.equal(enNo.ok, false);
-  assert.equal(enNo.text, NO_IMAGES_HINT);
-
-  // 4e) sessionChannel.act 只发图（text: '' + images: [id1]）透传 images
+  // 4d) sessionChannel.act 只发图（text: '' + images: [id1]）透传 images
   let sentBody = null;
   globalThis.fetch = async (_url, init) => {
     sentBody = JSON.parse(String(init.body));

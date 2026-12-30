@@ -10,6 +10,9 @@ export const parseServerTime = (s: string) => (/^\d{4}-\d{2}-\d{2}$/.test(s)
   ? dayjs(s)
   : dayjs(`${s.replace(' ', 'T')}${/Z|[+-]\d\d:?\d\d$/.test(s) ? '' : 'Z'}`));
 
+/** 只要「3 分钟前」这几个字的 */
+export const agoText = (at: number): string => dayjs(at).fromNow();
+
 /** suffix：接在相对时间后面、同一个字样里的话（如「检测过」→「33 分钟前检测过」）；读不到时间时不接 */
 export default function RelTime({ value, suffix }: { value?: string | null; suffix?: string }) {
   if (!value) return <Typography.Text type="secondary">-</Typography.Text>;

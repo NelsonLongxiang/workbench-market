@@ -2403,7 +2403,7 @@ function issueUploadTicket(t: Omit<UploadTicket, 'issuedAt' | 'expiresAt' | 'ses
     expires_at: new Date(expiresAt).toISOString(),
     expires_in_seconds: Math.round(UPLOAD_TICKET_TTL_MS / 1000),
     curl: `curl -fsS -X PUT -H 'Content-Type: application/octet-stream' --data-binary @<本地文件> '${url}'`,
-    next: `在 shell 里把文件的原始字节 PUT 到 upload_url（${Math.round(UPLOAD_TICKET_TTL_MS / 60000)} 分钟内、只能用一次、不用会话令牌）；字节数必须正好是 ${t.size}，sha256 必须是申请时给的。应答就是上传结果。失败了（含字节对不上）票就作废，重新调本工具申请一张。`,
+    next: `在 shell 里把文件的原始字节 PUT 到 upload_url（${Math.round(UPLOAD_TICKET_TTL_MS / 60000)} 分钟内、只能用一次、不用会话令牌）；字节数必须正好是 ${t.size}，sha256 必须是申请时给的。应答就是上传结果。连不上 upload_url 里那台主机，就把 upload_path 拼在你连市场用的那个地址后面，票照用。失败了（含字节对不上）票就作废，重新调本工具申请一张。`,
   };
 }
 /** 用票时再问一次：发票的会话还在不在、这项授权还在不在（app 文件还要对这个台）。不在就是 'denied' */
@@ -2479,7 +2479,7 @@ async function issueDownloadTicket(a: AppRow, args: any, subject: string, origin
     expires_at: new Date(expiresAt).toISOString(),
     expires_in_seconds: Math.round(DOWNLOAD_TICKET_TTL_MS / 1000),
     curl: `curl -fsS -o <本地文件> '${url}'`,
-    next: `在 shell 里直接 GET download_url（${Math.round(DOWNLOAD_TICKET_TTL_MS / 60000)} 分钟内、最多 ${maxUses} 次，不用会话令牌；只能取这一份文件，别的一概不行）。每次请求都算一次，带 Range 续传、If-None-Match 也各算一次，所以要续传就多申请几次的额度。应答里的 sha256 就是 file.sha256，取完对一下。不再需要时用 app_files_list {slug, revoke_ticket: "${ref}"} 撤销。`,
+    next: `在 shell 里直接 GET download_url（${Math.round(DOWNLOAD_TICKET_TTL_MS / 60000)} 分钟内、最多 ${maxUses} 次，不用会话令牌；只能取这一份文件，别的一概不行）。每次请求都算一次，带 Range 续传、If-None-Match 也各算一次，所以要续传就多申请几次的额度。连不上 download_url 里那台主机，就把 download_path 拼在你连市场用的那个地址后面，票照用。应答里的 sha256 就是 file.sha256，取完对一下。不再需要时用 app_files_list {slug, revoke_ticket: "${ref}"} 撤销。`,
   };
 }
 /** 撤票：只有发票的会话能撤，别人的、不存在的、已用完的都是 revoked:false（不说是哪一种） */

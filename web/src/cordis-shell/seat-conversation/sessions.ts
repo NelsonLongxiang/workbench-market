@@ -10,11 +10,11 @@
 import { choiceIn } from '../../asked-view.ts';
 import type { Choice } from '../../choice-view.ts';
 import { byHand, newerIn, requestId as anyId, type PageAsk, type QueuedFrom, type QueuedMessage, type SessionBlock, type SessionEvent, type SessionPage, type SessionResult } from '../../seat-session.ts';
-import { NO_IMAGES_HINT } from '../../session-images.ts';
+import { noImages } from '../../session-images.ts';
 import { answered, goalOpen, saidIn, SOON, taskOf, unanswered, wordsIn, type Plan, type TaskSaid } from '../../sessions-view.ts';
 import type { Shelf, Unseen } from '../../unseen.ts';
 import type { ConversationDataSource, ConversationPage, Waits } from '../conversation-datasource.ts';
-import { drawFrom, endOf, eventDrawer, LEFT, opened, SeatEventSource, SEQ_SPAN, type End, type SentImagePreview } from './events.ts';
+import { drawFrom, endOf, eventDrawer, LEFT, opened, openFrom, SeatEventSource, SEQ_SPAN, type End, type SentImagePreview } from './events.ts';
 
 export interface StagedDraftImage {
   readonly file: File;
@@ -140,6 +140,8 @@ const nextFrame = (run: () => void): void => { if (typeof requestAnimationFrame 
 const PAGE = 100, RECENT = 20;
 /** 线路慢的那台：头一页少要一点，先看得到。每段话只有开头的，随后把最后几句取全 */
 const FIRST: PageAsk = { limit: 40, chars: 2000 }, FILL = 3;
+/** 刚打开先画末尾这么多件、这么多轮 */
+const FEW = 20, ROUNDS = 3;
 /** 画着的超过 MOST 件，又没人在看前面的，末尾留 KEEP 件就够，更早的收起来；为了从一轮的开头画起，最多留到 WHOLE 件 */
 const MOST = 600, KEEP = 200, WHOLE = 1000;
 
@@ -511,7 +513,8 @@ export function createSeatSessions<Scope>(options: {
       if (disposed || mine !== generation) return;
       if (!held.length) for (const said of options.shelf?.list() ?? []) if (!waiting.has(said.id)) waiting.set(said.id, { ...said, known: false });
       restart(page, renewed);
-      patch({ loadingOlder: false, historyLoadStatus: 'idle', historyWasPartial: next !== undefined, long: true });
+      since = openFrom(held, { more: next !== undefined, ends }, FEW, ROUNDS);
+      patch({ loadingOlder: false, historyLoadStatus: 'idle', historyWasPartial: older(), long: true });
     } else held = [...held, ...fresh];
     if (!fresh || fresh.length) freshAt = Date.now();
     // 节点明确报回 queued 时，按节点为准同步本地排队集合（支持换电脑打开与已送出/已撤回同步）
@@ -659,8 +662,9 @@ export function createSeatSessions<Scope>(options: {
       let uploadedIds: string[] | undefined;
       if (stagedImages.length > 0) {
         if (!snapshot.getSnapshot().canImages || !datasource.uploadImage) {
-          patch({ unsent: NO_IMAGES_HINT, promptAttempted: true });
-          return { ok: false, error: { code: 'seat/no-images', message: NO_IMAGES_HINT } };
+          const no = noImages(sessionId);
+          patch({ unsent: no, promptAttempted: true });
+          return { ok: false, error: { code: 'seat/no-images', message: no } };
         }
         if (!hand.own) {
           const msg = '只有属主本人在页面上亲手点才能发图，字和图都留在输入框。';

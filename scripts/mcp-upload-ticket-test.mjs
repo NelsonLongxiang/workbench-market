@@ -119,7 +119,9 @@ try {
   const csv = Buffer.from('合成,数据\n1,2\n');
   let t = await tool(full.token, 'app_files_upload', { slug: 'ticket-app', name: '合成.csv', size: csv.length, sha256: sha(csv), mime: 'text/csv', note: ' 合成备注 ' });
   ok('台文件：不带 content_base64 → 发票：upload_url、PUT、10 分钟、现成的 curl', !t.isError && /\/api\/mcp-rest\/uploads\/[A-Za-z0-9_-]{43}$/.test(t.payload?.upload_url ?? '') && t.payload?.method === 'PUT' && t.payload?.expires_in_seconds === 600 && t.payload?.curl?.includes('--data-binary') && t.payload?.size === csv.length, t.text.slice(0, 200));
-  let p = await put(pathOf(t.payload.upload_url), csv);
+  const rel = t.payload.upload_path;
+  ok('另给只有路径和票的地址，写明拼在哪', /^\/api\/mcp-rest\/uploads\/[A-Za-z0-9_-]{43}$/.test(rel ?? '') && t.payload.upload_url.endsWith(rel) && t.payload.next.includes('把 upload_path 拼在你连市场用的那个地址后面'), J([rel?.replace(/[^/]+$/, '…'), t.payload.next]));
+  let p = await put(rel, csv);
   ok('PUT 原始字节 → 201：和原工具同样的应答（id、sha256、REST url、download_url），integrity=sha256-verified', p.status === 201 && Number.isInteger(p.body?.id) && p.body?.sha256 === sha(csv) && p.body?.integrity === 'sha256-verified' && /\/api\/mcp-rest\/apps\/ticket-app\/files\/\d+$/.test(p.body?.url ?? '') && p.body?.download_url, J(p));
   const files1 = await appFiles(full.token);
   const mine = files1.find((f) => f.id === p.body?.id);

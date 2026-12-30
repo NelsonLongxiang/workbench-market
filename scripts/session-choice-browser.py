@@ -5,6 +5,7 @@
   · 几题一起的：能选几样的选几样，都不合适的自己写一句，一次交齐，没选的写明跳过；去会话里看一眼再回来，选的还在；
   · 头一次从这个浏览器往别的电脑上答的，写明短码，选的一样不丢，点过「允许」再答一次就成；
   · 问了没停手的（Codex）：几件分开摆、分开答，没给选项的直接写，写明几时看得到；不想管的跳过；
+  · 题弹在别的电脑的窗口里、没替他按进去的：照那台说的原因写，去哪答、要不要再点都写明，选的不丢；
   · 在它自己的窗口里答过了、到点了：写明过去了，不让卡片悄悄没了；快到点的不留撤回，马上交；
   · 在会话的窗口里：两档桌面视口题目都看得到、按钮一直在、对话也还露着；停在题上时不摆那排现成的话，答完再摆；点得中，浅色深色都看得清；
   · 那台不认他本人的授权了：写明，不再给选项；普通员工什么都看不到。"""
@@ -103,6 +104,15 @@ def walk(p):
     check('问了没停手的：几件各是一张卡，签上写着在干活；没给选项的直接写，写了才能交；写明几时看得到，另一件还在', both == (sorted([OLD, SEC]), [1, 1]) and dumb and got == [CHAT, 'k-c2', [{'id': 'sec', 'selected': [], 'custom': '30 秒，超过就报出来'}]] and late and until(pg, lambda: titles() == [OLD]), [both, dumb, got, toasts(pg), titles()])
     pg.wait_for_timeout(700); n = len(made()); of(OLD).get_by_test_id('choose-skip').click(); pg.wait_for_timeout(300); word = toasts(pg); pg.clock.fast_forward(5_100); got = sent(pg, n)
     check('不想管的点「跳过，让它自己定」：那边知道这一题跳过了', '跳过，让它自己定' in word and got == [CHAT, 'k-c1', [{'id': 'old', 'selected': []}]] and until(pg, lambda: titles() == []), [word, got, titles()])
+
+    # —— 题弹在窗口里，没替他按进去的 ——
+    NOT_IN = [('draft', '你在那个窗口里已经答了一半，没有答上。去那个窗口里答完。'), ('view', '在这里答不了这道题，去那个窗口里答。'), ('unsent', '按下去了，看不出它收下没有。去那个窗口看一眼，先别再点。'), ('off', '那台电脑上没开「替你打字」，没有答上。'), ('window', '它不在能代打的窗口里，没有答上。要答，去它自己的窗口里答。'),
+              ('exited', '它已经结束了，没有答上。'), ('access', '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，没有答上。'), ('closed', '那个会话已经不在它的窗口里了，没有答上。'), ('new-one', '没有答上，去那个窗口里答。')]
+    window(asked('k-w', SHELF[:2]), harness='antigravity', mute='dialog', can=['read']); look(pg); until(pg, lambda: item(pg, WALL).count() == 1); wall = item(pg, WALL); tap(wall, 0); tap(wall, 3)
+    for why, words in NOT_IN:
+        n = len(made()); ctl(misses=[[409, 'window', {'why': why}]]); wall.get_by_test_id('choose-send').click(); pg.wait_for_timeout(300); pg.clock.fast_forward(5_100); tried = until(pg, lambda: len(made()) == n + 1); told = until(pg, lambda: f'「{WALL}」{words}' in toasts(pg), 3000); says = toasts(pg)
+        check(f'没按进它的窗口（{why}）：写明「{words[:14]}…」，卡片还在、选的不丢', tried and told and '再点一次' not in says and until(pg, lambda: item(pg, WALL).count() == 1) and pressed(wall) == [0, 3], [tried, says, item(pg, WALL).count(), pressed(wall)]); pg.clock.fast_forward(9_000); pg.wait_for_timeout(300)
+    n = len(made()); wall.get_by_test_id('choose-send').click(); pg.wait_for_timeout(300); pg.clock.fast_forward(5_100); got = sent(pg, n); check('那边让开了，在这里再交一次就答上', got == [FAR, 'k-w', [{'id': '0', 'selected': ['拆掉（推荐）']}, {'id': '1', 'selected': ['周日']}]] and until(pg, lambda: f'「{WALL}」收下了，接着往下做。' in toasts(pg)) and item(pg, WALL).count() == 0, [got, toasts(pg), item(pg, WALL).count()]); row_of(FAR, harness='claude-code', mute=None, can=['read', 'say'])
 
     # —— 过去了的、快到点的 ——
     stops(42, asked('k-5', SHELF[:2])); look(pg); until(pg, lambda: item(pg, STORE).count() == 1); tap(item(pg, STORE), 0); stops(42); look(pg)

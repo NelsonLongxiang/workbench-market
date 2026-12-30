@@ -1711,12 +1711,14 @@ try {
   await check('等他去那台页面上点「允许」的配对：照给，名字只当文字，去处只收那台上的路径；认不出是哪一种的也列；那台说不出来的不写成「没有」', async () => {
     const listed = async () => (await srv.call('GET', LIST + '?node=peer_01', owner)).json;
     assert(!('clicks' in await listed()));
-    const since = 1_790_000_000_000, until = since + 600_000, link = '/__dsh_a2a_nexus/?pairing=p1', whole = { id: 'p1', kind: 'terminal', name: '合成终端', code: '4821', scope: ['session.list', '*'], days: 30, since, until, link };
+    const since = 1_790_000_000_000, until = since + 600_000, link = '/__dsh_a2a_nexus/?pairing=p1', whole = { id: 'p1', kind: 'terminal', name: '合成终端', code: '4821', scope: ['session.list', '*', 'desk.ask:' + 'k'.repeat(32)], days: 30, since, until, link };
     one.clicks = [whole, { id: 'p2', kind: 'host', name: '名'.repeat(100), since, until, link, token: '不该出来的' }, { id: 'p3', kind: 'not-seen-before', name: '合成', link, scope: [], days: 0 },
       null, '不是一行', { ...whole, id: '' }, { ...whole, id: 7 }, { ...whole, id: '有 空格' }, ...[undefined, 7, '', 'x', 'javascript:alert(1)', 'https://evil.invalid/', '//evil.invalid', '/\\evil.invalid', '/a b', '/' + 'a'.repeat(501)].map((bad) => ({ ...whole, link: bad }))];
     const got = await listed();
     assert.deepEqual(got.clicks, [{ ...whole }, { id: 'p2', kind: 'host', name: '名'.repeat(80) + '…', link, since, until }, { id: 'p3', kind: 'not-seen-before', name: '合成', link }]);
     assert(!JSON.stringify(got).includes('不该出来的'));
+    one.clicks = [{ ...whole, scope: ['长'.repeat(65), 7, '', ...Array.from({ length: 30 }, (_, i) => 's' + i)] }];
+    assert.deepEqual((await listed()).clicks[0].scope, ['长'.repeat(64) + '…', ...Array.from({ length: 17 }, (_, i) => 's' + i)], '太长的截了写明，太多的不收');
     one.clicks = Array.from({ length: 60 }, (_, i) => ({ ...whole, id: 'p' + i }));
     assert.equal((await listed()).clicks.length, 50);
     one.clicks = [];

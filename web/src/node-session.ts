@@ -3,7 +3,7 @@ import { choiceIn } from './asked-view.ts';
 import type { Choice } from './choice-view.ts';
 import { settles } from './owner-asks.ts';
 import { actionResult, call, notWoken, ownProblem, pageOf, pageQuery, requestId, type PageAsk, type RecallResult, type SaidWith, type SessionEvent, type SessionPage, type SessionProblem, type SessionResult } from './seat-session.ts';
-import { NO_IMAGES_HINT, uploadSessionImage, type UploadedSessionImage } from './session-images.ts';
+import { noImages, uploadSessionImage, type UploadedSessionImage } from './session-images.ts';
 import type { MachineHistoryPoint, MachineStat } from './machine-panel-view.ts';
 import type { SessionChannel, Waits } from './cordis-shell/conversation-datasource.ts';
 import { noRecallText, noStopText, tailOf, wordsIn, type NodeList, type NodeRow, type SessionRow, type SessionWatch, type Tail } from './sessions-view.ts';
@@ -28,12 +28,14 @@ const REFUSED: Record<string, string> = {
   'owner-voice-required': '只有市场属主本人亲手点才能操作目标，这句没有送过去。',
   'owner-deputy-not-open': '代办不能操作窗口会话，这句没有送过去。',
 };
-/** 没动到别的电脑上的窗口，那台说的是为什么。除了最后一样，一个键都没按。stop：要办的是停下这一轮，不是说一句 */
-const untouched = (why: unknown, stop = false): string | undefined => {
-  const no = stop ? '没有停它。' : '这句没有送过去。';
+/** 去窗口里办的三样：说一句，停下这一轮，答它弹着的题（session-open.ts） */
+const WAYS = { say: ['这句没有送过去。', '要说话，去它自己的窗口里说。'], stop: ['没有停它。', '要停，去它自己的窗口里停。'], answer: ['没有答上。', '要答，去它自己的窗口里答。'] } as const;
+/** 没动到别的电脑上的窗口，那台说的是为什么。除了最后一样，一个键都没按 */
+export const untouched = (why: unknown, way: keyof typeof WAYS = 'say'): string | undefined => {
+  const [no, there] = WAYS[way];
   return new Map([
     ['off', `那台电脑上没开「替你打字」，${no}`],
-    ['window', `它不在能代打的窗口里，${no}${stop ? '要停，去它自己的窗口里停。' : '要说话，去它自己的窗口里说。'}`],
+    ['window', `它不在能代打的窗口里，${no}${there}`],
     ['exited', `它已经结束了，${no}`],
     ['dialog', `那个窗口弹着一道题，要先答它。${no}`],
     ['draft', `那个窗口里有你打了一半没发的字，先去发掉或删掉。${no}`],
@@ -44,7 +46,7 @@ const untouched = (why: unknown, stop = false): string | undefined => {
   ]).get(String(why));
 };
 /** 那台说从这里停不了的（A2A-NET 0.8.41 起的 no-stop）：去哪停、为什么 */
-const unstoppable = (why: unknown): string => noStopText(String(why)) ?? untouched(why, true)
+const unstoppable = (why: unknown): string => noStopText(String(why)) ?? untouched(why, 'stop')
   ?? (why === 'ambiguous' ? REFUSED['ambiguous-session'] : why === 'lost' ? '那台电脑没有消息了，没有停它。' : '从这里停不了它。要停，去它自己的窗口里停。');
 /** 停别的电脑上的一轮（也是 0.8.41 起），那边看到它停了才算停：命令跟没跟着停，排着的话它是不是马上接着看，照它说的写 */
 const halted = ({ stopped, why, command, resumed }: Record<string, unknown>): SessionResult<string> => (stopped === true
@@ -75,13 +77,12 @@ function problem(status: number, body: Record<string, unknown> | null, doing?: '
   if (status === 0) return said(doing ? unsure : '连不上市场，稍后会再试。');
   // 首页上点的没有地方等：写明去点哪个框，点完再来
   if (code === 'browser-asks') return said(`第一次从这个浏览器对它说话，这句没有送过去。去那台电脑的屏幕上点「允许」（短码 ${String(body?.confirm ?? '看那边的框')}），再点一次。`);
-  if (code === 'no-images') return said(inChinese(body) ?? NO_IMAGES_HINT);
   if (code === 'image-gone') return said('刚才传的图已过期，再点一次发送会重新上传。');
   if (code === 'images') {
     const why = String(body?.why ?? '');
     return said(why === 'size' ? '单张图片不能超过 5 MB。' : why === 'type' ? '只支持 PNG、JPEG、WebP 图片。' : why === 'number' ? '一句话最多发 4 张图。' : '图片参数不对，请重试。');
   }
-  if (code === 'window') return said(untouched(body?.why, stop) ?? (stop ? '没有停它，去那边看一眼。' : '没有打进它的窗口，去那边看一眼。'));
+  if (code === 'window') return said(untouched(body?.why, stop ? 'stop' : 'say') ?? (stop ? '没有停它，去那边看一眼。' : '没有打进它的窗口，去那边看一眼。'));
   if (code === 'no-stop') return said(unstoppable(body?.why));
   if (code === 'stop-unconfirmed') return said(`按了停，还没看到它停下来。${AGAIN}`);
   if (doing && (code === 'machine-silent' || code === 'node-unavailable')) return said(unsure);
@@ -230,6 +231,7 @@ export function sessionChannel(node: string, session: string, web = false): Sess
       if (asked && r.body?.code === 'browser-asks') return said(`${unasked(waits!)}这句没有送过去，字还在。`);
       if (taken) return { ok: false, text: UNSURE, unavailable: false, gone: true };
       if (indexedReport(session) && r.body?.code === 'window' && r.body.why === 'unsent') return said('没有收到客户端确认。请先去原会话核对，避免重复发送。');
+      if (codeOf(r.body) === 'no-images') return said(noImages(session));
       if (r.status !== 200 || r.body?.ok !== true) return notWoken(wire, r.body) ?? problem(r.status, r.body, wire.action === 'stop' ? 'stop' : 'say');
       if (wire.action === 'stop' && inWindow) return halted(r.body);
       const sent = actionResult(wire, r.body, '已叫醒它，正在处理这句话。') ?? { ok: false, text: '节点没说清结果。先看看会话里有没有这句话。', unavailable: false };
