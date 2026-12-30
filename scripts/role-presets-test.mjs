@@ -113,7 +113,7 @@ try {
   check(boss.businessRead === 'allow' && boss.decide === 'allow' && boss.admin === 'deny' && boss.adminBusiness === 'deny',
     '管理层：全公司的读、拍板可以；管理类一律没有（管主体、删数据都不行）', show(boss));
   const talks = ['node-session.list', 'node-session.read', 'node-session.write', 'node-session.image-upload', 'node-session.pair', 'node-session.draft-list', 'node-session.draft-decide', 'node-session.says',
-    'node-session.open-list', 'node-session.open', 'node-session.permit', 'node-session.model-look', 'node-session.model', 'node-session.rename', 'node-session.file-list', 'node-session.file-read'];
+    'node-session.open-list', 'node-session.open', 'node-session.permit', 'node-session.model-look', 'node-session.model', 'node-session.reset-look', 'node-session.reset', 'node-session.rename', 'node-session.file-list', 'node-session.file-read'];
   const talk = Object.fromEntries(['user:boss', 'user:sys', 'user:emp', 'user:both'].map((id) => [id, talks.map((a) => v(id, a))]));
   for (const name of ['admin-token', 'local-cli', 'anonymous']) talk[name] = talks.map((a) => v({ type: 'builtin', name }, a));
   check(Object.values(talk).every((vs) => vs.every((x) => x === 'deny')), '各节点的会话：管理层、系统管理员、普通员工、两样都有的，还有管理口令、本机命令行、匿名，哪个动作都拒', show(talk));

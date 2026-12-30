@@ -304,6 +304,8 @@ export const NARROWED: readonly NarrowedAction[] = [
   { action: 'mcp.access-approve-sessions', only: ['owner'], why: '批准申请和直接给是同一条规矩：进会话的工具只有登录着的属主本人批得了' },
   { action: 'node-session.model-look', only: ['owner'], why: '一个会话用哪个模型、能换成哪几个只给属主本人看' },
   { action: 'node-session.model', only: ['owner'], why: '换模型只有属主本人能做：换了从下一次请求起就用新的，也成了那台给新会话用的默认' },
+  { action: 'node-session.reset-look', only: ['owner'], why: '一个会话能不能重置、会动到什么只给属主本人看：里面有它的目标，和没放回去的话' },
+  { action: 'node-session.reset', only: ['owner'], why: '重置会话只有属主本人能做：它的记录清空，只剩最近几轮的交接；智能体、替他说话的都没有这个口子' },
   { action: 'node-session.rename', only: ['owner'], why: '改会话名字只有属主本人能做：改了同步到那台电脑上的对应程序，节点上写的是他本人改的' },
   { action: 'node-session.watch', only: ['owner'], why: '开关会话「帮我盯」只有属主本人能做，智能体只能读名单、写看过记录、按条件替属主加轮数' },
   { action: 'node-session.watch-rounds', only: ['owner'], why: '查看「帮我盯」替属主加轮数的留痕只给属主本人看' },

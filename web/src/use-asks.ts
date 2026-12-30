@@ -30,6 +30,8 @@ export function useAsks(rows: Row[], marks: Marks, ready: boolean) {
     try { if (who.current) localStorage.setItem(ASKS_KEY, asksText(who.current, newer(stored(), all.current))); } catch { /* 存不了就只在这一页里算数 */ }
     if ([was, w].some((x) => x && (x.lost || x.open.length || x.handled.length)) || latest.current.some((r) => r.key === key && r.asks)) setShown(all.current);
   };
+  /** 刚重置过：以前问的都不算了，马上收走；它的新记录从头看起 */
+  const forget = useCallback((key: string) => { const { [key]: _, ...rest } = all.current; setShown(all.current = rest); }, []);
   const waits = ({ key }: Row): boolean => (later.current.get(key) ?? 0) > Date.now();
   /** 该看的看一遍，每个看一次。next 每次现挑：刚动过的先看，不排在后面等 */
   const pass = async (signal: AbortSignal, next: () => Row[], look: (r: Row) => Promise<Watched | null>) => {
@@ -60,7 +62,7 @@ export function useAsks(rows: Row[], marks: Marks, ready: boolean) {
   }), 2_000, ready && rows.length > 0);
 
   return {
-    rows: useMemo(() => rows.map((r) => withAsks(r, shown[r.key], marks)), [rows, shown, marks]), begin, all, shown,
+    rows: useMemo(() => rows.map((r) => withAsks(r, shown[r.key], marks)), [rows, shown, marks]), begin, forget, all, shown,
     /** 刷新以前挂着的，一件都还没读回来 */
     recalling: rows.some((r) => lost(r) && !waits(r) && !shown[r.key].open.length && !shown[r.key].handled.length),
   };

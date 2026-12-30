@@ -481,8 +481,8 @@ function closings(events: readonly SessionEvent[]): { all: { e: SessionEvent; by
   return { all, done: !!spoke, him, ...(spoke ? { spoke: spoke.time } : {}) };
 }
 /** 停在哪。said：它自己说的最后一句；left：人问了、它没答完的那一句；asks：它在等人回话的那一句；spoke：最近一次有人（或者替人的）对它说话是几时；
- *  wrong：最后这句说出了事；calm：最后这句没有要他看的，是哪一种，result 是它前面最近一次有的 */
-export interface Tail { said?: Words; left?: Left; asks?: Asks; spoke?: number; calm?: Quiet; wrong?: true; result?: Words }
+ *  wrong：最后这句说出了事；calm：最后这句没有要他看的，是哪一种，result 是它前面最近一次有的；whole：它的记录从头到尾都在这一段里，没见到的就是没有 */
+export interface Tail { said?: Words; left?: Left; asks?: Asks; spoke?: number; calm?: Quiet; wrong?: true; result?: Words; whole?: true }
 /** 整段都读到了的，才给现成的回答：没看全就点，说不清答的是什么 */
 export const answerable = ({ replies, ...ask }: Ask, text: string, cut: boolean): Omit<Asks, 'at'> => ({ ...ask, ask: ask.ask.slice(0, 200), ...(cut ? {} : { whole: text.trim(), ...(replies ? { replies } : {}) }) });
 /** 照一段会话看它停在哪。sure：人问没问过、它答没答完都看清了；没看清的，更早问的那句可能不在这一段里，不拿它盖掉看得更全的那一次。

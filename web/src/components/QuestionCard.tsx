@@ -1,6 +1,6 @@
 /** 会话停下来让他选的几题，在这里点了就真的答上：全景的单子上、它的窗口最上面，用的是同一张。哪一家的会话都一样，照那台给的题目画：几题一起、能选几样、自己写一句。
  *  只有一题、只选一样的，点了就答；别的先一题一题选上，再一次交齐。答出去先留几秒撤回（web/src/todo-send.ts 的 choose）。选到一半去会话里看一眼再回来，选的、写的都还在 */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { App, Button, Input } from 'antd';
 import { CheckOutlined } from '@ant-design/icons';
@@ -19,17 +19,17 @@ type Picks = Readonly<Record<string, Picked>>;
 interface Half { row: string; key: string; name: string; picks: Picks }
 const halves = (): Map<string, Half> => { const now = carry.get<Map<string, Half>>('picks') ?? new Map<string, Half>(); carry.set('picks', now); return now; };
 const begun = (picks: Picks): boolean => Object.values(picks).some((p) => p.selected.length > 0 || !!p.words?.trim());
-/** 他选到一半，那边先答了、或者过了时间：写一句，不让卡片悄悄没了 */
+/** 他选到一半，那边先答了、或者过了时间：写一句，不让卡片悄悄没了。out 和 rows 要是同一次画的：没答上、正放回来的那一刻，拿新的 out 去比刚才的清单，会当成那道题过去了 */
 export function LostPicks({ rows }: { rows: readonly Row[] }) {
-  const { message } = App.useApp();
+  const { message } = App.useApp(), out = useSyncExternalStore(takenOut.subscribe, takenOut.get);
   useEffect(() => {
     for (const [id, { row, key, name, picks }] of halves()) {
       const now = rows.find((r) => r.key === row);
-      if (!now || now.waiting?.some((w) => w.key === key) || takenOut.get().has(id)) continue;
+      if (!now || now.waiting?.some((w) => w.key === key) || out.has(id)) continue;
       halves().delete(id);
       if (begun(picks)) void message.info(`「${name}」问的那道题已经过去了，你选了一半的没有交。`, 8);
     }
-  }, [rows, message]);
+  }, [rows, message, out]);
   return null;
 }
 

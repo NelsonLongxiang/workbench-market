@@ -9,7 +9,7 @@
  * 它问过的，他答了才撤（web/src/owner-asks.ts）：后来又说了别的、又做起别的，都还在；别的会话替他答了的，清单上写着是谁、怎么答的。
  * 停下来的会话，去里面看一眼它收尾在说什么：在等他回话的归在「等你」，没有要他看的（定时说一声没有变化的、回别的智能体的、只应了一声的）收成一行，别的是「说完了你还没看」。
  * 从网页上开的会话没有自己的窗口：动手前问的那一步在这里批（components/PermitCard.tsx）。开一个新的、把关掉的接着用，在右边那一块（?new=1，components/OpenSession.tsx）。
- * 节点自己的 DSH 会话，「发出」旁边能换模型和思考等级；那台还没开通的，点「开通换模型」（components/OpenHands.tsx）。别家的只写着在用哪个。
+ * 节点自己的 DSH 会话，「发出」旁边能换模型和思考等级，标题栏上能原地重置（components/ResetSession.tsx）；那台还没开通的，点了先开通（components/OpenHands.tsx）。别家的只写着在用哪个模型。
  * 会话里写着的文件，点一下在右边打开（components/FilePane.tsx）：图、网页、md、表、PDF、代码。关了，还停在刚才那一句。
  * 会话停下来让他选一个的：排在「等你」最前，写着还剩几分钟；题目和选项摆在输入框上面，点一个写进输入框。过了时间没人选的，留到他看过。
  * 怎么分、怎么排、一句话是谁说的，判断在 web/src/sessions-view.ts；是不是属主、能不能读能不能说，每次由服务端判。
@@ -22,9 +22,10 @@ import { BorderOutlined, CheckSquareFilled, DownOutlined } from '@ant-design/ico
 import WmPage from '../components/WmPage';
 import AskCard from '../components/AskCard';
 import FilePane, { type FileOpened } from '../components/FilePane';
-import OpenHands from '../components/OpenHands';
+import OpenHands, { type Purpose } from '../components/OpenHands';
 import OpenSession, { TakeUp, type Landing } from '../components/OpenSession';
 import PermitCard from '../components/PermitCard';
+import ResetSession from '../components/ResetSession';
 import SessionLine from '../components/SessionLine';
 import SessionOrigin, { HarnessLabel, HarnessPicked } from '../components/SessionOrigin';
 import MachinePanel, { MachinePanelButton } from './sessions/MachinePanel';
@@ -44,7 +45,7 @@ import { nameOf, type Choice } from '../choice-view';
 import { DONE } from '../closing-view';
 import { buildMachineCards, createMachineHistoryGate, MACHINE_HISTORY_MIN_INTERVAL_MS, type MachineHistoryPoint, type MachineStat } from '../machine-panel-view';
 import { decideDraft, getMachinesHistory, sessionChannel, setSessionWatch } from '../node-session';
-import { askFor, opening as handsAsked, toOpen, type Use } from '../open-hands';
+import { askFor, opening as handsAsked, toOpen } from '../open-hands';
 import { noteSaid } from '../owner-asks';
 import { pageShown } from '../page-stalls';
 import { AS_PEER, byHand, newerIn, type Doing, type SessionEvent, type SessionResult } from '../seat-session';
@@ -76,7 +77,7 @@ export default function Sessions() {
   const here = id ? { node, s: id, ...(machine ? { machine } : {}) } : undefined;
   const pickOf = (all: Row[]) => (opening ? undefined : pickedSession(all, node, id, machine));
   const [live, setLive] = useState<Live>();
-  const { lists, problem, rows: listed, drafts, todos, me, marks, change, reading, looking, asking, clear, note, noteChoice, again, renamed, watched, nodesAgain, draftsAgain } = useSessions(true, pickOf, live);
+  const { lists, problem, rows: listed, drafts, todos, me, marks, change, reading, looking, asking, clear, note, noteChoice, forget, again, renamed, watched, nodesAgain, draftsAgain } = useSessions(true, pickOf, live);
   useEffect(prepareConversation, []);
   useEffect(() => { if (clear) pageShown('sessions'); }, [clear]);
   const found = pickOf(listed);
@@ -157,8 +158,11 @@ export default function Sessions() {
   /** 刚从这里开的：清单里没有，不是归档了，是那台还没报上来 */
   const [fresh, setFresh] = useState('');
   /** 「开通换模型」「开通看文件」的小窗开着的是哪一台、他来开的是哪一样。他在那台的页面上点成了一样，各台给了什么就马上再读一遍，小窗关了也一样 */
-  const [handsOf, setHandsOf] = useState<{ node: string; where: string; what: Use } | null>(null), granted = useSyncExternalStore(handsAsked.subscribe, handsAsked.count), counted = useRef(granted);
+  const [handsOf, setHandsOf] = useState<{ node: string; where: string; what: Purpose } | null>(null), granted = useSyncExternalStore(handsAsked.subscribe, handsAsked.count), counted = useRef(granted);
   useEffect(() => { if (counted.current !== granted) { counted.current = granted; nodesAgain(); } }, [granted, nodesAgain]);
+  /** 「重置」的小窗，一个会话一个：点下去以后能先收起来，各自看着自己那一个办完。n：第几次点开；renewed：哪个会话的记录刚动过，窗口马上再读一遍 */
+  const [resets, setResets] = useState<readonly { row: Row; n: number }[]>([]), [renewed, setRenewed] = useState({ key: '', n: 0 });
+  const openReset = (r: Row) => setResets((all) => (all.some((x) => x.row.key === r.key) ? all.map((x) => (x.row.key === r.key ? { ...x, n: x.n + 1 } : x)) : [...all, { row: r, n: 1 }]));
   useEffect(() => {
     const first = id || reading || opening ? undefined : firstUp(rows, marks);
     // 停下来让你选的只等几分钟，先看清楚有没有；再是节点说在问你的、有草稿等你发的，在这里回得了就马上开；别的等每个都看清楚了再挑
@@ -187,7 +191,9 @@ export default function Sessions() {
   };
   const unsee = () => { if (undo) change((m) => ({ ...m, seen: undo.seen })); setUndo(null); };
   const host = row && lists?.find((l) => l.node.id === row.node)?.node;
-  const openHands = (what: Use) => { if (!row || !host) return; setHandsOf({ node: host.id, where: row.where, what }); void askFor(host.id, toOpen(host, what, Date.now())); };
+  const openHands = (what: Purpose) => { if (!row || !host) return; setHandsOf({ node: host.id, where: row.where, what }); void askFor(host.id, toOpen(host, what === 'reset' ? 'hands' : what, Date.now())); };
+  /** 停成了：他自己停的，没答完也不放进「等你」 */
+  const stopped = (r: Row) => change((m) => withSeen(m, noteStopped(r.key, Math.max(Date.now(), r.at ?? 0))));
   /** 点页头的小卡：筛着的先放开，再把那一段滚到清单最上面；都在「常用」「等你」里的，滚到头一个。看着文件、清单收起来了的，先把文件关掉 */
   const show = (part: Part) => {
     flushSync(() => { setSift(ALL); if (!list.current?.offsetParent) setFile(null); });
@@ -220,7 +226,7 @@ export default function Sessions() {
           : arriving ? <div className="wm-ss-pad" data-testid="session-opening"><p role="status" className="wm-ss-quiet">开好了，正在取它的窗口。</p><Skeleton active title={false} /></div>
           : row ? <Window key={row.key} row={row} host={host} onOpenHands={openHands} hold={hold} onFile={openFile} onHostAgain={nodesAgain} badge={badgeOf(row, { ...look, open: { ...open.current, stay: false } })} asks={(todos ?? []).filter((t) => t.kind === 'entry' && t.entry.session === row.id) as AskHim[]} pinned={marks.pins.includes(row.key)} onPin={(on) => change((m) => withPin(m, row.key, on))} onRead={onRead} onLetGo={() => dismiss(row)} change={change} onPut={(words, was) => setReady({ id: row.id, words, was })}
           drafts={drafts} onDrafted={draftsAgain} words={ready?.id === row.id ? ready.words : undefined} was={ready?.id === row.id ? ready.was : undefined} why={ready?.id === row.id ? ready.why : undefined} onPlaced={() => setReady(null)} onOpened={land} onTaken={() => { again(row.node); setChase({ node: row.node, till: Date.now() + 10_000 }); }} fold={marks.fold} onFold={(fold) => change((m) => ({ ...m, fold }))}
-          onStopped={() => change((m) => withSeen(m, noteStopped(row.key, Math.max(Date.now(), row.at ?? 0))))} onSaid={(r, text) => change((m) => withSeen(m, noteSaid(r, text)))} onChoice={noteChoice} onTold={(at) => change((m) => withSeen(m, letGo(row.key, at)))}
+          onStopped={() => stopped(row)} onReset={row.site && host?.hands !== undefined ? () => (host.hands ? openReset(row) : openHands('reset')) : undefined} renewed={renewed.key === row.key ? renewed.n : 0} onSaid={(r, text) => change((m) => withSeen(m, noteSaid(r, text)))} onChoice={noteChoice} onTold={(at) => change((m) => withSeen(m, letGo(row.key, at)))}
           me={me} asleep={stillAsleep(row, marks)} onAsleep={() => change((m) => withSeen(m, noteAsleep(row.key, Date.now())))} onActed={() => again(row.node)} onRenamed={(name) => { renamed(row.node, row.id, name); void again(row.node); }} onWatched={(w) => { watched(row.node, row.id, w); void again(row.node); }} />
           : reading || looking || !clear ? <Skeleton active className="wm-ss-pad" />
             : <p className="wm-ss-pad wm-ss-quiet">{id && id === fresh ? '开好了，那台还没把它报上来。过一会儿它会出现在左边，这里也会自己打开。'
@@ -231,7 +237,11 @@ export default function Sessions() {
       {!opening && row && file?.row === row.key && <FilePane node={row.node} session={row.id} folder={row.folder} file={file} onOpen={openHands} hold={() => hold.current()} onClose={() => { hold.current(); setFile(null); }} />}
       {machinesOpen && <MachinePanel cards={machineCards} pickedSessionKey={row?.key} loading={machinesLoading} onPickSession={(r) => pick(r)} onRefresh={() => { nodesAgain(); requestMachinesHistory(true); }} onClose={() => { hold.current(); setMachinesOpen(false); }} />}
     </div>}
-    {handsOf && <OpenHands {...handsOf} onClose={() => setHandsOf(null)} />}
+    {handsOf && <OpenHands {...handsOf} onClose={(done) => { setHandsOf(null); if (done && handsOf.what === 'reset' && row) openReset(row); }} />}
+    {resets.map(({ row: was, n }) => {
+      const r = still(listed.find(({ key }) => key === was.key) ?? was), gone = () => setResets((all) => all.filter((x) => x.row.key !== was.key));
+      return <ResetSession key={was.key} row={r} n={n} onGone={gone} onOpenHands={() => { gone(); openHands('reset'); }} onStopped={() => { stopped(r); again(r.node); }} onReset={() => { forget(r); again(r.node); setRenewed(({ n: times }) => ({ key: r.key, n: times + 1 })); }} onPut={(words) => pick(r, words)} />;
+    })}
   </WmPage>;
 }
 
@@ -310,8 +320,8 @@ function List({ lists, rows, look, sift, onSift, reading, clear, picked, onPick,
   </>;
 }
 
-/** onOpened：把关掉的接上了；onTaken：批了一步，清单勤着读几遍；why：放进输入框的那句为什么没说成。me：是谁在看；onActed：对它说了、停了；onStopped：停成了。自己停的，没答完也不放进「等你」；onChoice：窗口里看到它停下来让他选、有人选了、过了时间；onTold：说成了一句，那以前让他选的就算回过了；onAsleep：话没送到，没叫醒它，asleep：那以后它还没动过；onDrafted：一份草稿发了、不用了；onLetGo：没答完的、它在等回话的不用管了；onSaid：说成了一句，它问过的几件哪几件算答过了；words：点的、要放进输入框的一句，was 是它要换掉的那句，放好了说一声（onPlaced）；fold：「当前任务」收没收起，没点过的看窗口高矮；host：它所在的节点，给了市场哪几样委托；onOpenHands：要开通哪一样；onHostAgain：那台没让换，给没给委托再读一遍；onFile：点了它写着的一个文件；hold：窗口好了，把「眼前那一句留在原处」放在这里 */
-interface Acts { me: string; host?: NodeRow; onOpenHands: (what: Use) => void; onFile: (r: Row, file: FileAsked) => void; hold: MutableRefObject<() => void>; onHostAgain: () => void; onOpened: (to: Landing) => void; onTaken: () => void; why?: string; onRead: OnRead; onActed: () => void; onRenamed: (name: string) => void; onWatched: (watch: SessionWatch | null) => void; onStopped: () => void; onChoice: (r: Row, choice: Choice | null) => void; onTold: (at: number) => void; onSaid: (r: Row, text: string) => void; asleep: boolean; onAsleep: () => void; drafts: Drafts | null; onDrafted: () => void; words?: string; was?: string; onPlaced: () => void; fold?: boolean; onFold: (fold: boolean) => void }
+/** onOpened：把关掉的接上了；onTaken：批了一步，清单勤着读几遍；why：放进输入框的那句为什么没说成。me：是谁在看；onActed：对它说了、停了；onStopped：停成了。自己停的，没答完也不放进「等你」；onReset：打开「重置」的小窗，这里重置不了的没有；renewed：刚重置过，记录换了，是第几次；onChoice：窗口里看到它停下来让他选、有人选了、过了时间；onTold：说成了一句，那以前让他选的就算回过了；onAsleep：话没送到，没叫醒它，asleep：那以后它还没动过；onDrafted：一份草稿发了、不用了；onLetGo：没答完的、它在等回话的不用管了；onSaid：说成了一句，它问过的几件哪几件算答过了；words：点的、要放进输入框的一句，was 是它要换掉的那句，放好了说一声（onPlaced）；fold：「当前任务」收没收起，没点过的看窗口高矮；host：它所在的节点，给了市场哪几样委托；onOpenHands：要开通哪一样；onHostAgain：那台没让换，给没给委托再读一遍；onFile：点了它写着的一个文件；hold：窗口好了，把「眼前那一句留在原处」放在这里 */
+interface Acts { me: string; host?: NodeRow; onOpenHands: (what: Purpose) => void; onReset?: () => void; renewed: number; onFile: (r: Row, file: FileAsked) => void; hold: MutableRefObject<() => void>; onHostAgain: () => void; onOpened: (to: Landing) => void; onTaken: () => void; why?: string; onRead: OnRead; onActed: () => void; onRenamed: (name: string) => void; onWatched: (watch: SessionWatch | null) => void; onStopped: () => void; onChoice: (r: Row, choice: Choice | null) => void; onTold: (at: number) => void; onSaid: (r: Row, text: string) => void; asleep: boolean; onAsleep: () => void; drafts: Drafts | null; onDrafted: () => void; words?: string; was?: string; onPlaced: () => void; fold?: boolean; onFold: (fold: boolean) => void }
 /** 去那台的 DSH：平常就是一个链接。刚才从这里没叫醒它的（asleep）先问一句，开不开由他定。first：开之前先办的，没办成就不开 */
 function ToDsh({ row, asleep, first, children, ...button }: { row: Row; asleep?: boolean; first?: () => Promise<boolean>; children: ReactNode; size?: 'small'; 'data-testid'?: string }) {
   const to = siteOf(row), go = () => window.open(to.href, '_blank', 'noopener,noreferrer');
@@ -438,12 +448,13 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
       {count && strip.length > 0 ? <button type="button" className="wm-state wm-ss-n" data-tone={toneOf('waiting')} aria-expanded={!shut} title={shut ? '看是哪几件' : '先收起来'} onClick={() => setShut(!shut)} data-testid="session-n">{count}<DownOutlined rotate={shut ? 0 : 180} /></button> : <Count text={count} />}
       <div className="wm-ss-acts">
         <Button size="small" type={isWatched ? 'primary' : 'default'} loading={watchBusy} aria-pressed={isWatched} title={watchTitle} onClick={() => { void toggleWatch(); }} data-testid="session-watch">{isWatched ? '在帮你盯' : '帮我盯'}</Button>
-        <Button size="small" onClick={() => onPin(!pinned)} data-testid="session-pin">{pinned ? '不再钉住' : '钉在最上面'}</Button>
+        <Button size="small" onClick={() => onPin(!pinned)} title={pinned ? undefined : '钉在清单最上面'} data-testid="session-pin">{pinned ? '不再钉住' : '钉住'}</Button>
         {row.url ? <Button size="small" href={row.url} target="_blank" rel="noopener noreferrer">去它自己的界面</Button>
           : row.site && <ToDsh size="small" row={row} asleep={acts.asleep}>在 DSH 打开</ToDsh>}
+        {acts.onReset && <Button size="small" onClick={acts.onReset} title="清空它的记录，留最近几轮的交接；编号和名字不变" data-testid="session-reset">重置</Button>}
         {/* 它问的、停在弹窗上的，点了就不算等他；草稿、请他办的事，各有自己的「不用」 */}
         {loose > own && <Button size="small" onClick={onLetGo} title="不再放在「等你」里" data-testid="session-let-go">{loose > 1 ? '都不用管了' : '不用管了'}</Button>}
-        {stop && inRound(row) && row.can.includes('stop') && <Button size="small" danger loading={halting} onClick={stop} data-testid="session-stop">{halting ? '正在停' : '停下这一轮'}</Button>}
+        {stop && inRound(row) && row.can.includes('stop') && <Button size="small" danger loading={halting} onClick={stop} title="停下它正在做的这一轮" data-testid="session-stop">{halting ? '正在停' : <>停下<span className="wm-ss-wide">这一轮</span></>}</Button>}
       </div>
       {renameConfirm && <div className="wm-ss-rename-note wm-ss-quiet" role="status" data-testid="session-rename-confirm">去那台电脑点「允许」（短码 {renameConfirm}）</div>}
       {renameErr && <div className="wm-ss-rename-err" role="alert" data-testid="session-rename-error">{renameErr}</div>}
@@ -471,7 +482,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
   </>;
 }
 
-function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, onTaken, why, was, onRead, onActed, onStopped, onChoice, onTold, onSaid, asleep, onAsleep, onStop, onHalting, onFile, hold, drafts, onDrafted, words, onPlaced, fold, onFold }: Acts & { row: Row; onStop: (stop: (() => () => void) | null) => void; onHalting: (on: boolean) => void }) {
+function Conversation({ row, me, host, renewed, onOpenHands, onHostAgain, onOpened, onTaken, why, was, onRead, onActed, onStopped, onChoice, onTold, onSaid, asleep, onAsleep, onStop, onHalting, onFile, hold, drafts, onDrafted, words, onPlaced, fold, onFold }: Acts & { row: Row; onStop: (stop: (() => () => void) | null) => void; onHalting: (on: boolean) => void }) {
   const { message } = App.useApp();
   const { show, close } = useDialog<ConversationStopParams>('dsh-conversation-stop');
   useEffect(() => () => close(), [close]);
@@ -562,6 +573,7 @@ function Conversation({ row, me, host, onOpenHands, onHostAgain, onOpened, onTak
   useEffect(() => { conversation?.setRecall(canRecall, cannotRecall); }, [conversation, canRecall, cannotRecall]);
   useEffect(() => { conversation?.setImages(canImage); }, [conversation, canImage]);
   useEffect(() => { hold.current = () => conversation?.hold(); }, [conversation, hold]);
+  useEffect(() => { if (conversation && renewed) void conversation.refresh(true).then(() => { readAt.current = Date.now(); }); }, [renewed]);
   /** 它在忙的时候，这一句几时读得到。只有一种的不用他挑；那台没说的旧版，一律当插话送 */
   const when = readsWhen(row), mode = when === 'both' ? how : when === 'turn' ? 'queue' : 'steer';
   useEffect(() => { conversation?.setSendMode(mode); }, [conversation, mode]);

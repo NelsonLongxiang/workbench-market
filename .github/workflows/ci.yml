@@ -267,6 +267,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/sessions-browser.mjs scripts/session-model-browser.py
+      - name: 会话页里原地重置（真服务端、假节点、合成数据、两档屏幕·先看会动到什么，排着的话放回去还是撤掉各有一个按钮·收起小窗、换一个会话也办完·答复丢了不重置两遍·没放回去的、没办成的各有自己的话·清单和窗口跟着换成新的记录·普通员工重置不了）
+        env:
+          PYTHON: python
+        run: node scripts/sessions-browser.mjs scripts/session-reset-browser.py
       - name: 会话写着的文件，点一下在旁边看（真服务端、假节点、合成数据、两档屏幕·图、md、网页、表、PDF、代码都画得出来，没有下载·坏网页往外一样都发不出去、碰不到市场·没看成的各写为什么·点的那一句留在原处、打了一半的字还在·普通员工看不到）
         env:
           PYTHON: python
@@ -709,6 +713,8 @@ jobs:
         run: node scripts/session-open-unit.mjs
       - name: 会话页里换模型的单测（有哪些能换、没换成怎么说·交给官方组件的目录和「现在用的」怎么跟上·要他点哪几样、要到哪了；单列一步）
         run: node scripts/session-model-unit.mjs
+      - name: 会话页里原地重置的单测（会动到什么怎么写·现在不能的写为什么·一秒看一次、看到办完为止·答复丢了先看再说·没放回去的几样；单列一步）
+        run: node scripts/session-reset-unit.mjs
       - name: 会话页改名的单测（名称清理与 100 字上限·同请求号重试·reopen 与失败原因映射；单列一步）
         run: node scripts/session-rename-unit.mjs
       - name: 看会话写着的文件的单测（哪些字写的是文件、路径怎么接·编码、分页、网页关在框里·取一半断了、没给怎么说；单列一步）

@@ -15,6 +15,8 @@
     "POST /api/node-sessions/permits",
     "GET /api/node-sessions/model",
     "POST /api/node-sessions/model",
+    "GET /api/node-sessions/reset",
+    "POST /api/node-sessions/reset",
     "POST /api/node-sessions/rename",
     "POST /api/node-sessions/watch",
     "GET /api/node-sessions/watch-rounds",
@@ -1183,6 +1185,71 @@
           }
         },
         {
+          "id": "reset-look-anonymous",
+          "route": "GET /api/node-sessions/reset",
+          "class": "unauthorized",
+          "what": "没登录：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/reset?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff", "headers": { "x-forwarded-for": "192.0.2.99" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "reset-look-staff",
+          "route": "GET /api/node-sessions/reset",
+          "class": "unauthorized",
+          "what": "普通员工：403",
+          "request": { "method": "GET", "path": "/api/node-sessions/reset?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "115", "etag": "W/\"73-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 403, "code": "node_session_owner_required", "error": "只有市场属主能看各节点的会话" }
+          }
+        },
+        {
+          "id": "reset-look-admin-token",
+          "route": "GET /api/node-sessions/reset",
+          "class": "unauthorized",
+          "what": "管理口令不是属主本人：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/reset?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "reset-look-elsewhere",
+          "route": "GET /api/node-sessions/reset",
+          "class": "invalid",
+          "what": "别的电脑上的会话，从这里重置不了：400",
+          "request": { "method": "GET", "path": "/api/node-sessions/reset?node=peer_f6d0&session=claude-code%3Asynthetic-1", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "57", "etag": "W/\"39-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "session 写法不对", "code": "session_invalid" }
+          }
+        },
+        {
+          "id": "reset-look-shut",
+          "route": "GET /api/node-sessions/reset",
+          "class": "invalid",
+          "what": "这台还没开通：409",
+          "request": { "method": "GET", "path": "/api/node-sessions/reset?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "116", "etag": "W/\"74-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 409, "code": "owner_hands_refused", "error": "这台还没开通重置会话，或者收回了。" }
+          }
+        },
+        {
           "id": "hands-start",
           "route": "POST /api/node-sessions/pair",
           "class": "normal",
@@ -1342,6 +1409,143 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "140", "etag": "W/\"8c-<指纹>\"", "x-powered-by": "Express" },
             "body": { "ok": true, "current": { "provider": "workshop", "model": "pump-3", "effort": "high" }, "was": { "provider": "workshop", "model": "pump-3", "effort": "low" } }
+          }
+        },
+        {
+          "id": "reset-look",
+          "route": "GET /api/node-sessions/reset",
+          "class": "normal",
+          "what": "看一眼会动到什么：几轮、留几句、排着几句，目标和模型照旧；上一次没放回去的也在",
+          "request": { "method": "GET", "path": "/api/node-sessions/reset?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "426", "etag": "W/\"1aa-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "can": true,
+              "turns": 12,
+              "messages": 340,
+              "keeps": 8,
+              "queued": 2,
+              "schedules": 1,
+              "goal": { "objective": "replay synthetic goal", "phase": "active" },
+              "model": { "provider": "workshop", "model": "pump-3", "effort": "high" },
+              "permission": "synthetic",
+              "last": { "operation": "reset-synthetic-0", "step": "done", "at": 1790000000000, "ended_at": 1790000020000, "backup": "synthetic-0.jsonl", "missing": [{ "what": "words", "was": "replay synthetic sentence" }] }
+            }
+          }
+        },
+        {
+          "id": "reset-staff",
+          "route": "POST /api/node-sessions/reset",
+          "class": "unauthorized",
+          "what": "普通员工：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/reset",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001", "content-type": "application/json" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "request_id": "replay-reset", "own": true, "queue": "keep" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "reset-not-by-hand",
+          "route": "POST /api/node-sessions/reset",
+          "class": "unauthorized",
+          "what": "没标成本人亲手点的：403，不重置",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/reset",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "request_id": "replay-reset", "queue": "keep" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "98", "etag": "W/\"62-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "重置会话只认市场属主本人在页面上亲手点", "code": "owner_voice_by_hand" }
+          }
+        },
+        {
+          "id": "reset-no-page",
+          "route": "POST /api/node-sessions/reset",
+          "class": "unauthorized",
+          "what": "标着亲手点、却不是从市场页面来的：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/reset",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "request_id": "replay-reset", "own": true, "queue": "keep" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "86", "etag": "W/\"56-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "本人的话只能从市场页面上发", "code": "owner_voice_page_required" }
+          }
+        },
+        {
+          "id": "reset-bad",
+          "route": "POST /api/node-sessions/reset",
+          "class": "invalid",
+          "what": "排着的话怎么办，只认放回去、撤掉两种：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/reset",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "request_id": "replay-reset", "own": true, "queue": "elsewhere" }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "90", "etag": "W/\"5a-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "queue 只能是 keep（放回去）或 drop（撤掉）", "code": "queue_invalid" }
+          }
+        },
+        {
+          "id": "reset-queued",
+          "route": "POST /api/node-sessions/reset",
+          "class": "invalid",
+          "what": "有话排着，没说放回去还是撤掉：409，那台没有重置",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/reset",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "request_id": "replay-reset", "own": true }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "85", "etag": "W/\"55-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 409, "code": "queued", "error": "2 synthetic sentences are waiting" }
+          }
+        },
+        {
+          "id": "reset",
+          "route": "POST /api/node-sessions/reset",
+          "class": "normal",
+          "what": "重置：当场给一个编号，办到哪一步再去看",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/reset",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "request_id": "replay-reset", "own": true, "queue": "keep" }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "43", "etag": "W/\"2b-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "ok": true, "operation": "reset-synthetic-1" }
           }
         },
         {
