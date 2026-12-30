@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { siClaudecode, siDeepseek } from 'simple-icons';
 import antigravity from '../assets/harnesses/antigravity.png';
 import codex from '../assets/harnesses/codex.png';
@@ -27,17 +27,22 @@ export function HarnessPicked({ sources }: { sources: readonly string[] }) {
   </span>;
 }
 
-/** 图标跨两行，标题和来源各占一行。长标题不挤占来源，节点只提供纯文本。 */
-export default function SessionOrigin({ row, heading, children, windowTitle = false }: {
-  row: Pick<Row, 'harness' | 'place' | 'where' | 'folder'>; heading: ReactNode; children?: ReactNode; windowTitle?: boolean;
+/** 粗体的几个字大约多宽，按字号的倍数：汉字和全角标点算 1，别的都按最宽的数字算，宁可多算一点 */
+const widthOf = (text: string): number => [...text].reduce((n, c) => n + (c > '\u2e7f' ? 1 : 0.65), 0);
+/** 清单上自己占一行也放不下的，折成两行；125% 缩放时那一行放得下这么多 */
+const LINE = 16;
+
+/** 图标跨两行，标题和来源各占一行。长标题不挤占来源，节点只提供纯文本。words：停下的原因这些，粗体，写在机器前面；清单上放不下来源后面的，自己占一行（index.css 的 --wm-words） */
+export default function SessionOrigin({ row, heading, words, children, windowTitle = false }: {
+  row: Pick<Row, 'harness' | 'place' | 'where' | 'folder'>; heading: ReactNode; words?: string; children?: ReactNode; windowTitle?: boolean;
 }) {
-  const Tag = windowTitle ? 'div' : 'span';
+  const Tag = windowTitle ? 'div' : 'span', wide = words ? widthOf(words) : 0;
   return <Tag className="wm-session-identity" data-harness={row.harness}>
     <Mark source={row.harness} />
     {heading}
     <span className="wm-session-origin">
       <span className="wm-harness">{harnessText(row.harness)}</span>
-      <span className="wm-ss-quiet" title={[row.place, row.folder].filter(Boolean).join(' · ')} data-testid={windowTitle ? 'session-state' : undefined}>{children ?? row.where}</span>
+      <span className="wm-ss-quiet" title={[row.place, row.folder].filter(Boolean).join(' · ')} style={{ '--wm-words': wide } as CSSProperties} data-long={wide > LINE || undefined} data-testid={windowTitle ? 'session-state' : undefined}>{words && <><b>{words}</b> · </>}{children ?? row.where}</span>
     </span>
   </Tag>;
 }

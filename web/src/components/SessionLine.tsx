@@ -11,8 +11,8 @@ type Props = Line & { id: string; picked: boolean; when?: string; onPick: (id: s
 export default memo(function SessionLine({ id, picked, when, onPick, name, harness, where, place, folder, watched, at, part, sign, tone, quiet, state, words, rest, count, ask, before, answered, about, said, offers }: Props) {
   return <li className="wm-state wm-state-card" data-tone={tone} data-quiet={quiet} data-part={part} data-state={state}>
     <button type="button" className="wm-ss-row" aria-current={picked} data-testid="session-row" onClick={() => onPick(id)}>
-      <SessionOrigin row={{ harness, where, place, folder }} heading={<span className="wm-ss-name"><b title={name}>{name}</b>{watched && <span className="wm-ss-watch-tag" data-testid="session-row-watch">盯着</span>}<Sign text={sign} tone={tone} quiet={quiet} state={state} />
-        {at && <time className="wm-num" title={dayjs(at).format('YYYY-MM-DD HH:mm:ss')}>{when}</time>}</span>}>{words && <><b>{words}</b> · </>}{rest}</SessionOrigin>
+      <SessionOrigin row={{ harness, where, place, folder }} words={words} heading={<span className="wm-ss-name"><b title={name}>{name}</b>{watched && <span className="wm-ss-watch-tag" data-testid="session-row-watch">盯着</span>}<Sign text={sign} tone={tone} quiet={quiet} state={state} />
+        {at && <time className="wm-num" title={dayjs(at).format('YYYY-MM-DD HH:mm:ss')}>{when}</time>}</span>}>{rest}</SessionOrigin>
       {ask !== undefined ? <span className="wm-ss-ask"><Count text={count} />{ask}{before && <i>{before}</i>}</span>
         : answered !== undefined ? <span className="wm-ss-said" data-testid="session-row-answered"><b>{answered}</b><i>问的是：{about}</i></span>
         : said !== undefined && <span className="wm-ss-said">{said}</span>}
