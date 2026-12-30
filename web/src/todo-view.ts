@@ -81,12 +81,14 @@ export function decideTodos(items: AttentionItem[], choicesOf: (x: AttentionItem
   return [...here, ...splitElsewhereStale(elsewhere.filter(isMine), now).active].map((item): Todo => ({ kind: 'decide', key: `decide ${item.source}:${item.source_id}`, at: waitingSince(item.since) ?? now, item }));
 }
 
-/** 全景的那一句：几件要他动手，后面另说别的有几件。有机器没读到、会话读不成，就不说「没有」 */
-export function todoLine(n: number, { news = 0, done = 0, older = 0, missed = 0, busy = false, down = false }: Partial<Talks>, { proxy = 0, others = 0, stuck = 0, stale = 0 } = {}): string {
+/** 清单摆出来了，还有几个会话没看清停在哪：里头说不定还有在等他的 */
+export const seekingText = (n: number): string => `还有 ${n} 个会话正在看`;
+/** 全景的那一句：几件要他动手，后面另说别的有几件。有机器没读到、有会话还没看完、会话读不成，就不说「没有」 */
+export function todoLine(n: number, { news = 0, done = 0, older = 0, missed = 0, busy = false, down = false, seeking = 0 }: Partial<Talks>, { proxy = 0, others = 0, stuck = 0, stale = 0 } = {}): string {
   const more = [
     older > 0 ? `${older} 件早先没答的` : '', done > 0 ? `${done} 件别的会话替你答了` : '', news > 0 ? `${news} 个会话说完了你还没看` : '', proxy > 0 ? `${proxy} 件别人的事你可以代办` : '', others > 0 ? `${others} 件别人的事要到别处处理` : '',
     stuck > 0 ? `${stuck} 件停太久` : '', stale > 0 ? `${stale} 件陈旧 SOP 运行（已折叠）` : '',
-  ].filter(Boolean).join('，'), gap = down ? '会话这会儿读不到。' : busy ? '会话还在读。' : missed > 0 ? `${missed} 台机器的会话没读到。` : '';
+  ].filter(Boolean).join('，'), gap = down ? '会话这会儿读不到。' : busy ? '会话还在读。' : `${seeking > 0 ? `${seekingText(seeking)}。` : ''}${missed > 0 ? `${missed} 台机器的会话没读到。` : ''}`;
   if (n > 0) return `有 ${n} 件要你动手。${more ? `另有 ${more}。` : ''}${gap}`;
   return `${gap ? '眼下没看到要你动手的' : '眼下没有要你动手的'}${more ? `，另有 ${more}。` : '。'}${gap}`;
 }

@@ -49,8 +49,8 @@ SHELF = [{'id': '0', 'header': '货架', 'question': '旧货架拆掉还是留�
          {'id': '1', 'question': '哪几天方便关库？', 'multiSelect': True, 'options': [option('周六'), option('周日'), option('元旦')]},
          {'id': '2', 'question': '新标签用哪种？', 'options': [option('白底黑字', '库里现成的，还有两卷。'), option('黄底黑字', '远处看得清，要买。')]}]
 OWN = '都不合适，自己写一句'
-# 把答题的答复扣住，等左边清单下一次重画、画完还没收尾的时候才给页面：两样撞在同一刻，平时几百次才有一次
-CLASH = '''() => {
+# 把答题的答复扣住，等左边清单换上这个新名字、画完还没收尾的时候才给页面：两样撞在同一刻，平时几百次才有一次
+CLASH = '''(name) => {
   const real = window.fetch, text = Object.getOwnPropertyDescriptor(Node.prototype, 'nodeValue');
   let give = null; window.clash = 'none';
   window.fetch = async (...all) => {
@@ -62,7 +62,7 @@ CLASH = '''() => {
   };
   Object.defineProperty(Node.prototype, 'nodeValue', { ...text, set(to) {
     text.set.call(this, to);
-    if (!give || !this.parentElement?.closest('.wm-ss-scroll')) return;
+    if (!give || to !== name || !this.parentElement?.closest('.wm-ss-scroll')) return;
     const on = give; give = null; window.fetch = real; Object.defineProperty(Node.prototype, 'nodeValue', text);
     for (let i = 0, end = performance.now() + 20; i < 5e6 && performance.now() < end; i++);
     window.clash = 'met'; on();
@@ -113,9 +113,9 @@ def walk(p):
     here = strip(pg); tap(here, 3); here.get_by_test_id('choose-own').nth(2).click(); here.get_by_test_id('choose-words').fill('蓝底白字，和二号库一样'); full = acts(here); n = len(made()); here.get_by_test_id('choose-send').click(); told = until(pg, lambda: '货架：拆掉；哪几天方便关库？：周六；新标签用哪种？：「蓝底白字，和二号库一样」' in toasts(pg)); pg.wait_for_timeout(300); pg.clock.fast_forward(5_100)
     stop = sent(pg, n) and until(pg, lambda: '（短码 HKMQ），再点一次' in toasts(pg)) and until(pg, lambda: strip(pg).get_by_test_id('choose').count() == 1); same = chosen(strip(pg))
     check('头一次从这个浏览器往那台电脑上答：没答上，写明去点「允许」、短码是哪个；选的、写的一样不丢', full[0] == '就这样答' and told and stop and same == [[0, 2], '蓝底白字，和二号库一样'], [full, told, stop, same, toasts(pg)])
-    pg.evaluate(CLASH); clash = lambda: pg.evaluate('window.clash'); n = len(made()); strip(pg).get_by_test_id('choose-send').click(); pg.wait_for_timeout(300); pg.clock.fast_forward(5_100); held = until(pg, lambda: clash() == 'held'); out = strip(pg).get_by_test_id('choose').count(); talk((1, 'it', '合成：巡检记录又理好了一页。')); look(pg)
+    pg.evaluate(CLASH, '巡检记录再理一遍'); clash = lambda: pg.evaluate('window.clash'); n = len(made()); strip(pg).get_by_test_id('choose-send').click(); pg.wait_for_timeout(300); pg.clock.fast_forward(5_100); held = until(pg, lambda: clash() == 'held'); out = strip(pg).get_by_test_id('choose').count(); row_of(1, name='巡检记录再理一遍'); look(pg)
     met = until(pg, lambda: clash() == 'met'); back = until(pg, lambda: strip(pg).get_by_test_id('choose').count() == 1); same = chosen(strip(pg))
-    check('没答上的答复，正好赶上左边清单重画：选的、写的照样一样不丢，不说那道题过去了', held and out == 0 and met and back and same == [[0, 2], '蓝底白字，和二号库一样'] and '已经过去了' not in toasts(pg), [held, out, clash(), back, same, toasts(pg)])
+    check('没答上的答复，正好赶上左边清单重画：选的、写的照样一样不丢，不说那道题过去了', held and out == 0 and met and back and same == [[0, 2], '蓝底白字，和二号库一样'] and '已经过去了' not in toasts(pg), [held, out, clash(), back, same, toasts(pg)]); row_of(1, name='巡检记录整理')
     ctl(allow=True); pg.wait_for_timeout(700); n = len(made()); strip(pg).get_by_test_id('choose-send').click(); pg.wait_for_timeout(300); soon = [strip(pg).get_by_test_id('choose').count(), phrases(pg).count(), row(pg, WALL).inner_text().count('等你'), len(made()) - n]; pg.clock.fast_forward(5_100); got = sent(pg, n); body = made()[-1]; gone = until(pg, lambda: strip(pg).get_by_test_id('choose').count() == 0 and phrases(pg).count() == 1)
     check('点过「允许」再答一次就成：能选几样的几样都到，自己写的那句也到；点下去那张卡就收走，那排现成的话又摆出来，清单上也不再写等你', soon == [0, 1, 0, 0] and got == [FAR, 'k-3', [{'id': '0', 'selected': ['拆掉（推荐）']}, {'id': '1', 'selected': ['周六']}, {'id': '2', 'selected': [], 'custom': '蓝底白字，和二号库一样'}]] and body['browser']['id'] and gone, [soon, body, gone, toasts(pg)])
 

@@ -56,7 +56,7 @@ import { OPENERS } from '../session-open';
 import { addPhrase, answeredBy, badgeOf, choosing, countText, elsewhere, ENDLESS, far, filterRows, firstUp, fromWeb, goalLine, harnessCounts, harnessText, includesDsh, inPlace, inRound, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteStopped, offerText, outsideRows, parts, pauseFirst, PHRASES, phrasesFor, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
   pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toggleHarness, toneOf, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, watchCanNudge, watchLine, watchRoundLine, WINDOW_ENDLESS, withPin, withSeen, wordsFor, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type SessionSift, type SessionWatch, type TaskSaid } from '../sessions-view';
 import { letAskGo } from '../todo-send';
-import type { Todo } from '../todo-view';
+import { seekingText, type Todo } from '../todo-view';
 import { doneWithUndo } from '../undo-message';
 import { useRepeat } from '../use-repeat';
 import { useSessions, type Drafts } from '../use-sessions';
@@ -77,9 +77,11 @@ export default function Sessions() {
   const here = id ? { node, s: id, ...(machine ? { machine } : {}) } : undefined;
   const pickOf = (all: Row[]) => (opening ? undefined : pickedSession(all, node, id, machine));
   const [live, setLive] = useState<Live>();
-  const { lists, problem, rows: listed, drafts, todos, me, marks, change, reading, looking, asking, clear, note, noteChoice, forget, again, renamed, watched, nodesAgain, draftsAgain } = useSessions(true, pickOf, live);
+  const { lists, problem, rows: listed, drafts, todos, me, marks, change, reading, looking, asking, clear, whole, seeking: left, note, noteChoice, forget, again, renamed, watched, nodesAgain, draftsAgain } = useSessions(true, pickOf, live);
   useEffect(prepareConversation, []);
   useEffect(() => { if (clear) pageShown('sessions'); }, [clear]);
+  useEffect(() => { if (!reading) pageShown('sessions', 'lists'); }, [reading]);
+  useEffect(() => { if (whole) pageShown('sessions', 'settled'); }, [whole]);
   const found = pickOf(listed);
   /** 清单这一次没读到它（节点一时没应答）不关窗口 */
   const last = useRef<Row | undefined>(undefined);
@@ -199,7 +201,8 @@ export default function Sessions() {
     flushSync(() => { setSift(ALL); if (!list.current?.offsetParent) setFile(null); });
     (list.current?.querySelector(`[data-testid=sessions-${part}]`) ?? list.current?.querySelector(`:is([data-part=${part}], [data-state=${part}])`))?.scrollIntoView({ block: 'start' });
   };
-  const many = clear ? tally(rows, look) : [];
+  /** 清单先摆出来了、还没看清停在哪的几个：看完了一起换，说不定还有在等他的 */
+  const many = clear ? tally(rows, look) : [], seeking = clear ? left : 0;
   const watchCount = clear ? rows.filter((r) => !!r.watch?.enabled).length : 0;
   useEffect(() => {
     if (sift.watched && clear && watchCount === 0) setSift((s) => (s.watched ? { ...s, watched: undefined } : s));
@@ -210,8 +213,9 @@ export default function Sessions() {
   return <WmPage className="wm-ss" subTitle={many.length > 0 || watchCount > 0 ? <span className="wm-ss-many" data-testid="sessions-many">
     {many.map((x) => <button key={x.part} type="button" className="wm-state" data-tone={x.tone} onClick={() => show(x.part)}><b>{x.n}</b> {x.text}</button>)}
     {watchCount > 0 && <button type="button" className="wm-ss-watch-chip" aria-pressed={!!sift.watched} onClick={() => setSift((s) => ({ ...s, watched: s.watched ? undefined : true }))} data-testid="sessions-filter-watch"><b>{watchCount}</b> 个在帮你盯</button>}
+    {seeking > 0 && <span role="status" data-testid="sessions-seeking">{seekingText(seeking)}</span>}
   </span>
-    : rows.length && clear ? `${rows.length} 个会话都空着` : '各台机器上的会话：看它最近做了什么，直接说一句。'}
+    : seeking > 0 ? <span role="status" data-testid="sessions-seeking">{seekingText(seeking)}</span> : rows.length && clear ? `${rows.length} 个会话都空着` : '各台机器上的会话：看它最近做了什么，直接说一句。'}
     extra={lists && !problem?.unavailable && <>
       <MachinePanelButton cards={machineCards} open={machinesOpen} onToggle={toggleMachines} />
       <SessionReportDrawer lists={lists} refresh={again} />

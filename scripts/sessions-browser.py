@@ -373,14 +373,22 @@ def walk(p):
     half = lambda: within(lambda: {*looks_now()} >= {*others_seen} and len(on_way) == 1, 2000); half_way = half(); pg.evaluate('look(false)')
     within(lambda: False, 100); pg.evaluate('look()'); within(lambda: False, 600)   # 藏起来的那一会儿，页面的钟也要走：等着清单的那几路 50 毫秒看一次
     check('各台的会话看到一半，标签页翻到后面又翻回来：看过的不再问一遍，还等着没看完的那一个', half_way and looks_now() == others_seen and home_waits(), [half_way, looks_now(), home_waits()])
-    from_here = len(ctl()['reads']); on_way.clear(); pg.goto(M + '/'); half_way = half()   # 重开一页从头看：标签页没翻过，看到的还没摆上去，就点走
-    menu_to('会话'); blank = within(lambda: pg.locator('.wm-ss-scroll .ant-skeleton').count() == 1, 1000); within(lambda: False, 600)
-    check('看到一半就点到会话页：一样接着看，不从头再问', half_way and blank and looks_now() == others_seen and not cards_up(), [half_way, blank, looks_now(), pg.get_by_test_id('session-row').count()])
-    waited = within(cards_up, 3000, 50); menu_to('全景'); home_again = within(lambda: not home_waits(), 1200); menu_to('会话')
-    check('清单摆出来过了，再从一页到另一页：马上就在，不为那个还没看完的从头再等两秒半', waited and home_again and within(cards_up, 1200) and not pg.errors, [waited, home_again, pg.get_by_test_id('session-row').count(), pg.errors])
+    page_time, to_see = lambda: pg.evaluate('Date.now()'), lambda: pg.get_by_test_id('sessions-seeking').all_inner_texts()
+    from_here = len(ctl()['reads']); on_way.clear(); pg.goto(M + '/'); opened_at = page_time(); half_way = half()   # 重开一页从头看：标签页没翻过，看到的还没摆上去，就点走
+    menu_to('会话'); blank = within(lambda: pg.locator('.wm-ss-scroll .ant-skeleton').count() == 1, 1000) and not cards_up(); soon_up = within(cards_up, 800); counted = lambda: pg.get_by_test_id('nav-pending').all_inner_texts(); part_way = counted()
+    check('看到一半就点到会话页：一样接着看，不从头再问；再过一小会儿清单就先摆出来，写明还有一个正在看', half_way and blank and soon_up and looks_now() == others_seen and to_see() == ['还有 1 个会话正在看'], [half_way, blank, soon_up, looks_now(), to_see()])
+    menu_to('全景'); held_on = home_waits(); home_again = within(lambda: not home_waits(), 2600, 20); took = page_time() - opened_at; line = pg.get_by_test_id('home-summary').inner_text(); within(lambda: counted() != [], 300); in_all = re.findall(r'有 (\d+) 件要你动手', line); numbers = [part_way, counted(), in_all]; menu_to('会话')
+    check('点回全景：接着等剩下的那一会儿，不从头再等两秒半；有一个还没看清，不说「没有」，写明还有几个。再到会话页，清单马上就在', held_on and home_again and took <= 2_900 and '还有 1 个会话正在看。' in line and '没有' not in line and within(cards_up, 300) and not pg.errors, [held_on, home_again, took, line, pg.get_by_test_id('session-row').count(), pg.errors])
+    check('清单先摆出来的那一会儿，侧栏的角标不写数不全的个数；等够了再写，和全景的那一句一样', numbers[0] == [] and len(in_all) == 1 and numbers[1] == in_all, numbers)
     told_us = []; pg.on('request', lambda r: told_us.append(r.post_data_json) if r.url.endswith('/api/health/page-stalls') else None); pg.clock.run_for(10_000); menu_to('全景'); within(lambda: not home_waits(), 1200); pg.clock.run_for(10_000)
-    check('等了多久才看得到，网页自己也报：会话页的清单，全景的那一句', until(pg, lambda: len(told_us) > 1) and [[t['page'], t['open']['fresh'], 0 <= t['open']['shown'] <= 1200] for t in told_us] == [['sessions', False, True], ['home', False, True]], told_us)
-    let_go(); pg.context.close()
+    ends = lambda o: [o['shown'] <= 1200, o.get('lists', -1) <= 1200, o.get('settled', -1) >= 9_900]
+    check('等了多久才看得到，网页自己也报：会话页的清单，全景的那一句；会话页另说清单几时读齐、每个停在哪几时看清', until(pg, lambda: len(told_us) > 1) and [[t['page'], t['open']['fresh'], *ends(t['open'])] for t in told_us] == [['sessions', False, True, True, True], ['home', False, True, True, False]] and [*{'lists', 'settled'} & {*told_us[1]['open']}] == [], told_us)
+    menu_to('会话'); within(lambda: cards_up() and to_see() != [], 1200); names = lambda: pg.locator('[data-testid=session-row] b').all_inner_texts(); rest = lambda: [n for n in names() if n != '巡检路线更新']; stood = rest(); let_go(); seen_all = within(lambda: to_see() == [], 2000)
+    check('最后那一个也看清了：那一句收走，别的几行谁也没换位置', seen_all and len(stood) > 20 and rest() == stood and '巡检路线更新' in names(), [seen_all, len(stood), rest(), stood])
+    looked_at = []; pg.on('request', lambda r: looked_at.append(1) if '/messages?' in r.url and slow_one in r.url else None); let_go = hold(pg, reads, lambda r: slow_one in r.request.url); ctl(say=[101, 'it', '合成：路线图又改了一处。']); moved = within(lambda: looked_at != [], 40_000, 500); within(lambda: False, 200); later = to_see()
+    menu_to('全景'); within(lambda: not home_waits(), 300); line = pg.get_by_test_id('home-summary').inner_text(); menu_to('会话'); back_again = within(cards_up, 300); later += to_see(); let_go()
+    check('都看清过一遍以后，哪个又说了话要去看的，后台自己看，不再写「正在看」；换到全景再回来也一样', moved and back_again and later == [] and '正在看' not in line and not pg.errors, [moved, back_again, later, line, pg.errors])
+    pg.context.close()
     pg = page(cfg['owner']); parcels = []; pg.on('request', lambda r: parcels.append(r.url)); let_go = hold(pg, '**/api/node-sessions?node=*'); pg.goto(M + '/sessions')
     check('直接打开会话页：各台的清单还没回来，对话界面要的几个包就先取着', until(pg, lambda: sum('/assets/client-' in u for u in parcels) >= 8) and pg.get_by_test_id('session-row').count() == 0, [u.rsplit('/', 1)[1] for u in parcels if '/assets/' in u])
     let_go(); pg.context.close()
@@ -388,17 +396,19 @@ def walk(p):
     # —— 说完了你还没看、都看过了、钉住：记在这个浏览器里 ——
     ctl(row=['甲', 1, {'status': 'running'}]); pg = page(cfg['owner'], clock=True); pg.goto(M + '/sessions')
     fresh = lambda: in_part(pg, 'unread')
-    until(pg, lambda: len(fresh()) == 3); release = hold(pg, '**/api/node-sessions/messages?*', lambda r: f'{101:012d}' in r.request.url)
-    # 页面的钟停住，一小步一小步往前拨：等两秒半的那一下不会自己到
+    until(pg, lambda: len(fresh()) == 3); release, first_one = [hold(pg, '**/api/node-sessions/messages?*', lambda r, n=n: f'{n:012d}' in r.request.url) for n in (101, 100)]
+    # 页面的钟停住，一小步一小步往前拨：该摆出来的那一下不会自己到
     n = len(ctl()['reads']); listing = lambda: [pg.get_by_test_id('session-row').count(), pg.locator('.wm-ss-scroll .ant-skeleton').count()]; pg.clock.pause_at(time.time() + 5); pg.goto(M + '/sessions')
     def walked(test): pg.clock.run_for(20); return test()
-    until(pg, lambda: walked(lambda: {i for i, look in ctl()['reads'][n:] if look} == {100, *range(102, 118)}), 9000); pg.wait_for_timeout(500); early = listing(); pg.clock.run_for(2500); pg.wait_for_timeout(300)
-    check('都看清了才一起摆，这时只有骨架；有一个慢的，两秒半以后先摆别的，它先放在「空着」', early == [0, 1] and listing()[0] > 20 and '巡检路线更新' in in_part(pg, 'idle') and '备件库存核对' in in_part(pg, 'idle'), [early, listing(), parts(pg)])
-    release(); pg.clock.resume(); check('慢的那个看完了，一起归位', until(pg, lambda: len(fresh()) == 3), fresh())
+    until(pg, lambda: walked(lambda: {i for i, look in ctl()['reads'][n:] if look} == {*range(102, 118)}), 9000); pg.wait_for_timeout(500); early = listing(); pg.clock.run_for(700); pg.wait_for_timeout(300)
+    check('清单读齐了，停在哪还没都看清：先只有骨架，过一小会儿就先摆；慢的两个先放在「空着」，看清了的已经各在各的地方', early == [0, 1] and listing()[0] > 20 and {'巡检路线更新', '备件库存核对'} <= {*in_part(pg, 'idle')} and fresh() == ['夜班交接记录'], [early, listing(), fresh(), parts(pg)])
+    was = parts(pg); first_one(); until(pg, lambda: 100 in [i for i, look in ctl()['reads'][n:] if look]); pg.clock.run_for(50); pg.wait_for_timeout(500); same = [parts(pg) == was, pg.get_by_test_id('sessions-seeking').all_inner_texts()]
+    check('慢的两个里先看清了一个：清单不为它单独挪一次', same == [True, ['还有 2 个会话正在看']], [same, fresh()])
+    release(); pg.clock.resume(); check('另一个也看清了，两个一起归位', until(pg, lambda: len(fresh()) == 3), fresh())
     marks = lambda: json.loads(pg.evaluate("localStorage.getItem('wm.sessions')") or '{"seen": {}}')
     read = lambda n: until(pg, lambda: any(k.endswith(f'{n:012d}') for k in marks()['seen']))
-    row(pg, '备件库存核对').click()
-    check('点开一个没看过的：看完还留在原来的位置，页头和清单数的一样', read(100) and fresh() == ['备件库存核对', '巡检路线更新', '夜班交接记录'] and '3 个说完了你还没看' in top(pg), [fresh(), top(pg)])
+    stood = fresh(); row(pg, '备件库存核对').click()
+    check('点开一个没看过的：看完还留在原来的位置，页头和清单数的一样', read(100) and fresh() == stood and '备件库存核对' in stood and '3 个说完了你还没看' in top(pg), [stood, fresh(), top(pg)])
     row(pg, '巡检路线更新').click()
     check('点下一个，看过的那个才走开', until(pg, lambda: fresh() == ['巡检路线更新', '夜班交接记录']) and '备件库存核对' in in_part(pg, 'idle') and '2 个说完了你还没看' in top(pg), [fresh(), top(pg)])
     read(101); pg.reload(); said(pg).first.wait_for()
@@ -608,6 +618,11 @@ def walk(p):
     check('那台会自己接着转的：写明几时接、第几次，不算停了；接了几次没成的，写明等他处理，回到「停了」', shows == [[f'等着接回 模型断了，{hm(soon)} 自动接回（第 2 次） 2/9 轮', 'idle'], ['停了 模型断了，自动接了 3 次没成，等你处理 2/9 轮', 'stopped']], shows)
     was = state(); now(tells={43: {'goal': {'state': 'active', 'rounds': 2, 'maxRounds': 9, 'pickup': {'times': 0, 'at': soon - 3_600_000, 'next': soon, 'why': 'rest'}}}}); until(pg, lambda: state() != was)
     check('没事可做、自己歇一会儿的：写「歇着」、几点再看，不写在转、不写断过，不算停了', re.sub(r'\d+月\d+日 ', '', ' '.join(state())) == f'歇着 目标歇着，{hm(soon)} 再看 2/9 轮' and '轴承寿命试算' in in_part(pg, 'idle'), [state(), in_part(pg, 'idle')])
+    # 那台电脑跟着页面的钟刚报过：不然隔久了，写的是「断了」
+    renews = lambda ms=None: ctl(ahead=pg.evaluate('Date.now()') - round(time.time() * 1000), heard=True) and [ctl(ahead=0, row=[n, 'claude-code:c1', {'until': ms}]) for n in '甲乙'] and pg.clock.fast_forward(31_000); on_limit = lambda: re.sub(r'\d+月\d+日 ', '', ' '.join(quiet('合同模板校对')))
+    renews(); bare = until(pg, lambda: on_limit() == '停了 额度用完'); ahead_of, behind = [pg.evaluate('Date.now()') + ms for ms in (1_800_000, -7_200_000)]
+    renews(ahead_of); later = until(pg, lambda: '恢复' in on_limit()) and on_limit(); renews(behind); past = until(pg, lambda: '已经' in on_limit()) and on_limit(); renews()
+    check('停在额度上的：那台说了几点恢复，清单上就接着写几点；过了点的写已经恢复；没说的照旧', bare and [later, past] == [f'停了 额度用完，{hm(ahead_of)} 恢复', f'停了 额度用完，{hm(behind)} 已经恢复'] and until(pg, lambda: on_limit() == '停了 额度用完'), [bare, later, past, on_limit()])
     shut = [apart.locator('summary').inner_text().split(), apart.locator('li:visible').count()]; apart.locator('summary').click(); mine = lambda: [[' '.join(x.locator('b').all_inner_texts()), x.locator('.wm-ss-quiet').inner_text().split(' · ')[1:]] for x in apart.locator('li:visible').all()]
     shows = [mine(), pg.evaluate(SMALL, '[data-testid=sessions-outside]'), pale_in_both(pg, '[data-testid=sessions-outside]')]; outside.clear()
     with pg.context.expect_page() as tab: apart.locator('li', has_text='吊具年检排期').get_by_role('link', name='在 DSH 打开').click()

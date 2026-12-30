@@ -83,10 +83,12 @@ def walk(p):
     check('点「先不重置」：小窗收起来，那台一下都没动，记录还在，打了一半的字也在', gone and sent() == [] and '结果在台上' in talk(pg) and box(pg).inner_text() == HALF, [gone, sent(), box(pg).inner_text()])
 
     # —— 重置 ——
-    quiet(pg); ctl(reset=[42, {'stay': 'log'}]); look(pg); go(pg).click(); mid = turn(pg, lambda: '正在清空记录、写交接' in step(pg).inner_text()), body(pg), foot(pg); ctl(reset=[42, None]); done = turn(pg, lambda: '重置好了。' in toasts(pg)); made = sent()
+    old = lambda: '结果在台上' in row(pg, STORE).inner_text(); quiet(pg); ctl(reset=[42, {'stay': 'log'}]); look(pg); had = old(); go(pg).click(); mid = turn(pg, lambda: '正在清空记录、写交接' in step(pg).inner_text()), body(pg), foot(pg)
+    late, let_go = hold(pg, '**/api/node-sessions?node=*'); ctl(reset=[42, None]); done = turn(pg, lambda: '重置好了。' in toasts(pg)); made = sent(); until(pg, lambda: late() > 0 and not old(), 1500); at_once = [had, late() > 0, old()]; let_go()
     check('点「重置」：写着到哪一步了，关掉小窗也会接着办；那边收到的是这一个会话、算他本人点的，没有排着的话就不带那一样', mid[0] and '关掉这个小窗，那台也会接着办' in mid[1] and mid[2] == [('关掉', True)] and len(made) == 1 and made[0]['id'] == nth(42) and made[0]['speaker']['kind'] == 'owner' and 'queue' not in made[0], [mid, made])
     fresh = until(pg, lambda: '结果在台上' not in talk(pg)); head = title(pg); line = turn(pg, lambda: '结果在台上' not in row(pg, STORE).inner_text(), 5) and STORE in row(pg, STORE).inner_text()
     check('办完了说一声，小窗自己收起来；窗口里马上是新的记录：原来的话没有了，交接收在宿主的提示里；清单上那一行也不再写着原来的最后一句；名字不变，打了一半的字还在、窗口没有重来', done and dialog(pg).count() == 0 and fresh and line and head == [STORE] and '原地重置生成的历史交接记录' not in talk(pg) and box(pg).inner_text() == HALF and box(pg).evaluate('(e) => e.mark') == 1, [done, fresh, row(pg, STORE).inner_text(), talk(pg)[:600], box(pg).inner_text()])
+    check('清单还没重读回来的那一会儿，那一行也不写着原来的最后一句', at_once == [True, True, False], at_once)
     ctl(say=[42, 'it', '合成：台账补到昨天了。要不要把上周的也补上？']); seen = turn(pg, lambda: '要不要把上周的也补上' in talk(pg), 40)
     check('重置以后它再说的，窗口里照样看得到', seen, talk(pg)[-300:])
 

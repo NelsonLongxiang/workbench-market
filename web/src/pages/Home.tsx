@@ -77,7 +77,7 @@ export default function Home() {
   }, []);
 
   // 会话：钉住的在这里不另算一类，照样按在等他、说完了没看过分
-  const { lists, problem, rows, todos, older, marks, change, clear, again, draftsAgain } = useSessions(owner === true);
+  const { lists, problem, rows, todos, older, marks, change, settled, seeking, again, draftsAgain } = useSessions(owner === true);
   const look = { marks: { ...marks, pins: [] } }, mine = rows.map((r) => stillAsked(r, look)), done = handledOf(mine);
   /** 别的会话替他答了的，自成一段：同一个会话不在「说完了你还没看」里再摆一遍 */
   const news = parts(mine, look).find((g) => g.part === 'unread')?.rows.filter((r) => !r.handled) ?? [];
@@ -86,7 +86,7 @@ export default function Home() {
   /** 读到了，可那台还说不出有没有配对在等他点的：不当成没有 */
   const mute = (lists ?? []).filter((l) => l.node.paired && l.sessions && !l.problem && !l.clicks);
   /** 一台都没登记、一台都没接通，或者轮不到他看的：没有「要你动手」这张单子，还是「等你拍板」。连有几台都还没问到的，照实说还在读 */
-  const talks: Talks | undefined = todos ? { news: news.length, done: done.length, older: olderCount(older), missed: missed.length } : owner && !lists && !problem?.unavailable ? { news: 0, missed: 0, ...(problem ? { down: true } : { busy: true }) } : undefined;
+  const talks: Talks | undefined = todos ? { news: news.length, done: done.length, older: olderCount(older), missed: missed.length, seeking } : owner && !lists && !problem?.unavailable ? { news: 0, missed: 0, ...(problem ? { down: true } : { busy: true }) } : undefined;
 
   // 总结句、汇总格和卡片用同一份分组：能当场办的才算「等你拍板」
   const choices = (x: AttentionItem) => answerChoices(admin, x), { now, proxy, stuck, elsewhere } = groupCards(attention, choices);
@@ -112,8 +112,8 @@ export default function Home() {
   const moreLink = (g: Group, n: number, to: string) => n > PREVIEW
     ? <Link to={to} className="wm-more-link" data-testid={`home-more-${g}`}>还有 {n - PREVIEW} 条，到「等你拍板」看全部 →</Link> : null;
 
-  /** 该读的都读到了 */
-  const ready = attLoaded && (owner === false || (owner === true && clear));
+  /** 该读的都读到了。会话要都看清了、或者等够了才摆：这里的按钮点了就发出去，不能刚摆上又往下挪 */
+  const ready = attLoaded && (owner === false || (owner === true && settled));
   useEffect(() => { if (ready) pageShown('home'); }, [ready]);
   /** 等你拍板的一件也没有，这一块就不摆；会话也没有，首屏给「接着用」 */
   const decides = attDown || attFailed || signedOut || attention.length > 0, idle = !decides && !hands?.length && !older.length && !news.length && !done.length;

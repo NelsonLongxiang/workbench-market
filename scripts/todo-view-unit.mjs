@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { offeredIn } from '../web/src/choice-view.ts';
 import { allRows, askedIn, forget, letNeed, movedAt, needsOf, newMarks, noteReplied, partOf, parts, signOf, withDrafts, withSeen, withTail } from '../web/src/sessions-view.ts';
-import { clickLines, clickTitle, decideTodos, dueText, handledOf, inOrder, isOlder, olderCount, olderMarks, replyText, sideTodos, titleOf, todoLine } from '../web/src/todo-view.ts';
+import { clickLines, clickTitle, decideTodos, dueText, handledOf, inOrder, isOlder, olderCount, olderMarks, replyText, seekingText, sideTodos, titleOf, todoLine } from '../web/src/todo-view.ts';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -181,6 +181,10 @@ test('别的会话替他答了、他还没看过的几件：不上单子，另�
 test('有机器没读到、会话读不成、还在读：不说「没有」，写明缺哪一块', () => {
   assert.deepEqual([todoLine(0, { missed: 1 }), todoLine(0, { missed: 2, news: 1 }), todoLine(1, { missed: 1 }), todoLine(0, { down: true }), todoLine(2, { busy: true })], [
     '眼下没看到要你动手的。1 台机器的会话没读到。', '眼下没看到要你动手的，另有 1 个会话说完了你还没看。2 台机器的会话没读到。', '有 1 件要你动手。1 台机器的会话没读到。', '眼下没看到要你动手的。会话这会儿读不到。', '有 2 件要你动手。会话还在读。']);
+});
+test('清单先摆出来了、有几个会话还没看清停在哪：不说「没有」，写明还有几个正在看；读不到、还在读的，那一句先说', () => {
+  assert.deepEqual([todoLine(0, { seeking: 12 }), todoLine(3, { seeking: 1 }), todoLine(0, { seeking: 2, missed: 1, news: 4 }), todoLine(0, { seeking: 2, busy: true }), todoLine(0, { seeking: 2, down: true }), todoLine(0, { seeking: 0 }), seekingText(7)], [
+    '眼下没看到要你动手的。还有 12 个会话正在看。', '有 3 件要你动手。还有 1 个会话正在看。', '眼下没看到要你动手的，另有 4 个会话说完了你还没看。还有 2 个会话正在看。1 台机器的会话没读到。', '眼下没看到要你动手的。会话还在读。', '眼下没看到要你动手的。会话这会儿读不到。', '眼下没有要你动手的。', '还有 7 个会话正在看']);
 });
 test('到几时为止：一小时以内写还剩几分钟，今天、明天写几点前，再远带上哪天', () => {
   const now = new Date(2026, 11, 29, 21, 0).getTime(), at = (...d) => dueText(new Date(...d).getTime(), now);
