@@ -119,12 +119,14 @@ def walk(p):
     receipt = T(pg, 'seat-conversation-receipt')
     check('属主看过点发出：发往节点的字一字不差，当场回 1/20 轮，出现「目标在转，第 1/20 轮」和「停目标」，「让它自己一直做」收起',
           until(pg, lambda: active_bar.count() == 1 and '1/20 轮' in active_bar.inner_text() and '停目标' in active_bar.inner_text() and endless.count() == 0)
-          and receipt.count() == 1 and '1/20 轮' in receipt.inner_text()
           and prompts_of(CODEX_GOAL)[-1]['body']['text'] == filled
           and prompts_of(CODEX_GOAL)[-1]['body']['speaker']['kind'] == 'owner'
           and box(pg).inner_text().strip() == ''
           and not any('/goal' in t for t in said_el(pg).all_inner_texts()),
           [active_bar.all_inner_texts(), receipt.all_inner_texts(), prompts_of(CODEX_GOAL)[-1:]])
+    # 立完目标后：输入框上方只留带「停目标」按钮的那一行，不同时列出重复回执
+    after_set_single = active_bar.count() == 1 and receipt.count() == 0
+    after_set_seen = [active_bar.all_inner_texts(), receipt.all_inner_texts()]
 
     # 校验标题与列表均看到「目标在转 1/20 轮」，且在 1366x768 深浅色无溢出、点得中、对比度过关
     head_text = pg.locator('.wm-ss-head').inner_text()
@@ -155,6 +157,8 @@ def walk(p):
           and '目标按停了 1/20 轮' in pg.locator('.wm-ss-head').inner_text()
           and endless.count() == 0,
           [goal_bar.all_inner_texts(), pg.locator('.wm-ss-head').inner_text()])
+    after_pause_single = goal_bar.count() == 1 and receipt.count() == 0
+    after_pause_seen = [goal_bar.all_inner_texts(), receipt.all_inner_texts()]
 
     # 6. 1093x614（125% 缩放档位）深浅色截图 + 无溢出 + 恢复目标点得中
     pg.set_viewport_size({'width': 1093, 'height': 614}); pg.wait_for_timeout(200)
@@ -171,6 +175,11 @@ def walk(p):
           until(pg, lambda: active_bar.count() == 1 and '1/20 轮' in active_bar.inner_text() and goal_bar.count() == 0)
           and prompts_of(CODEX_GOAL)[-1]['body']['text'] == '/goal resume',
           [active_bar.all_inner_texts(), goal_bar.all_inner_texts()])
+    after_resume_single = active_bar.count() == 1 and receipt.count() == 0
+    after_resume_seen = [active_bar.all_inner_texts(), receipt.all_inner_texts()]
+    check('立、停、恢复目标后输入框上方只留带按钮那一行，回执与状态两行不同时出现',
+          after_set_single and after_pause_single and after_resume_single,
+          {'set': after_set_seen, 'pause': after_pause_seen, 'resume': after_resume_seen})
 
     # 8. 节点拒绝 /goal（422 command）时照实写，不当成普通话发进窗口，且保留输入框内容
     ctl(windows=['command'])
@@ -190,8 +199,9 @@ def walk(p):
     check('轮数用完（20/20）：写明恢复会再加 20 轮，点「恢复目标」变为 20/40 轮',
           until(pg, lambda: goal_bar.count() == 1 and '20 轮' in goal_bar.inner_text())
           and (goal_bar.get_by_role('button', name='恢复目标').click() or True)
-          and until(pg, lambda: active_bar.count() == 1 and '20/40 轮' in active_bar.inner_text()),
-          [goal_bar.all_inner_texts(), active_bar.all_inner_texts()])
+          and until(pg, lambda: active_bar.count() == 1 and '20/40 轮' in active_bar.inner_text())
+          and receipt.count() == 0,
+          [goal_bar.all_inner_texts(), active_bar.all_inner_texts(), receipt.all_inner_texts()])
 
     check('全程无前端未捕获异常、无外站请求', not pg.errors and not outside, [pg.errors, outside])
     pg.context.close()

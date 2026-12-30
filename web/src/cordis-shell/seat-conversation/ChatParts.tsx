@@ -245,17 +245,18 @@ export function QueueLine({ useSession, recall, putDraft, clearRecall }: {
 /** 输入框上面那一行：刚才那句的答复、停下以后还排着几句、没发成的原因、重读没成的原因（「请先刷新确认」这种话得留着），
  *  没收下的那几句，要他去那台电脑上点的「允许」，它停着的目标，和这台把从这里说的话当成谁说的。say：替人说一句现成的，和他自己打的一样算；giveUp：不等他点「允许」了；back：没收下的放回输入框 */
 export function SayLine({ useSession, say, giveUp, back }: { useSession: UseSession; say: (text: string) => Promise<unknown>; giveUp: () => void; back: (words: string) => void }) {
-  const receipt = useSession((s) => s.receipt), parked = useSession((s) => s.parked);
+  const receipt = useSession((s) => s.receipt), goalReceipt = useSession((s) => s.goalReceipt), parked = useSession((s) => s.parked);
   const unsent = useSession((s) => s.unsent);
   const missed = useSession((s) => s.missed);
   const confirm = useSession((s) => s.confirm), empty = useSession((s) => s.empty);
   const unread = useSession((s) => s.readError?.message);
   const long = useSession((s) => s.long);
   const voice = useSession((s) => s.voice), goal = useSession((s) => (s.voice === true ? s.goal : false)), activeGoal = useSession((s) => (s.voice === true ? s.activeGoal : null));
+  const showReceipt = !!receipt && !(goalReceipt && (!!activeGoal || !!goal));
   const [saying, setSaying] = useState(false);
   const resume = async () => { setSaying(true); try { await say('/goal resume'); } finally { setSaying(false); } };
   const pause = async () => { setSaying(true); try { await say('/goal pause'); } finally { setSaying(false); } };
-  if (!receipt && !parked && !unsent && !missed && !unread && !long && !goal && !activeGoal && !empty && confirm === null && voice !== false) return null;
+  if (!showReceipt && !parked && !unsent && !missed && !unread && !long && !goal && !activeGoal && !empty && confirm === null && voice !== false) return null;
   return <div className="wm-chat-line">
     {unread && <p role="alert" data-testid="seat-conversation-error">{unread}</p>}
     {unsent && <p role="alert" data-testid="seat-conversation-send-error">{unsent}</p>}
@@ -265,7 +266,7 @@ export function SayLine({ useSession, say, giveUp, back }: { useSession: UseSess
       <button type="button" className="wm-chat-more" onClick={giveUp}>不等了</button></p>}
     {/* 停下了，「手上这一轮完了就看到」就不对了 */}
     {parked > 0 ? <p role="status" data-testid="seat-conversation-parked">停下了。排着的 {parked} 句它还没看，你再说一句，它按先后接着看。</p>
-      : receipt && <p role="status" data-testid="seat-conversation-receipt">{receipt}</p>}
+      : showReceipt && <p role="status" data-testid="seat-conversation-receipt">{receipt}</p>}
     {empty && <p role="status" data-testid="seat-conversation-empty">还没说过话。在下面说第一句。</p>}
     {long && <p role="status" data-testid="seat-conversation-long">这一轮较长，开头没摆出来：往上翻到头，点「加载更早」</p>}
     {activeGoal && <p role="status" className="wm-chat-goal" data-testid="seat-conversation-goal-active">

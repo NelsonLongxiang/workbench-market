@@ -106,6 +106,8 @@ export interface SeatSnapshot {
   readonly voice: boolean | null;
   /** 写在输入框上面的：接口对刚才那句的答复原话（叫醒了它、发给了当前轮、照这句办了），或者点了一个文件以后写的路径 */
   readonly receipt: string | null;
+  /** 这条回执来自远程窗口的目标命令（delivered: 'command'）；下方已有带按钮的目标状态行时不重复显示，DSH 会话恒为 false */
+  readonly goalReceipt: boolean;
   /** 已经有内容以后，某一次重读没成：内容照样留着 */
   readonly readError: SeatFailure | null;
   /** 排在后面（与没送进去）的几句，由市场自己的 QueueLine 渲染，避免上游灰按钮遮挡 */
@@ -265,7 +267,7 @@ export function createSeatSessions<Scope>(options: {
     sessionId, pendingSubmissions: [], running: false, subagent: null, removed: false,
     openState: 'loading', openError: null, hasMore: false, historyWasPartial: false, loadingOlder: false,
     historyLoadStatus: 'idle', promptError: null, unsent: null, missed: null, empty: false, confirm: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false,
-    left: null, long: false, goal: false, activeGoal: null, parked: 0, choice: null, voice: null, receipt: null, readError: null,
+    left: null, long: false, goal: false, activeGoal: null, parked: 0, choice: null, voice: null, receipt: null, goalReceipt: false, readError: null,
     queuedItems: [], canRecall: !!options.canRecall, cannotRecall: options.cannotRecall ?? null, recallingId: null, recallNotice: null, canImages: !!options.canImages,
   });
   const patch = (change: Partial<SeatSnapshot>) => snapshot.set({ ...snapshot.getSnapshot(), ...change });
@@ -335,7 +337,7 @@ export function createSeatSessions<Scope>(options: {
   /** 这一件以后的，手上都有 */
   const covers = (after: number) => next === undefined || after >= (held[0]?.seq ?? Infinity);
   /** 没权限了或席位没了：已经显示的内容一并清掉 */
-  const withdraw = () => { restart({ events: [] }); waiting.clear(); serverQueued = null; draw(); patch({ pendingSubmissions: [], queuedItems: [], receipt: null, recallNotice: null }); };
+  const withdraw = () => { restart({ events: [] }); waiting.clear(); serverQueued = null; draw(); patch({ pendingSubmissions: [], queuedItems: [], receipt: null, goalReceipt: false, recallNotice: null }); };
 
   /** 说出去的话出现了没有。先认一字不差的；节点可能在正文前加一行代输入标记，过长的还会截断，几句也可能并成一件，再认「包含开头那一段」 */
   const settle = (events: readonly SessionEvent[] = held) => {
@@ -433,10 +435,11 @@ export function createSeatSessions<Scope>(options: {
     if (sameQ && missed() === told && listed().map(({ id }) => id).join() === was.map((m) => m.requestId).join()) return;
     nextFrame(() => {
       if (disposed) return;
-      const { pendingSubmissions, receipt } = snapshot.getSnapshot();
+      const { pendingSubmissions, receipt, goalReceipt } = snapshot.getSnapshot();
       const nextQueued = buildQueuedItems();
       const stillActive = (id: string) => waiting.has(id) || nextQueued.some((q) => q.requestId === id);
-      patch({ pendingSubmissions: listed().map((said) => pendingSubmissions.find((m) => m.requestId === said.id) ?? asSent(said, sentImagePreviews.get(said.id))), queuedItems: nextQueued, missed: missed(), receipt: receiptFor && !stillActive(receiptFor) ? null : receipt });
+      const clearReceipt = !!receiptFor && !stillActive(receiptFor);
+      patch({ pendingSubmissions: listed().map((said) => pendingSubmissions.find((m) => m.requestId === said.id) ?? asSent(said, sentImagePreviews.get(said.id))), queuedItems: nextQueued, missed: missed(), receipt: clearReceipt ? null : receipt, goalReceipt: clearReceipt ? false : goalReceipt });
     });
   };
   /** 说的时候到手上这一页，中间隔着一段：回头把那一段里两边说的话找一遍，找到的就是收下了。隔得太远的看不出来，不再提；没读成的下一次再找 */
@@ -693,7 +696,7 @@ export function createSeatSessions<Scope>(options: {
         result = await say(text, requestId, uploadedIds);
       }
       if (disposed) return result;
-      patch({ unsent: result.ok ? null : result.error.message, promptAttempted: true, receipt: told ?? null });
+      patch({ unsent: result.ok ? null : result.error.message, promptAttempted: true, receipt: told ?? null, goalReceipt: false });
       if (!result.ok) {
         // 本人的话没送成：那台可能不认了。再读一遍，输入框上面照现状写
         if (hand.own) void refresh(true);
@@ -733,6 +736,7 @@ export function createSeatSessions<Scope>(options: {
         missed: null, empty: false, parked: 0, recallNotice: null,
         // 目标怎么样了先写。排在那台队里的那一条自己写着「排着」；打进窗口的，几时看得到只有那台说得清，照写
         receipt: told ?? (decided || (waits && (placement !== 'queued' || result.value.queued)) ? result.value.text : null),
+        goalReceipt: !told && decided && !!options.slow,
       });
       await refresh();
       return result;
@@ -804,7 +808,7 @@ export function createSeatSessions<Scope>(options: {
         keep();
         const clearReceipt = receiptFor === said;
         if (clearReceipt) receiptFor = null;
-        patch({ queuedItems: buildQueuedItems(), parked: parkedNow(), ...(clearReceipt ? { receipt: null } : {}) });
+        patch({ queuedItems: buildQueuedItems(), parked: parkedNow(), ...(clearReceipt ? { receipt: null, goalReceipt: false } : {}) });
       };
       const doneRecalled = () => {
         removeLocal();
@@ -891,7 +895,7 @@ export function createSeatSessions<Scope>(options: {
     /** 开会话时先写好的第一句没说成，字已经放进输入框：原因和在这里说没发成的写在一处 */
     fail(why: string | null): void { if (!disposed) patch({ unsent: why || null }); },
     /** 在输入框上面写一句，留到下一次发 */
-    note(words: string): void { if (!disposed) { receiptFor = null; patch({ receipt: words }); } },
+    note(words: string): void { if (!disposed) { receiptFor = null; patch({ receipt: words, goalReceipt: false }); } },
     setChoice(choice: Choice | null): void { if (!disposed) patch({ choice }); },
     /** 它交出来的文件里有没有这个：路径照它写的原样，写在第几条里。消息列表把反斜杠都换成了斜杠再问；交过几回的认最近一回 */
     handed(path: string): { path: string; at: number } | undefined {
