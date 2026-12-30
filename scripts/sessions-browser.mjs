@@ -7,6 +7,7 @@
  *  浏览器脚本经一个小口子（POST <ctl>）让节点断开、让一个会话读不到、往会话里添话、让智能体调工具，并取节点收到的请求来核。需先 pnpm --filter web build。
  *  node scripts/sessions-browser.mjs [别的脚本.py]：同一套实例跑另一个脚本（出图用）。 */
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -149,13 +150,13 @@ const SPEAKS = new Set(['user', 'user-question-reply', 'a2a-owner-proxy', 'a2a-r
 /** 新版节点的一页：一件事一条，从末尾往前数；steps=none 只要两边说的话，每句写着下一句以前又调了几个工具。
  *  after 是只要这一件以后的：中间隔着一整页的、记录换过的，照旧给一整页 */
 function eventsPage(all, { limit, chars, before = Infinity, after, steps }) {
-  const spoke = (e) => e.type !== 'tool/result' && !!words(e) && SPEAKS.has(e.data.source?.kind ?? 'user');
+  const spoke = (e) => e.type !== 'tool/result' && (!!words(e) || (e.type === 'user/message' && (e.data.content ?? []).some((b) => b.type === 'image'))) && SPEAKS.has(e.data.source?.kind ?? 'user');
   const cut = (b) => { const k = b.arguments === undefined ? 'text' : 'arguments'; return b[k]?.length > chars ? { ...b, [k]: b[k].slice(0, chars), cut: true } : b; };
   const upTo = all.filter((e) => e.seq < before && (steps !== 'none' || spoke(e))), page = upTo.slice(-limit);
   const did = (e) => all.filter((x) => x.seq >= e.seq && x.seq < (upTo[upTo.indexOf(e) + 1]?.seq ?? before)).flatMap((x) => x.data.message?.content ?? []).filter((b) => b.type === 'tool-call').length;
   const next = page.length < upTo.length ? page[0].seq : undefined, events = page.map((e) => {
     if (e.data.files) return e;
-    const from = e.data.message ?? e.data, content = from.content.filter((b) => steps !== 'none' || b.type === 'text').map(cut);
+    const from = e.data.message ?? e.data, content = from.content.filter((b) => steps !== 'none' || b.type === 'text' || b.type === 'image').map(cut);
     return { ...e, ...(steps === 'none' && did(e) ? { steps: did(e) } : {}), data: e.data.message ? { message: { ...from, content } } : { ...from, content } };
   });
   const whole = { format: 'events', ...(next === undefined ? {} : { next }), events }, at = events.findIndex((e) => e.seq === Number(after));
@@ -215,21 +216,26 @@ const barred = ({ id }) => {
   return !browsers.has(id) ? [409, 'browser-asks', { confirm: 'HKMQ' }] : browsers.get(id) ? null : [403, 'browser-refused'];
 };
 /** 撤回测试：recalls 排脚本化应答；recalledIds 记幂等；recallOn 为 true 时读页返回 queued；legacyQueued 按会话覆盖 queued 形态（'0.8.42' 或 'none'） */
-const recalls = [], recalledIds = new Map(), legacyQueued = new Map();
+const recalls = [], recalledIds = new Map(), legacyQueued = new Map(), imageReplies = [];
 let recallOn = false;
-function typeInto(row, { id, text, mode, speaker, browser, request_id: ask }, now) {
+const theyWithImages = (text, images, time, from = 'a2a-owner-proxy') => {
+  const blocks = [...(text ? [{ type: 'text', text }] : []), ...(Array.isArray(images) ? images.map(() => ({ type: 'image' })) : [])];
+  return { type: 'user/message', time, data: { content: blocks.length ? blocks : [{ type: 'text', text }], source: typeof from === 'string' ? { kind: from } : from } };
+};
+function typeInto(row, { id, text, images, mode, speaker, browser, request_id: ask }, now) {
   const no = (status, code, more) => [status, { ok: false, code, error: 'nothing was typed', ...more }];
   if (!speaker) return no(403, 'owner-voice-required');
   if (/^[/!]/.test(text)) return no(422, 'command');
   if (!/^[\w-]{32,64}$/.test(browser?.id ?? '') || !browser.name || browser.name.length > 80) return no(400, 'browser');
   if (!row.can.includes('say')) return no(409, 'window', { why: row.mute });
+  if (images?.length && !row.can.includes('image')) return [409, { ok: false, code: 'no-images', error: id.startsWith('codex:') ? 'Codex 收不了图' : '这个会话收不了图' }];
   if (typed.has(ask)) return [200, { ...typed.get(ask), replayed: true }];
   const why = barred(browser), how = why ? undefined : windows.shift();
   if (why) return no(...why);
   if (how === 'silent') return no(504, 'machine-silent');
   if (how && !['lost', 'gone', 'click'].includes(how)) return no(409, 'window', { why: how });
   // 打进窗口的，在它的记录里就是人说的一句。从网页上开的没有窗口：记录里写明是他本人，每次一变那台马上就报，清单上写的和窗口读到的是一样的
-  const web = row.asksFirst !== undefined, line = Object.assign(they(text, now, web ? { kind: 'user', speaker } : 'user'), { _said: ask, _at: now }), works = doing(id).state === 'working' || !!row.asks?.length, line_up = (web && held.get(id)) || [], busy = works || line_up.length > 0 || how === 'click';
+  const web = row.asksFirst !== undefined, line = Object.assign(theyWithImages(text, images, now, web ? { kind: 'user', speaker } : 'user'), { _said: ask, _at: now }), works = doing(id).state === 'working' || !!row.asks?.length, line_up = (web && held.get(id)) || [], busy = works || line_up.length > 0 || how === 'click';
   // 那一行写着能插（steer）、能排（queue）的，照他选的送；选的做不到，就照做得到的。没写的是 0.8.41 以前：不管选哪样都一样送，从网页上开的才说得出几时读
   const can = (w) => row.can.includes(w), until = how === 'click' ? 'click' : can('steer') && (mode === 'steer' || !can('queue')) ? 'step' : can('queue') || web ? 'turn' : undefined;
   const told = { ok: true, id, delivered: busy ? 'queued' : 'steered', ...(busy && until ? { until } : {}), request_id: ask };
@@ -295,6 +301,18 @@ const pour = ({ full, bytes, pace: [most, wait] = [bytes.length || 1, 0], cut })
 const his = (by) => by === 1 || by === 2;
 const renames = [], renamedIds = new Map();
 const answers = (name) => ({
+  '/__dsh_a2a/user/session/image': ({ query, rawBody, by }) => {
+    if (name !== '甲') return (res) => { res.writeHead(404); res.end(); };
+    if (!his(by) || !heeds) return [403, { ok: false, code: 'owner-voice-required', error: 'synthetic refusal' }];
+    const row = rowsOf(name).find((s) => s.id === query.id);
+    if (!row) return [404, { ok: false, code: 'unknown-session', error: 'not found' }];
+    const scripted = imageReplies.shift();
+    if (scripted === 'lost') return (res) => res.destroy();
+    if (Array.isArray(scripted)) return [scripted[0], scripted[1]];
+    if (!row.can?.includes('image')) return [409, { ok: false, code: 'no-images', error: query.id.startsWith('codex:') ? 'Codex 收不了图' : '这个会话收不了图' }];
+    const id = createHash('sha256').update(rawBody).digest('hex').slice(0, 32);
+    return [200, { ok: true, image: id, bytes: rawBody.length }];
+  },
   '/__dsh_a2a/user/session/recall': ({ body, by }) => {
     if (name !== '甲') return (res) => { res.writeHead(404); res.end(); };
     if (!his(by) || body.speaker?.kind !== 'owner' || !heeds) return [403, { ok: false, code: 'owner-voice-required', error: 'synthetic refusal' }];
@@ -433,7 +451,7 @@ const answers = (name) => ({
       return [200, { ok: true, delivered: 'command', speaker: body.speaker, result: goal ? { kind: 'success', text: 'Goal resumed\nStatus: active' } : { kind: 'error', text: 'The goal command is not valid for the current state. Run /goal to view available commands.' } }];
     }
     if (body.mode === 'trigger' && row.status === 'running') return [409, { ok: false, code: 'busy', error: 'trigger requires an idle session' }];
-    const said = Object.assign(own ? they(body.text, now, { kind: 'user', speaker: body.speaker }) : they(mark('WorkBench Market seat sessions', '合成属主', body.mode) + body.text, now), { _said: body.request_id, _at: now, _rawText: body.text });
+    const said = Object.assign(own ? theyWithImages(body.text, body.images, now, { kind: 'user', speaker: body.speaker }) : theyWithImages(mark('WorkBench Market seat sessions', '合成属主', body.mode) + body.text, body.images, now), { _said: body.request_id, _at: now, _rawText: body.text });
     // 停在提问里的，或者撤回/老宿主排队模式下正忙并选排队的：先排着
     if (all.at(-1)?.data.message?.content.some((b) => `${b.name} ${b.arguments}`.includes('ask_user_question')) || ((recallOn || legacyQueued.has(body.id)) && row.status === 'running' && body.mode === 'queue')) held.set(body.id, [...held.get(body.id) ?? [], said]);
     else { add(all, said); row.mtimeMs = now; }
@@ -544,6 +562,7 @@ const ctl = createServer(async (req, res) => {
     held.set(id, [...held.get(id) ?? [], ...items.map((raw) => ({ _rawQueued: raw }))]);
   }
   if (ask.recalls) { recalls.splice(0, recalls.length, ...ask.recalls); }
+  if (ask.imageReplies) { imageReplies.splice(0, imageReplies.length, ...ask.imageReplies); }
   if (ask.markLost) {
     const [n, targetSaid, why] = ask.markLost, id = numbered(n);
     for (const item of held.get(id) ?? []) if (item._said === targetSaid) item._lost = why;
@@ -565,7 +584,7 @@ const ctl = createServer(async (req, res) => {
     if (!TALKS[row.id]) TALKS[row.id] = log([they('近况如何？', (row.mtimeMs ?? Date.now()) - MIN, 'user'), it('一切正常，已就绪。', row.mtimeMs ?? Date.now())]);
   }
   if (ask.row) Object.assign(LISTS[ask.row[0]].find((s) => [ask.row[1], dsh(ask.row[1])].includes(s.id)), ask.row[2]);
-  const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop|rename|recall)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body, by: r.by })));
+  const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop|rename|recall|image)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body, query: r.query, by: r.by })));
   res.setHeader('content-type', 'application/json');
   const reads = nodes.乙.requests.filter((r) => r.path.endsWith('/user/session')).map((r) => [Number(r.query.id.slice(-12)), r.query.steps === 'none' && r.query.limit !== '100']);
   const wanted = nodes.甲.requests.filter((r) => r.path.endsWith('/pair') && r.body.action === 'start').map(({ body: { name, scope, days } }) => ({ name, scope, days }));

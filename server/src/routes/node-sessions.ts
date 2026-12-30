@@ -41,6 +41,7 @@ import type { NodeDelegateService } from '../services/node-delegate.ts';
 import { ownWords, type Browser, type OwnerVoiceService, type OwnWords } from '../services/owner-voice.ts';
 import { ownerBrowser } from '../owner-browser.ts';
 import { isFilePath, MAX_PLACE } from '../services/session-page.ts';
+import { IMAGE_MAX_BYTES, readRawImageBody, validateImageIds } from '../services/session-images.ts';
 
 const JUDGED_HERE = '由服务判市场属主，并核节点登记和配对；节点也会拒绝';
 
@@ -115,12 +116,25 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
       return sessions().recall(person, node, session, said, requestId, SESSION_ID.test(session) ? undefined : browserOf(req, person));
     }
     if (body.action !== 'steer' && body.action !== 'queue') throw new HttpError(400, '未知会话操作', { code: 'node_session_action_invalid' });
-    if (typeof body.text !== 'string' || !body.text.trim() || [...body.text].length > 8000) {
-      throw new HttpError(400, '要说的话须为 1 到 8000 字', { code: 'node_session_text_invalid' });
+    const images = validateImageIds(body.images);
+    if (images) byHand(req, body, '发图');
+    if (typeof body.text !== 'string' || (!images && !body.text.trim()) || [...body.text].length > 8000) {
+      throw new HttpError(400, images ? '附言最多 8000 字' : '要说的话须为 1 到 8000 字', { code: 'node_session_text_invalid' });
     }
     const { action, text } = body, own = ownWords(body, req.headers.origin), draft = body.draft === undefined ? undefined : draftOf(body.draft, 'draft');
-    const say = () => sessions().act(person, node, session, { kind: action, text, requestId, own: inWindow(req, person, session, own) });
+    if (images && draft) throw new HttpError(400, '草稿不能附带图片发送', { code: 'node_session_images_invalid' });
+    const say = () => sessions().act(person, node, session, { kind: action, text, ...(images ? { images } : {}), requestId, own: inWindow(req, person, session, own) });
     return draft ? drafts().send({ id: draft, node, session, text, own: !!own }, person, say) : say();
+  }));
+
+  app.post('/api/node-sessions/images', { action: 'node-session.image-upload', kind: 'write', statusNotVerdict: JUDGED_HERE }, route(async (req, person) => {
+    if (!req.headers.origin) throw new HttpError(403, '发图只能从市场页面上点', { code: 'owner_voice_page_required' });
+    const denied = sessions().permit(person);
+    if ('ok' in denied) { req.resume(); return denied; }
+    const node = nodeOf(req.query.node), session = sessionOf(req.query.session), requestId = requestOf(req.query.request_id);
+    const raw = await readRawImageBody(req, IMAGE_MAX_BYTES);
+    if (!raw.ok) return raw;
+    return sessions().uploadImage(person, node, session, requestId, raw.data);
   }));
 
   app.get('/api/node-sessions/drafts', { action: 'node-session.draft-list', kind: 'read', statusNotVerdict: JUDGED_HERE }, route(async (_req, person) => {

@@ -283,6 +283,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/sessions-browser.mjs scripts/session-recall-browser.py
+      - name: 会话页发图浏览器回归（can.image 显隐·粘贴/拖拽/选图·缩略图删除与 4 张上限·只发图与文+图展示·传到一半失败保留·排着/插话/撤回回输入框·两档桌面深浅）
+        env:
+          PYTHON: python
+        run: node scripts/sessions-browser.mjs scripts/session-images-browser.py
       - name: 会话页「机器」面板浏览器回归（TASK-197/FIRST-203：方案 B 总览+详情·红橙角标为 0 不出·动态唤醒线与 DSH 服务内存·24h 细线可点·1366 不滚动>=3 会话·1093 收起左清单·40 分钟失联·非属主 403）
         env:
           PYTHON: python
