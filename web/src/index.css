@@ -1672,15 +1672,35 @@ button.wm-ss-n:hover { box-shadow: inset 0 0 0 1px var(--wm-state); }
 .wm-ss > .wm-page-body { flex: 1; display: flex; flex-direction: column; gap: var(--wm-space-2); min-height: 0; padding-bottom: var(--wm-space-3); }
 .wm-ss-two { flex: 1; display: grid; grid-template-columns: minmax(280px, 2fr) minmax(0, 5fr); gap: var(--wm-space-4); min-height: 0; }
 .wm-ss-two > .wm-box { position: relative; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.wm-ss-find { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: var(--wm-space-1) var(--wm-space-2); padding: 6px var(--wm-space-2); border-bottom: 1px solid var(--wm-color-border); }
-.wm-ss-find:has(> a) > .wm-ss-search { grid-column: 1 / -1; }
-.wm-ss-harnesses { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 3px; }
-.wm-ss-harness-chip { display: inline-flex; align-items: center; justify-content: center; gap: 2px; min-width: 32px; min-height: 32px; padding: 0 4px; border: 1px solid var(--wm-color-primary); border-radius: var(--wm-radius-md); background: var(--wm-color-primary-subtle); color: var(--wm-color-primary); font: inherit; font-size: var(--wm-font-size-caption); line-height: var(--wm-line-height-caption); white-space: nowrap; cursor: pointer; }
-.wm-ss-harness-chip:hover { box-shadow: inset 0 0 0 1px var(--wm-color-primary); }
-.wm-ss-harness-chip[aria-pressed=true] { background: var(--wm-color-primary); color: var(--wm-color-on-primary); }
-.wm-ss-harness-chip .wm-harness { gap: 2px; color: inherit; font-size: inherit; font-weight: var(--wm-font-weight-body-strong); line-height: inherit; }
-.wm-ss-harness-chip[aria-pressed=true] .wm-harness > svg { fill: currentColor; }
-.wm-ss-harness-n { font-variant-numeric: tabular-nums; }
+/* 机器、来源、按名字找排成一行。1366 宽时三格一共才 275，1093 宽时 254：字小一号，边距收紧，四个字、「.末段:端口」、三个标志都摆得全。
+   只有 DSH 时没有来源那一格。「打开这台」选了机器才有，另起一行 */
+.wm-ss-find { --wm-mark-size: 16px; flex: none; display: grid; grid-template-columns: minmax(0, 1.14fr) minmax(0, 0.96fr) minmax(0, 1fr); gap: var(--wm-space-1); padding: 6px var(--wm-space-2); border-bottom: 1px solid var(--wm-color-border); font-size: var(--wm-font-size-control); }
+.wm-ss-find:not(:has(> .ant-select + .ant-select)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wm-ss-find > a { grid-column: 1 / -1; }
+.wm-ss-find.wm-ss-find > *, .wm-ss-find.wm-ss-find > .ant-select.ant-select > .ant-select-selector, .wm-ss-find.wm-ss-find .ant-input { font-size: inherit; }
+.wm-ss-find.wm-ss-find > .ant-select.ant-select > .ant-select-selector { padding-inline: 6px 21px; cursor: pointer; }
+.wm-ss-find.wm-ss-find > .ant-select-single.ant-select-single :is(.ant-select-selection-item, .ant-select-selection-placeholder) { padding-inline-end: 0; }
+.wm-ss-find.wm-ss-find > .ant-select > .ant-select-arrow { inset-inline-end: 7px; }
+.wm-ss-find.wm-ss-find > .ant-select > .ant-select-clear { background: none; }
+/* 找会话的那一格：没打字时不给「清除」留地方，打了字它贴着右边 */
+.wm-ss-find.wm-ss-find > .ant-input-affix-wrapper { padding-inline-start: 6px; }
+.wm-ss-find.wm-ss-find .ant-input-suffix { margin-inline-start: -6px; }
+.wm-ss-find.wm-ss-find .ant-input-suffix:has(> .ant-input-clear-icon-hidden) { display: none; }
+/* 选中的来源不套标签的底色和边框 */
+.wm-ss-find.wm-ss-find > .ant-select-multiple.ant-select-multiple .ant-select-selection-placeholder { inset-inline: 0; }
+.wm-ss-find.wm-ss-find > .ant-select-multiple.ant-select-multiple .ant-select-selection-overflow { flex-wrap: nowrap; }
+.wm-ss-find.wm-ss-find > .ant-select-multiple.ant-select-multiple .ant-select-selection-overflow-item-rest { max-width: 100%; }
+.wm-ss-find.wm-ss-find > .ant-select-multiple.ant-select-multiple .ant-select-selection-overflow-item-suffix { margin-inline-start: -6px; }
+.wm-ss-find.wm-ss-find > .ant-select-multiple.ant-select-multiple .ant-select-selection-item { margin-inline: 0; padding: 0; border: 0; background: none; cursor: inherit; }
+.wm-ss-find.wm-ss-find > .ant-select-multiple.ant-select-multiple .ant-select-selection-item-content { display: flex; align-items: center; margin: 0; }
+.wm-harness-picked { min-width: 0; display: flex; align-items: center; gap: 2px; }
+.wm-harness-picked > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: var(--wm-font-weight-control); }
+.wm-harness-picked > i { flex: none; font-style: normal; }
+/* 下拉里每种前面一个勾选框，看得出能选几种；个数靠右对齐 */
+.wm-ss-source { display: flex; align-items: center; gap: var(--wm-space-2); }
+.wm-ss-source > .anticon { color: var(--wm-color-text-secondary); font-size: 16px; }
+.wm-ss-source > .anticon-check-square { color: var(--wm-color-primary); }
+.wm-ss-source > .wm-num { margin-left: auto; padding-left: var(--wm-space-3); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-body); }
 .wm-ss > .wm-top > .wm-top-actions { order: 3; gap: 6px; }
 .wm-ss .wm-top-actions > .ant-btn { padding-inline: 10px; }
 /* 来源用产品图标和文字，状态色仍只属于状态签。名称与机器分别排，机器名过长不会挤掉来源。 */
@@ -1716,20 +1736,20 @@ button.wm-ss-n:hover { box-shadow: inset 0 0 0 1px var(--wm-state); }
 .wm-ss-scroll { flex: 1; min-height: 0; overflow: auto; padding-bottom: var(--wm-space-3); }
 .wm-ss-scroll ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--wm-space-1); margin: 0; padding: 0 var(--wm-space-3); list-style: none; }
 .wm-ss-scroll > p { margin: 0; padding: var(--wm-space-2) var(--wm-space-3); }
-.wm-ss-part { box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: var(--wm-space-2); min-height: 32px; padding: 0 var(--wm-space-3); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body-sm); }
+.wm-ss-part { box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: var(--wm-space-2); min-height: 36px; padding: var(--wm-space-1) var(--wm-space-3) 0; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body-sm); }
 .wm-ss-part > h2 { display: inline-flex; align-items: center; gap: var(--wm-space-2); margin: 0; font-size: inherit; font-weight: var(--wm-font-weight-body-strong); }
 /* 收成一行的那一段留着折叠的三角 */
 summary.wm-ss-part { display: list-item; min-height: 0; padding-block: var(--wm-space-2); list-style-position: inside; }
 details > div.wm-ss-part { min-height: 0; padding-top: 0; }
 /* 1366×768 下，两行字的卡片也要放得下六张完整的 */
-.wm-ss-row { display: flex; flex-direction: column; width: 100%; padding: 2px 10px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.wm-ss-row { display: flex; flex-direction: column; width: 100%; padding: 3px 10px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
 button.wm-ss-row { cursor: pointer; }
 .wm-ss-row:focus-visible { outline-offset: -3px; }
 .wm-ss-do { display: flex; gap: var(--wm-space-2); padding: 0 10px 6px; }
 .wm-ss-out { display: flex; align-items: center; padding-right: var(--wm-space-3); }
 .wm-ss-out > div { flex: 1; min-width: 0; }
 /* 名字至少留 6 个汉字宽；宽度吃紧时先让时间、再让「盯着」折到第二行，避免把名字挤没。 */
-.wm-ss-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--wm-space-1); line-height: 1.35; }
+.wm-ss-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--wm-space-1); }
 .wm-ss-name b { order: 1; flex: 1 1 6.5em; min-width: min(100%, 6.5em); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--wm-font-weight-body-strong); }
 .wm-ss-name .wm-ss-sign { order: 2; padding-inline: 6px; }
 .wm-ss-watch-tag { order: 3; flex: none; display: inline-flex; align-items: center; padding: 1px 5px; border: 1px solid var(--wm-color-primary); border-radius: var(--wm-radius-sm); background: var(--wm-color-primary-subtle); color: var(--wm-color-primary); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-caption-strong); line-height: 18px; white-space: nowrap; }
@@ -1737,9 +1757,8 @@ button.wm-ss-row { cursor: pointer; }
 [data-tone=plain] .wm-ss-name b { color: var(--wm-color-text-secondary); font-weight: var(--wm-font-weight-body); }
 .wm-ss-quiet { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); overflow-wrap: anywhere; }
 .wm-ss-quiet > b { color: var(--wm-state-ink); font-weight: var(--wm-font-weight-body-strong); }
-.wm-state-card .wm-session-origin .wm-harness { font-size: var(--wm-font-size-caption); line-height: 1.35; }
-.wm-state-card .wm-ss-quiet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.35; }
-.wm-ss-ask, .wm-ss-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--wm-font-size-body-sm); line-height: 1.35; }
+.wm-state-card .wm-ss-quiet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wm-ss-ask, .wm-ss-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--wm-font-size-body-sm); line-height: 1.5; }
 .wm-ss-ask > .wm-ss-n { vertical-align: top; }
 .wm-ss-ask { color: var(--wm-color-warning-text); font-size: var(--wm-font-size-body); font-weight: var(--wm-font-weight-body-strong); }
 :is(.wm-ss-ask, .wm-ss-said) i { margin-left: var(--wm-space-2); color: var(--wm-color-text-secondary); font-style: normal; }
@@ -1770,6 +1789,7 @@ button.wm-ss-row { cursor: pointer; }
 .wm-ss-acts .ant-btn { flex: none; white-space: nowrap; }
 /* 窄双栏：按钮只占第一行，第二行可以一直写到右边。更窄时把状态签移到按钮下方。 */
 @media (min-width: 992px) and (max-width: 1199px) {
+  .wm-ss-find { --wm-mark-size: 14px; font-size: var(--wm-font-size-caption); }
   .wm-ss-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-2); }
   /* 件数按钮独占一列，32px 点击范围不与第一排操作重叠。 */
   .wm-ss-head:has(> .wm-ss-n) { grid-template-columns: auto minmax(0, 1fr) auto auto; }
