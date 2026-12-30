@@ -6,7 +6,8 @@
  */
 import assert from 'node:assert/strict';
 import { asksText, due, follow, lostSeqs, newer, NOTHING, noteSaid, parseAsks, recall, settles, stillOpen, watched, withAsks } from '../web/src/owner-asks.ts';
-import { allRows, letAsk, letGo, needsOf, noteReplied, PHRASES, stillAsked, withSeen } from '../web/src/sessions-view.ts';
+import { allRows, answerable, letAsk, letGo, needsOf, noteReplied, PHRASES, stillAsked, withSeen } from '../web/src/sessions-view.ts';
+import { askIn } from '../web/src/closing-view.ts';
 import { replyText } from '../web/src/todo-view.ts';
 
 let passed = 0, failed = 0;
@@ -205,6 +206,24 @@ test('别的电脑上的，清单写的时刻和记录里的可能差一点：�
   // 不是同一句、差得远的、DSH 自己的会话，都照记录里的时刻
   const kept = (x) => watched(undefined, x, whole, NOW).open.map((a) => a.at);
   assert.deepEqual([kept(away(said(BUY, at(9) + 300))), kept(away(said(STOP, at(9, 1)))), kept(row(said(STOP, at(9) + 300)))], [[at(9)], [at(9)], [at(9)]]);
+});
+
+test('列着三件、有两件它另外记着：从头跟着看也只剩第三件，那两件办了、收走了也不回来；别的电脑上的，时刻差一点也还是一张', () => {
+  const THREE = '三件要你定：\n1. 三号泵今晚停两小时。同意就回「今晚停」\n2. 四号泵的保养往后挪。同意就回「周五做」\n3. 巡检报告发给班组长。同意就回「发给他们」';
+  const waiting = ['三号泵今晚停两小时，停不停？建议停。', '四号泵的保养往后挪到周五，行不行？建议挪。'].map((what) => ({ what, since: at(9) })), page = { events: [he(1, at(8), '都看一下'), it(2, at(9), THREE)], whole: true };
+  const list = (time, more) => ({ asks: { ...answerable(askIn(THREE), THREE), at: time }, said: { text: THREE, at: time }, ...more }), third = list(0).asks.replies[2].says;
+  const left = (r, w) => needsOf(withAsks(r, w, NONE, NOW), NOW).filter((n) => n.kind === 'asks').map((n) => [n.ask, n.replies.length, n.past]);
+  const away = (more) => row({ harness: 'claude-code', machine: { id: 'm', name: '合成 Mac', seen_at: NOW }, ...more });
+  for (const [r, time] of [[row, at(9)], [away, at(9) + 300]]) {
+    const now = r({ at: at(9), ...list(time, { waiting }) }), w = watched(undefined, now, page, NOW);
+    assert.deepEqual([w.open.map((a) => [a.replies.length, a.part, a.at]), left(now, w), left(r({ at: at(9), ...list(time) }), w)], [[[1, true, time]], [[third, 1, undefined]], [[third, 1, undefined]]]);
+    // 它又说了别的，那张单子成了以前问的：也只有第三件
+    assert.deepEqual(left(r({ at: at(11), waiting }), w), [[third, 1, true]]);
+  }
+  // 还没从头看过它：照清单上那句摆，也只摆第三件；全都记着的，那张单子整张不要
+  assert.deepEqual(left(row(list(at(9), { waiting })), undefined), [[third, 1, undefined]]);
+  const all = [...waiting, { what: '巡检报告发给班组长，发不发？建议发。', since: at(9) }];
+  assert.deepEqual([watched(undefined, row({ at: at(9), ...list(at(9), { waiting: all }) }), page, NOW).open, left(row(list(at(9), { waiting: all })), undefined)], [[], []]);
 });
 
 console.log('五、存在他自己浏览器里的');

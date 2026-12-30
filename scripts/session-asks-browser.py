@@ -7,6 +7,7 @@
   · 刷新以后照样，头一句说的就是对的数；浏览器里只记编号和时刻，照着编号读回来，不从头翻；
   · 在它的窗口里：那几件摆在最上面，看得到它那时说的；点了回答只放进输入框；他自己说了一句，以前问的都算答过，马上收走；
   · 一张单子列着几件、每件各有建议的，一件一个按钮，字一样也只勾一件；要他亲手办的写「我弄好了」，窗口里那排现成的话也跟着换；
+  · 列着的几件里，有几件它另外记着、各有自己一张的：不摆两遍，单子上只剩别的那几件；
   · 昨天以前问的、没写期限的收成一行「早先没答的 N 件」，不算进件数；点开才列，在原处能答；「都不用管了」一下全收，点错了能撤回；
   · 他在别处答了的、它自己说不用定了的，也跟着撤；「不用管了」只收那一件，点错了能撤回，刷新也不回来；
   · 别的电脑上的一次只看一个，读不到的过一分钟再试；
@@ -145,6 +146,14 @@ def walk(p):
     check('答一件走一件：发出去的写明答的是哪一件，剩下的还在；只剩一件了，按钮摆在下面', sent and rest and then and until(pg, lambda: title(pg, STORE) == [THREE[2]]) and acts(pg, STORE) == [BEST, '去回话', '不用管了'], [since(n), rest, then, title(pg, STORE), acts(pg, STORE)])
     phrase = lambda: pg.get_by_test_id('session-phrases').get_by_role('button').all_inner_texts()[:2]; item(pg, NIGHT).get_by_role('link', name='去回话', exact=True).click(); until(pg, lambda: opened(pg, NIGHT) and phrase() != []); first = phrase(); put = lambda what: (pg.get_by_test_id('session-phrases').get_by_role('button', name=what).click(), until(pg, lambda: box(pg).inner_text().strip().endswith(what)), box(pg).inner_text().strip())[2]; draft = [put(DONE), put('接着做'), put(DONE)]; n = heard(); out(pg).click(); sent = until(pg, lambda: since(n) == [[DONE, 1, '041']])
     talk((41, 'it', '核过了，登录是好的，采集接着跑。')); look(pg); check('在它的窗口里，那排现成的话头一句也是「我弄好了」：点了先放进输入框，换点别的一句就换掉；发出去，它核过了，又换回平常那几句', first == [DONE, '接着做'] and draft == [DONE, '接着做', DONE] and sent and until(pg, lambda: phrase() == [BEST, '接着做']) and not pg.errors, [first, draft, since(n), phrase(), pg.errors]); pg.context.close(); talk((42, 'they', '货架也拆。', 'user'), (42, 'it', '好，月底前拆。'))
+
+    # —— 列着的几件里，有两件它另外记着、各有自己的一张：办公室电脑的窗口里那个 ——
+    WALL, FAR = '装配图校对', 'claude-code:c4'; OWN = ['二号柜要不要换一把新锁？推荐换：旧锁上个月卡了两回。', '门禁的登录过期了，领用单传不上去，请你去值班室点一下登录。']
+    SAYS = f'等你定的三件，每件都附了建议：\n\n{THREE[0]}\n   - 建议：换。\n{THREE[1]}\n   - 建议：你有空时去点一下登录。\n{THREE[2]}'; talk((FAR, 'they', '库房还差哪几件？', 'user'), (FAR, 'it', SAYS)); since_then = time.time() * 1000 + clock[0]
+    notes = lambda *own: ctl(away={'can': ['read', 'say'], 'said': {'text': SAYS, 'at': since_then}, 'mtimeMs': since_then, 'waiting': [{'what': what, 'since': since_then} for what in own]}, heard=True)
+    notes(*OWN); pg = page(cfg['owner']); home(pg); cards = lambda: sorted(title(pg, WALL)); up = until(pg, lambda: cards() == sorted([*OWN, THREE[2]]), 9000); shown = [cards(), item(pg, WALL).get_by_test_id('todo-matters').count(), len(set(total(pg)))]
+    notes(); look(pg); left = until(pg, lambda: cards() == [THREE[2]]); pg.reload(); land(pg); look(pg)
+    check('列着三件、有两件它另外记着的：一件只摆一张，单子上只剩第三件；记着的那两件收走了，列着的也不再冒出来', up and shown[1:] == [0, 1] and left and not pg.errors, [shown, left, cards(), pg.errors]); pg.context.close(); ctl(away=None)
 
     # —— 读得省：别的电脑上的一次一个，读不到的过一分钟再试 ——
     talk((105, 'they', '第七章译到哪了？', 'user'), (105, 'it', '第七章译完了。\n\n图上的英文标注留不留？'), (105, 'they', relay('第八章的原稿到了。'), 'a2a-relay'), (105, 'it', '第八章的原稿存好了。')); ctl(mute=105, away={}, heard=True); pg = page(cfg['owner']); late, go = [], []

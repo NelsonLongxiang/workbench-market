@@ -73,7 +73,8 @@ const outsideOf = (v: unknown): JsonObject[] => (object(v) && Array.isArray(v.go
 /** 等属主到那台的页面上点「允许」的。名字是来要的那边自己报的，只当文字；link 只收那台上的路径。认不出是哪一种的也列出来 */
 const clicksOf = (v: unknown[]): JsonObject[] => v.slice(0, 50).flatMap((x) => {
   if (!object(x) || typeof x.id !== 'string' || !/^[\x21-\x7e]{1,200}$/.test(x.id) || typeof x.link !== 'string' || !/^\/(?![/\\])[\x21-\x7e]{1,500}$/.test(x.link)) return [];
-  const scope = Array.isArray(x.scope) ? x.scope.slice(0, 20).flatMap((s) => clip(s, 40) ?? []) : [];
+  // 带台名的那种最长 41 个字（desk.ask: 加 32）：截短了，写出来的就是另一台
+  const scope = Array.isArray(x.scope) ? x.scope.slice(0, 20).flatMap((s) => clip(s, 64) ?? []) : [];
   return [{
     id: x.id, kind: clip(x.kind, 40), name: clip(x.name, 80), code: clip(x.code, 20), link: x.link, since: instant(x.since), until: instant(x.until),
     ...(Number.isSafeInteger(x.days) && (x.days as number) > 0 ? { days: x.days } : {}), ...(scope.length ? { scope } : {}),

@@ -193,6 +193,12 @@ test('等他点「允许」的：名字当普通文字，短码摆在旁边；�
   assert.deepEqual([clickTitle({ kind: 'host', name: '合成机器' }), clickLines({ kind: 'host' })], ['「合成机器」想和这台配对', ['到那台的页面上先核对指纹，对得上才点「允许」']]);
   assert.deepEqual([clickTitle({ kind: 'later' }), clickLines({ kind: 'later' })], ['「有一个程序」在等你点「允许」', []]);
 });
+test('只能替同事问一个接待台的：写明是哪一台、看得到什么；没写台名的、台名不合规矩的照原样，不把别的字说成台名；认不得的权限不拿去查别的东西', () => {
+  const says = (scope, days) => clickLines({ kind: 'terminal', scope: [scope], days })[0], longest = '0'.repeat(31) + 'z';
+  assert.equal(says('desk.ask:spare-parts-2', 365), '它要的权限：替同事问接待台「spare-parts-2」，只看同事发来的那一页和使用说明，管 365 天');
+  assert.equal(says(`desk.ask:${longest}`), `它要的权限：替同事问接待台「${longest}」，只看同事发来的那一页和使用说明`);
+  for (const raw of ['desk.ask', 'desk.ask:', `desk.ask:${longest}z`, 'desk.ask:Spare', 'desk.ask:备件', 'desk.ask:a b', 'desk.ask:a\n', 'desk.ask:a」，什么都能看', 'x.desk.ask:a', 'deskxask:a', 'constructor', '__proto__', 'toString']) assert.equal(says(raw), `它要的权限：${raw}`, raw);
+});
 
 test('一段里写着好几件的，题目说有几件；一件有几样回法的，写的还是那一件；题目上不带期限', () => {
   const [stop, wait, move] = [{ text: '停', says: '1. 三号泵今晚停。', or: true }, { text: '先不停', says: '1. 三号泵今晚停。', or: true }, { text: '周五做', says: '2. 四号泵往后挪。' }];

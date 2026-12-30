@@ -326,6 +326,18 @@ const unclear = (ask: string): boolean => mute(ask) || pairs(ask).size < 4;
 /** 另外记着的一件，是不是就是它问的这一句。自己说得清的单比它；太短的、只写着什么情形回什么的，连着它前面说的一起比，它自己也得沾上边：「三号泵停过了。备件订哪家？」问的不是三号泵 */
 export const isIt = ({ ask, about }: Pick<Ask, 'ask' | 'about'>, what: string): boolean => (same(ask, what) && !(about && unclear(ask)))
   || (!!about && (mute(ask) ? isAbout(about, what) : alike(ask, what).share >= .4 && same(`${about} ${ask}`, what)));
+/** 写着的号，另加三位以上的数：「3105 台」。日期、钟点、小数里的不算 */
+const numbersOf = (text: string): string[] => [...idsOf(text), ...(text.match(/(?<![\d.,:：/-])\d{3,}(?![\d.,:：/-])/g) ?? [])];
+/** 写着这一天没有：「12-30」「12 月 30 日」 */
+const onDay = (text: string, at: number): boolean => { const d = new Date(at); return [...text.matchAll(/(?<!\d)(\d{1,2}) ?[-/月] ?(\d{1,2})(?!\d)/g)].some(([, m, day]) => +m === d.getMonth() + 1 && +day === d.getDate()); };
+/** 列着的一件说的是什么事：「同意就回「删」」这样只教他怎么回的一句不算 */
+const pointOf = (says: string): string => sentences(says).filter((s) => !thinly(s)).join('');
+/** 列着的几件（says）里，哪几件另外有自己的一张（named：写的是什么、到几时为止）。一张一张找：说的就是它的；一件都不像的，写着同一个号、又同一天到期，只有一件这样的才算——同一个台上两件事都今天到期，说不准是哪一件 */
+export const haveOwn = (says: Iterable<string>, named: readonly { what: string; until?: number }[]): Set<string> => new Set(named.flatMap(({ what, until }) => {
+  const each = [...new Set(says)], like = each.filter((s) => isIt({ ask: pointOf(s) }, what)), ids = numbersOf(what);
+  const due = like.length || !until ? [] : each.filter((s) => onDay(s, until) && numbersOf(s).some((id) => ids.includes(id)));
+  return due.length === 1 ? due : like;
+}));
 /** 前后两次问的是不是同一件。单看说不出是哪一件的，连着它前面说的那句一起比 */
 export const sameAsk = (a: Pick<Ask, 'ask' | 'about'>, b: Pick<Ask, 'ask' | 'about'>): boolean => {
   const says = ({ ask, about }: Pick<Ask, 'ask' | 'about'>) => (about && unclear(ask) ? `${about} ${ask}` : ask);

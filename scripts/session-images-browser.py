@@ -102,7 +102,7 @@ def walk(p):
 
     pg = mk_page(cfg['owner'], 1366, 768)
 
-    # —— 1) 收不了图的会话（DSH 无 image 与 Codex 无 image）：不出选图按钮，粘贴和拖拽均提示「这个会话收不了图」 ——
+    # —— 1) 收不了图的会话（DSH 无 image 与 Codex 无 image）：不出选图按钮，粘贴和拖拽都写明收不了图，Codex 写出是它 ——
     pg.goto(M + '/sessions?s=' + urllib.parse.quote(CODEX_NO_IMG))
     said_el(pg).first.wait_for()
     check('无 can.image 的 Codex：不出现选图按钮',
@@ -110,8 +110,8 @@ def walk(p):
           T(pg, 'session-image-pick').count())
 
     dispatch_paste(pg, 'shot.png', 'image/png', PNG_B64)
-    check('无 can.image 粘贴截图：显示「这个会话收不了图」且不入暂存',
-          until(pg, lambda: '这个会话收不了图' in pg.locator('[data-testid="session-conversation"]').inner_text() and T(pg, 'session-image-draft').count() == 0),
+    check('无 can.image 的 Codex 粘贴截图：显示「Codex 收不了图」且不入暂存',
+          until(pg, lambda: 'Codex 收不了图' in pg.locator('[data-testid="session-conversation"]').inner_text() and T(pg, 'session-image-draft').count() == 0),
           pg.locator('[data-testid="session-conversation"]').inner_text())
 
     # 切到另一个同样无 can.image 的 DSH 会话测拖拽

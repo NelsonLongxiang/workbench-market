@@ -98,15 +98,19 @@ export function dueText(until: number, now = Date.now()): string {
   return `${day(until) === day(now) ? '今天' : day(until) === day(now + 86_400_000) ? '明天' : `${d.getMonth() + 1}月${d.getDate()}日`} ${clock} 前`;
 }
 
-/** 那台给出去的权限，写成人看得懂的；没见过的照原样 */
-const SCOPES: Record<string, string> = {
-  '*': '没有限定，大多数事都能替你做', 'session.list': '看会话清单', 'session.read': '看会话内容', 'session.prompt': '替你说话', 'session.stop': '停会话', 'session.owner-voice': '用你本人的名义说话',
-  'session.files': '看会话目录里的文件', 'session.queue': '看排着的话、撤回', 'session.reset': '重置会话', 'session.model': '换模型', 'team.read': '看团队', 'decision.decide': '替你决卡',
-};
+/** 那台给出去的权限，写成人看得懂的 */
+const SCOPES = new Map([
+  ['*', '没有限定，大多数事都能替你做'], ['state.read', '看这台宿主的状态，什么都改不了'], ['session.list', '看会话清单'], ['session.report', '报告它那台机器上的会话在做什么'], ['session.read', '看会话内容'], ['session.prompt', '替你说话'], ['session.stop', '停会话'],
+  ['session.owner-voice', '用你本人的名义说话'], ['session.owner-deputy', '替你向会话发话，写明是谁代发的'], ['session.files', '看会话目录里的文件'], ['session.handed', '看会话亲手交给你的文件，放在哪都行'], ['session.queue', '看排着的话、撤回'], ['session.reset', '重置会话'], ['session.model', '换模型'],
+  ['member.accept', '开关团队成员接不接活'], ['team.read', '看团队'], ['decision.decide', '替你决卡'], ['deliverable.score', '给交付物打分'], ['lesson.read', '看会话的体会'],
+  ['builder.read', '看组队顾问的对话和蓝图'], ['builder.request', '向组队顾问提需求'], ['builder.review', '给待批的蓝图写评审结论'], ['builder.withdraw', '撤回它自己要来的待批蓝图'],
+]);
+/** 只能问一个接待台的那种，台名写在后面；这一句和那台「允许」页上的一字不差，他两边对得上。没见过的照原样 */
+const scopeText = (scope: string): string => { const desk = /^desk\.ask:([a-z0-9-]{1,32})$/.exec(scope)?.[1]; return desk ? `替同事问接待台「${desk}」，只看同事发来的那一页和使用说明` : SCOPES.get(scope) ?? scope; };
 /** 等他点「允许」的一件：谁想做什么。名字是对方自己报的，只当文字，短码摆在它旁边；认不出是哪一种的，照实说在等他点 */
 export const clickTitle = ({ kind, name = '有一个程序', code }: Click): string => `「${name}」${code ? `（短码 ${code}）` : ''}${kind === 'terminal' ? '想替你在这台上办事' : kind === 'host' ? '想和这台配对' : '在等你点「允许」'}`;
 /** 点之前看清的几样 */
 export const clickLines = ({ kind, code, scope, days }: Click): string[] => [
   code ? '短码和它自己那边显示的一样，才点「允许」' : kind === 'host' ? '到那台的页面上先核对指纹，对得上才点「允许」' : '',
-  [scope?.length ? `它要的权限：${scope.map((s) => SCOPES[s] ?? s).join('、')}` : '', days ? `管 ${days} 天` : ''].filter(Boolean).join('，'),
+  [scope?.length ? `它要的权限：${scope.map(scopeText).join('、')}` : '', days ? `管 ${days} 天` : ''].filter(Boolean).join('，'),
 ].filter(Boolean);

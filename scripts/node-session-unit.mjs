@@ -138,6 +138,12 @@ await test('排着的那句几时看得到：那台说了就照它说的；没�
   }
   start(STEERED); assert.equal((await done(sessionChannel('peer_a', fresh('antigravity:synthetic-1')).act(say('接着做', 'steer'), live()))).data, '送到了，它已经读到。');
 });
+await test('收不了图的：认编号，写中文；不照抄那台答的英文。Codex 是哪个会话都收不了，写出是它', async () => {
+  for (const [id, words] of [['codex:synthetic-1', 'Codex 收不了图'], [WINDOW, '这个会话收不了图']]) {
+    start([409, { ok: false, code: 'no-images', error: 'images are not supported' }]);
+    const got = await done(sessionChannel('peer_a', fresh(id)).act({ ...say('看这张图', 'steer'), images: ['r1'] }, live())); assert.deepEqual([got.ok, got.text], [false, words], id);
+  }
+});
 await test('旧版没说几时看得到的 Codex、Pi Web，写它们自己的话：进了哪个队、几时处理', async () => {
   for (const [harness, answer, words, more] of [['codex', QUEUED, '已进入 Codex 队列。如果会话已关闭，下次打开时处理。', { queued: true }], ['pi-web', QUEUED, '已排队，当前一轮结束后处理。', { queued: true }], ['pi-web', STEERED, '送到了，它已经读到。'], ['codex', STEERED, '送到了，它已经读到。']]) {
     start(answer);
