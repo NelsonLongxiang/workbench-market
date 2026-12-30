@@ -53,7 +53,7 @@ export function flowQuestions(entries: Map<string, Listing>) {
   });
 }
 
-function currentDefinition(card: MarketCard, d?: SopDefinition) {
+export function currentDefinition(card: MarketCard, d?: SopDefinition) {
   return d && card.sop && d.slug === card.sop.slug && d.version === card.sop.version && d.active_version === d.version
     && d.status === 'published' && Array.isArray(d.steps) ? d : undefined;
 }

@@ -223,14 +223,14 @@ export function fmtBig(v: string | number): string {
 
 export const knowledgeTreeApi = {
   getState: () => kreq<KnowledgeTreeStateResponse>('/api/knowledge-tree/state'),
-  getTree: (params: { q?: string; depth?: number; meta_domain_id?: string; include_withdrawn?: boolean } = {}) => {
+  getTree: (params: { q?: string; depth?: number; meta_domain_id?: string; include_withdrawn?: boolean } = {}, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
     if (params.q) qs.set('q', params.q);
     if (params.depth !== undefined) qs.set('depth', String(params.depth));
     if (params.meta_domain_id) qs.set('meta_domain_id', params.meta_domain_id);
     if (params.include_withdrawn) qs.set('include_withdrawn', '1');
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return kreq<KnowledgeTreeResponse>(`/api/knowledge-tree/tree${suffix}`);
+    return kreq<KnowledgeTreeResponse>(`/api/knowledge-tree/tree${suffix}`, { signal });
   },
   getRings: () => kreq<KnowledgeRingsResponse>('/api/knowledge-tree/rings'),
   previewBranch: (parentId: number) => kreq<BranchPreview>(`/api/knowledge-tree/preview?parent_id=${encodeURIComponent(String(parentId))}`),

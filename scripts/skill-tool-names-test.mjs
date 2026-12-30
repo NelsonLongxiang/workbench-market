@@ -23,6 +23,7 @@ const NOT_TOOLS = new Map([
   ['view_version', '报告绑定和冻结来源的视图版本响应字段，不是工具名（#1113）'],
   ['view_sha256', '报告绑定和冻结来源的视图描述摘要响应字段，不是工具名（#1113）'],
   ['workbench_id', '数据视图台对应的市场台号（GET /api/bench-views 的字段）'],
+  ['workbench_ids', '流程图节点引用的工作台登记号列表（server/src/sop-process.ts 的字段）'],
   ['result_ref', '大结果的引用：工具结果太大时应答里的字段（{ id, url, sha256, bytes, expires_at }），见 wm-capability-access'],
   ['result_id', 'wm-capability-access 例子里的占位 {{result_id}}：换成上一步 result_ref.id'],
   ['report_scope', 'access_request 的报告治理授权范围字段（server/src/mcp-tools.ts），不是工具名'],

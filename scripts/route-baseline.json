@@ -410,6 +410,7 @@
       "title": "合成·基线卡片 · 工作台市场",
       "heading": "工作台市场/合成·基线卡片",
       "testids": [
+        "asset-links-bench",
         "nav-/",
         "nav-/access",
         "nav-/areas",

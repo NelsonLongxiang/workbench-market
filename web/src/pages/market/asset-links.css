@@ -1,0 +1,37 @@
+.wm-assets-trigger.ant-btn {
+  min-height: 32px;
+  height: auto;
+  padding-inline: var(--wm-space-1);
+}
+.wm-assets {
+  display: grid;
+  gap: var(--wm-space-3);
+  padding: var(--wm-space-1);
+  overflow-wrap: anywhere;
+}
+.wm-assets-group {
+  min-width: 0;
+  border: 1px solid var(--wm-color-border);
+  border-radius: var(--wm-radius-md);
+}
+.wm-assets-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wm-space-1) var(--wm-space-4);
+  padding: var(--wm-space-2) var(--wm-space-3);
+}
+.wm-assets table { border-collapse: collapse; table-layout: fixed; width: 100%; }
+.wm-assets th, .wm-assets td {
+  text-align: left;
+  padding: var(--wm-space-2) var(--wm-space-3);
+  border-top: 1px solid var(--wm-color-border);
+}
+.wm-assets th { color: var(--wm-color-text-secondary); background: var(--wm-color-row-hover); }
+.wm-assets th:first-child { width: 39%; }
+.wm-assets th:last-child { width: 26%; }
+.wm-assets-current { color: var(--wm-color-text); font-weight: 600; }
+.wm-assets a.wm-tap { white-space: normal; max-width: 100%; }
+.wm-assets a:focus-visible { outline: 2px solid var(--wm-color-focus); }
+.wm-assets tbody tr:hover { background: var(--wm-color-row-hover); }

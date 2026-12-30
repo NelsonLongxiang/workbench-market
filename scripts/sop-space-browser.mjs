@@ -34,6 +34,8 @@ try {
   for (;;) { try { if ((await fetch(base + '/api/health')).ok) break; } catch {} if (Date.now() > end) throw new Error('server not ready'); await new Promise((x) => setTimeout(x, 250)); }
   const yaml = 'title: 机柜验收\ncode: RK-01\nsteps:\n  - key: pos\n    title: 机位确认\n    body: <p>STEP-BODY-HTML</p>\n  - key: torque\n    title: 扭矩复核\n  - key: selftest\n    title: 通电自检\n';
   const item = { input: '安装单', rule: '核对清单', output: '检查记录' };
+  const station = await api('POST', '/api/workbenches', {
+    name: '现场验收台', url: base + '/api/health?fixture=station', type: 'web', description: '核对设备安装与机位。' });
   const processMap = {
     schema_version: 1, goal: '确认设备可以交付', note: '按同一版清单复核',
     catalog: {
@@ -42,13 +44,13 @@ try {
     },
     business: [
       { ...item, key: 'scope', title: '明确范围', input: '使用方提交的设备清单和安装要求', owner: '设备主管', after: [] },
-      { ...item, key: 'mount', title: '检查安装', after: ['scope'], method: '分项核对' },
+      { ...item, key: 'mount', title: '检查安装', after: ['scope'], method: '分项核对', workbench_ids: [station.id] },
       { ...item, key: 'power', title: '检查供电', after: ['scope'] },
       { ...item, key: 'accept', title: '接收确认', after: ['mount', 'power'], pending: '接收人待确认',
         rule: '使用方核对安装与供电记录后签收', output: '签收凭据', owner: '使用方' },
     ],
     work: [
-      { ...item, key: 'pos', after: [], business: ['scope', 'mount'], on_failure: '先更正机位',
+      { ...item, key: 'pos', after: [], business: ['scope', 'mount'], on_failure: '先更正机位', workbench_ids: [station.id],
         input: '安装班组派发的机位检查单', method: '分项核对', owner: '安装员' },
       { ...item, key: 'torque', after: ['pos'], business: ['mount'], method: '读数 <b>按原件</b>' },
       { ...item, key: 'selftest', after: ['pos', 'torque'], business: ['power'], owner: '检查员',
