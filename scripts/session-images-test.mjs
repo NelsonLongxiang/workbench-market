@@ -241,11 +241,22 @@ try {
   const upCodex = await upload({ node: pNew, session: CODEX, request_id: 'up-cx' }, PNG, { viewer: OWNER, headers: { 'content-type': 'image/png' } });
   check('Codex 传图原样返回「Codex 收不了图」', upCodex.status === 409 && upCodex.json?.code === 'no-images' && upCodex.json?.error === 'Codex 收不了图', upCodex);
 
+  const promptsBeforeCodex = nNew.requests.filter((r) => r.path === '/__dsh_a2a/user/session/prompt').length;
   const sendCodex = await srv.call('POST', '/api/node-sessions/messages', {
     viewer: OWNER,
     body: { node: pNew, session: CODEX, action: 'steer', text: '', images: [upPng.json.image], own: true, request_id: 'send-cx-img' },
   });
-  check('Codex 带图发话拒 409 no-images', sendCodex.status === 409 && sendCodex.json?.code === 'no-images', sendCodex);
+  const promptsAfterCodex = nNew.requests.filter((r) => r.path === '/__dsh_a2a/user/session/prompt').length;
+  check('清单未报 image 的窗口会话（Codex）带图发话：市场自拒 409 no-images 且 0 次 prompt 转到节点', sendCodex.status === 409 && sendCodex.json?.code === 'no-images' && promptsAfterCodex === promptsBeforeCodex, { sendCodex, promptsBeforeCodex, promptsAfterCodex });
+
+  // 0.8.42 节点上未报 image 的 Pi Web 窗口会话带图发话：市场同样自行拒 409 no-images，一次都不转到节点 prompt
+  const promptsBefore42 = n0842.requests.filter((r) => r.path === '/__dsh_a2a/user/session/prompt').length;
+  const sendPi42 = await srv.call('POST', '/api/node-sessions/messages', {
+    viewer: OWNER,
+    body: { node: p0842, session: PI_WEB, action: 'steer', text: '', images: [upPng.json.image], own: true, request_id: 'send-pi42-img' },
+  });
+  const promptsAfter42 = n0842.requests.filter((r) => r.path === '/__dsh_a2a/user/session/prompt').length;
+  check('0.8.42 未报 image 的 Pi Web 窗口会话带图发话：市场自拒 409 no-images 且 0 次 prompt 转到节点', sendPi42.status === 409 && sendPi42.json?.code === 'no-images' && promptsAfter42 === promptsBefore42, { sendPi42, promptsBefore42, promptsAfter42 });
 
   // 8. 隐私与零落库：图字节与哨兵绝不进 SQLite，也绝不进服务端 stdout/stderr 日志
   const rows = srv.db.prepare('SELECT request_id, text FROM session_owner_says').all();
