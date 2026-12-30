@@ -14,6 +14,12 @@ export function pageLink(link: unknown): string | null {
   return PAGE_SEGMENTS.includes(seg) ? link : null;
 }
 
+/** 这个地址是哪一页：只给固定的页名（首段，「/」叫 home），后面的编号、参数都不带；扩展自己的页认不出，不给 */
+export function pageKind(pathname: string): string | undefined {
+  const seg = pathname.split('/')[1];
+  return !seg ? 'home' : PAGE_SEGMENTS.includes(seg) ? seg : undefined;
+}
+
 /** 条目没给可用的链接时去哪办：按来源给缺省的站内页面；实在没有页面的写一句去哪办。认不出的来源返回空 */
 const FALLBACK: Record<string, { link?: string; text?: string }> = {
   'relation-proposals': { link: '/team' },

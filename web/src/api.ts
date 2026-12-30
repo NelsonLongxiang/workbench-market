@@ -1,5 +1,6 @@
 import type { TableContext } from './bench-table-view';
 import type { HealthBuildInfo } from './build-info';
+import type { StallReport } from './page-stalls';
 
 export function getReportReviewInvitation(id: string, signal: AbortSignal): Promise<Response> {
   return fetch('/api/report-governance/review-invites/' + encodeURIComponent(id), { signal });
@@ -261,6 +262,11 @@ export const listCockpitsShared = (): Promise<Cockpit[]> => shared('cockpits', (
 export async function readShellHtml(signal: AbortSignal) {
   const r = await fetch('/', { cache: 'no-store', credentials: 'same-origin', redirect: 'error', headers: { Accept: 'text/html' }, signal });
   return r.ok && r.headers.get('content-type')?.startsWith('text/html') ? r.text() : null;
+}
+
+/** 报这一页卡了多久（page-stalls.ts）。build 是这个网页自己的入口文件，市场拿它认是不是现在这一版。报不上就算了：不提示、不重试，也不当成登录失效 */
+export function postPageStall(build: string, report: StallReport): void {
+  void fetch('/api/health/page-stalls', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ build, ...report }) }).catch(() => {});
 }
 
 /** can：服务端按这个人算好的能做什么（create_cockpit 建驾驶舱，remember_knowledge 把拍板记成经验，#745） */

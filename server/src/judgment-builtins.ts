@@ -42,6 +42,7 @@ export const ANONYMOUS_ACTIONS: readonly string[] = [
   'cockpit.read',
   'cookie.list',
   'design-token.read',
+  'health.page-stall', // 网页自己报各页卡顿：只收固定页名和毫秒数（登录门开着时它在前面先挡）
   'health.read',
   'health.ready',
   'login.form', // 登录方式的站内表单页：给还没登录的人看，凭核心签的 state（state 不对 400）
@@ -162,6 +163,7 @@ export const BUILTINS: readonly BuiltinIdentity[] = [
       'grant.revoke',
       'grant.revoke-migration',
       'grant.submit',
+      'health.page-stall',
       'health.read',
       'health.ready',
       'judgment.report',

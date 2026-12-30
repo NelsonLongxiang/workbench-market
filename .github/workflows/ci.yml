@@ -685,6 +685,8 @@ jobs:
         run: node scripts/work-items-ui-unit.mjs
       - name: 站内页面路径单测（卡片上只把站内真有的页面做成链接·路由表和 App.tsx 一致；单列一步）
         run: node scripts/page-paths-unit.mjs
+      - name: 各页卡顿单测（网页怎么量、怎么报·市场只收固定页名和毫秒数·旧版网页不混进来；单列一步）
+        run: node scripts/page-stalls-unit.mjs
       - name: #1108 第一步 Cordis 客户端外壳前置单测（纯数据路由清单、/apps 隔离、client-cordis-compatibility 版本/peer/混装自检；单列一步）
         run: node scripts/cordis-shell-step1-unit.mjs
       - name: #1108 对话框试点单测（对话框做成 Cordis 客户端插件·槽贡献、呈现 store、重复不留半截、身份世代切换关闭、撤销后不作数；单列一步）

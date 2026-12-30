@@ -1,7 +1,7 @@
 {
   "domain": "health",
-  "what": "健康与就绪：GET /api/health（只回缓存的 LayerFS 结果，不触发探测）、GET /api/health/ready（配了 LayerFS 就探，不健康 503），共 2 条路由，公开。response 是搬之前录下来的，由 scripts/route-replay-test.mjs --record 写入，不手改。",
-  "routes": ["GET /api/health", "GET /api/health/ready"],
+  "what": "健康与就绪：GET /api/health（只回缓存的 LayerFS 结果，不触发探测）、GET /api/health/ready（配了 LayerFS 就探，不健康 503），公开；POST /api/health/page-stalls（各页卡顿，网页自己报，登录的人都能报），共 3 条路由。response 是搬之前录下来的，由 scripts/route-replay-test.mjs --record 写入，不手改。",
+  "routes": ["GET /api/health", "GET /api/health/ready", "POST /api/health/page-stalls"],
   "exempt": [
     { "route": "GET /api/health", "class": "unauthorized", "why": "健康检查公开（登录门开着也公开，部署探活用）", "shown_by": "gated/gated-health" },
     { "route": "GET /api/health", "class": "invalid", "why": "不读请求里的任何东西", "shown_by": "open/health" },
@@ -144,6 +144,7 @@
                 "refused": { "since": "YYYY-MM-DDThh:mm:ss.fffZ", "counts": {} }
               },
               "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null },
+              "page_stalls": { "older": 0, "pages": {} },
               "redis": { "ok": false, "configured": false, "latencyMs": null, "error": "unconfigured" },
               "redis_configured": false,
               "redis_last_error": null
@@ -405,6 +406,7 @@
                 "refused": { "since": "YYYY-MM-DDThh:mm:ss.fffZ", "counts": {} }
               },
               "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null },
+              "page_stalls": { "older": 0, "pages": {} },
               "redis": { "ok": false, "configured": false, "latencyMs": null, "error": "unconfigured" },
               "redis_configured": false,
               "redis_last_error": null
@@ -543,6 +545,7 @@
                 "roster": { "since": "YYYY-MM-DDThh:mm:ss.fffZ", "outcomes": {}, "sources": { "sources": 0, "stalest_received_at": null, "stale_15m": 0 } }
               },
               "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null },
+              "page_stalls": { "older": 0, "pages": {} },
               "redis": { "ok": false, "configured": false, "latencyMs": null, "error": "unconfigured" },
               "redis_configured": false,
               "redis_last_error": null,
@@ -673,6 +676,172 @@
               },
               "work_items_backfill": { "state": "done", "version": 11, "phase": "full", "cursor": 0, "batches": 1, "events": 0, "from": 0 },
               "redis": { "ok": false, "configured": false, "latencyMs": null, "error": "unconfigured" }
+            }
+          }
+        },
+        {
+          "id": "page-stall-older",
+          "route": "POST /api/health/page-stalls",
+          "class": "normal",
+          "what": "旧版网页报来的（入口文件不是现在发出去的那一个）：收下，不回正文，只数个数",
+          "request": {
+            "method": "POST",
+            "path": "/api/health/page-stalls",
+            "headers": { "x-forwarded-for": "198.51.100.7" },
+            "json": { "build": "/assets/index-OldOld12.js", "page": "sessions", "open": { "fresh": true, "total": 420, "longest": 180 } }
+          },
+          "response": { "status": 204, "type": "", "headers": { "vary": "Origin", "x-powered-by": "Express" }, "body": "" }
+        },
+        {
+          "id": "page-stall-elsewhere",
+          "route": "POST /api/health/page-stalls",
+          "class": "invalid",
+          "what": "不是固定的页名：400，不写是哪个",
+          "request": { "method": "POST", "path": "/api/health/page-stalls", "headers": {}, "json": { "build": "/assets/index-OldOld12.js", "page": "/sessions?s=synthetic", "open": { "fresh": true, "total": 420, "longest": 180 } } },
+          "response": { "status": 400, "type": "application/json; charset=utf-8", "headers": { "content-length": "45", "etag": "W/\"2d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "只收固定的页名和毫秒数" } }
+        },
+        {
+          "id": "page-stall-words",
+          "route": "POST /api/health/page-stalls",
+          "class": "invalid",
+          "what": "毫秒数写成了字：400",
+          "request": { "method": "POST", "path": "/api/health/page-stalls", "headers": {}, "json": { "build": "/assets/index-OldOld12.js", "page": "sessions", "open": { "fresh": true, "total": "420", "longest": 180 } } },
+          "response": { "status": 400, "type": "application/json; charset=utf-8", "headers": { "content-length": "45", "etag": "W/\"2d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" }, "body": { "error": "只收固定的页名和毫秒数" } }
+        },
+        {
+          "id": "health-after-stalls",
+          "route": "GET /api/health",
+          "class": "normal",
+          "what": "匿名读回：旧版的只有个数，乱报的一条都不留",
+          "vary": { "uptime_s": 100000, "$header:content-length": "random", "$header:etag": "random" },
+          "request": { "method": "GET", "path": "/api/health", "headers": { "x-forwarded-for": "198.51.100.7" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "<每个实例随机·string·5>", "etag": "<每个实例随机·string·36>", "vary": "Origin, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "service": "workbench-market-server",
+              "version": "dev",
+              "uptime_s": 0,
+              "login_gate": "off",
+              "self_probe": {
+                "passed": true,
+                "failed": [],
+                "at": "YYYY-MM-DDThh:mm:ss.fffZ",
+                "rows": [
+                  { "id": "market.mcp.initialize", "surface": "market", "method": "POST", "path": "/mcp", "verdict": "warn", "status": null, "reason": "gateway-explicitly-off" },
+                  { "id": "market.mcp.tools-list", "surface": "market", "method": "POST", "path": "/mcp", "verdict": "warn", "status": null, "reason": "gateway-explicitly-off" },
+                  { "id": "market.browser-workbench-write", "surface": "market", "method": "POST", "path": "/api/workbenches", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.invalid-write-control", "surface": "market", "method": "POST", "path": "/api/workbenches", "verdict": "pass", "status": 400, "reason": null },
+                  { "id": "market.workbench-access-validate", "surface": "market", "method": "POST", "path": "/api/workbenches", "verdict": "pass", "status": 400, "reason": null },
+                  { "id": "control.admin-read", "surface": "control", "method": "GET", "path": "/api/mcp/sessions", "verdict": "skip", "status": null, "reason": "control-disabled" },
+                  { "id": "market.principals.admin-read", "surface": "market", "method": "GET", "path": "/api/principals", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.local-accounts.admin-read", "surface": "market", "method": "GET", "path": "/api/local-accounts", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.owner-personal-token.anonymous-issue", "surface": "market", "method": "POST", "path": "/api/owner/personal-tokens", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.local-accounts.approve-anonymous", "surface": "market", "method": "POST", "path": "/api/local-accounts/selfprobe/approve", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.work-items.creator-decision-anonymous", "surface": "market", "method": "POST", "path": "/api/work-items/wi_selfprobe/decision", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.attention.answer-anonymous", "surface": "market", "method": "POST", "path": "/api/attention/answer", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.work-items.creator-withdraw-anonymous", "surface": "market", "method": "POST", "path": "/api/work-items/wi_selfprobe/withdraw", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.work-items.lead-release-anonymous", "surface": "market", "method": "POST", "path": "/api/work-items/wi_selfprobe/release", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.work-items.verify-bench-anonymous", "surface": "market", "method": "POST", "path": "/api/work-items/wi_selfprobe/verify/bench", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.work-items.seat-reply-anonymous", "surface": "market", "method": "POST", "path": "/api/work-items/wi_selfprobe/messages/1/reply", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.work-items.list-anonymous", "surface": "market", "method": "GET", "path": "/api/work-items", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.tasks.anonymous", "surface": "market", "method": "GET", "path": "/api/tasks", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.work-items.arrange-anonymous", "surface": "market", "method": "POST", "path": "/api/work-items", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.work-items.seat-ask-answer-anonymous", "surface": "market", "method": "POST", "path": "/api/work-items/wi_selfprobe/asks/1/answer", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.cockpits.anonymous-write", "surface": "market", "method": "PUT", "path": "/api/cockpits/999999999", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.work-items.attachment-upload-anonymous", "surface": "market", "method": "PUT", "path": "/api/work-items/attachments/selfprobe.txt", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.work-items.due-set-anonymous", "surface": "market", "method": "POST", "path": "/api/work-items/wi_selfprobe/due", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.work-items.priority-set-anonymous", "surface": "market", "method": "POST", "path": "/api/work-items/wi_selfprobe/priority", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.work-items.verify-anonymous-read", "surface": "market", "method": "GET", "path": "/api/work-items/wi_selfprobe/verify", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.work-items.verify-spec-no-session", "surface": "market", "method": "POST", "path": "/api/work-items/wi_selfprobe/verify/spec", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.work-items.verify-confirm-no-session", "surface": "market", "method": "POST", "path": "/api/work-items/wi_selfprobe/verify/spec/wivb_000000000000000000/confirm", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.work-items.verify-manifest-no-session", "surface": "market", "method": "POST", "path": "/api/work-items/wi_selfprobe/verify/manifests", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.export.reveal-anonymous", "surface": "market", "method": "GET", "path": "/api/export?reveal=1", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.areas.anonymous-create", "surface": "market", "method": "POST", "path": "/api/areas", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.areas.anonymous-spec-set", "surface": "market", "method": "POST", "path": "/api/areas/wm-self-probe/specs", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.areas.anonymous-read", "surface": "market", "method": "GET", "path": "/api/areas", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.area-access.anonymous-approve", "surface": "market", "method": "POST", "path": "/api/areas/wm-self-probe/access-requests/1/approve", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.mcp-rest.foreign-page-plain-text", "surface": "market", "method": "POST", "path": "/api/mcp-rest/tools/access_info", "verdict": "pass", "status": 415, "reason": null },
+                  { "id": "market.mcp-responsibility.anonymous-confirm", "surface": "market", "method": "POST", "path": "/api/mcp/responsibilities/1/confirm", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.report-dimensions.anonymous-create", "surface": "market", "method": "POST", "path": "/api/report-dimensions", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.report-dimensions.anonymous-template-add", "surface": "market", "method": "POST", "path": "/api/report-dimensions/wm-self-probe/templates", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.report-dimensions.anonymous-read", "surface": "market", "method": "GET", "path": "/api/report-dimensions", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.departments.gone", "surface": "market", "method": "DELETE", "path": "/api/departments/wm-self-probe", "verdict": "pass", "status": 404, "reason": null },
+                  { "id": "market.bench-views.anonymous-read", "surface": "market", "method": "GET", "path": "/api/bench-views", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.bench-views.var-render-anonymous", "surface": "market", "method": "GET", "path": "/api/bench-views/wm-self-probe/render?var=wm-self-probe", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.bench-views.table-export-anonymous", "surface": "market", "method": "POST", "path": "/api/bench-views/wm-self-probe/table/export", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.bench-views.report-image-anonymous", "surface": "market", "method": "GET", "path": "/api/bench-views/wm-self-probe/image?u=photos%2Fwm-self-probe.png&report=1", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.bench-views.table-row-anonymous", "surface": "market", "method": "POST", "path": "/api/bench-views/wm-self-probe/table/row", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.bench-views.report-generate-anonymous", "surface": "market", "method": "POST", "path": "/api/bench-views/wm-self-probe/reports", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.bench-views.anonymous-write", "surface": "market", "method": "POST", "path": "/api/bench-views", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.bench-views.anonymous-stop-report", "surface": "market", "method": "POST", "path": "/api/bench-views/wm-self-probe/reports/probe/binding/stop", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.bench-views.anonymous-dataset-description", "surface": "market", "method": "PUT", "path": "/api/bench-views/wm-self-probe/datasets/probe/description", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.report-governance.anonymous-confirm", "surface": "market", "method": "POST", "path": "/api/report-governance/inbox/p-1/confirm", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.report-governance.anonymous-dimension-propose", "surface": "market", "method": "POST", "path": "/api/report-governance/proposals", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.report-governance.anonymous-template-publish", "surface": "market", "method": "POST", "path": "/api/report-governance/proposals", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.report-governance.anonymous-dimension-activate", "surface": "market", "method": "POST", "path": "/api/report-governance/proposals", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.report-governance.anonymous-open-review-invite", "surface": "market", "method": "GET", "path": "/api/report-governance/review-invites/i-1", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.grants.admin-read", "surface": "market", "method": "GET", "path": "/api/grants", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.knowledge.anonymous-read", "surface": "market", "method": "GET", "path": "/api/knowledge", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.knowledge.remember-anonymous", "surface": "market", "method": "POST", "path": "/api/knowledge/remember", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.knowledge.project-depts-anonymous-write", "surface": "market", "method": "PUT", "path": "/api/knowledge/project-depts", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.knowledge-tree.anonymous-read", "surface": "market", "method": "GET", "path": "/api/knowledge-tree/state", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.knowledge-tree.meta-anonymous-write", "surface": "market", "method": "PUT", "path": "/api/knowledge-tree/meta", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.grants.approve-anonymous", "surface": "market", "method": "POST", "path": "/api/grants/1/approve", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.teams.reassign-anonymous", "surface": "market", "method": "POST", "path": "/api/teams/reassign", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.a2a-decision-card.decide-anonymous", "surface": "market", "method": "POST", "path": "/api/a2a/decision-cards/decide", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.teams.seat-session-anonymous", "surface": "market", "method": "POST", "path": "/api/teams/seat-session", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.node-sessions.anonymous-read", "surface": "market", "method": "GET", "path": "/api/node-sessions", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.node-sessions.owner-voice-anonymous", "surface": "market", "method": "POST", "path": "/api/node-sessions/messages", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.node-sessions.drafts-anonymous", "surface": "market", "method": "GET", "path": "/api/node-sessions/drafts", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.node-sessions.files-anonymous", "surface": "market", "method": "GET", "path": "/api/node-sessions/file?node=peer_0&session=selfprobe:1&path=a", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.node-sessions.says-anonymous", "surface": "market", "method": "GET", "path": "/api/node-sessions/says", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.node-sessions.open-anonymous", "surface": "market", "method": "POST", "path": "/api/node-sessions/open", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.node-sessions.model-anonymous", "surface": "market", "method": "POST", "path": "/api/node-sessions/model", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.node-sessions.rename-anonymous", "surface": "market", "method": "POST", "path": "/api/node-sessions/rename", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.node-sessions.watch-anonymous", "surface": "market", "method": "POST", "path": "/api/node-sessions/watch", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.node-sessions.watch-rounds-anonymous", "surface": "market", "method": "GET", "path": "/api/node-sessions/watch-rounds", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.node-sessions.permit-anonymous", "surface": "market", "method": "POST", "path": "/api/node-sessions/permits", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.teams.conversation-decision-anonymous", "surface": "market", "method": "POST", "path": "/api/teams/seat-session", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.app-data.anonymous-read", "surface": "market", "method": "GET", "path": "/api/apps/wm-self-probe/data", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.workbench-vars.anonymous-read-missing", "surface": "market", "method": "GET", "path": "/api/workbenches/999999999999/vars", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.sop-run.anonymous-write", "surface": "market", "method": "PUT", "path": "/api/sop/runs/999999999", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.sop-run.anonymous-void", "surface": "market", "method": "POST", "path": "/api/sop/runs/999999999/void", "verdict": "pass", "status": 403, "reason": null },
+                  { "id": "market.mcp-rest.ticket-upload-forged", "surface": "market", "method": "PUT", "path": "/api/mcp-rest/uploads/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "verdict": "pass", "status": 404, "reason": null },
+                  { "id": "market.mcp-rest.ticket-download-forged", "surface": "market", "method": "GET", "path": "/api/mcp-rest/downloads/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "verdict": "pass", "status": 404, "reason": null },
+                  { "id": "market.a2a-seat-token.forged", "surface": "market", "method": "POST", "path": "/api/a2a/seat-token", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.login-flow.unsigned-event", "surface": "market", "method": "POST", "path": "/login/feishu/events", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.login-flow.oidc-unsigned-event", "surface": "market", "method": "POST", "path": "/login/oidc/events", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.a2a-decision-card.unsigned", "surface": "market", "method": "POST", "path": "/a2a/direct", "verdict": "pass", "status": 401, "reason": null },
+                  { "id": "market.login-flow.forged-callback", "surface": "market", "method": "GET", "path": "/login/feishu/callback?state=wm-self-probe-forged-state-000000000000000&code=x", "verdict": "pass", "status": 400, "reason": null },
+                  { "id": "market.login-flow.oidc-forged-callback", "surface": "market", "method": "GET", "path": "/login/oidc/callback?state=wm-self-probe-forged-state-000000000000000&code=x", "verdict": "pass", "status": 400, "reason": null },
+                  { "id": "market.node-sessions.indexed-text", "surface": "market", "method": "CHECK", "path": "/api/node-sessions/messages", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.portal.forward-strips-market-auth", "surface": "market", "method": "CHECK", "path": "/go/*", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.portal.session-id-stripped", "surface": "market", "method": "CHECK", "path": "/go/*", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.portal.failure-hides-target", "surface": "market", "method": "CHECK", "path": "/go/*", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.login-session.upstream-sealed", "surface": "market", "method": "LOCAL", "path": "market_sessions.upstream_sealed", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.login-session.renewal-bounded", "surface": "market", "method": "LOCAL", "path": "market_sessions.expires_at", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.db.append-only-guarded", "surface": "market", "method": "LOCAL", "path": "db.append-only-triggers", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.authored-pattern.time-limited", "surface": "market", "method": "LOCAL", "path": "time-limit.within", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
+                ]
+              },
+              "work_items_backfill": { "state": "done" },
+              "a2a": {
+                "inbound": { "signature": "accept", "body_signature": "accept" },
+                "outbound": { "origin_claim_v1": "on" },
+                "card": { "ttl_s": 162000 },
+                "idempotency": { "store": "sqlite", "window_s": 1800 },
+                "outbox": { "receipts": { "counts": {}, "oldest_pending_s": null, "recent_delay_s": { "samples": 0, "median": null, "max": null } }, "events": { "counts": {} }, "followup_receipts": { "pending": 0, "max_attempts": 0 } },
+                "refused": { "since": "YYYY-MM-DDThh:mm:ss.fffZ", "counts": {} }
+              },
+              "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null },
+              "page_stalls": { "older": 1, "pages": {} },
+              "redis": { "ok": false, "configured": false, "latencyMs": null, "error": "unconfigured" },
+              "redis_configured": false,
+              "redis_last_error": null
             }
           }
         }
@@ -814,6 +983,7 @@
                 "refused": { "since": "YYYY-MM-DDThh:mm:ss.fffZ", "counts": {} }
               },
               "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null },
+              "page_stalls": { "older": 0, "pages": {} },
               "redis": { "ok": false, "configured": false, "latencyMs": null, "error": "unconfigured" },
               "redis_configured": false,
               "redis_last_error": null
@@ -1075,6 +1245,7 @@
                 "refused": { "since": "YYYY-MM-DDThh:mm:ss.fffZ", "counts": {} }
               },
               "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null },
+              "page_stalls": { "older": 0, "pages": {} },
               "redis": { "ok": false, "configured": false, "latencyMs": null, "error": "unconfigured" },
               "redis_configured": false,
               "redis_last_error": null
@@ -1231,6 +1402,7 @@
                 "refused": { "since": "YYYY-MM-DDThh:mm:ss.fffZ", "counts": { "sig:absent": 2 } }
               },
               "identity_source": { "asked": 0, "timeouts": 0, "failed": 0, "shared": 0, "negative_hits": 0, "last_ms": null, "last_failed_at": null },
+              "page_stalls": { "older": 0, "pages": {} },
               "redis": { "ok": false, "configured": false, "latencyMs": null, "error": "unconfigured" },
               "redis_configured": false,
               "redis_last_error": null
@@ -1373,6 +1545,24 @@
               "work_items_backfill": { "state": "done" },
               "redis": { "ok": false, "configured": false, "latencyMs": null, "error": "unconfigured" }
             }
+          }
+        },
+        {
+          "id": "gated-page-stall",
+          "route": "POST /api/health/page-stalls",
+          "class": "unauthorized",
+          "what": "登录门开着：没登录的报不进来，401",
+          "request": {
+            "method": "POST",
+            "path": "/api/health/page-stalls",
+            "headers": { "x-forwarded-for": "198.51.100.7" },
+            "json": { "build": "/assets/index-OldOld12.js", "page": "sessions", "open": { "fresh": true, "total": 420, "longest": 180 } }
+          },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "no-store", "content-length": "114", "etag": "W/\"72-<指纹>\"", "x-powered-by": "Express", "x-wm-login-required": "1" },
+            "body": { "error": "login_required", "message": "需要登录：用站内账号或管理员口令登录", "login_url": "/login" }
           }
         }
       ]

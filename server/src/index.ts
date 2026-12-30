@@ -566,7 +566,7 @@ app.use((req, res, next) => {
 // 控制面（/api/mcp/*、/api/sops/*/bindings 等）照旧收口。没有这条，远程节点浏览器提交表单会 403。
 // 「关注」的答复入口（L20）：管理层、负责人看得到卡片也要能答。路由内核同源，能不能答由条目的来源判（转给原路由的照样再过这道门）
 // 阶段七：节点宿主来换席位令牌（/api/a2a/seat-token）是远程来的写，路由内按钉住的节点公钥验签、核名册、限频，不认口令
-const REMOTE_ALLOW_EXACT = new Set(['/mcp', '/.well-known/agent-card.json', '/a2a/direct', '/api/auth/login', '/api/auth/logout', '/api/attention/answer', '/api/a2a/seat-token']); // 登录/登出自带同源门与限频
+const REMOTE_ALLOW_EXACT = new Set(['/mcp', '/.well-known/agent-card.json', '/a2a/direct', '/api/auth/login', '/api/auth/logout', '/api/attention/answer', '/api/a2a/seat-token', '/api/health/page-stalls']); // 登录/登出自带同源门与限频；page-stalls 是登录的人的网页自己报卡顿，只收固定页名和毫秒数
 // ---------- 端点命中计数（总工程师 B 类单：采纳监测 instrumentation）----------
 // 必须挂在所有业务路由之前（Express 按注册序匹配，路由先响应则后续 use 不再执行）
 app.use(endpointStatsMiddleware());
@@ -3099,7 +3099,7 @@ function healthBase(req?: express.Request): Record<string, unknown> {
   const outbound = outboundStatus(Boolean(req && adminTokenCheck(req.headers['x-admin-token'] as string | undefined)));
   return { ok: true, service: 'workbench-market-server', ...buildInfo, uptime_s: Math.round(process.uptime()), login_gate: loginGate.mode, ...(workItems ? { work_items: workItems } : {}), ...(outbound ? { outbound } : {}), self_probe: startupSecurity.snapshot(), work_items_backfill: backfill };
 }
-registerHealthRoutes(http, { healthBase, layerfsProbeCached, layerfsReadiness, A2A_DIRECT_SIG, A2A_DIRECT_SIG_BODY, adminRead: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined) });
+registerHealthRoutes(http, { healthBase, layerfsProbeCached, layerfsReadiness, A2A_DIRECT_SIG, A2A_DIRECT_SIG_BODY, adminRead: (req) => adminTokenCheck(req.headers['x-admin-token'] as string | undefined), currentBuild: (build) => existsSync(join(webDist, 'index.html')) && shellHtml().includes(`src="${build}"`) });
 // 没有任何主体持有管理层授予：团队没有负责人时，等过目的事项没人能代办放行。只告警、不拒绝启动（存量差异清单 L21）
 try {
   if (managementGrantHolders() === 0) console.warn('[work-items] 注意：当前没有任何主体持有管理层授予；团队没有负责人时，等过目的事项没人能代办放行。上线前确认至少一人有管理层授予');
@@ -4703,17 +4703,20 @@ app.use('/api/mcp-rest', mcpRestUnknown);
 const webDist = join(here, '..', '..', 'web', 'dist');
 // #292 M1：index.html 按面注入 <meta name="wm-surface">（market/control）与另一面的地址，前端据此分流管理入口
 let indexHtmlCache: { mtimeMs: number; html: string } | null = null;
-function sendSurfaceIndex(req: express.Request, res: express.Response): void {
+function shellHtml(): string {
   const file = join(webDist, 'index.html');
   const mtimeMs = statSync(file).mtimeMs;
   if (!indexHtmlCache || indexHtmlCache.mtimeMs !== mtimeMs) indexHtmlCache = { mtimeMs, html: readFileSync(file, 'utf8') };
+  return indexHtmlCache.html;
+}
+function sendSurfaceIndex(req: express.Request, res: express.Response): void {
   const attr = (v: string | null) => (v ?? '').replace(/[&"<>]/g, (c) => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' }[c]!));
   const meta = `<meta name="wm-surface" content="${surfaceOf(req) === 'control' ? 'control' : 'market'}">`
     + `<meta name="wm-control-url" content="${attr(surfaceUrl(req, 'control'))}"><meta name="wm-market-url" content="${attr(surfaceUrl(req, 'market'))}">`
     // 接了 OA 共享切换器（OA_APPS_REGISTRY_URL）：业务面的页面据此在侧栏插切换器的样式和脚本（web/src/components/OaSwitcherMount.tsx）
     + (surfaceOf(req) === 'market' && oaSwitcherOn() ? '<meta name="wm-oa-switcher" content="on">' : '');
   res.setHeader('Cache-Control', 'no-cache');
-  res.type('html').send(indexHtmlCache.html.replace(/<head([^>]*)>/i, (m) => m + meta));
+  res.type('html').send(shellHtml().replace(/<head([^>]*)>/i, (m) => m + meta));
 }
 if (existsSync(webDist)) {
   app.use('/assets', ...webAssets(join(webDist, 'assets'))); // 带内容指纹的构建产物：留一年、压缩了传

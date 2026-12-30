@@ -88,11 +88,11 @@ const routeAst=ts.createSourceFile('health.ts',routeSource,ts.ScriptTarget.Lates
 const route=routeAst.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='registerHealthRoutes');
 assert(route);
 const neverConnects=fixture();
-const ctx={config:{layerfs:true},a2aHealth:()=>({}),identity:()=>({sourceStats:()=>({})}),redisHealthSignal:()=>neverConnects.api.redisHealthSignal(),redisPingProbe:()=>neverConnects.api.redisPingProbe(50)};
+const ctx={config:{layerfs:true},a2aHealth:()=>({}),identity:()=>({sourceStats:()=>({})}),pageStalls:()=>({}),redisHealthSignal:()=>neverConnects.api.redisHealthSignal(),redisPingProbe:()=>neverConnects.api.redisPingProbe(50)};
 vm.createContext(ctx);
 vm.runInContext(ts.transpile(route.getText(routeAst).replace('export ',''),{target:ts.ScriptTarget.ES2022})+';this.register=registerHealthRoutes;',ctx);
 const handlers=new Map(); let ready='healthy', checksOfLayerFS=0;
-ctx.register({get:(path,_decl,handler)=>handlers.set(path,handler)},{healthBase:()=>({ok:true}),layerfsProbeCached:()=>({status:'unreachable'}),layerfsReadiness:async()=>{checksOfLayerFS++;return ready;},adminRead:()=>false});
+ctx.register({get:(path,_decl,handler)=>handlers.set(path,handler),post(){}},{healthBase:()=>({ok:true}),layerfsProbeCached:()=>({status:'unreachable'}),layerfsReadiness:async()=>{checksOfLayerFS++;return ready;},adminRead:()=>false});
 async function call(path){let status=200;let body;const res={set(){},vary(){},status(n){status=n;return this;},json(x){body=x;}};await handlers.get(path)({},res);return{status,body};}
 const health=await call('/api/health');
 check('Redis down leaves HTTP, top-level ok and cached LayerFS alone, exposing redis object',health.status===200&&health.body.ok===true&&health.body.layerfs==='unreachable'&&health.body.redis?.ok===false&&health.body.redis?.error==='connection_error'&&checksOfLayerFS===0);
