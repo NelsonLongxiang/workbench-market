@@ -168,6 +168,8 @@ function rowOf(raw: unknown, tells = false, withStats = false): JsonObject | nul
     ...(memory ? { memory } : {}),
     // here 只给第 76 批上线前就开着、一直没刷新的页面看：没有它，那种页面会说哪个都打不开。2026-12-29 起去掉
     can, here: own, why: clip(raw.why, 40), machine, ...(waiting.length ? { waiting } : {}),
+    // 额度用完停下的，那一家说了几时恢复（0.8.47 起）
+    ...(raw.why === 'limit' && instant(raw.until) ? { until: instant(raw.until) } : {}),
     // 上一轮是怎么断的，只给代号；宿主的原话节点也不给
     ...(own
       ? { failed: object(raw.failed) ? clip(raw.failed.code, 64) : undefined, goal: goal ?? (tells ? null : undefined), ...(cannot ? { cannot } : {}) }

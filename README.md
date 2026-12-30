@@ -290,7 +290,7 @@ POST             /api/vault/generate|strength   生成密码或口令短语 / �
 GET              /api/vault/health|history      安全体检（复用项不回明文）/ 活动记录（新→旧 200 条）
 GET              /api/export                    全量导出（缺省掩码；?reveal=1 取真值要完整管理员：口令、管理员登录或 owner 授予，浏览器来的要同源，否则 403；只持 admin 授予的系统管理员也 403）
 POST             /api/import?mode=merge|replace 导入
-GET              /api/health                    存活：版本与运行时长（配了 LayerFS 时回缓存的上次就绪结果；带 `redis` 只读 PING 探活项；`a2a` 块：入站签名开关的生效值、名片有效期、幂等窗口、出站积压与回执时长、拒收计数——只有计数，查无 SOP 与没有绑定并成 `not-found` 一个桶，计数进程内、重启清零；`page_stalls`：各页打开和停留时主线程卡多久，全景和会话页还有等了多久才看得到内容，读法见 docs/09 的 9.4）
+GET              /api/health                    存活：版本与运行时长（配了 LayerFS 时回缓存的上次就绪结果；带 `redis` 只读 PING 探活项；`a2a` 块：入站签名开关的生效值、名片有效期、幂等窗口、出站积压与回执时长、拒收计数——只有计数，查无 SOP 与没有绑定并成 `not-found` 一个桶，计数进程内、重启清零；`page_stalls`：各页打开和停留时主线程卡多久，全景和会话页还有等了多久才看得到内容，会话页另给清单几时读齐、每个会话停在哪几时看清，读法见 docs/09 的 9.4）
 POST             /api/health/page-stalls        网页自己报各页卡顿（登录的人打开哪一页就报哪一页；只收固定页名和毫秒数，不落库、不记是谁）
 GET              /api/health/ready              就绪：含 `redis` 只读 PING 探活项与 LayerFS 探测（结果缓存 10 秒），LayerFS 不健康 503
 ```

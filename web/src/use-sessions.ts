@@ -12,7 +12,7 @@ import type { Choice } from './choice-view';
 import { getChoice, getDrafts, getNodes, getSessions, getTail } from './node-session';
 import type { Watching } from './owner-asks';
 import type { SessionProblem } from './seat-session';
-import { allRows, MARKS_KEY, marksText, near, newMarks, parseMarks, seenTo, tellsAsks, withAnswered, withChoice, withDrafts, withLive, withTail, worthAsk, worthLook, worthScan, type Live, type Looked, type Marks, type NodeList, type NodeRow, type Row, type SessionRow, type SessionWatch, type Tail } from './sessions-view';
+import { allRows, lookFirst, MARKS_KEY, marksText, near, newMarks, parseMarks, seenTo, tellsAsks, withAnswered, withChoice, withDrafts, withLive, withTail, worthAsk, worthLook, worthScan, type Live, type Looked, type Marks, type NodeList, type NodeRow, type Row, type SessionRow, type SessionWatch, type Tail } from './sessions-view';
 import { takenOut } from './todo-send';
 import { inOrder, isOlder, sideTodos, type Placed } from './todo-view';
 import { useAsks } from './use-asks';
@@ -22,8 +22,8 @@ import { useRepeat } from './use-repeat';
 type Found = Record<string, Tail & Looked & { again?: number; fresh?: true }>;
 /** list：等他发的草稿、请他办的事；asked：几时去问的 */
 export interface Drafts { list: readonly Placed[]; asked: number }
-/** 离开一页时留给下一页的。read：往前翻过的，各翻到清单的哪一刻；asks：问过他的几件跟到哪了；clear：清单在那一页摆出来过 */
-interface Kept { who: string; lists: NodeList[]; drafts: Drafts | null; found: Found; read: ReadonlyMap<string, number>; asks: Watching; clear: boolean }
+/** 离开一页时留给下一页的。read：往前翻过的，各翻到清单的哪一刻；asks：问过他的几件跟到哪了；began：从哪一刻等起；clear：清单在那一页摆出来过；whole：每个停在哪都看清过 */
+interface Kept { who: string; lists: NodeList[]; drafts: Drafts | null; found: Found; read: ReadonlyMap<string, number>; asks: Watching; began: number; clear: boolean; whole: boolean }
 const KEPT = 'sessions', SIDE = 'todo-side';
 /** 会话、草稿、配对这几样里要他动手的有几件，最近一次数的；一台都没接通、不是市场属主的，没有。换了人一起丢（web/src/api.ts 的 carry） */
 const watching = new Set<() => void>();
@@ -36,6 +36,8 @@ const sameNode = (a: NodeRow, b: NodeRow) => a.id === b.id && a.url === b.url &&
 const fill = (now: NodeList[] | null, kept: NodeList[]): NodeList[] => (now ? now.map((l) => (l.sessions === null && !l.problem ? { ...l, ...kept.find((k) => sameNode(k.node, l.node)), node: l.node } : l)) : kept);
 /** 头一次：各台的清单、停下来的停在哪都看清了再一起摆，哪台慢，最多等这么久。从真的开始读算起：开在后台的标签页不读，等他翻到这一页再数 */
 const PATIENCE = 2_500;
+/** 各台的清单都读齐了，会话页最多再等这么久就先摆：停在哪要一个个去会话里看，几十个看完常常不止两三秒。没看完的写明还有几个，看完了一起换 */
+const SOON = 600;
 
 /** 看到哪儿了、钉了哪几个；第三个是问清了是谁、读出来了没有。浏览器不让存，就只在这一页里记着。onWho：问清是谁的那一下，和读出来的一起摆 */
 function useMarks(on: boolean, onWho: (who: string) => void) {
@@ -82,16 +84,18 @@ function useLooks(rows: Row[], marks: Marks, reading: boolean, picked: string, r
   const stops = (r: Row) => worthLook(r, marks) && found[r.key]?.at !== r.at, asks = (r: Row) => !told(found, r) && worthAsk(r, found[r.key]);
   const latest = useRef({ rows, marks, reading, picked, stops, asks });
   latest.current = { rows, marks, reading, picked, stops, asks };
-  /** 正在看的几遍，各看到了什么。没看完就离开这一页的，看到的留给下一页（half），不从头再看 */
+  /** 正在看的几遍，各看到了什么。没看完就离开这一页的，看到的留给下一页（half），不从头再看；没看完清单就先摆了的，看到的先用上（flush） */
   const going = useRef(new Set<((all: Found) => Found)[]>());
   const half = useCallback((all: Found) => [...going.current].flat().reduce((now, add) => add(now), all), []);
-  /** 该看的看一遍，一起摆上去：清单只挪一次，不一个个往上冒 */
+  const apply = useCallback((got: ((all: Found) => Found)[]) => { const saw = got.splice(0); if (saw.length) setFound((all) => saw.reduce((now, add) => add(now), all)); }, []);
+  const flush = useCallback(() => going.current.forEach(apply), [apply]);
+  /** 该看的看一遍，一起摆上去：清单只挪一次，不一个个往上冒。先看你还没看过的、刚动过的 */
   const sweep = async (signal: AbortSignal, due: 'stops' | 'asks', look: (r: Row) => Promise<((all: Found) => Found) | null>) => {
     const asked = new Set<string>(), got: ((all: Found) => Found)[] = [], until = Date.now() + 1_500;
     going.current.add(got);
     const next = async () => {
       while (!signal.aborted) {
-        const r = latest.current.rows.find((x) => !asked.has(x.key) && (found[x.key]?.again ?? 0) < Date.now() && latest.current[due](x));
+        const r = lookFirst(latest.current.rows.filter((x) => !asked.has(x.key) && (found[x.key]?.again ?? 0) < Date.now() && latest.current[due](x)), latest.current.marks);
         // 别的机器的清单还在路上：等一等，一起看完再摆
         if (!r && latest.current.reading && Date.now() < until) { await new Promise((on) => { setTimeout(on, 50); }); continue; }
         if (!r) return;
@@ -103,7 +107,7 @@ function useLooks(rows: Row[], marks: Marks, reading: boolean, picked: string, r
     };
     await Promise.all(Array.from({ length: 6 }, next));
     going.current.delete(got);
-    if (got.length) setFound((all) => got.reduce((now, add) => add(now), all));
+    apply(got);
   };
   useRepeat((signal) => sweep(signal, 'stops', async (r) => {
     const answer = await getTail(r.node, r.id, signal, seenTo(latest.current.marks, r.key));
@@ -115,9 +119,9 @@ function useLooks(rows: Row[], marks: Marks, reading: boolean, picked: string, r
     const was = found[r.key]?.choice, answer = await getChoice(r.node, r.id, signal, was && !was.over ? was.at : undefined);
     return answer.ok ? (all) => (told(all, r) ? all : putChoice(all, r, answer.data)) : null;
   }), 1_000, rows.some((r) => asks(r) || (r.state === 'working' && near(r))));
-  /** 还有没看过第一遍的：停在哪、是不是在等他选 */
-  const first = (due: (r: Row) => boolean) => rows.some((r) => due(r) && !found[r.key]?.again);
-  const looking = first(stops), asking = first(asks);
+  /** 还有没看过第一遍的：停在哪、是不是在等他选；left：还剩几个 */
+  const first = (due: (r: Row) => boolean) => rows.filter((r) => due(r) && !found[r.key]?.again).length;
+  const looking = first(stops) > 0, asking = first(asks) > 0, left = first((r) => stops(r) || asks(r));
 
   /** 你上次看过以后动过的，往前多翻几页：有没有让你选过、过了时间没人答。连着每一步一起读，重得多，所以清单摆好了再在后面慢慢翻，一次两个，一个只翻一遍，没读到的过一分钟再试；
    *  以后一直读得到清单的，上面那样就看得见，隔了一阵没读到的再翻一遍 */
@@ -143,7 +147,7 @@ function useLooks(rows: Row[], marks: Marks, reading: boolean, picked: string, r
     return was && ((worthLook(r, marks) && saw?.at !== r.at) || chose) && !saw?.again && !saw?.fresh ? (was.name === r.name ? was : { ...was, name: r.name }) : withChoice(withTail(r, saw, marks), saw, marks);
   }), [rows, found, marks, picked]);
   useEffect(() => { shown.current = new Map(now.map((r) => [r.key, r])); }, [now]);
-  return { rows: now, looking, asking, note, noteChoice, forget, found, setFound, half };
+  return { rows: now, looking, asking, left, note, noteChoice, forget, found, setFound, half, flush };
 }
 
 /** on：该不该读，不是市场属主的一条请求都不发；pickOf：哪一个正在窗口里开着；live：窗口刚读到它在做什么 */
@@ -162,8 +166,10 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
     setFound((now) => ({ ...mine.found, ...now }));
     if (Date.now() - Math.max(0, ...mine.lists.map((l) => l.asked ?? 0)) < FRESH) {
       setLists((now) => fill(now, mine.lists)); setDrafts((now) => now ?? mine.drafts);
-      // 上一页摆出来过的，这一页接着摆，不从头再等一遍
+      // 上一页摆出来过的，这一页接着摆；等了一半的接着等，都不从头再等一遍
       if (mine.clear) clear.current = true;
+      if (mine.whole) whole.current = true;
+      setBegan(mine.began); if (Date.now() - mine.began >= PATIENCE) setLate(true);
     }
   });
 
@@ -177,11 +183,10 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
       return r.unavailable ? { node, sessions: null, problem: r.text, asked } : { ...l, problem: r.text };
     }));
   }, []);
-  const [began, setBegan] = useState(false), [late, setLate] = useState(false);
-  useEffect(() => { if (!began) return; const timer = setTimeout(() => setLate(true), PATIENCE); return () => clearTimeout(timer); }, [began]);
+  const [began, setBegan] = useState(0), [late, setLate] = useState(false), [soon, setSoon] = useState(false);
   /** 有哪几台、各台给没给哪几样委托，再各读各的。刚在那台上点过「允许」的，页面叫它马上再读一遍（nodesAgain） */
   const nodesAt = useRef(0), readNodes = useCallback(async (signal: AbortSignal) => {
-    setBegan(true);
+    setBegan((was) => was || Date.now());
     const asked = Date.now(), r = await getNodes(signal);
     if (signal.aborted || nodesAt.current > asked) return;
     nodesAt.current = asked;
@@ -222,13 +227,19 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
   /** 点了回答的、不用了的，先从单子上拿走 */
   const out = useSyncExternalStore(takenOut.subscribe, takenOut.get);
   const all = useMemo(() => (known ? allRows(lists ?? []).map((r) => withAnswered(withLive(r, live), out)) : []), [known, lists, live, out]);
-  const { rows: looked, looking, asking, note, noteChoice, forget, found, setFound, half } = useLooks(all, marks, reading, pickOf(all)?.key ?? '', read);
+  const { rows: looked, looking, asking, left, note, noteChoice, forget, found, setFound, half, flush } = useLooks(all, marks, reading, pickOf(all)?.key ?? '', read);
   const placed = useMemo(() => drafts && { ...drafts, list: drafts.list.filter((d) => !out.has(d.id)) }, [drafts, out]);
-  /** 都看清了再一起摆，免得刚摆上就换位置，手上正要点的跳走；摆出来过就一直摆着。begun：停在哪都看过第一遍了，以前问过的可以在后面慢慢补 */
-  const clear = useRef(false), begun = useRef(false), looks = late || (!reading && !looking && !asking);
-  if (looks) begun.current = true;
-  const { rows, begin, forget: unasked, all: asks, shown, recalling } = useAsks(useMemo(() => withDrafts(looked, placed?.list ?? []), [looked, placed]), marks, begun.current);
-  if (looks && (late || !recalling)) clear.current = true;
+  /** 都看清了再一起摆，免得刚摆上就换位置，手上正要点的跳走；摆出来过就一直摆着。whole：都看清了，settled：看清了，或者等够了；clear：清单读齐以后又等了一小会儿的，也先摆。
+   *  begun：停在哪都看过第一遍了，以前问过的可以在后面慢慢补 */
+  const clear = useRef(false), whole = useRef(false), begun = useRef(false), seen = !reading && !looking && !asking;
+  if (late || seen) begun.current = true;
+  const { rows, begin, forget: unasked, all: asks, shown, recalling, draw } = useAsks(useMemo(() => withDrafts(looked, placed?.list ?? []), [looked, placed]), marks, begun.current);
+  if (seen && !recalling) whole.current = true;
+  const settled = whole.current || late;
+  if (settled || soon) clear.current = true;
+  // 没看完就摆的那一下，已经看到的、认回来的一起用上
+  useEffect(() => { if (!began) return; const timer = setTimeout(() => { if (whole.current) return; flush(); draw(); setLate(true); }, Math.max(0, began + PATIENCE - Date.now())); return () => clearTimeout(timer); }, [began, flush, draw]);
+  useEffect(() => { if (reading) return; const timer = setTimeout(() => { if (clear.current) return; flush(); draw(); setSoon(true); }, SOON); return () => clearTimeout(timer); }, [reading, flush, draw]);
   /** 重置好了：在它的记录里看到的、它问过的、清单上写着的最后一句，都是原来那份记录的，当时就收走 */
   const renewed = useCallback((r: Row) => { forget(r); unasked(r.key); setRow(r.node, r.id, ({ said: _, ...rest }) => rest); }, [forget, unasked, setRow]);
   /** 要他动手的几件；一台都没接通的，没有这张单子。older：早先没答的，收成一行，不算在数里 */
@@ -236,8 +247,8 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
     const list = lists?.some((l) => l.node.paired) ? sideTodos(lists, rows, placed?.list ?? [], marks).filter((t) => !out.has(t.key)) : undefined, now = Date.now();
     return { todos: list?.filter((t) => !isOlder(t, now)), older: inOrder((list ?? []).filter((t) => isOlder(t, now))) };
   }, [lists, rows, placed, marks, out]);
-  useEffect(() => { if (on && known && clear.current) tellSide(todos?.length); }, [on, known, todos, reading, looking, asking, late]);
-  useEffect(() => { if (known && lists) carry.set(KEPT, { who: who.current, lists, drafts, found, read: read.current, asks: asks.current, clear: clear.current } satisfies Kept); }, [known, lists, drafts, found, who, asks, shown, clear.current]);
+  useEffect(() => { if (on && known && settled) tellSide(todos?.length); }, [on, known, todos, settled]);
+  useEffect(() => { if (known && lists) carry.set(KEPT, { who: who.current, lists, drafts, found, read: read.current, asks: asks.current, began, clear: clear.current, whole: whole.current } satisfies Kept); }, [known, lists, drafts, found, who, asks, shown, began, clear.current, whole.current]);
   useEffect(() => () => { const kept = carry.get<Kept>(KEPT); if (kept) carry.set(KEPT, { ...kept, found: half(kept.found) }); }, [half]);
-  return { lists, problem, rows, drafts: placed, todos, older, me: who.current, marks, change, reading, looking, asking, clear: clear.current, note, noteChoice, forget: renewed, again, renamed, watched, nodesAgain: useCallback(() => void readNodes(page.current.signal), [readNodes]), draftsAgain: useCallback(() => void readDrafts(page.current.signal), [readDrafts]) };
+  return { lists, problem, rows, drafts: placed, todos, older, me: who.current, marks, change, reading, looking, asking, clear: clear.current, settled, whole: whole.current, seeking: whole.current ? 0 : left, note, noteChoice, forget: renewed, again, renamed, watched, nodesAgain: useCallback(() => void readNodes(page.current.signal), [readNodes]), draftsAgain: useCallback(() => void readDrafts(page.current.signal), [readDrafts]) };
 }

@@ -51,7 +51,8 @@ export interface SessionRow {
   cannot?: { steer?: string; stop?: string; recall?: string };
   /** 节点只按编号取正文，跨机器重号时只能展示摘要。 */
   ambiguous?: boolean;
-  why?: string;
+  /** until：额度用完停下的（limit），几时恢复。那一家说了才有 */
+  why?: string; until?: number;
   /** 别的电脑上开着的窗口，为什么不能从这里对它说：那台没开（off）、不在能代打的窗口里（window）、已经结束（exited）、那台 Mac 的「终端」不收字（access）、窗口里弹着一道题或者一个框（dialog） */
   mute?: string;
   /** 从这里说的话，它当成是别的会话说的（AS_PEER） */
@@ -432,6 +433,12 @@ export function withAnswered(r: Row, out: ReadonlySet<string>): Row {
 export const near = (r: Row): boolean => r.can.includes('read') && !far(r);
 /** 停下了的都去会话里看一眼它停在哪（节点说了在等他定什么的不用看）：清单只带它最后一句的开头，在问人的那句多半在结尾，也不知道这一轮是谁叫它做的。三天没动的不去翻，开头说出了事、你还没看过的还翻 */
 export const worthLook = (r: Row, m: Marks, now = Date.now()): boolean => resting(r) && !r.waiting?.length && near(r) && (now - (r.at ?? 0) < OLD || ((r.said?.at ?? 0) > seenTo(m, r.key) && troubled(r.said!.text)));
+/** 几十个要一个个去看，先看哪个：你还没看过的在前，再是最近动过的。看完以前清单就摆出来的，上面那几个多半已经看清了 */
+export function lookFirst(due: readonly Row[], m: Marks, now = Date.now()): Row | undefined {
+  let first: Row | undefined, top = -1;
+  for (const r of due) { const n = (unread(r, m, now) ? 1e15 : 0) + (r.at ?? 0); if (n > top) { first = r; top = n; } }
+  return first;
+}
 /** 去看过了什么：at 是看停在哪的时候、upTo 是看有没有让人选的时候，清单上的时刻 */
 export interface Looked { at?: number; upTo?: number; choice?: Choice | null }
 /** 在干活、记录停了这么久的，多半在跑一件长的，也可能停在那里等人选：一直等着的话，记录不会再动 */
@@ -495,7 +502,8 @@ export function tailOf(events: readonly SessionEvent[]): { tail: Tail; sure: boo
   let asks: Asks | undefined;
   for (const [n, { e, by, past, task, text }] of read.entries()) {
     if (past) break;
-    const own = e === fresh?.e ? task : undefined, agent = by === 'agent';
+    // 智能体叫它做的、替他转的，收尾里的「你」说的是那一位；点了他的名才是在问他（和 owner-asks.ts 一样）
+    const own = e === fresh?.e ? task : undefined, agent = by === 'agent' || by === 'deputy';
     // 四行里只看这两处：「能动什么」「做成什么样」里提到人的不是在问
     const inText = own?.offer ? undefined : askIn(text, agent), found = own?.offer ? { ask: own.offer } : inText ?? (own && askIn(nextOf(own)[1], agent));
     // 「下一步」里问的，摆不出它前后说了什么，不给现成的回答
@@ -651,6 +659,8 @@ const TONES: Partial<Record<Part, Tone>> = { waiting: 'waiting', working: 'worki
 export const toneOf = (part: Part): Tone => TONES[part] ?? 'plain';
 
 const WHY: Record<string, string> = { limit: '额度用完', error: '出错', dialog: '在等你答', exited: '进程没了', interrupted: '上一轮中断了' };
+/** 额度用完的，那一家说了几时恢复就接着写；过了那个时刻的，说一声就能接着做 */
+const whyText = ({ why, until }: Row, now: number): string => (why ? WHY[why] ?? why : '') + (why === 'limit' && until ? `，${clockOf(until, now)} ${until > now ? '恢复' : '已经恢复'}` : '');
 /** 这两种先要修好，在那以前说什么它都做不了 */
 const NO_KEY = '模型的凭据不能用', NO_MODEL = '它用的模型没有了';
 /** 上一轮怎么断的：DSH 的代号（它的 LLM_FAILURE_CODES）和节点加的两个（interrupted、max-tokens），按意思归成几类 */
@@ -736,7 +746,7 @@ export function beside(r: Row, now = Date.now()): string {
   const choice = choosing(r), stands = r.waiting?.find((w) => w.questions && blocks(r, w)) ?? (choice?.over ? undefined : choice);
   if (stands) return [stands.questions!.length > 1 ? `${stands.questions!.length} 题` : '', stands.until ? leftText(stands.until, now) : ''].filter(Boolean).join(' · ');
   // 很久没报的，停下来的原因是那时候的；停在弹窗上、签上写着「停着等你」的，也不用再说一遍
-  const far = !!unheard(r), why = far || (r.why === 'dialog' && halted(r, now)) || (r.goal && pickupLine(r.goal, now, '')) ? '' : r.why === 'error' && r.failed ? brokeText(r.failed) : r.why ? WHY[r.why] ?? r.why : '';
+  const far = !!unheard(r), why = far || (r.why === 'dialog' && halted(r, now)) || (r.goal && pickupLine(r.goal, now, '')) ? '' : r.why === 'error' && r.failed ? brokeText(r.failed) : whyText(r, now);
   return [choice ? '没人答，它已经自己往下做了' : '', r.left ? '没答完就停了' : '', why, besides(r, now)].filter(Boolean).join(' · ');
 }
 

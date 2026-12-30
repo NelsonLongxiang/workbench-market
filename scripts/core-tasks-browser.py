@@ -19,6 +19,8 @@ MOST = 5
 ONE = 2.65
 # 淡入淡出的走完了没有（一直转的加载图标不算）：走到一半量，字是淡的
 CALM = "() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)"
+# 走完了的那一刻接着就量，不分两次问：中间正好冒出一条提示，量到的是它刚开始淡入的字
+def poor(pg): return pg.wait_for_function(f'(root) => ({CALM})() && ({PALE})(root)', arg='body').json_value()
 HANDS = "for (const [on, what] of [['pointerdown', 'tap'], ['keydown', 'key']]) addEventListener(on, (e) => { if (e.isTrusted) window.wmHand(what); }, true);"
 IN_SIGHT = """(e) => { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
   return x >= 0 && y >= 0 && x < innerWidth && y < innerHeight && e.contains(document.elementFromPoint(x, y)); }"""
@@ -46,8 +48,7 @@ class Walk:
         tab.evaluate(HANDS)
         self.watch(tab); self.paths.append(urlparse(tab.url).path)
     def read(self):
-        self.pg.wait_for_function(CALM)
-        self.pale.update({x[4] + x[0]: x[:4] for x in self.pg.evaluate(PALE, 'body')})
+        self.pale.update({x[4] + x[0]: x[:4] for x in poor(self.pg)})
     def tap(self, target, what):
         target = target.first
         target.wait_for(state='visible')

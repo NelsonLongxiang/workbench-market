@@ -113,8 +113,8 @@ async function read(node: string, session: string, ask: PageAsk, signal: AbortSi
   return r.status !== 200 || r.body?.ok !== true ? problem(r.status, r.body) : pageOf(r.body);
 }
 /** 在后台看别的会话，一次最多四条在路上，多的排着。浏览器对同一个 http 地址最多同时六条，哪台机器慢的时候都占满了，他点开的会话、市场的别的页全得跟着等。
- *  看停在哪的只占三条：哪台慢，也挡不住去看「是不是在等他选」，那个有的只剩几分钟。补看以前说过什么的（back）最不急，别的都不多了才轮到 */
-const BEHIND = { back: 2, tail: 3, choice: 4 };
+ *  看停在哪的只占三条：哪台慢，也挡不住去看「是不是在等他选」，那个有的只剩几分钟；也挡不住把刷新以前挂着的那几句认回来（those）。补看以前说过什么的（back）最不急，别的都不多了才轮到 */
+const BEHIND = { back: 2, tail: 3, choice: 4, those: 4 };
 let going = 0;
 const queue: { most: number; start: () => void }[] = [];
 const pump = () => { for (let i = 0; (i = queue.findIndex((q) => going < q.most)) >= 0;) { going++; queue.splice(i, 1)[0].start(); } };
@@ -168,7 +168,7 @@ export async function getSaid(node: string, session: string, signal: AbortSignal
 }
 /** 照编号把几句原话读回来。那边没有这一件了的，记着问过，不再问 */
 export async function getThose(node: string, session: string, signal: AbortSignal, seqs: readonly number[]): Promise<SessionResult<Map<number, SessionEvent | undefined>>> {
-  const all = await Promise.all(seqs.map((seq) => readBehind('tail', node, session, { before: seq + 1, limit: 1 }, signal))), failed = all.find((r) => !r.ok);
+  const all = await Promise.all(seqs.map((seq) => readBehind('those', node, session, { before: seq + 1, limit: 1 }, signal))), failed = all.find((r) => !r.ok);
   return failed && !failed.ok ? failed : { ok: true, data: new Map(seqs.map((seq, i) => { const r = all[i]; return [seq, r.ok ? r.data.events.find((e) => e.seq === seq) : undefined]; })) };
 }
 

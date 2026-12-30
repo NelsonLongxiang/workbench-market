@@ -316,6 +316,12 @@ try {
     const { sessions } = await list({ list: [row(1, failed('QUOTA')), row(2, failed('长'.repeat(200))), row(3, failed(7)), row(4, failed(' ')), row(5, { failed: 'QUOTA' }), row(6, { failed: null }), row(7), { id: other, name: '合成别家甲', harness: 'claude-code', ...failed('QUOTA') }] });
     assert.deepEqual(sessions.map((s) => s.failed), ['QUOTA', '长'.repeat(64) + '…', ...Array(6).fill(undefined)]);
   });
+  await check('清单写明额度几时恢复：停在额度上的才带，别的原因、写得不成样子的不要；哪一家的都一样', async () => {
+    const T = 1_790_000_000_000, limit = (until) => ({ state: 'stopped', why: 'limit', until }), away = (id, harness, more) => ({ id, name: '合成别家甲', harness, can: ['read'], machine: { id: 'm-1', name: '合成机器', seenAt: '2026-12-24T08:00:00Z' }, ...more });
+    const { sessions } = await list({ list: [away('claude-code:1', 'claude-code', limit(T)), away('antigravity:2', 'antigravity', limit(new Date(T).toISOString())), row(3, limit(T)), away('claude-code:4', 'claude-code', { ...limit(T), why: 'error' }), row(5, { until: T }),
+      ...[undefined, null, 0, -1, '晚点', [T], { at: T }, 9e15].map((until, i) => row(10 + i, limit(until)))] });
+    assert.deepEqual(sessions.map((s) => s.until), [T, T, T, ...Array(10).fill(undefined)]); assert.equal(sessions.length, 13);
+  });
   await check('没入网、目标没做完的：只给编号、名字、目标走到哪；认不出编号的、没说目标的不列，一个都没有就不写，最多五百个', async () => {
     const out = (n, more) => ({ id: `session-${String(n).padStart(8, '0')}`, name: '没入网' + n, state: 'idle', goal: GOAL, said: { text: '它说的话-不该交出去' }, ...more });
     const got = await list({ outside: { total: 9, goals: [out(1), out(2, { name: ' ' }), out(3, { goal: undefined }), out(4, { goal: { ...GOAL, rounds: 'x' } }), out(5, { id: 'claude-code:1' }), out(6, { id: 'session-1/../../x' }), null, '没入网'] } });

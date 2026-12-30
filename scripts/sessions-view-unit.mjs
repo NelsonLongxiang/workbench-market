@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, alone, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, compareHarness, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, filterRows, firstUp, forget, goalLine, goalOpen, goOf, HARNESS_ORDER, harnessCounts, harnessText, includesDsh, inlineOnly, inPlace, inRound, lastSaid, letAllGo, letAsk, letGo, letNeed, longText, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noStopText, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, placesOf, plain, readsWhen, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toggleHarness, toneOf, unanswered, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, WATCH_STALE, WATCH_STALE_MS, WATCH_WAITING, watchCanNudge, watchLine, watchRoundLine, WINDOW_ENDLESS, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, alone, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, canReply, choosing, clockOf, compareHarness, countText, covered, deskPlace, draftText, elsewhere, ENDLESS, filterRows, firstUp, forget, goalLine, goalOpen, goOf, HARNESS_ORDER, harnessCounts, harnessText, includesDsh, inlineOnly, inPlace, inRound, lastSaid, letAllGo, letAsk, letGo, letNeed, longText, lookFirst, marksText, MORE_ROUNDS, movedAt, muteText, needsOf, newMarks, nextRead, noStopText, noteAsleep, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, placesOf, plain, readsWhen, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toggleHarness, toneOf, unanswered, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, WATCH_STALE, WATCH_STALE_MS, WATCH_WAITING, watchCanNudge, watchLine, watchRoundLine, WINDOW_ENDLESS, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, wordsFor, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
 import { notWoken } from '../web/src/seat-session.ts';
@@ -200,6 +200,16 @@ test('停了写明为什么；没见过的原因原样写', () => {
   assert.deepEqual(['limit', 'error', 'exited', 'quota-2'].map((why) => of({ state: 'stopped', why })), ['停了｜额度用完', '停了｜出错', '停了｜进程没了', '停了｜quota-2']);
   assert.equal(of({ state: 'working', at: NOW }), '在干活');
   assert.deepEqual(['dsh', 'claude-code', 'antigravity', 'codex', 'pi-web', 'new-one'].map(harnessText), ['DSH', 'Claude Code', 'Antigravity', 'Codex', 'Pi Web', 'new-one']);
+});
+test('额度用完停下的：那一家说了几时恢复就接着写，不是当天的带上日期，过了那个时刻的写已经恢复；没说的、别的原因停下的照旧', () => {
+  const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).getTime(), now = at(24, 12), of = (more) => beside(listOf(session('s', { harness: 'claude-code', state: 'stopped', why: 'limit', at: now - HOUR, ...more }))[0], now);
+  assert.deepEqual([{ until: at(24, 14, 30) }, { until: at(26, 9) }, { until: at(24, 11, 5) }, { until: at(23, 22) }, {}, { why: 'error', until: at(24, 14, 30) }, { why: 'interrupted', until: at(24, 14, 30) }].map(of), [
+    '额度用完，14:30 恢复', '额度用完，12月26日 09:00 恢复', '额度用完，11:05 已经恢复', '额度用完，12月23日 22:00 已经恢复', '额度用完', '出错', of({ why: 'interrupted' })]);
+});
+test('几十个停着的要一个个去看：你还没看过的在前，再是最近动过的；一个都不用看的没有', () => {
+  const spoke = (id, hours) => session(id, { at: ago(hours), said: { text: '好了。', at: ago(hours) } }), rows = listOf(spoke('a', 9), spoke('b', 2), spoke('c', 5), session('d', { at: undefined }), spoke('e', 30)), marks = withSeen({ ...newMarks(NOW), since: ago(20) }, { 'peer_a b': ago(1) }), order = [];
+  for (let left = rows, r; (r = lookFirst(left, marks, NOW)); left = left.filter((x) => x !== r)) order.push(r.id);
+  assert.deepEqual([order, lookFirst([], marks, NOW)], [['c', 'a', 'b', 'e', 'd'], undefined]);
 });
 test('一轮做到一半被打断的，算歇着：不上红，写明上一轮中断了；断以前说到一半的，不当成说完了没看；有事等他的照旧', () => {
   const l = { marks: { ...SEEN, since: ago(100) }, now: NOW }, cut = (more = {}) => listOf(session('s', { harness: 'codex', can: ['read'], state: 'stopped', why: 'interrupted', at: ago(2), ...more }))[0], half = { said: { text: '先看第一张', at: ago(2) } }, see = (r) => [partOf(r, l), badgeOf(r, l).tone, sign(r, l)];
@@ -555,6 +565,10 @@ test('出了事的那一次，后面智能体替他说过话、又回了一遍�
   assert.equal(tail(they('排', 1), it(five, 2), they(proxy, 3), it('停好了。', 4)).asks, undefined, '替他回过的那句不再问他');
   // 这一段的最前面，看不到是谁叫它做的：出了事的才算
   assert.deepEqual([tail(it(bad, 2), timer(3), it(same, 4)).result, tail(it('五台排好了。', 2), timer(3), it(same, 4)).result], [wrong, undefined]);
+});
+test('替他转的那一轮，收尾里的「你」说的是转话的那一位：点了他的名才算在问他，和一直跟着看的那一处一样，不先说在等他、过几秒又收走', () => {
+  const which = '两种停法都行，你选哪种？', named = '两种停法都行，请属主定。', of = (ask, text) => tail(ask, it(text, 2)).asks?.ask, deputy = they('总调度安排（非属主本人）：查一下三号泵', 1);
+  assert.deepEqual([of(they('查一下三号泵', 1), which), of(deputy, which), of(relayed('查一下三号泵', 1), which), of(deputy, named), of(relayed('查一下三号泵', 1), named)], [which, undefined, undefined, named, named]);
 });
 test('整段没有一件要他看的、也没翻到他本人说话的，才要再往前翻', () => {
   const same = '甲表核过，没有变化。', more = (...events) => tailOf(events).more;

@@ -1685,6 +1685,7 @@ button.wm-chat-option:hover { background: var(--wm-color-row-hover); }
 .wm-ss > .wm-top > .wm-top-sub { order: 2; flex: 1 1 auto; }
 /* 页头的几张小卡：每种状态几个，点了到那一段 */
 .wm-ss-many { display: flex; flex-wrap: wrap; gap: var(--wm-space-1); }
+.wm-ss-many > span { align-self: center; padding-inline: var(--wm-space-1); }
 .wm-ss-many > button { min-height: 32px; padding: 0 6px; border: 1px solid var(--wm-state); border-radius: var(--wm-radius-md); background: var(--wm-state-bg); color: var(--wm-state-ink); font: inherit; font-size: var(--wm-font-size-caption); white-space: nowrap; cursor: pointer; }
 .wm-ss-many > button:hover { box-shadow: inset 0 0 0 1px var(--wm-state); }
 .wm-ss-many > button.wm-ss-watch-chip { border-color: var(--wm-color-primary); background: var(--wm-color-primary-subtle); color: var(--wm-color-primary); }
