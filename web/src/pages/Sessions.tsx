@@ -431,7 +431,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
   useEffect(() => { if (shown) onRead(latest.current, []); }, [shown, onRead]);
   return <>
     <header className="wm-state wm-ss-head" data-tone={badge.tone}>
-      <SessionOrigin row={row} windowTitle
+      <SessionOrigin row={row} words={words} windowTitle
         heading={renaming ? <div className="wm-ss-who">
           <form className="wm-ss-rename" onSubmit={(e) => { e.preventDefault(); void saveRename(); }} data-testid="session-rename-form">
             <Input ref={renameBox} size="small" aria-label="会话新名字" value={draftName} disabled={renaming === 'saving'}
@@ -448,7 +448,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
           </span>
           <Sign {...badge} />
         </div>}
-      >{words && <><b>{words}</b> · </>}{rest}</SessionOrigin>
+      >{rest}</SessionOrigin>
       {count && strip.length > 0 ? <button type="button" className="wm-state wm-ss-n" data-tone={toneOf('waiting')} aria-expanded={!shut} title={shut ? '看是哪几件' : '先收起来'} onClick={() => setShut(!shut)} data-testid="session-n">{count}<DownOutlined rotate={shut ? 0 : 180} /></button> : <Count text={count} />}
       <div className="wm-ss-acts">
         <Button size="small" type={isWatched ? 'primary' : 'default'} loading={watchBusy} aria-pressed={isWatched} title={watchTitle} onClick={() => { void toggleWatch(); }} data-testid="session-watch">{isWatched ? '在帮你盯' : '帮我盯'}</Button>
