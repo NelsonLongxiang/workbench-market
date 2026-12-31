@@ -299,6 +299,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/sessions-browser.mjs scripts/session-goal-browser.py
+      - name: 会话页没送进去的话浏览器回归（窗口关了、那台停了「替你打字」·进「等你」和首页，写为什么·没有输入框也看得到、撤得回，又能说话时原文在框里·六句不把对话挤没·两档桌面深浅）
+        env:
+          PYTHON: python
+        run: node scripts/sessions-browser.mjs scripts/session-held-browser.py
       - name: 失败归因
         if: failure()
         run: |

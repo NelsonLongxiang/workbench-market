@@ -299,6 +299,50 @@ await test('FIRST-182：本人排着但原话缺失时不丢项，照样可撤�
   svc.dispose();
 });
 
+await test('窗口关了、没有输入框：撤回一句，原文接进留着的草稿里，写明在哪；没送成的收起来也一样；没留下的字照实写；又能说话了照旧放回输入框', async () => {
+  const SHUT = '它在那台上重新打开，这几句才送得进去', ALL = [{ said: 'h-1', text: '孔距都照总图来' }, { said: 'h-2', text: '改完列给我', lost: 'closed' }, { said: 'h-3', text: '先别发出去', lost: 'unsure' }, { said: 'h-4' }, { said: 'h-5', text: '再核一遍' }];
+  let queued = ALL.map((q) => ({ at: 1_790_000_000_000, mine: true, ...q })), draft = '写到一半的';
+  const svc = createSeatSessions({
+    sessionId: 'seat-shut', scope: {}, canRecall: true,
+    datasource: {
+      readPage: async () => ({ events: [{ type: 'user/message', seq: 1, content: [{ type: 'text', text: '开头' }] }], queued }),
+      send: async () => ({ ok: true, data: 'ok' }), stop: async () => ({ ok: true, data: 'ok' }),
+      // 说不准送没送到的，那台只收走记号，答的是「不在了」
+      recall: async (said) => { const { lost } = queued.find((q) => q.said === said); queued = queued.filter((q) => q.said !== said); return lost === 'unsure' ? { ok: true, recalled: false, why: 'gone' } : { ok: true, recalled: true }; },
+    },
+  }), now = () => svc.binding.session.getSnapshot(), stands = (shut) => svc.setStanding({ running: false, stopped: true, asked: Date.now(), ...(shut ? { shut } : {}) });
+  const take = async (said) => { await svc.recall(said, () => draft, (text) => { draft = text; }); const { recallNotice: n, queuedItems } = now(); return [draft, n.text, n.tone, n.restoreText, queuedItems.length]; }, KEPT = '原文留着：这里又能说话的时候，它就在输入框里。';
+  assert.equal(now().shut, null); stands(SHUT); assert.equal(now().shut, SHUT);
+  await svc.refresh(true); await new Promise((r) => setTimeout(r, 25)); assert.equal(now().queuedItems.length, 5);
+  assert.deepEqual(await take('h-1'), ['写到一半的\n孔距都照总图来', `撤回了。${KEPT}`, 'ok', undefined, 4]);
+  assert.deepEqual(await take('h-2'), ['写到一半的\n孔距都照总图来\n改完列给我', `收起了。${KEPT}`, 'ok', undefined, 3]);
+  draft = ''; assert.deepEqual(await take('h-3'), ['先别发出去', `收起了。${KEPT}`, 'ok', undefined, 2], '说不准的：那台只收走记号，这里也收起，不说「已经不在排着了」');
+  assert.deepEqual(await take('h-4'), ['先别发出去', '撤回了。原来的字和图没留在这个浏览器里，要用就重新写、重新选。', 'ok', undefined, 1]);
+  stands(); assert.equal(now().shut, null);
+  assert.deepEqual(await take('h-5'), ['先别发出去', '撤回了。', 'ok', '再核一遍', 0], '有输入框的照旧：框里有字就不动它，给「放回输入框」');
+  svc.dispose();
+});
+
+await test('窗口关了、没有输入框：带图的一句撤回来，字留着，图说明没留下来，不往收不了图的地方放', async () => {
+  const file = new File([new Uint8Array(8)], '合成照片.png', { type: 'image/png' }), put = []; let queued = [], draft = '', n = 0;
+  const svc = createSeatSessions({
+    sessionId: 'seat-shut-image', scope: {}, canRecall: true, canImages: true, resolveDraftImage: () => ({ file, name: file.name, mediaType: file.type }),
+    datasource: {
+      readPage: async () => ({ events: [{ type: 'user/message', seq: 1, content: [{ type: 'text', text: '开头' }] }], queued, voice: true }),
+      uploadImage: async () => ({ ok: true, data: { image: 'a'.repeat(32) } }), stop: async () => ({ ok: true, data: 'ok' }),
+      send: async (text) => { const said = `i-${++n}`; queued = [...queued, { said, at: 1_790_000_000_000, mine: true, text }]; return { ok: true, data: 'ok', requestId: said, queued: true }; },
+      recall: async (said) => { queued = queued.filter((q) => q.said !== said); return { ok: true, recalled: true }; },
+    },
+  }), now = () => svc.binding.session.getSnapshot(), KEPT = '原文留着：这里又能说话的时候，它就在输入框里。';
+  svc.setStanding({ running: true, stopped: false, asked: Date.now() }); await svc.refresh(true);
+  for (const text of ['照这张改', '']) assert.equal((await svc.binding.session.prompt([{ type: 'text', text }, { type: 'file', receiptId: 'r' }], 'queue')).ok, true, text);
+  svc.setStanding({ running: false, stopped: true, asked: Date.now(), shut: '它在那台上重新打开，这几句才送得进去' });
+  const take = async (said) => { await svc.recall(said, () => draft, (text) => { draft = text; }, (files) => { put.push(files.length); }); return [draft, now().recallNotice.text, now().recallNotice.restoreFiles, put.length]; };
+  assert.deepEqual(await take('i-1'), ['照这张改', `撤回了。${KEPT}图没留下来，要用就重新选。`, undefined, 0]);
+  assert.deepEqual(await take('i-2'), ['照这张改', '撤回了。图没留下来，要用就重新选。', undefined, 0], '只有图的那句：没有字，就不说原文留着');
+  svc.dispose();
+});
+
 await test('FIRST-192/195：无 said 行与非本人 said 行照次序列出、计入总数、不露他人原话、不可撤回；0.8.42 老宿主连读三次原文仍在', async () => {
   // 1) 三种混排：窗内有字 + 窗内无字 + 别人无 said + 别人有 said + 本人有 said
   const svcMix = createSeatSessions({

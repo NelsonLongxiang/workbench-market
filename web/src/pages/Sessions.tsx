@@ -57,7 +57,7 @@ import { changeModel, readModels } from '../session-model';
 import { cleanRenameInput, RENAME_NAME_MAX, renameSession } from '../session-rename';
 import { aboutOf, lineOf, taskOn } from '../session-line';
 import { OPENERS } from '../session-open';
-import { addPhrase, answeredBy, AT_BOX, badgeOf, boxed, choosing, countText, elsewhere, far, filterRows, firstUp, fromWeb, goalLine, harnessCounts, harnessText, includesDsh, inPlace, inRound, isClosed, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, moreRounds, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteAwake, noteStopped, offerText, outsideRows, parts, pauseFirst, PHRASES, phrasesFor, picks, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
+import { addPhrase, answeredBy, AT_BOX, badgeOf, boxed, choosing, countText, elsewhere, far, filterRows, firstUp, fromWeb, goalLine, harnessCounts, harnessText, heldText, includesDsh, inPlace, inRound, isClosed, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, moreRounds, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteAwake, noteStopped, offerText, outsideRows, parts, pauseFirst, PHRASES, phrasesFor, picks, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
   pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toggleHarness, toneOf, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, watchCanNudge, watchLine, watchRoundLine, withPin, withSeen, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type SessionSift, type SessionWatch, type TaskSaid } from '../sessions-view';
 import { letAskGo } from '../todo-send';
 import { seekingText, type Todo } from '../todo-view';
@@ -416,8 +416,8 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
   const opens = row.can.includes('read'), says = row.can.includes('say'), choice = choosing(row), needs = needsOf(row), count = countText(row);
   /** 在这里办不了的，写明去哪办：回不了它的，去那边答；它窗口里的框，在这里回得了它也只能去那边点 */
   const go = (does: '答' | '点') => (row.url ? `点右上角「去它自己的界面」，在那边${does}。` : `到 ${row.place} 上，找叫「${row.name}」的 ${harnessText(row.harness)} 窗口，在里面${does}。${does}完，这一条自己消失。`), there = elsewhere(row) ? go('答') : undefined;
-  /** 在输入框那里就办得了的：选项摆在它上面，拟好的话放在它里面，刚问的那句在对话末尾。只有这一件的，最上面不再摆一遍 */
-  const below = ({ kind, past, choose }: Need) => (kind === 'choice' ? says && !choose : kind === 'draft' || kind === 'left' || (kind === 'asks' && !past)), placed = laid.current;
+  /** 在输入框那里就办得了的：选项摆在它上面，拟好的话放在它里面，没送进去的话排在那里，刚问的那句在对话末尾。只有这一件的，最上面不再摆一遍 */
+  const below = ({ kind, past, choose }: Need) => (kind === 'choice' ? says && !choose : kind === 'draft' || kind === 'left' || (kind === 'unsent' && opens) || (kind === 'asks' && !past)), placed = laid.current;
   /** 摆出来的不挪位置，后来的接在后面。刚停下来、不答就动不了的例外，摆到最前：窗口矮，接在后面就看不见了；鼠标、光标正在这几张卡上的照旧接在后面，手上正要点的不会跳走 */
   const first = cards.current?.matches(':hover, :focus-within') ? [] : needs.flatMap(({ key, stops }) => (stops && !placed.includes(key) ? [key] : [])), strip = inPlace([...first, ...placed], needs.length > 1 || !needs.every(below) ? needs : []);
   laid.current = strip.map(({ key }) => key);
@@ -433,6 +433,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
     if (need.choose && acts.host?.voice) return <QuestionCard key={key} row={row} need={need} lead={i === 0} inside again={acts.onTaken} />;
     if (need.choose) return <Asked key={key} need={need} data-testid="session-waiting">{there ?? '点右上角「在 DSH 打开」，在那边答。'}</Asked>;
     if (kind === 'choice') return <Asked key={key} need={{ ...need, options: [] }} data-testid="session-choice">{says ? '选项在下面，输入框上面：点一个就写进去。' : choice!.questions.map((q) => q.options.map((o) => nameOf(o).name).join(' / ')).join('；')}</Asked>;
+    if (kind === 'unsent') return <Asked key={key} need={need} data-testid="session-waiting">{opens ? '就在下面排着，能撤回。' : `在这里打不开它，撤不了。${heldText(row)}`}</Asked>;
     if (kind === 'dialog') return <Asked key={key} need={{ ...need, ask: need.alone! }} data-testid="session-waiting">{go('点')}</Asked>;
     return <Asked key={key} need={need} data-testid="session-waiting">{kind === 'draft' ? '拟好的话放在下面的输入框里，看过再点「发出」。' : there ?? rest}</Asked>;
   };
@@ -543,7 +544,7 @@ function Conversation({ row, me, aiming, onAim, host, renewed, onOpenHands, onHo
   const { conversation, problem } = useConversation(box, row.key, async (dsh, container) => {
     const source = conversationDataSource(channel());
     const mounted = await dsh.mountConversation(container, {
-      id: row.id, name: row.name, slow, shelf: unseenIn(me, row.key), standing: standing.current, desk, goals: book, onAim: () => aim.current({}), onTask: setTask, onChoice: (choice) => onChoice(latest.current, choice), onChoose: (words, was) => choose.current?.(words, was), files, onFile: (file) => onFile(latest.current, file), canRecall: latest.current.can.includes('recall'), cannotRecall: noRecallText(latest.current.cannot?.recall), onRecalled: () => acted.current(), images: latest.current.can.includes('image'),
+      id: row.id, name: row.name, slow, shelf: unseenIn(me, row.key), standing: standing.current, desk, goals: book, onAim: () => aim.current({}), onTask: setTask, onChoice: (choice) => onChoice(latest.current, choice), onChoose: (words, was) => choose.current?.(words, was), files, onFile: (file) => onFile(latest.current, file), canRecall: latest.current.can.includes('recall'), cannotRecall: noRecallText(latest.current.cannot?.recall), onRecalled: () => (slow ? taken : acted).current(), images: latest.current.can.includes('image'),
       // 能从这里换模型的，只有节点自己的 DSH 会话。没成的，多半是委托刚在那台上收回了：马上再读一遍，换回「开通换模型」的按钮
       models: row.site ? {
         read: async (signal) => { const r = await readModels(row.node, row.id, signal); if (!r.ok) onHostAgain(); return r; },

@@ -140,6 +140,8 @@ let mac = null, onlyChats = false;
 const machineStatsByNode = { 甲: null, 乙: null };
 /** 新版节点自己的会话也写明在哪台机器、什么状态、能办哪几样、最后说了什么；旧版这些都不写 */
 const rowsOf = (name) => (name === '乙' ? LISTS.乙 : [...LISTS[name], ...(mac === null ? [] : macRows(mac))].map((s) => {
+  // 窗口关了、那台停了代打的：手上还有他没送进去的话，才多写一样能撤回（0.8.48 起）；刚撤完的，等那台再报（lag）才去掉
+  if (s.mute === 'exited' || s.mute === 'off') return { ...s, can: [...s.can.filter((c) => c !== 'recall'), ...(held.get(s.id)?.length || Date.now() < (late.get(s.id) ?? 0) ? ['recall'] : [])] };
   // 从网页上开的，排着几句写在行上
   if (!s.id.startsWith('session-')) return s.asksFirst === undefined ? s : { ...s, queued: held.get(s.id)?.length || undefined };
   const { status, ...row } = s, last = short(s.id).findLast((e) => e.type === 'assistant/message' && words(e));
@@ -169,7 +171,7 @@ function wordsPage(all, { limit, lines, before }) {
   return { total: said.length, from, to, stale: false, entries: said.slice(from, to).map((e, i) => ({ i: from + i, role: e.type === 'user/message' ? 'user' : 'assistant', text: lines === 'keep' ? words(e) : words(e).replace(/\s+/g, ' ').trim(), time: e.time })) };
 }
 /** 没应答的节点；读不到的会话；停在提问里、先排着的话；节点的钟比真的快多少（页面的钟往前拨时一起拨） */
-const down = new Set(), mute = new Set(), held = new Map();
+const down = new Set(), mute = new Set(), held = new Map(), late = new Map();
 let ahead = 0;
 /** 甲节点还认不认他本人的话；哪几个会话有停着的目标；哪几个叫不醒、那台说的是为什么（空的是没说，旧版本都不说） */
 let heeds = true, pairVoice;
@@ -410,7 +412,7 @@ const answers = (name) => ({
     }
     const list = held.get(body.id) ?? [], idx = list.findIndex((e) => e._said === body.said);
     if (idx >= 0) {
-      held.set(body.id, list.filter((_, i) => i !== idx));
+      held.set(body.id, list.filter((_, i) => i !== idx)); if (lag) late.set(body.id, Date.now() + lag);
       const told = { ok: true, id: body.id, recalled: true };
       recalledIds.set(body.request_id, { said: body.said, told });
       return [200, told];
@@ -511,7 +513,7 @@ const answers = (name) => ({
     : [200, { ok: true, count: 0, truncated: false, sessions: rowsOf(name).filter((s) => !onlyChats || s.id.endsWith(chatId)), machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(machineStatsByNode[name] ? { machineStats: machineStatsByNode[name] } : {}), ...(name === '甲' && tells.size ? { outside: { total: unjoined.length, goals: unjoined } } : {}), ...(name === '甲' && clicks ? { clicks } : {}) }]),
   '/__dsh_a2a/user/session': ({ query }) => {
     if (down.has(name) || mute.has(query.id)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
-    const row = LISTS[name].find((s) => s.id === query.id);
+    const row = rowsOf(name).find((s) => s.id === query.id);
     const list = held.get(query.id) ?? [];
     const legacy = legacyQueued.get(query.id);
     let queued;
@@ -570,7 +572,7 @@ Object.assign(nodes.甲, { version: '0.8.30', pairs: onAsk, front: itsPage }); n
  *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）；目标的 objective 是它的原话，行上不写，问了才答, outside: [[会话号, 名字, 目标], …] 它没入网的, clicks: 甲节点上等他点「允许」的几条（null 是那台还说不出来）, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）, away: 列不列别的机器报上来、内容要现取的那个（写成几样的，照着改它那一行）,
  *  live: [会话号, 这会儿在做什么] 比清单新的（空的照清单）, heard: 办公室那台刚报过, allow: 那台弹出的框，他点了允许没有, windows: [接下来几句往窗口里打，那台怎么答] 不能打的原因、silent 没应答、lost 打进去了答复没回来、gone 排着的后来没了、click 那个窗口先扣着等人点收,
  *  halts: [[状态码, 答复, 过几毫秒才答], …] 接下来几次停别的电脑上的一轮，那台怎么答,
- *  opening: 甲节点上能从网页开在哪（照 GET …/user/session/open 的写法，null 是那台还是旧版）, misses: 接下来几次开会话、批一步怎么不成, lag: 开好了、别的电脑上的目标变了，过几毫秒清单才报出来,
+ *  opening: 甲节点上能从网页开在哪（照 GET …/user/session/open 的写法，null 是那台还是旧版）, misses: 接下来几次开会话、批一步怎么不成, lag: 开好了、别的电脑上的目标变了、没送进去的话撤回了，过几毫秒清单才报出来,
  *  files: { 全路径: 怎么给 } 会话的文件，写成 null 的拿走；给过一次，甲节点自己的会话就都写着能看文件,
  *  asks: 甲节点给委托，是等他在那台自己的页面上点（true），还是一要就给, uses: [会话号, 用着哪个] 在它自己那边换过（空的是没选过）, refusals: 接下来几次换模型、重置那台怎么不成,
  *  reset: [会话号, 怎么答] 重置时要特别答的几样（看上面 resets，空的照常）, queue: [会话号, 几句] 排着没读的话, unlisted: [哪几家没应答] 能换的一个都列不出来（null 是都好）,

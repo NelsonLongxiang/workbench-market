@@ -3,13 +3,14 @@
  * 一行要写的在这里都算成字、数和记号，components/SessionLine.tsx 照这几样比，没变的那一行不重画。
  */
 import { pathParts } from './session-open.ts';
-import { answeredBy, badgeOf, beside, countText, fromWeb, movedAt, needsOf, partOf, plain, type Look, type Part, type Row, type Tone } from './sessions-view.ts';
+import { answeredBy, badgeOf, beside, clockOf, countText, fromWeb, isClosed, movedAt, needsOf, partOf, plain, type Look, type Part, type Row, type Tone } from './sessions-view.ts';
 import type { Task } from '../../server/src/task-lines.ts';
 
-/** 状态签没写完的说明（words）；在哪台机器、排着几句（rest）。从网页上开的，写它在哪个文件夹（名字就是文件夹的不写第二遍），窗口里还写动手前问不问你（full） */
+/** 状态签没写完的说明（words）；在哪台机器、排着几句（rest）。从网页上开的，写它在哪个文件夹（名字就是文件夹的不写第二遍）。窗口里（full）还写动手前问不问你；没开着、不知道几时关的，写它最后动过的时刻，清单上右边那个就是 */
 export function aboutOf(row: Row, { full = false, now = Date.now() } = {}): { words: string; rest: string } {
   const { name } = pathParts(row.folder ?? ''), asks = !full || !fromWeb(row) ? '' : row.asks_first ? '动手前先问你' : '不问你，直接动手';
-  return { words: beside(row, now), rest: [row.where, name === row.name ? '' : name, asks, row.queued ? `排着 ${row.queued} 句` : ''].filter(Boolean).join(' · ') };
+  const at = full && isClosed(row) && !row.closed_at ? movedAt(row) : undefined;
+  return { words: [at ? `最后动过 ${clockOf(at, now)}` : '', beside(row, now)].filter(Boolean).join(' · '), rest: [row.where, name === row.name ? '' : name, asks, row.queued ? `排着 ${row.queued} 句` : ''].filter(Boolean).join(' · ') };
 }
 
 /** 清单上点一下就放进输入框的：它最后在问他、又写了建议的那一件 */

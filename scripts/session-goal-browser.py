@@ -120,6 +120,9 @@ def walk(p):
         late = []
         pg.route(SAY, lambda r: late.append((r, r.fetch())) if bare(r.request) else r.fallback())
         return lambda: len(late), lambda: [r.fulfill(response=x) for r, x in late]
+    def frozen(pg):
+        """把页面的钟停住：到点才做的都不做，这以后清单再读，就是点的那一下带来的。返回的函数让钟接着走"""
+        pg.clock.pause_at(pg.evaluate('Date.now()') / 1000 + 0.1); pg.wait_for_timeout(300); return pg.clock.resume
     begin = lambda pg, name: (pg.goto(M + '/sessions'), T(pg, 'session-row').first.wait_for(), at(pg, name))
 
     # —— DSH：给谁、点开写什么 ——
@@ -184,8 +187,8 @@ def walk(p):
     # —— 停下、恢复：不算答了它问的 ——
     ASK = '对完了 14 台。剩下 6 台的领用单缺签字，要不要先跳过它们？'
     ctl(say=[42, 'it', ASK], row=['甲', 42, {'status': 'idle'}]); waits = lambda: '要不要先跳过它们' in pg.get_by_test_id('sessions-waiting').inner_text() if pg.get_by_test_id('sessions-waiting').count() else False
-    asks = turn(pg, waits, 40); n = len(prompts(nth(42))); T(pg, 'seat-conversation-goal-act').dblclick(); off = until(pg, lambda: line(pg) == '目标按停了 1/256 轮' and keys(pg) == ['恢复目标', '改']); still = turn(pg, lambda: False, 4) or waits()
-    check('「停目标」：手快点了两下也只送一条停，那一条换成「恢复目标」；它问的那一句没有因此算答过，照旧摆在「等你」里', asks and off and since(nth(42), n) == ['/goal pause'] and still, [asks, off, line(pg), since(nth(42), n), still])
+    asks = turn(pg, waits, 40); n = len(prompts(nth(42))); late, let_go = hold(pg, LIST); T(pg, 'seat-conversation-goal-act').dblclick(); behind = until(pg, lambda: line(pg) == '目标按停了。'), keys(pg); let_go(); off = until(pg, lambda: line(pg) == '目标按停了 1/256 轮' and keys(pg) == ['恢复目标', '改']); still = turn(pg, lambda: False, 4) or waits()
+    check('「停目标」：手快点了两下也只送一条停，清单跟上以前写着那台的答复、按钮收着，跟上了换成「恢复目标」；它问的那一句没有因此算答过，照旧摆在「等你」里', asks and behind == (True, []) and off and since(nth(42), n) == ['/goal pause'] and still, [asks, behind, off, line(pg), since(nth(42), n), still])
     n = len(prompts(nth(42))); T(pg, 'seat-conversation-goal-act').click(); on = until(pg, lambda: line(pg) == '目标在转 2/256 轮')
     check('「恢复目标」：送的是恢复，接着数第 2 轮', on and since(nth(42), n) == ['/goal resume'], [line(pg), since(nth(42), n)])
 
@@ -227,11 +230,11 @@ def walk(p):
     finish = leaves(MINE); write(pg); T(pg, 'goal-words').fill(MORE); finish(); kept = editor(pg).count(), words(pg), pg.locator('.wm-ss-head h2').all_inner_texts(); T(pg, 'goal-words').fill(''); T(pg, 'goal-close').click(); at(pg, STORE)
     check('走开以后给别的会话写目标：先前那一件办完，不收别的会话的这一块', kept == (1, MORE, [ROUND]) and until(pg, lambda: aim(pg) == MINE), [kept, aim(pg)])
 
-    T(pg, 'seat-conversation-goal-edit').click(); until(pg, lambda: editor(pg).count() == 1); T(pg, 'goal-words').fill(MORE); late, let_go = hold(pg, LIST); pg.wait_for_timeout(300); ctl(tells={42: {}}); n = len(prompts(nth(42))); T(pg, 'goal-set').click(); lost = until(pg, lambda: faults(pg) == ['它现在没有目标。']), T(pg, 'goal-set').inner_text(); let_go(); knows = until(pg, lambda: T(pg, 'goal-set').inner_text() == '设上，开始做'); T(pg, 'goal-set').click()
+    T(pg, 'seat-conversation-goal-edit').click(); until(pg, lambda: editor(pg).count() == 1); T(pg, 'goal-words').fill(MORE); run = frozen(pg); late, let_go = hold(pg, LIST); ctl(tells={42: {}}); n = len(prompts(nth(42))); T(pg, 'goal-set').click(); lost = until(pg, lambda: faults(pg) == ['它现在没有目标。']), T(pg, 'goal-set').inner_text(); let_go(); knows = until(pg, lambda: T(pg, 'goal-set').inner_text() == '设上，开始做'); run(); T(pg, 'goal-set').click()
     check('点「改好」的时候，它的目标刚好已经没了：写明，清单马上再读，再点一下就是立新的', lost == (True, '改好') and knows and until(pg, lambda: aim(pg) == MORE and editor(pg).count() == 0) and since(nth(42), n) == [f'/goal edit {whole(MORE)}', f'/goal {whole(MORE)}'], [lost, knows, faults(pg), aim(pg), since(nth(42), n)])
 
     # —— 正写着，它停下来让他选一个 ——
-    SKIP = '缺签字的那几台先跳过吗？'; T(pg, 'seat-conversation-goal-edit').click(); until(pg, lambda: editor(pg).count() == 1); T(pg, 'goal-words').fill(NEXT); did = len(ctl()['made'])
+    SKIP = '剩下 6 台的领用单都缺签字：先跳过它们、把别的对完，还是等今天补上签字再往下对，好让这张对照表一次就是全的？'; T(pg, 'seat-conversation-goal-edit').click(); until(pg, lambda: editor(pg).count() == 1); T(pg, 'goal-words').fill(NEXT); did = len(ctl()['made'])
     ctl(row=['甲', 42, {'status': 'idle', 'waiting': [{'key': 'skip', 'what': SKIP, 'since': time.time() * 1000, 'questions': [{'id': 'q', 'question': SKIP, 'options': [{'label': '先跳过'}, {'label': '不跳', 'description': '让他们今天补上'}]}]}]}])
     asked = turn(pg, lambda: T(pg, 'session-todo').get_by_text(SKIP).count() == 1), words(pg), pg.evaluate("document.activeElement.dataset.testid"); bad = []; looks(pg, bad, 'goal-asked', '[data-testid=goal-editor], [data-testid=session-todo]', ASKED)
     T(pg, 'session-todo').get_by_role('button', name='不跳').first.click(); answered = turn(pg, lambda: len(ctl()['made']) > did); ctl(row=['甲', 42, {'status': 'running', 'waiting': None}])
@@ -256,7 +259,11 @@ def walk(p):
     check('送去的也是同一句；它的对话里看得到这句是他本人说的，没有「/goal」这几个字', text == [f'/goal {whole(MINE)}'] and MINE in talk and '/goal' not in talk, [text, talk[-400:]])
     ctl(lag=0); n = len(prompts(codex)); by_script(pg, '[data-testid=seat-conversation-goal-act]'); unsent = until(pg, lambda: '亲手点' in ' '.join(T(pg, 'seat-conversation-send-error').all_inner_texts()))
     check('页面里的脚本替他点「停目标」：不算，什么都没送', unsent and since(codex, n) == [] and line(pg) == '目标在转 1/20 轮', [T(pg, 'seat-conversation-send-error').all_inner_texts(), since(codex, n)])
-    T(pg, 'seat-conversation-goal-act').click(); off = until(pg, lambda: keys(pg) == ['恢复目标', '改'] and '目标按停了 1/20 轮' in head(pg)); T(pg, 'seat-conversation-goal-act').click(); on = until(pg, lambda: line(pg) == '目标在转 1/20 轮' and keys(pg) == ['停目标', '改']); sent = since(codex, n)
+    lists = []; pg.on('request', lambda q: lists.append(q.url) if '/api/node-sessions?node=' in q.url else None); ctl(lag=2500); run = frozen(pg); lists.clear(); T(pg, 'seat-conversation-goal-act').click(); told = until(pg, lambda: line(pg).startswith('目标停着') and keys(pg) == [])
+    for _ in range(5): pg.clock.run_for(2_000); pg.wait_for_timeout(100)
+    often = max(map(lists.count, lists), default=0); run(); caught = until(pg, lambda: keys(pg) == ['恢复目标', '改'], 9000); ctl(lag=0)
+    check('那台的清单晚几秒才报来：先写着它的答复、按钮收着，清单每两秒再读一遍，报来了按钮就摆出来', told and often >= 5 and caught, [told, line(pg), often, caught])
+    off = '目标按停了 1/20 轮' in head(pg); T(pg, 'seat-conversation-goal-act').click(); on = until(pg, lambda: line(pg) == '目标在转 1/20 轮' and keys(pg) == ['停目标', '改']); sent = since(codex, n)
     T(pg, 'seat-conversation-goal-act').click(); until(pg, lambda: keys(pg) == ['恢复目标', '改']); T(pg, 'seat-conversation-goal-edit').click(); until(pg, lambda: editor(pg).count() == 1); T(pg, 'goal-words').fill(NEXT); label = T(pg, 'goal-set').inner_text(); T(pg, 'goal-set').click(); new = until(pg, lambda: line(pg) == '目标在转 2/21 轮' and aim(pg) == NEXT)
     check('停、恢复，和 DSH 的一样；停着的时候改，那台改完自己就接着做，只送一条；它答不出原话，点「改」也不去问', off and on and not any(g['body']['text'] == '/goal' for g in prompts(codex)) and sent == ['/goal pause', '/goal resume'] and label == '改好，接着做' and new and since(codex, n)[2:] == ['/goal pause', f'/goal edit {whole(NEXT)}'], [off, on, label, line(pg), aim(pg), since(codex, n)])
     ctl(row=['甲', codex, {'state': 'idle', **at_goal('stopped', 20, 20, why='round-limit')}]); used = turn(pg, lambda: keys(pg) == ['再加 20 轮，接着做', '改']), line(pg), T(pg, 'session-more-rounds').count(); n = len(prompts(codex)); T(pg, 'seat-conversation-goal-act').click()

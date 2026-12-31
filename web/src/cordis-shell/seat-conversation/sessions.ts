@@ -122,6 +122,8 @@ export interface SeatSnapshot {
   readonly recallingId: string | null;
   /** 最近一次撤回结果提示 */
   readonly recallNotice: RecallNotice | null;
+  /** 这里说不了话、没有输入框，却有几句没送进去：几时才送。没有是 null */
+  readonly shut: string | null;
   /** 这一行此刻能不能发图（严格按节点 can.image） */
   readonly canImages: boolean;
 }
@@ -148,7 +150,7 @@ const FEW = 20, ROUNDS = 3;
 const MOST = 600, KEEP = 200, WHOLE = 1000;
 
 /** 页面从别处知道的：它在不在干活、停没停（在等人的不算停）、歇没歇着（rests，对它说过的都该在记录里了）；picks 是没算在干活、页面照样给他挑先后的；goal 是它没做完的目标，那台说不出来的不写，照记录认；goalId 是清单上写着的是哪一个，做完了的也算；at 是它的记录最后动过的时刻（它那台机器的钟），asked 是几时去问的（这个浏览器的钟），queued 是那台说它那里还排着几句 */
-export interface Standing { readonly running: boolean; readonly stopped: boolean; readonly rests?: boolean; readonly picks?: true; readonly aborted?: true; readonly at?: number; readonly asked: number; readonly goal?: GoalNow | null; readonly goalId?: string; readonly queued?: number }
+export interface Standing { readonly running: boolean; readonly stopped: boolean; readonly rests?: boolean; readonly picks?: true; readonly aborted?: true; readonly at?: number; readonly asked: number; readonly goal?: GoalNow | null; readonly goalId?: string; readonly queued?: number; readonly shut?: string }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /** 同一件事，两次要的长短不一样：短的那份正好是长的那份的开头，也算一样 */
@@ -282,7 +284,7 @@ export function createSeatSessions<Scope>(options: {
     openState: 'loading', openError: null, hasMore: false, historyWasPartial: false, loadingOlder: false,
     historyLoadStatus: 'idle', promptError: null, unsent: null, missed: null, empty: false, confirm: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false,
     left: null, long: false, goal: null, aim: null, parked: 0, choice: null, voice: null, receipt: null, goalReceipt: false, readError: null,
-    queuedItems: [], canRecall: !!options.canRecall, cannotRecall: options.cannotRecall ?? null, recallingId: null, recallNotice: null, canImages: !!options.canImages,
+    queuedItems: [], canRecall: !!options.canRecall, cannotRecall: options.cannotRecall ?? null, recallingId: null, recallNotice: null, shut: null, canImages: !!options.canImages,
   });
   const patch = (change: Partial<SeatSnapshot>) => snapshot.set({ ...snapshot.getSnapshot(), ...change });
 
@@ -874,8 +876,12 @@ export function createSeatSessions<Scope>(options: {
       };
       const doneRecalled = () => {
         removeLocal();
-        const hasFiles = !!savedFiles?.length;
-        if (isLost) {
+        const hasFiles = !!savedFiles?.length, draft = readDraft().trimEnd();
+        if (snapshot.getSnapshot().shut !== null && (item.text || hasFiles)) {
+          // 这里没有输入框：原文先放进草稿里，它再打开就看得到；图存不住
+          if (item.text) writeDraft(draft ? `${draft}\n${item.text}` : item.text);
+          patch({ recallNotice: { text: `${isLost ? '收起了' : '撤回了'}。${item.text ? '原文留着：这里又能说话的时候，它就在输入框里。' : ''}${hasFiles ? '图没留下来，要用就重新选。' : ''}`, tone: 'ok' } });
+        } else if (isLost) {
           patch({ recallNotice: { text: '已收起。', tone: 'ok' } });
         } else if (!item.text && !hasFiles) {
           // 是一张图、还是一句字没留下来，这里分不出：两样都说
@@ -891,7 +897,8 @@ export function createSeatSessions<Scope>(options: {
         options.onRecalled?.();
       };
       const applyDefinitive = (res: Awaited<ReturnType<NonNullable<typeof datasource.recall>>>): boolean => {
-        if (res.ok && res.recalled) {
+        // 说不准送没送到的，那台只收走记号，不算撤回：也一样收起
+        if (res.ok && (res.recalled || (isLost && res.why === 'gone'))) {
           doneRecalled();
           void refresh(true);
           return true;
@@ -979,7 +986,8 @@ export function createSeatSessions<Scope>(options: {
       if (ruled && now.asked >= ruled.at && (!options.slow || !same(now.goal, ruled.was) || now.asked - ruled.at >= CAUGHT_UP)) { ruled = null; if (snapshot.getSnapshot().goalReceipt) patch({ goalReceipt: false, ...(now.goal === undefined ? {} : { receipt: null }) }); }
       restedAt = now.rests ? restedAt || Date.now() : 0;
       heldUp = now.stopped && now.queued ? heldUp || Date.now() : 0;
-      if (snapshot.getSnapshot().running !== now.running) patch({ running: now.running });
+      const { running, shut } = snapshot.getSnapshot(), closed = now.shut ?? null;
+      if (running !== now.running || shut !== closed) patch({ running: now.running, shut: closed });
       finish();
       draw();
       // 停在半路的，马上再读一遍：可能它的答话刚写完，还没读到

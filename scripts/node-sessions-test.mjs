@@ -330,6 +330,12 @@ try {
       ...[null, 0, -1, '刚才', [T], { at: T }, true, 9e15].map((dialogSince, i) => away(10 + i, { dialogSince }))] });
     assert.deepEqual(sessions.map((s) => s.dialog_since), [T, T, ...Array(10).fill(undefined)]); assert.equal(sessions.length, 12);
   });
+  await check('清单写明窗口几时关的：没开着（mute 是 exited）的才带，那台后来没消息了也带；还能撤回的照写；开着的、停了代打的、写得不成样子的不要', async () => {
+    const T = 1_790_000_000_000, shut = (n, more) => ({ id: 'claude-code:' + n, name: '合成别家' + n, harness: 'claude-code', can: ['read'], machine: { id: 'm-1', name: '合成机器', seenAt: '2026-12-24T08:00:00Z' }, state: 'stopped', why: 'exited', mute: 'exited', closedAt: T, ...more });
+    const { sessions } = await list({ list: [shut(1), shut(2, { closedAt: new Date(T).toISOString(), can: ['read', 'files', 'recall'] }), shut(3, { state: 'lost', why: undefined }), shut(4, { closedAt: undefined }), shut(5, { state: 'idle', why: undefined, mute: undefined, can: ['read', 'say'] }), shut(6, { mute: 'off' }), shut(7, { mute: undefined }), row(8, { closedAt: T }),
+      ...[null, 0, -1, '刚才', [T], { at: T }, true, 9e15].map((closedAt, i) => shut(10 + i, { closedAt }))] });
+    assert.deepEqual(sessions.map((s) => s.closed_at), [T, T, T, ...Array(13).fill(undefined)]); assert.deepEqual([sessions.length, sessions[1].can, sessions[3].mute], [16, ['read', 'files', 'recall'], 'exited']);
+  });
   await check('没入网、目标没做完的：只给编号、名字、目标走到哪；认不出编号的、没说目标的不列，一个都没有就不写，最多五百个', async () => {
     const out = (n, more) => ({ id: `session-${String(n).padStart(8, '0')}`, name: '没入网' + n, state: 'idle', goal: GOAL, said: { text: '它说的话-不该交出去' }, ...more });
     const got = await list({ outside: { total: 9, goals: [out(1), out(2, { name: ' ' }), out(3, { goal: undefined }), out(4, { goal: { ...GOAL, rounds: 'x' } }), out(5, { id: 'claude-code:1' }), out(6, { id: 'session-1/../../x' }), null, '没入网'] } });
