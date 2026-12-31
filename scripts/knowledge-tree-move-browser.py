@@ -108,7 +108,8 @@ def walk(p):
     hint.get_by_role('button', name='把旧名留作别名').click(); until(pg, lambda: hint.get_by_role('button').count() == 0); kept = hint.inner_text()
     pg.get_by_test_id('kt-edit-more').click(); tags = pg.get_by_test_id('kt-edit-aliases'); tags.wait_for(); tags = tags.locator('.ant-select-selection-item').all_inner_texts()
     check('改了名才提醒旧名搜不到了；点一下就留作别名，当场写明', none == 0 and words == '以后搜「人群包」就找不到这条了' and kept == '旧名「人群包」留作别名，搜它也找得到这条' and tags == ['人群包'], [none, words, kept, tags])
-    pick(pg, 'kt-edit-see', '末次点击'); save(pg, '说得更清楚些'); until(pg, lambda: pg.get_by_test_id(f'kt-aliases-{crowd}').count() == 1)
+    # 能选几条的，选完下拉还开着，会盖住上面的原因；像人一样点一下别处收起它
+    pick(pg, 'kt-edit-see', '末次点击'); dialog(pg).locator('.ant-modal-title').click(); until(pg, lambda: options(pg).count() == 0); save(pg, '说得更清楚些'); until(pg, lambda: pg.get_by_test_id(f'kt-aliases-{crowd}').count() == 1)
     check('存好：抽屉里写「也叫」和「另见」，另见点得过去', pg.get_by_test_id(f'kt-aliases-{crowd}').inner_text() == '也叫：人群包' and pg.get_by_test_id(f'kt-see-also-{crowd}').inner_text().split() == ['另见：', f'#{last}「末次点击」']
           and patches(pg)[-1][2] == {'version': 1, 'term': '定向人群', 'definition': '投放时圈定的一批人。', 'why': '说得更清楚些', 'see_also': [last], 'aliases': ['人群包']}, patches(pg)[-1])
     pg.get_by_test_id(f'kt-see-also-{crowd}').get_by_role('link').click(); until(pg, lambda: title(pg).startswith('归因口径') and linked(pg).count() == 1)

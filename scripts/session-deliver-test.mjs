@@ -196,6 +196,21 @@ try {
     assert.deepEqual([r.json.recalled, calls(w, '/recall').length, await seen(w), row(said).text], [true, 0, [], '']);
   });
 
+  await check('自己这边记账出了岔子：停在真走到的那一步，下一趟马上接着，不用等三分钟；已经打了的说不准，不再打', async () => {
+    const broken = async (to) => {
+      const [w, said] = await waiting();
+      srv.db.exec(`CREATE TRIGGER synthetic_break BEFORE UPDATE OF carry ON session_owner_says WHEN NEW.request_id = '${said}' AND NEW.carry = '${to}' BEGIN SELECT RAISE(ABORT, 'synthetic'); END`);
+      try { assert.equal((await push(w, said)).status, 500, to); } finally { srv.db.exec('DROP TRIGGER synthetic_break'); }
+      return [w, said, [row(said).carry, row(said).carry_at, calls(w, '/recall').length, w.typed.length]];
+    };
+    for (const [to, left] of [['taking', [null, 0, 0, 0]], ['taken', ['taking', 0, 1, 0]], ['sending', ['taken', 0, 1, 0]]]) {
+      const [w, said, now] = await broken(to);
+      assert.deepEqual([now, (await put(w, said)).put, w.typed], [left, 'in', [WORDS]], to);
+    }
+    const [w, said, now] = await broken('in');
+    assert.deepEqual([now[0], now[3], (await put(w, said)).put, w.typed], ['unsure', 1, 'unsure', [WORDS]]);
+  });
+
   await check('撤回没收到答复：同一个编号再问一次，还没有就不送；下一趟再问，那台认得出是同一次', async () => {
     const [w, said] = await waiting({ script: { recall: ['lost', 'silent'] } });
     assert.deepEqual([(await put(w, said)).why, w.typed, w.queue.length], ['silent', [], 0]);
@@ -332,14 +347,40 @@ try {
       w.now = now;
       assert.deepEqual([(await put(w, said)).why, calls(w, '/recall').length, w.typed], [why, 0, []], JSON.stringify(now));
     }
-    const [w, said] = await waiting({}), [v, next] = await waiting({}), [u, last] = await waiting({}), [t, erred] = await waiting({}), [o, older] = await waiting({ old: true });
+    const [w, said] = await waiting({}), [v, next] = await waiting({}), [u, last] = await waiting({}), [t, erred] = await waiting({});
     w.queue.length = 0; v.queue[0].lost = 'draft'; u.script.read = [refuse(503, 'node-busy')]; t.now = { state: 'stopped', why: 'error' };
     assert.equal((await put(w, said)).why, 'silent', '刚说的，可能还在路上');
     set(said, { created_at: Date.now() - 2 * 60_000 });
-    assert.deepEqual([(await put(w, said)).put, row(said).text, (await put(v, next)).why, (await put(u, last)).why, (await put(t, erred)).put, (await put(o, older)).why], ['gone', WORDS, 'lost', 'silent', 'in', 'no-recall']);
-    assert.deepEqual([w.typed, v.typed, calls(v, '/recall').length, u.typed, t.typed, calls(o, '/recall').length], [[], [], 0, [], [WORDS], 0]);
+    assert.deepEqual([(await put(w, said)).put, row(said).text, (await put(v, next)).why, (await put(u, last)).why, (await put(t, erred)).put], ['gone', WORDS, 'lost', 'silent', 'in']);
+    assert.deepEqual([w.typed, v.typed, calls(v, '/recall').length, u.typed, t.typed], [[], [], 0, [], [WORDS]]);
     set(said, { created_at: Date.now() - 6 * 60_000 });
     assert.deepEqual([(await put(w, said)).put, row(said).text, await held(w)], ['gone', '', undefined], '它早就自己打进去了：原话不再留，也不再来问');
+  });
+
+  await check('那台没提排着哪几句：撤得回来的，就是一句都没排着，当它自己打进去了，不一直来问；连版本都说不清的不去撤，说撤不回来', async () => {
+    const [w, said] = await waiting({ old: true });
+    assert.deepEqual([(await put(w, said)).why, (await held(w))?.length], ['silent', 1], '刚说的，可能还在路上');
+    set(said, { created_at: Date.now() - 6 * 60_000 });
+    assert.deepEqual([(await put(w, said)).put, row(said).text, await held(w)], ['gone', '', undefined]);
+    const known = node.version; node.version = '合成';
+    try {
+      const [v, next] = await waiting({ old: true, unlisted: true });
+      set(next, { created_at: Date.now() - 6 * 60_000 });
+      assert.deepEqual([(await put(v, next)).why, row(next).text, row(next).carry, await held(v)], ['no-recall', '', null, undefined], '说不清的旧程序，过了五分钟照旧不留原话');
+      assert.deepEqual([w, v].flatMap((x) => [x.typed.length, calls(x, '/recall').length]), [0, 0, 0, 0]);
+    } finally { node.version = known; }
+  });
+
+  await check('只是去看了一眼、还没去撤：页面上不写正在送。看的时候他撤了它、停了那一轮，就不去撤，也不送', async () => {
+    const [w, said] = await waiting(); let shown;
+    w.before.read = async () => { w.before.read = undefined; w.queue.length = 0; shown = [await seen(w), row(said).carry]; };
+    assert.deepEqual([(await put(w, said)).why, shown, row(said).carry], ['silent', [[], null], null], '它自己刚打进去的那一句，不冒出来一下');
+    for (const [what, why] of [['wanted_at', 'recalled'], ['stopped_at', 'stopped']]) {
+      const [v, next] = await waiting(); v.before.read = () => { v.before.read = undefined; set(next, { [what]: Date.now() }); };
+      assert.deepEqual([(await put(v, next)).why, calls(v, '/recall').length, v.typed, v.queue.length, row(next).carry], [why, 0, [], 1, null]);
+    }
+    const [u, last] = await waiting(); u.before.recall = async () => { u.before.recall = undefined; shown = (await seen(u)).map((x) => [x.said === last, x.going]); };
+    u.script.recall = [undefined]; assert.deepEqual([(await put(u, last)).put, shown], ['in', [[true, undefined]]], '还列在那台的，照那台说的摆，不摆两遍');
   });
 
   await check('撤回时那台说读过了：算送到；说没有这一句：不送；明说不行的，那一句还排在那里', async () => {

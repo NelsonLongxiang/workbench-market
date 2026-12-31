@@ -25,7 +25,8 @@ def until(pg, test, ms=8000):
         pg.wait_for_timeout(100)
     return bool(test())
 
-NEAR, FAR, WHERE = 'session-00000000-0000-4000-8000-' + f'{42:012d}', 'claude-code:c4', '合成办公室电脑'
+dsh = lambda n: 'session-00000000-0000-4000-8000-' + f'{n:012d}'
+NEAR, FAR, WHERE = dsh(42), 'claude-code:c4', '合成办公室电脑'
 now, iso = lambda: round(time.time() * 1000), lambda ms: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(ms / 1000))
 
 # —— 合成的长话：每一行都不一样，少一行、接错一处都对不上 ——
@@ -71,15 +72,16 @@ def walk(p):
     def shape(pg, has): return answer(pg, has).evaluate("(e) => [[...e.querySelectorAll('table')].map((t) => t.querySelectorAll('tbody tr').length), [...e.querySelectorAll('pre')].map((x) => x.textContent.trim().split('\\n').length), e.querySelectorAll('li').length]")
 
     # —— 一、自己节点上的会话 ——
-    told(42, ('they', HIS, 'user'), ('it', FIVE), ('they', '乙泵呢？', 'user'), ('it', TWENTY)); ctl(rest=1500)
+    told(42, ('they', HIS, 'user'), ('it', FIVE), ('they', '乙泵呢？', 'user'), ('it', TWENTY)); ctl(rest=4000)
     pg = page(); opened(pg, NEAR); until(pg, lambda: len(rests(pg)) == 2)
     first = rests(pg), len(bare(drawn(pg, '甲泵的读数'))), '…' in drawn(pg, '甲泵的读数')[-3:]
     check('先看得到开头，底下写着后面还有多少字、正在读，不用等读完；末尾不写「…」', first[0] == [f'后面还有约 {len(FIVE) - 4000:,} 字，正在读', f'后面还有约 {len(TWENTY) - 4000:,} 字，正在读'] and first[1] > 2000 and not first[2], [first, len(FIVE), len(TWENTY)])
-    shot(pg, 'reading'); full = until(pg, lambda: rests(pg) == [] and len(bare(drawn(pg, '乙泵的读数'))) > 10_000, 20_000)
+    tall = lambda: his(pg, '照这一份核').bounding_box()['height']; folded = tall(); his(pg, '照这一份核').get_by_test_id('seat-conversation-more').click(); shot(pg, 'reading')
+    check('他自己贴的九千字：照旧收成几行；还没读齐就点「展开」的，底下也写着后面还有多少字', folded < 300 and tall() > 2000 and rests(pg) == [f'后面还有约 {len(HIS) - 4000:,} 字，正在读'] + first[0], [folded, tall(), rests(pg)])
+    ctl(rest=0); full = until(pg, lambda: rests(pg) == [] and len(bare(drawn(pg, '乙泵的读数'))) > 10_000, 20_000)
     check('五千字带表格的：读齐了，和原文一字不差，是一张整的表', full and bare(drawn(pg, '甲泵的读数')) == bare(FIVE) and shape(pg, '甲泵的读数') == [[220], [], 0], [rests(pg), len(bare(drawn(pg, '甲泵的读数'))), len(bare(FIVE)), shape(pg, '甲泵的读数')])
     check('两万字的：表格、代码、清单都是整的，和原文一字不差', len(TWENTY) > 19_000 and bare(drawn(pg, '乙泵的读数')) == bare(TWENTY) and shape(pg, '乙泵的读数') == [[390], [200], 210], [len(TWENTY), len(bare(drawn(pg, '乙泵的读数'))), len(bare(TWENTY)), shape(pg, '乙泵的读数')])
-    fold = his(pg, '照这一份核'); fold.get_by_test_id('seat-conversation-more').click()
-    check('他自己贴的九千字：照旧收成几行，点「展开」是全文，一字不差', bubble(pg, '照这一份核') == HIS and len(HIS) > 9_000, [len(HIS), len(bubble(pg, '照这一份核'))])
+    check('点开着的那一段读齐了还开着，是全文，一字不差', bubble(pg, '照这一份核') == HIS and len(HIS) > 9_000, [len(HIS), len(bubble(pg, '照这一份核'))])
     need = lambda *texts: sum(-(-(len(t) - 4000) // 4000) for t in texts)
     check('只读缺着的那几段，每段读一次，同时不超过三段', len(pg.pieces) == len(set(pg.pieces)) == need(HIS, FIVE, TWENTY) and {x[2] for x in pg.pieces} == {'1'} and pg.most[0] <= 3, [pg.pieces, pg.most, need(HIS, FIVE, TWENTY)])
 
@@ -87,18 +89,23 @@ def walk(p):
     more = '## 丙泵的读数\n\n' + table('丙泵', 330) + '\n**结论**：丙泵照旧。\n'
     ctl(rest=0); pg.locator('[data-conversation-scroll]').hover(); pg.mouse.wheel(0, 200_000); bottom = until(pg, lambda: at_end(pg)); told(42, ('it', more)); until(pg, lambda: pg.locator('[data-chat-flow-kind=assistant-step]').filter(has_text='丙泵的读数').count() == 1 and rests(pg) == [], 20_000)
     check('开着的时候新说的长话，也自己读全；他停在最新一句上的，还在最底下', bottom and bare(drawn(pg, '丙泵的读数')) == bare(more) and until(pg, lambda: at_end(pg)), [bottom, len(bare(drawn(pg, '丙泵的读数'))), len(bare(more)), at_end(pg)])
-    # 他正看着的那一行（has）放到离顶上 high 高的地方；滚一下滚轮，算他自己在翻
-    TOP = "([on, has]) => [...document.querySelectorAll(on)].find((x) => x.innerText.includes(has)).getBoundingClientRect().top - document.querySelector('[data-conversation-scroll]').getBoundingClientRect().top"
-    def looking(on, has, high):
-        ctl(rest=2000); see = page(); opened(see, NEAR); until(see, lambda: len(rests(see)) >= 3); see.locator('[data-conversation-scroll]').hover()
-        see.evaluate("(by) => { document.querySelector('[data-conversation-scroll]').scrollTop += by }", see.evaluate(TOP, [on, has]) - high + 30); see.mouse.wheel(0, -30); see.wait_for_timeout(700)
-        was, cut = see.evaluate(TOP, [on, has]), rests(see); done = until(see, lambda: rests(see) == [] and bare(drawn(see, '甲泵的读数')) == bare(FIVE), 30_000); see.wait_for_timeout(600)
-        return see, [done, len(cut), was, see.evaluate(TOP, [on, has])]
-    for high, where in ((6, '在上面、看不见'), (30, '只剩个尾巴露在顶上')):
-        above, moved = looking('[data-chat-flow-kind=user]', '乙泵呢', high); above.close()
-        check(f'正往上看的：断掉的那条{where}，补长了好几屏，眼前那一句还在原来的高度', moved[0] and moved[1] >= 2 and abs(moved[2] - high) < 3 and abs(moved[3] - moved[2]) < 3, moved)
-    right, moved = looking('tr', '甲泵120号阀门', 100)
-    check('正看着断掉的那一条：眼前那一行不动，后面的从断的地方往下长', moved[0] and moved[1] >= 2 and abs(moved[2] - 100) < 3 and abs(moved[3] - moved[2]) < 3, moved); right.close()
+    # 他正看着的那几个字（has）放到离顶上 high 高的地方；滚一下滚轮，算他自己在翻。一大块字里头的也量得出
+    TOP = """(has) => { const box = document.querySelector('[data-conversation-scroll]'), all = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+      for (let n; (n = all.nextNode());) { const i = n.data.indexOf(has), r = document.createRange(); if (i < 0) continue; r.setStart(n, i); r.setEnd(n, i + has.length); return r.getBoundingClientRect().top - box.getBoundingClientRect().top } }"""
+    def looking(has, high, id=NEAR, mark='甲泵的读数', text=FIVE, many=3):
+        ctl(rest=2000); see = page(); opened(see, id); until(see, lambda: len(rests(see)) >= many); see.locator('[data-conversation-scroll]').hover()
+        see.evaluate("(by) => { document.querySelector('[data-conversation-scroll]').scrollTop += by }", see.evaluate(TOP, has) - high + 30); see.mouse.wheel(0, -30); see.wait_for_timeout(700)
+        was, cut = see.evaluate(TOP, has), rests(see); ctl(rest=0); done = until(see, lambda: rests(see) == [] and bare(drawn(see, mark)) == bare(text), 30_000); see.wait_for_timeout(600)
+        now_at = see.evaluate(TOP, has); see.close(); return [done and len(cut) >= many and abs(was - high) < 3 and abs(now_at - was) < 3, done, len(cut), was, now_at]
+    for high, where in ((24, '在上面、看不见'), (48, '只剩个尾巴露在顶上'), (66, '只露着最后那一行「正在读」'), (98, '露着落款'), (175, '露着表格的最后两行')):
+        moved = looking('乙泵呢', high); check(f'正往上看的：断掉的那条{where}，补长了好几屏，眼前那一句还在原来的高度', moved[0], moved)
+    moved = looking('甲泵120号阀门', 100); check('正看着断掉的那一条：眼前那一行不动，后面的从断的地方往下长', moved[0], moved)
+    # 眼前整屏都是同一块，它的头在上面好几屏
+    LONG = '## 戊泵的脚本\n\n```python\n' + ''.join(f'check("戊泵{i}号", {i * 6007 % 9967})\n' for i in range(1, 420)) + '```\n\n**结论**：戊泵照旧。\n'
+    WALL = '己泵的来龙去脉：' + ''.join(f'第{i}次停机是因为{i * 4993 % 9941}号阀门卡住，换下来以后照{i * 3001 % 9931}号规程重装；' for i in range(1, 260)) + '到此为止。'
+    told(41, ('they', '戊泵呢？', 'user'), ('it', LONG), ('they', '己泵呢？', 'user'), ('it', WALL))
+    for what, has, mark, text in (('一段代码', '戊泵60号', '戊泵的脚本', LONG), ('一整段话', '第60次停机', '己泵的来龙去脉', WALL)):
+        moved = looking(has, 300, dsh(41), mark, text, 2); check(f'正看着{what}的中间，它比屏幕还长：补长以后，眼前那一行不动', moved[0], moved)
 
     # —— 三、别的电脑上的窗口：头一页每段只要两千字；往前翻出来的也补 ——
     LINES = [f'## 第{n}批\n\n' + table(f'{n}批', 120 + n * 20) + f'\n第{n}批到此为止。\n' for n in range(1, 6)]

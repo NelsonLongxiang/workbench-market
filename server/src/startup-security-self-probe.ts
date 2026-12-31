@@ -11,7 +11,7 @@ export const isStartupProbeRequest = (req: IncomingMessage): boolean => internal
 type Row = { id: string; surface: 'market' | 'control'; method: string; path: string; verdict: 'pass' | 'fail' | 'warn' | 'skip'; status: number | null; reason: string | null };
 type State = { passed: boolean; failed: string[]; at: string | null; rows: Row[] };
 type Target = { port: number; surface: 'market' | 'control' };
-type Options = { market: Server; control?: Server; gatewayOn: boolean; nodeEnv?: string; loginGate?: 'enforce' | 'off'; appDataRead?: 'enforce' | 'warn'; sopRunWrite?: 'enforce' | 'warn'; benchViews?: boolean; portalForward?: () => { ok: boolean; reason: string | null }; portalSessionStrip?: () => { ok: boolean; reason: string | null }; portalFailure?: () => { ok: boolean; reason: string | null }; outbound?: () => Promise<{ ok: boolean; reason: string | null }> ; sessionSeal?: () => { ok: boolean; reason: string | null }; sessionRenewal?: () => { ok: boolean; reason: string | null }; sessionLegacyTtl?: boolean; timeLimit?: () => { ok: boolean; reason: string | null }; appendOnly?: () => { ok: boolean; reason: string | null; warn?: boolean }; decisionCardsByPerson?: () => { ok: boolean; reason: string | null } };
+type Options = { market: Server; control?: Server; gatewayOn: boolean; nodeEnv?: string; loginGate?: 'enforce' | 'off'; appDataRead?: 'enforce' | 'warn'; sopRunWrite?: 'enforce' | 'warn'; benchViews?: boolean; portalForward?: () => { ok: boolean; reason: string | null }; portalSessionStrip?: () => { ok: boolean; reason: string | null }; portalFailure?: () => { ok: boolean; reason: string | null }; outbound?: () => Promise<{ ok: boolean; reason: string | null }> ; sessionSeal?: () => { ok: boolean; reason: string | null }; sessionRenewal?: () => { ok: boolean; reason: string | null }; sessionLegacyTtl?: boolean; timeLimit?: () => { ok: boolean; reason: string | null }; sessionDeliver?: () => { ok: boolean; reason: string | null }; appendOnly?: () => { ok: boolean; reason: string | null; warn?: boolean }; decisionCardsByPerson?: () => { ok: boolean; reason: string | null } };
 /** Login-gate rows impersonate a remote anonymous browser behind a same-host proxy, so the local-CLI exemption cannot apply. */
 const REMOTE_ANON = { 'x-forwarded-for': '192.0.2.1', accept: 'text/html' };
 /** 别的站的网页，请求体写成纯文本：浏览器不先问（预检）就能发出来的那种 */
@@ -88,7 +88,7 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
     });
   }
 
-  async function execute({ market, control, gatewayOn, nodeEnv, loginGate = 'off', appDataRead = 'enforce', sopRunWrite = 'enforce', benchViews = false, portalForward, portalSessionStrip, portalFailure, outbound, sessionSeal, sessionRenewal, sessionLegacyTtl = false, timeLimit, appendOnly, decisionCardsByPerson }: Options): Promise<State> {
+  async function execute({ market, control, gatewayOn, nodeEnv, loginGate = 'off', appDataRead = 'enforce', sopRunWrite = 'enforce', benchViews = false, portalForward, portalSessionStrip, portalFailure, outbound, sessionSeal, sessionRenewal, sessionLegacyTtl = false, timeLimit, sessionDeliver, appendOnly, decisionCardsByPerson }: Options): Promise<State> {
     const [m, c] = await Promise.all([listener(market), listener(control)]);
     if (c) c.surface = 'control';
     const publicOrigin = marketPublicOrigin();
@@ -408,6 +408,14 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
       let g: { ok: boolean; reason: string | null };
       try { g = timeLimit(); } catch { g = { ok: false, reason: 'error' }; }
       const row: Row = { id: 'market.authored-pattern.time-limited', surface: 'market', method: 'LOCAL', path: 'time-limit.within', verdict: g.ok ? 'pass' : 'fail', status: null, reason: g.ok ? null : g.reason };
+      state.rows.push(row);
+      log({ source: 'self-probe', ...row });
+    }
+    // 他排着的话，会话空下来了由市场替他送：只送那一个会话、那一句、从他当时那个浏览器来问的（services/session-deliver.ts）。换一样的有一个请求出去，就拒绝启动
+    if (sessionDeliver) {
+      let g: { ok: boolean; reason: string | null };
+      try { g = sessionDeliver(); } catch { g = { ok: false, reason: 'error' }; }
+      const row: Row = { id: 'market.node-sessions.deliver-bound', surface: 'market', method: 'LOCAL', path: 'session_owner_says.carry', verdict: g.ok ? 'pass' : 'fail', status: null, reason: g.ok ? null : g.reason };
       state.rows.push(row);
       log({ source: 'self-probe', ...row });
     }
