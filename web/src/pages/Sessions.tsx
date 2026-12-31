@@ -57,7 +57,7 @@ import { changeModel, readModels } from '../session-model';
 import { cleanRenameInput, RENAME_NAME_MAX, renameSession } from '../session-rename';
 import { aboutOf, lineOf, taskOn } from '../session-line';
 import { OPENERS } from '../session-open';
-import { addPhrase, answeredBy, AT_BOX, badgeOf, boxed, choosing, countText, elsewhere, far, filterRows, firstUp, fromWeb, goalLine, harnessCounts, harnessText, heldText, includesDsh, inPlace, inRound, isClosed, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, moreRounds, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteAwake, noteStopped, offerText, outsideRows, parts, pauseFirst, PHRASES, phrasesFor, picks, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase,
+import { addPhrase, answeredBy, AT_BOX, badgeOf, boxed, choosing, countText, elsewhere, far, filterRows, firstUp, fromWeb, goalLine, harnessCounts, harnessText, heldText, includesDsh, inPlace, inRound, isClosed, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, moreRounds, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteAwake, noteStopped, offerText, outsideRows, parts, pauseFirst, PHRASES, phrasesFor, picks, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase, typedInto,
   pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toggleHarness, toneOf, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, watchCanNudge, watchLine, watchRoundLine, withPin, withSeen, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type SessionSift, type SessionWatch, type TaskSaid } from '../sessions-view';
 import { letAskGo } from '../todo-send';
 import { seekingText, type Todo } from '../todo-view';
@@ -511,7 +511,7 @@ function Conversation({ row, me, aiming, onAim, host, renewed, onOpenHands, onHo
   /** 清单跟着再读，是几时的事 */
   const listedAt = useRef(0);
   /** Claude Code / Antigravity 窗口支持排着以后，默认仍是「现在插话」，「排在后面」由他自己选（FIRST-174） */
-  const windowHold = !fromWeb(row) && (row.harness === 'claude-code' || row.harness === 'antigravity');
+  const windowHold = typedInto(row);
   const asking = !!row.choice;
   const [how, setHow] = useState<'queue' | 'steer'>(() => (asking || windowHold ? 'steer' : 'queue'));
   /** 它停下来等他选、或者没等到自己往下做了：排在后面的，要等它做完这一轮才读得到，所以先换成现在插话 */

@@ -149,8 +149,8 @@ const FEW = 20, ROUNDS = 3;
 /** 画着的超过 MOST 件，又没人在看前面的，末尾留 KEEP 件就够，更早的收起来；为了从一轮的开头画起，最多留到 WHOLE 件 */
 const MOST = 600, KEEP = 200, WHOLE = 1000;
 
-/** 页面从别处知道的：它在不在干活、停没停（在等人的不算停）、歇没歇着（rests，对它说过的都该在记录里了）；picks 是没算在干活、页面照样给他挑先后的；goal 是它没做完的目标，那台说不出来的不写，照记录认；goalId 是清单上写着的是哪一个，做完了的也算；at 是它的记录最后动过的时刻（它那台机器的钟），asked 是几时去问的（这个浏览器的钟），queued 是那台说它那里还排着几句 */
-export interface Standing { readonly running: boolean; readonly stopped: boolean; readonly rests?: boolean; readonly picks?: true; readonly aborted?: true; readonly at?: number; readonly asked: number; readonly goal?: GoalNow | null; readonly goalId?: string; readonly queued?: number; readonly shut?: string }
+/** 页面从别处知道的：它在不在干活、停没停（在等人的不算停）、歇没歇着（rests，对它说过的都该在记录里了）；picks 是没算在干活、页面照样给他挑先后的；straight 是空着的窗口，话直接打进去，不当排着的送；goal 是它没做完的目标，那台说不出来的不写，照记录认；goalId 是清单上写着的是哪一个，做完了的也算；at 是它的记录最后动过的时刻（它那台机器的钟），asked 是几时去问的（这个浏览器的钟），queued 是那台说它那里还排着几句 */
+export interface Standing { readonly running: boolean; readonly stopped: boolean; readonly rests?: boolean; readonly picks?: true; readonly straight?: true; readonly aborted?: true; readonly at?: number; readonly asked: number; readonly goal?: GoalNow | null; readonly goalId?: string; readonly queued?: number; readonly shut?: string }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /** 同一件事，两次要的长短不一样：短的那份正好是长的那份的开头，也算一样 */
@@ -186,7 +186,7 @@ const unsupported = (what: string): SeatResult<never> => ({ ok: false, error: { 
 /** `scope` 是这个会话的 Cordis 上下文：对话组件把按会话的状态挂在它上面，它拆掉时一起清 */
 export function createSeatSessions<Scope>(options: {
   sessionId: string; datasource: ConversationDataSource; scope: Scope;
-  /** 人在页面上选的发送方式。对话组件只在它在干活时照选的发，别的一律算排队：页面不知道它在不在忙的、没算在干活也给他挑的（picks），照这里的发 */
+  /** 人在页面上选的发送方式。对话组件只在它在干活时照选的发，别的一律算排队：页面不知道它在不在忙的、没算在干活也给他挑的（picks），照这里的发；空着的窗口（straight）直接送 */
   sendMode?: () => 'queue' | 'steer' | undefined;
   /** 停之前先问一句；回 false 就不停 */
   confirmStop?: () => Promise<boolean>;
@@ -711,7 +711,7 @@ export function createSeatSessions<Scope>(options: {
         }
       }
       const was = standing?.goal, chosen = !standing || standing.picks ? options.sendMode?.() : undefined;
-      const how = chosen ?? mode;
+      const how = chosen ?? (standing?.straight ? 'steer' : mode);
       const placement: Unseen['placement'] = !chosen && !snapshot.getSnapshot().running ? 'transcript' : how === 'steer' ? 'steering' : 'queued';
       const text = texts.join('');
       const after = held.at(-1)?.seq ?? -1;

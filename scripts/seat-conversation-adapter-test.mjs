@@ -1197,6 +1197,15 @@ await test('没算在干活、页面照样给他挑先后的（停在一个框�
   assert.deepEqual(sentOf(s), ['steering:甲', 'transcript:乙', 'queued:丙']);
   await s.close();
 });
+await test('空着的窗口：直接送，他上次挑过「排在后面」也不照那样；画在对话里，不算排着。它又忙起来，照输入框说的', async () => {
+  const s = await open({ sendMode: () => 'queue' });
+  await s.seat.refresh();
+  const at = (more) => s.seat.setStanding({ running: false, stopped: false, asked: Date.now(), ...more });
+  at({ stopped: true, straight: true }); await say(s, '甲'); at({ running: true }); await say(s, '乙');
+  assert.deepEqual(s.datasource.calls.filter((c) => c[0] === 'send'), [['send', 'steer', '甲'], ['send', 'queue', '乙']]);
+  assert.deepEqual(sentOf(s), ['transcript:甲', 'queued:乙']);
+  await s.close();
+});
 await test('清单里记的是实际发出去的方式：选了「发给当前轮」就记发给当前轮', async () => {
   const s = await open({ sendMode: () => 'steer' });
   await s.seat.refresh();

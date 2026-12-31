@@ -261,6 +261,8 @@ const itsPage = ({ path, query }) => (res) => {
  *  halts：接下来几次停它，那台怎么答：[状态码, 答复, 过几毫秒才答]，没有就是停下了 */
 const browsers = new Map(), typed = new Map(), theirs = new Map();
 let allow = null, windows = [], halts = [];
+/** 做完一轮，窗口的空框里摆着一句灰字建议，那台分不出不是他没发完的：当排着送的先不打，一直等着（0.8.45 的 Windows） */
+let hint = false;
 /** 没见过的浏览器，那台先弹个框问他；点过允许的回 null */
 const barred = ({ id }) => {
   if (!browsers.has(id) && allow !== null) { browsers.set(id, allow); allow = null; }
@@ -314,7 +316,7 @@ function typeInto(row, { id, text, images, mode, speaker, browser, request_id: a
     return how === 'lost' ? (res) => res.destroy() : [200, told];
   }
   // 打进窗口的，在它的记录里就是人说的一句。从网页上开的没有窗口：记录里写明是他本人，每次一变那台马上就报，清单上写的和窗口读到的是一样的
-  const web = row.asksFirst !== undefined, line = Object.assign(theyWithImages(text, images, now, web ? { kind: 'user', speaker } : 'user'), { _said: ask, _at: now }), boxed = row.cannot?.stop === 'dialog', works = doing(id).state === 'working' || boxed || !!row.asks?.length, line_up = (web && held.get(id)) || [], busy = works || line_up.length > 0 || how === 'click';
+  const web = row.asksFirst !== undefined, line = Object.assign(theyWithImages(text, images, now, web ? { kind: 'user', speaker } : 'user'), { _said: ask, _at: now }), boxed = row.cannot?.stop === 'dialog', works = doing(id).state === 'working' || boxed || !!row.asks?.length, line_up = (web && held.get(id)) || [], stuck = hint && !web && !works && mode === 'queue', busy = works || stuck || line_up.length > 0 || how === 'click';
   // 那一行写着能插（steer）、能排（queue）的，照他选的送；选的做不到，就照做得到的。没写的是 0.8.41 以前：不管选哪样都一样送，从网页上开的才说得出几时读
   const can = (w) => row.can.includes(w), until = how === 'click' ? 'click' : can('steer') && (mode === 'steer' || !can('queue')) ? 'step' : can('queue') || web ? 'turn' : undefined;
   const told = { ok: true, id, delivered: busy ? 'queued' : 'steered', ...(busy && until ? { until } : {}), request_id: ask };
@@ -323,7 +325,7 @@ function typeInto(row, { id, text, images, mode, speaker, browser, request_id: a
   // 停下以后排着的，有人再说一句才接着看：先看排在最前的那句，刚说的排在后面
   if (!works && line_up.length) { add(short(id), { ...line_up[0], time: now }); held.set(id, held.get(id).slice(1)); }
   // 弹着让不让做的框的（0.8.48）：话先留着，它停在那里还是在干活都不变
-  if (!web) { if (!boxed) lives.set(id, { state: 'working' }); } else if (!row.asks?.length) Object.assign(row, { state: 'working', why: undefined, mtimeMs: now });
+  if (!web) { if (!boxed && !stuck) lives.set(id, { state: 'working' }); } else if (!row.asks?.length) Object.assign(row, { state: 'working', why: undefined, mtimeMs: now });
   typed.set(ask, told);
   return how === 'lost' ? (res) => res.destroy() : [200, told];
 }
@@ -578,7 +580,7 @@ Object.assign(nodes.甲, { version: '0.8.30', pairs: onAsk, front: itsPage }); n
 
 /** 浏览器脚本用的口子：{ down, up, mute: 会话号, unmute: 会话号, say: [会话号, 谁（it、they、back、gave）, 话、哪次调用或者交出来的文件, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
  *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）；目标的 objective 是它的原话，行上不写，问了才答, outside: [[会话号, 名字, 目标], …] 它没入网的, clicks: 甲节点上等他点「允许」的几条（null 是那台还说不出来）, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）, away: 列不列别的机器报上来、内容要现取的那个（写成几样的，照着改它那一行）,
- *  live: [会话号, 这会儿在做什么] 比清单新的（空的照清单）, heard: 办公室那台刚报过, allow: 那台弹出的框，他点了允许没有, windows: [接下来几句往窗口里打，那台怎么答] 不能打的原因、silent 没应答、lost 打进去了答复没回来、gone 排着的后来没了、click 那个窗口先扣着等人点收,
+ *  live: [会话号, 这会儿在做什么] 比清单新的（空的照清单）, heard: 办公室那台刚报过, allow: 那台弹出的框，他点了允许没有, windows: [接下来几句往窗口里打，那台怎么答] 不能打的原因、silent 没应答、lost 打进去了答复没回来、gone 排着的后来没了、click 那个窗口先扣着等人点收, hint: 空着的窗口框里摆不摆灰字建议（摆着的，排着送的话那台一直不打）,
  *  halts: [[状态码, 答复, 过几毫秒才答], …] 接下来几次停别的电脑上的一轮，那台怎么答,
  *  opening: 甲节点上能从网页开在哪（照 GET …/user/session/open 的写法，null 是那台还是旧版）, misses: 接下来几次开会话、批一步怎么不成, lag: 开好了、别的电脑上的目标变了、没送进去的话撤回了，过几毫秒清单才报出来,
  *  files: { 全路径: 怎么给 } 会话的文件，写成 null 的拿走；给过一次，甲节点自己的会话就都写着能看文件,
@@ -600,6 +602,7 @@ const ctl = createServer(async (req, res) => {
   if (ask.heard) office.seenAt = new Date(Date.now() + ahead).toISOString();
   if (ask.allow !== undefined) allow = ask.allow;
   if (ask.windows) windows = ask.windows;
+  hint = ask.hint ?? hint;
   if (ask.halts) halts = ask.halts;
   if (ask.opening !== undefined) opening = ask.opening;
   if (ask.misses) misses = ask.misses;
