@@ -11,7 +11,7 @@
  * - 又忙起来了的、窗口不收字的，放回去照旧排着，不插进手上这一轮。不收字的写明为什么（carry_why），过一会儿再试。
  * - 那台整个不收字的（停了「替你打字」），撤出来就放不回去：不去撤，留在它自己的队里。
  *
- * 一句走到哪一步（carry）：taking 正在撤回；taken 撤回来了，手上只有这一份；sending 正在打进去或者放回去；in 进去了；back 放回去了（换了编号）；unsure 说不准；twice 他自己说过了。
+ * 一句走到哪一步（carry）：没有的，还排在那台，只是去看过一眼；taking 正在撤回；taken 撤回来了，手上只有这一份；sending 正在打进去或者放回去；in 进去了；back 放回去了（换了编号）；unsure 说不准；twice 他自己说过了。
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { Service } from '@deepseek-ai/cordis';
@@ -40,9 +40,9 @@ const INTERRUPTED = '[Request interrupted by user';
 
 interface Says {
   request_id: string; text: string; created_at: number; recalled_at: number | null; images: number; browser: string | null;
-  said_at: number | null; stopped_at: number | null; wanted_at: number | null; carry: string | null; carry_at: number | null; carry_as: string | null; carry_why: string | null;
+  recallable: number; said_at: number | null; stopped_at: number | null; wanted_at: number | null; carry: string | null; carry_at: number | null; carry_as: string | null; carry_why: string | null;
 }
-const COLUMNS = 'request_id, text, created_at, recalled_at, images, browser, said_at, stopped_at, wanted_at, carry, carry_at, carry_as, carry_why';
+const COLUMNS = 'request_id, text, created_at, recalled_at, images, browser, recallable, said_at, stopped_at, wanted_at, carry, carry_at, carry_as, carry_why';
 const saidAt = (row: Says): number => row.said_at ?? row.created_at;
 /** 记在账上的浏览器：认得出是不是同一个，推不回它的编号 */
 export const browserMark = (id: string): string => createHash('sha256').update('held\n' + id).digest('base64url').slice(0, 22);
@@ -78,9 +78,9 @@ export class SessionDeliverService extends Service {
   private lapse(principal: string, now: number): void {
     db.prepare("UPDATE session_owner_says SET carry = 'unsure' WHERE principal = ? AND carry = 'sending' AND carry_at < ?").run(principal, now - STALE_MS);
   }
-  /** 从一步走到下一步。中间他撤了它、停了那一轮的，走不下去 */
-  private step(said: string, from: string, to: string, as: string | null = null): boolean {
-    return Number(db.prepare('UPDATE session_owner_says SET carry = ?, carry_at = ?, carry_as = COALESCE(?, carry_as) WHERE request_id = ? AND carry = ? AND wanted_at IS NULL AND stopped_at IS NULL').run(to, Date.now(), as, said, from).changes) === 1;
+  /** 从一步走到下一步（from 是空的：还没开始）。中间他撤了它、停了那一轮的，走不下去 */
+  private step(said: string, from: '' | 'taking' | 'taken' | 'sending', to: 'taking' | 'taken' | 'sending', as: string | null = null): boolean {
+    return Number(db.prepare("UPDATE session_owner_says SET carry = ?, carry_at = ?, carry_as = COALESCE(?, carry_as) WHERE request_id = ? AND COALESCE(carry, '') = ? AND wanted_at IS NULL AND stopped_at IS NULL").run(to, Date.now(), as, said, from).changes) === 1;
   }
   /** 这一趟到此为止，留在哪一步、为什么；下一趟从这一步接着走 */
   private rest(said: string, carry: 'taking' | 'taken' | null, why: string | null = null): void {
@@ -189,14 +189,14 @@ export class SessionDeliverService extends Service {
     const why = keptWhy(row, mark);
     if (why) return kept(why);
     if (!again && !row.carry && row.carry_why && Date.now() - row.created_at < JUST_REFUSED_MS) return kept('refused', { no: row.carry_why });
-    // 谁先记下谁去送；同时来的另一个到此为止
-    const now = Date.now(), was = row.carry, claimed = db.prepare("UPDATE session_owner_says SET carry = COALESCE(carry, 'taking'), carry_at = ? WHERE request_id = ? AND text <> '' AND recalled_at IS NULL AND (carry IS NULL OR (carry IN ('taking', 'taken') AND carry_at < ?))").run(now, said, now - STALE_MS);
+    // 谁先记下谁去送；同时来的另一个到此为止。只记有人在办（carry_at），走到哪一步要真去撤了才写
+    const now = Date.now(), was = row.carry, claimed = db.prepare("UPDATE session_owner_says SET carry_at = ? WHERE request_id = ? AND text <> '' AND recalled_at IS NULL AND (carry IS NULL OR carry IN ('taking', 'taken')) AND COALESCE(carry_at, 0) < ?").run(now, said, now - STALE_MS);
     if (Number(claimed.changes) !== 1) return kept('busy');
     try { return await this.carry(principal, node, session, row, was, browser, !again, done, kept); }
     catch (error) {
       // 自己这边出了岔子：还没开始打的，下一趟接着；已经开始的说不准
       const at = this.find(principal, node, session, said)?.carry;
-      if (at === 'sending') this.end(said, 'unsure'); else if (at === 'taking' || at === 'taken') this.rest(said, at);
+      if (at === 'sending') this.end(said, 'unsure'); else if (at === null || at === 'taking' || at === 'taken') this.rest(said, at);
       throw error;
     }
   }
@@ -205,14 +205,14 @@ export class SessionDeliverService extends Service {
     const said = row.request_id, back = was as 'taking' | 'taken' | null;
     const finish = (put: 'in' | 'back' | 'unsure' | 'twice', as?: string, more: JsonObject = {}): UserResult<JsonObject> => { this.end(said, put, as); this.note(principal, node, session, said, as ?? takeId(said), put, auto); return done(put, { ...(as ? { as } : {}), ...more }); };
     /** 走不下去：他刚撤了它，或者停了那一轮 */
-    const halted = (at: 'taking' | 'taken') => { this.rest(said, at); return kept(this.find(principal, node, session, said)?.wanted_at === null ? 'stopped' : 'recalled'); };
+    const halted = (at: 'taken' | null) => { this.rest(said, at); return kept(this.find(principal, node, session, said)?.wanted_at === null ? 'stopped' : 'recalled'); };
 
     if (was !== 'taken') {
       const seen = await this.look(principal, node, session, 40);
       if (!seen.ok) { this.rest(said, back); return seen.status === 401 || seen.status === 403 ? seen : kept('silent'); }
-      // 说不出排着哪几句的旧程序，也撤不回来
-      if (!Array.isArray(seen.queued)) { this.rest(said, back); return kept('no-recall'); }
-      const now = object(seen.now) ? seen.now : {}, queued = seen.queued as JsonObject[], item = queued.find((x) => x.said === said);
+      // 说不出排着哪几句的旧程序，也撤不回来。撤得回来的程序没提，就是一句都没排着
+      if (!Array.isArray(seen.queued) && !row.recallable) { this.rest(said, back); return kept('no-recall'); }
+      const now = object(seen.now) ? seen.now : {}, queued = (seen.queued ?? []) as JsonObject[], item = queued.find((x) => x.said === said);
       if (!atRest(now)) { this.rest(said, back); return kept(now.why === 'dialog' || now.why === 'exited' || now.why === 'limit' ? now.why : now.state === 'working' ? 'working' : 'silent'); }
       if (item?.lost) { this.rest(said, back); return kept('lost'); }
       // 那台没有这一句了，我们也没撤过它：它自己打进去了。刚说的可能还在路上，等一等再看
@@ -233,6 +233,7 @@ export class SessionDeliverService extends Service {
       const takes = await this.sessions.says(() => this.sessions.permit(principal), node, session);
       if (takes !== 'yes') { this.rest(said, back); return kept(takes === 'mute' ? 'mute' : 'silent'); }
 
+      if (was === null && !this.step(said, '', 'taking')) return halted(null);
       let took = await this.sessions.take(principal, node, session, said, takeId(said), browser), asked = 1;
       if (!took.ok && unclear(took)) { asked++; took = await this.sessions.take(principal, node, session, said, takeId(said), browser); }
       if (!took.ok) {
@@ -258,7 +259,7 @@ export class SessionDeliverService extends Service {
     // 手上只有这一份了：再看一眼它还空着才打进去；又忙起来了就放回去排着
     const still = await this.look(principal, node, session, 1);
     if (!still.ok || !object(still.now)) { this.rest(said, 'taken'); return kept('silent'); }
-    let hold = !atRest(still.now), from = 'taken', sent: UserResult<JsonObject>, as = '', no: string | null = null;
+    let hold = !atRest(still.now), from: 'taken' | 'sending' = 'taken', sent: UserResult<JsonObject>, as = '', no: string | null = null;
     for (;;) {
       as = randomUUID();
       if (!this.step(said, from, 'sending', as)) return halted('taken');
@@ -284,5 +285,31 @@ export class SessionDeliverService extends Service {
     no = whyOf(sent);
     this.rest(said, 'taken', no);
     return kept('refused', { no });
+  }
+}
+
+/**
+ * 启动自检：替他送排着的话，用的是他说那一句时的授权，所以绑死那个会话、那一句的编号、他当时用的浏览器。
+ * 编一句记进库里，换一样来送一遍，哪一遍都不许有请求出去；一样没换的要真往下走，不然「全都不送」也算过。
+ * 节点那一头换成只数次数的，永远不答；做完整个回滚，库里不留东西。不过就拒绝启动
+ */
+export function deliverSelfCheck(): { ok: boolean; reason: string | null } {
+  let asked = 0;
+  const node = 'peer_self-probe', session = 'claude-code:self-probe', person = 'user:~self-probe', said = 'self-probe-' + randomUUID();
+  const mine: Browser = { id: 'self-probe-mine', name: 'self-probe' }, other: Browser = { id: 'self-probe-other', name: 'self-probe' };
+  const never = () => { asked++; return new Promise<never>(() => {}); };
+  const self = Object.create(SessionDeliverService.prototype, { sessions: { value: { permit: () => ({}), act: never, take: never, says: never } } }) as SessionDeliverService;
+  /** 到头一次等节点之前都是当场做完的：回来时有没有去问，已经定了 */
+  const goes = (...ask: Parameters<SessionDeliverService['deliver']>): boolean => { const before = asked; self.deliver(...ask).catch(() => {}); return asked > before; };
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare("INSERT INTO session_owner_says (request_id, principal, node, session, text, recallable, created_at, browser, images) VALUES (?, ?, ?, ?, 'self-probe', 1, ?, ?, 0)").run(said, person, node, session, Date.now(), browserMark(mine.id));
+    if (goes(person, node, session + '-2', said, mine) || goes(person, node + '-2', session, said, mine)) return { ok: false, reason: 'sent-to-other-session' };
+    if (goes(person, node, session, said + '-2', mine)) return { ok: false, reason: 'sent-other-words' };
+    if (goes(person, node, session, said, other) || goes(person, node, session, said, undefined)) return { ok: false, reason: 'sent-from-other-browser' };
+    if (goes(person + '-2', node, session, said, mine)) return { ok: false, reason: 'sent-for-other-person' };
+    return goes(person, node, session, said, mine) ? { ok: true, reason: null } : { ok: false, reason: 'not-sent' };
+  } catch { return { ok: false, reason: 'error' }; } finally {
+    try { db.exec('ROLLBACK'); } catch { /* 事务已经不在了 */ }
   }
 }
