@@ -329,10 +329,10 @@ export function goalNow(r: Row, asleep = false, now = Date.now()): GoalNow | nul
   return { line: goalOf(r, now) + (goal.why === 'blocked' ? '，先答它缺什么' : ''), ...(act ? { act } : {}), edit: true };
 }
 /** 窗口要知道的：它在不在干活、停没停、清单是几时的、它那里还排着几句、目标走到哪、是哪一个（goalId，做完了的也写）、说不了话却有几句没送进去的写几时才送（shut）。停在一道题上等他答的不算停；断了联系的不知道停没停，也不替它说「已停止」。asleep：从这里叫不醒它，命令也送不到 */
-export const standingOf = (r: Row, asleep = false): { running: boolean; stopped: boolean; rests: boolean; picks?: true; aborted?: true; at?: number; asked: number; goal?: GoalNow | null; goalId?: string; queued?: number; shut?: string } => {
+export const standingOf = (r: Row, asleep = false): { running: boolean; stopped: boolean; rests: boolean; picks?: true; straight?: true; aborted?: true; at?: number; asked: number; goal?: GoalNow | null; goalId?: string; queued?: number; shut?: string } => {
   const goal = goalNow(r, asleep), shut = heldText(r), running = r.state === 'working' && !unheard(r);
   return {
-    running, ...(picks(r) && !running ? { picks: true } : {}), stopped: (r.state === 'idle' || r.state === 'stopped') && !needsOf(r).some((n) => n.stops), at: r.at, asked: r.asked,
+    running, ...(picks(r) && !running ? { picks: true } : {}), ...(straight(r) ? { straight: true } : {}), stopped: (r.state === 'idle' || r.state === 'stopped') && !needsOf(r).some((n) => n.stops), at: r.at, asked: r.asked,
     // 歇着：没停在弹窗上，那台队里也没有排着的话。对它说过的都该在记录里了
     rests: (r.state === 'idle' || (r.state === 'stopped' && r.why !== 'dialog')) && !unheard(r) && !r.queued, ...(r.queued ? { queued: r.queued } : {}),
     ...(reportedChat(r) && r.state === 'stopped' && ['interrupted', 'error', 'limit'].includes(r.why ?? '') ? { aborted: true } : {}),
@@ -349,6 +349,8 @@ export const unread = (r: Row, m: Marks, now = Date.now()): boolean => resting(r
 export const far = (r: Row): boolean => !!r.machine?.seen_at || reportedChat(r);
 /** 从网页上开的：没有自己的窗口，说话、批它要做的一步都在这里 */
 export const fromWeb = ({ asks_first }: Pick<Row, 'asks_first'>): boolean => asks_first !== undefined;
+/** 话由那台的程序替他打进窗口的 */
+export const typedInto = (r: Row): boolean => !fromWeb(r) && (r.harness === 'claude-code' || r.harness === 'antigravity');
 /** 开在别的电脑自己的窗口里 */
 const inWindow = (r: Row): boolean => far(r) && !fromWeb(r);
 /** 没开着：它的窗口关掉了，在这里看得到、说不了话。那台后来没消息了，它也还是关着。从网页上开的没有窗口，进程没了对它说一句就接着做，不算 */
@@ -362,6 +364,8 @@ export const heldText = (r: Row): string | undefined => (!unsent(r) ? undefined
 export const boxed = ({ can, cannot }: Pick<Row, 'can' | 'cannot'>): boolean => can.includes('say') && cannot?.stop === 'dialog';
 /** 说的话不是马上看得到、给他挑先后的：在干活的，窗口里弹着框的 */
 export const picks = (r: Pick<Row, 'state' | 'can' | 'cannot'>): boolean => r.state === 'working' || boxed(r);
+/** 空着的窗口：说的话直接打进去。当「排着」送的，那台要等它的输入框里没有字才打：做完一轮，框里常会摆一句灰字建议，有的电脑上分不出那不是他没发完的，就一直等下去 */
+const straight = (r: Row): boolean => typedInto(r) && !picks(r) && r.can.includes('steer');
 /** 在这里回不了它：不许说话的；停在它自己窗口的一道题上的，打字进不去，要去那个窗口里点 */
 export const elsewhere = (r: Row): boolean => !r.can.includes('say') || (inWindow(r) && ((r.why === 'dialog' && !boxed(r)) || !!r.waiting?.some((w) => !w.questions && offeredIn(w.what))));
 type Waits = NonNullable<SessionRow['waiting']>[number];

@@ -101,6 +101,9 @@ def walk(p):
     asked = stops(MAC)[0]
     check('停的是这一个会话，写明是谁、带着编号，不带浏览器：停一下不用去那台点「允许」', asked['id'] == ID[MAC] and len(asked['request_id']) >= 32 and 'browser' not in asked, asked); clear(pg)
     ctl(say=[ID[MAC], 'it', '第 9 张没动。']); report(pg, MAC, 'idle'); check('它看到那句以后：不再写着排着', until(pg, lambda: lined(pg) == [] and parked(pg) == [] and NINE in '\n'.join(said(pg).all_inner_texts())), [lined(pg), parked(pg)])
+    report(pg, MAC, **FREE); until(pg, lambda: how(pg).count() == 1); how(pg).get_by_text('排在后面', exact=True).click(); ctl(hint=True); report(pg, MAC, 'idle', **FREE); until(pg, lambda: how(pg).count() == 0); n = len(said_to(MAC)); FOUR = say(pg, '第 4 张也看一下。')
+    check('空着的窗口：框里摆着一句灰字建议、刚才又挑过「排在后面」，说的话照样当场打进去，不会一直排着', until(pg, lambda: FOUR in '\n'.join(said(pg).all_inner_texts()) and lined(pg) == []) and [[x['text'], x['mode']] for x in said_to(MAC)[n:]] == [[FOUR, 'steer']], [lined(pg), receipt(pg), said_to(MAC)[n:]])
+    ctl(hint=False, say=[ID[MAC], 'it', '第 4 张看过了。']); report(pg, MAC, 'idle')
 
     # —— 两种都行的（Pi Web） ——
     at(pg, PI, can=['read', 'say', 'steer', 'queue', 'stop']); both = until(pg, lambda: how(pg).count() == 1) and picked(pg); THREE = say(pg, '第三箱也数一遍。'); later = until(pg, lambda: receipt(pg) == [AT_TURN] and lined(pg) == [THREE])

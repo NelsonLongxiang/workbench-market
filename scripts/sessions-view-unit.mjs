@@ -1154,6 +1154,11 @@ test('窗口里弹着框，照样说得了话：不用去别处回，全景上�
   const old = { ...BOXED, machine: { id: 'm-1', name: '机器一', seen_at: NOW - 6 * MIN } }, stood = [BOXED, STANDS, old, { state: 'working', at: NOW }, { state: 'idle' }, { state: 'stopped', why: 'limit' }].map((more) => onList(farRow(more)));
   assert.deepEqual(stood.map((r) => [picks(r), standingOf(r).picks]), [[true, undefined], [true, true], [true, true], [true, undefined], [false, undefined], [false, undefined]], '给他挑先后的，没算在干活也照他挑的送');
 });
+test('空着的窗口，说的话直接打进去，不当排着的送；在干活的、停在框上的照他挑的，从网页上开的、别家的、插不了话的、DSH 的照旧', () => {
+  const at = (more, id) => standingOf(onList(farRow({ state: 'idle', can: ['read', 'say', 'steer', 'queue', 'stop'], ...more }, id))).straight;
+  assert.deepEqual([at(), at({ state: 'stopped', why: 'interrupted' }), at({ harness: 'antigravity' }, 'antigravity:1')], [true, true, true]);
+  assert.deepEqual([at({ state: 'working', at: NOW }), at(BOXED), at(STANDS), at({ asks_first: false }), at({ harness: 'codex' }, 'codex:1'), at({ harness: 'pi-web' }, 'pi-web:1'), at({ can: ['read', 'say', 'queue'] }), at({ harness: 'dsh' }, 'dsh:1')], Array(8).fill(undefined));
+});
 test('窗口刚读到它又动了：它自己停在上面的那个框收起；它帮手弹的、它一直在干活的，等那台再报。先打开哪个：在这里回得了的在前，只有框的垫底', () => {
   const live = (more) => ({ key: farRow().key, state: 'working', heard: NOW, at: NOW - 1_000, ...more }), after = (more, l) => { const r = onList(withLive(farRow(more), l)); return [r.dialog_since, needsOf(r, NOW).length, partOf(r, look)]; }, since = BOXED.dialog_since;
   assert.deepEqual([after(STANDS, live()), after(BOXED, live()), after(STANDS, live({ state: 'stopped', why: 'dialog' }))], [[undefined, 0, 'working'], [since, 1, 'waiting'], [since, 1, 'waiting']]);
