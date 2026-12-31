@@ -13,7 +13,7 @@ import type { GoalBook } from '../../goal-book.ts';
 import { byHand, newerIn, requestId as anyId, type PageAsk, type QueuedFrom, type QueuedMessage, type SessionBlock, type SessionEvent, type SessionPage, type SessionResult } from '../../seat-session.ts';
 import { goalAsked, goalIn, goalSaid, type GoalSaid } from '../../session-goal.ts';
 import { noImages } from '../../session-images.ts';
-import { answered, goalOpen, putText, saidIn, SOON, taskOf, unanswered, wordsIn, type GoalNow, type Plan, type TaskSaid } from '../../sessions-view.ts';
+import { answered, bareWords, goalOpen, putText, saidIn, SOON, taskOf, unanswered, wordsIn, type GoalNow, type Plan, type TaskSaid } from '../../sessions-view.ts';
 import type { Shelf, Unseen } from '../../unseen.ts';
 import { partial, wholeReader, type Rest } from '../../whole-words.ts';
 import type { ConversationDataSource, ConversationPage, Waits } from '../conversation-datasource.ts';
@@ -493,7 +493,8 @@ export function createSeatSessions<Scope>(options: {
         } else {
           // 没有 said / request_id：在窗口里打的或别人说的（0.8.44 起带 from），照次序列出、不画撤回；节点给了原话就显示
           const kind = q.from || q.by === 'other' ? 'other' : 'window';
-          const text = typeof q.text === 'string' ? q.text : '';
+          // 他让进来的智能体说的：那台固定接在前面的一行不摆，是谁说的已经写着
+          const text = typeof q.text !== 'string' ? '' : q.from?.kind === 'agent' ? bareWords(q.text) : q.text;
           items.push({
             key: `anon-${anon++}-${q.at ?? 0}`,
             text,

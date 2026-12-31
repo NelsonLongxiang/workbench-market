@@ -27,6 +27,7 @@ import { goalByHand, isGoalCommand, type Browser, type OwnerVoiceService } from 
 import type { OwnerDeputyService } from './owner-deputy.ts';
 import type { GrantService } from './grant.ts';
 import type { PrincipalService } from './principal.ts';
+import type { SessionLetsService } from './session-lets.ts';
 import type { SessionWatchService } from './session-watches.ts';
 import { acceptsIndexedText, acceptsWindowGoal, indexedReport } from '../session-sources.ts';
 import { besidesTask } from '../task-lines.ts';
@@ -120,11 +121,13 @@ const questionsOf = (v: unknown): JsonObject[] | undefined => {
 const ABILITIES = ['read', 'say', 'stop'];
 /** 那一行亲口写着才有的：看它写的文件、给会话改名、撤回排着的话。没写 can 的旧节点不算 */
 const TOLD = ['files', 'rename', 'recall'];
-/** 别的电脑上的，另有换模型（0.8.49 起）；节点自己的 DSH 会话，看的是他点没点过「亲手办的几样」那一份 */
-const TOLD_FAR = [...TOLD, 'model'];
+/** 别的电脑上的，另有换模型、让一个智能体对它说话的开关（0.8.49 起）。节点自己的 DSH 会话，换模型看的是他点没点过「亲手办的几样」那一份；开关用不着 */
+const TOLD_FAR = [...TOLD, 'model', 'lets'];
+/** 那台上，哪几个智能体可以对这个会话说话：是谁、凭哪一份委托开的。只给 session-lets.ts 核对，核完就拿掉，不交出去 */
+const openedOf = (v: unknown): JsonObject[] => (Array.isArray(v) ? v.slice(0, 20).flatMap((x) => (object(x) && exact(x.id, 64) ? [{ id: x.id, ...(exact(x.by) ? { by: x.by } : {}) }] : [])) : []);
 /** 说得了话的才有意义：能插进手上这一轮，能排到这一轮完了再读，能发图，能立长期目标（0.8.44 起，严格按节点报的 can，不按家名写死） */
 const WAYS = ['steer', 'queue', 'image', 'goal'];
-/** 插不了话、停不下来、撤不回、换不了模型的，各写着为什么。没见过的代号不给，页面就不写 */
+/** 插不了话、停不下来、撤不回、换不了模型、开关动不了的，各写着为什么。没见过的代号不给，页面就不写 */
 const cannotOf = (v: unknown, can: readonly string[], keys: readonly string[] = ['steer', 'stop', 'recall']): JsonObject | undefined => {
   const told = object(v) ? keys.flatMap((what) => (CANNOT.includes(v[what] as string) && !can.includes(what) ? [[what, v[what]]] : [])) : [];
   return told.length ? Object.fromEntries(told) : undefined;
@@ -165,7 +168,7 @@ function rowOf(raw: unknown, tells = false, withStats = false): JsonObject | nul
   // 别的机器报上来的（写着几时报过）也整段给：内容要从那台现取，线路可能很慢，页面照这一句看它是不是在等人
   const last = object(raw.said) ? raw.said.text : undefined, opens = can.includes('read');
   const said = clip(opens && !chat && typeof last === 'string' ? besidesTask(last) : last, opens && !chat && !machine?.seen_at ? 300 : 2000);
-  const cannot = cannotOf(raw.cannot, can, own ? ['recall'] : ['steer', 'stop', 'recall', 'model']);
+  const cannot = cannotOf(raw.cannot, can, own ? ['recall'] : ['steer', 'stop', 'recall', 'model', 'lets']);
   const memory = sessionMemoryOf(raw.memory);
   const goal = goalOf(raw.goal);
   return {
@@ -183,6 +186,7 @@ function rowOf(raw: unknown, tells = false, withStats = false): JsonObject | nul
     // 它的窗口里弹着一个让不让做的框，十分钟没人点：几时弹出来的（0.8.48 起）。它自己可能还在干活
     ...(!own && instant(raw.dialogSince) ? { dialog_since: instant(raw.dialogSince) } : {}),
     ...(!own && stuckOf(raw.stuck) ? { stuck: stuckOf(raw.stuck) } : {}),
+    ...(!own && openedOf(raw.opened).length ? { opened: openedOf(raw.opened) } : {}),
     // 它的窗口几时关的（0.8.48 起）：那台看着它关的才有
     ...(raw.mute === 'exited' && instant(raw.closedAt) ? { closed_at: instant(raw.closedAt) } : {}),
     // 上一轮是怎么断的，只给代号；宿主的原话节点也不给
@@ -355,7 +359,17 @@ export class NodeSessionService extends NodeDelegateService {
     return row ? { found: (row.can as string[]).includes('say') ? 'yes' : 'mute', session: String(row.id) } : { found: listed.truncated === true ? 'unknown' : 'none' };
   }
 
-  /** 一个节点上的会话。direct：那台的网页认得「直接打开某个会话」的地址；outside：没入网、目标没做完的。
+  /** 那台清单上此刻的这一行；没列着、撞了号的没有 */
+  async line(who: () => Actor | UserFailure, peerId: string, session: string): Promise<{ row?: JsonObject } | UserFailure> {
+    const node = await this.open(who, peerId);
+    if ('ok' in node) return node;
+    const listed = await node.client().sessions();
+    if (!listed.ok) return nodeFailure(listed, node.secret);
+    const same = (Array.isArray(listed.sessions) ? listed.sessions as unknown[] : []).filter((r) => object(r) && r.id === session) as JsonObject[];
+    return node.still() ?? { row: (same.length === 1 && same[0].ambiguous !== true && rowOf(same[0])) || undefined };
+  }
+
+  /** 一个节点上的会话。direct：那台的网页认得「直接打开某个会话」的地址；outside：没入网、目标没做完的；lets：页面上给哪一个智能体开关，叫什么。
    *  who：不是属主本人来的（智能体带着自己的令牌，session-agents.ts），由那边说此刻还许不许 */
   async sessions(principal: string, peerId: string, who: () => Actor | UserFailure = () => this.permit(principal)): Promise<UserResult<JsonObject>> {
     const list = async (): Promise<UserResult<JsonObject>> => {
@@ -417,8 +431,9 @@ export class NodeSessionService extends NodeDelegateService {
             return watch ? { ...row, watch } : row;
           })
         : sessions;
+      const lets = this.ctx.get('sessionLets') as SessionLetsService, speaker = lets.agent();
       return {
-        ok: true, sessions: rowsWithWatch, truncated: listed.truncated === true || rows.length > MAX_ROWS,
+        ok: true, sessions: lets.mark(peerId, rowsWithWatch), ...(speaker ? { lets: speaker.name } : {}), truncated: listed.truncated === true || rows.length > MAX_ROWS,
         machine: machineOf(machine), ...(machineStats.length ? { machine_stats: machineStats } : {}), ...(Array.isArray(clicks) ? { clicks: clicksOf(clicks) } : {}), ...(unjoined.length ? { outside: unjoined } : {}), ...(reached(version, DIRECT) ? { direct: true } : {}),
       };
     };

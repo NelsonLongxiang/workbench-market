@@ -29,11 +29,12 @@ export const SESSION_AGENT_TOOL_DEFS: McpToolDef[] = [
   {
     name: 'session_say',
     category: 'write',
-    description: '用你自己的名字对一个会话说一句，睡着的会叫醒。会话看到是你说的，不算市场属主说的；要他本人点头的事，用 session_draft_put 请他点。改目标（/goal）、停会话、答选择题都不行。每一句都记下来，属主看得到。delivered：woken 是叫醒了它、正在处理，steered 是插进它这一轮了，queued 是排在这一轮后面。没等到节点答复时照原样再说一遍，十分钟里不会重复送到。',
-    inputSchema: { type: 'object', additionalProperties: false, required: ['node', 'session', 'text'], properties: {
+    description: '用你自己的名字对一个会话说一句，睡着的会叫醒。会话看到是你说的，不算市场属主说的；要他本人点头的事，用 session_draft_put 请他点。改目标（/goal）、停会话、答选择题都不行。每一句都记下来，属主看得到。别的电脑上开着的窗口，要属主先在会话页上给它打开让你说话的开关，清单里那一行没有 say: false 的才说得进去。delivered：woken 是叫醒了它、正在处理，steered 是插进它这一轮了，queued 是排在这一轮后面。没等到节点答复时照原样再说一遍，十分钟里不会重复送到。text 和 recall 写一样：说一句写 text，撤回写 recall。',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['node', 'session'], properties: {
       node: NODE, session: SESSION,
       text: { type: 'string', description: '要说的话，4000 字以内。先写清做完是什么样、下一步做什么' },
-      how: { type: 'string', enum: ['queue', 'steer'], description: '它正在干活时怎么送：queue 排到这一轮后面（不写就是它），steer 现在插进去' },
+      recall: { type: 'string', description: '撤回你对这个窗口说过、还排着没进去的一句：照说的时候应答里的 id 写。只有别的电脑上开着的窗口撤得回' },
+      how: { type: 'string', enum: ['steer', 'queue'], description: '它正在干活时怎么送：steer 现在插进去，做完手上这一步就读到（不写就是它）；queue 排到这一轮后面，不急的才用' },
     } },
   },
   {

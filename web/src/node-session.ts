@@ -100,10 +100,10 @@ export async function getNodes(signal: AbortSignal): Promise<SessionResult<NodeR
   return r.status === 200 && Array.isArray(r.body?.nodes) ? { ok: true, data: r.body.nodes as NodeRow[] } : problem(r.status, r.body);
 }
 
-export async function getSessions(node: string, signal: AbortSignal): Promise<SessionResult<Pick<NodeList, 'machine' | 'machine_stats' | 'truncated' | 'direct' | 'outside' | 'clicks'> & { sessions: SessionRow[] }>> {
+export async function getSessions(node: string, signal: AbortSignal): Promise<SessionResult<Pick<NodeList, 'machine' | 'machine_stats' | 'truncated' | 'direct' | 'outside' | 'clicks' | 'lets'> & { sessions: SessionRow[] }>> {
   const r = await call(`${LIST}?${new URLSearchParams({ node })}`, signal);
   if (r.status !== 200 || !Array.isArray(r.body?.sessions)) return problem(r.status, r.body);
-  return { ok: true, data: { sessions: r.body.sessions as SessionRow[], machine: r.body.machine as NodeList['machine'], ...(Array.isArray(r.body.machine_stats) ? { machine_stats: r.body.machine_stats as MachineStat[] } : {}), outside: r.body.outside as NodeList['outside'], clicks: r.body.clicks as NodeList['clicks'], truncated: r.body.truncated === true, direct: r.body.direct === true } };
+  return { ok: true, data: { sessions: r.body.sessions as SessionRow[], machine: r.body.machine as NodeList['machine'], ...(Array.isArray(r.body.machine_stats) ? { machine_stats: r.body.machine_stats as MachineStat[] } : {}), outside: r.body.outside as NodeList['outside'], clicks: r.body.clicks as NodeList['clicks'], truncated: r.body.truncated === true, direct: r.body.direct === true, ...(typeof r.body.lets === 'string' ? { lets: r.body.lets } : {}) } };
 }
 
 export async function getMachinesHistory(signal?: AbortSignal): Promise<SessionResult<{ machines: MachineStat[]; history: Record<string, MachineHistoryPoint[]>; now: number }>> {

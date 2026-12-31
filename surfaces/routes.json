@@ -291,6 +291,7 @@
       "POST /api/node-sessions/reset  <- <anonymous>",
       "POST /api/node-sessions/rename  <- <anonymous>",
       "POST /api/node-sessions/watch  <- <anonymous>",
+      "POST /api/node-sessions/lets  <- <anonymous>",
       "GET /api/node-sessions/watch-rounds  <- <anonymous>",
       "GET /api/node-sessions/files  <- <anonymous>",
       "GET /api/node-sessions/file  <- <anonymous>",

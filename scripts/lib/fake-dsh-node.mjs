@@ -10,6 +10,7 @@ function json(res, status, value) { res.writeHead(status, { 'content-type': 'app
  * answers：{ 路径: async ({ query, body, node, by, headers }) => [状态码, 答复] }，by 是用第几份委托来的；要自己写头、一段一段给字节的，回一个 (res) => …。
  * node.pairs：配对的答复另改成什么样（(答复) => 答复），试答得不对的；要换状态码的回 [状态码, 答复]。
  * node.version：名片上写的版本，不给就不写。node.front：人在浏览器里打开的那一页（/__dsh_a2a_nexus/ 底下），({ path, query }) => (res) => …，不给就没有。
+ * node.onCard：答名片以前先办一件，试「市场正等着节点的时候」又发生了什么。
  * 收到的每个请求记在 node.requests 里（取名片另计在 node.cards），配对之外的请求没带对委托一律 403。
  */
 export function fakeDshNode(name, scope, answers) {
@@ -21,6 +22,7 @@ export function fakeDshNode(name, scope, answers) {
     const url = new URL(req.url, 'http://127.0.0.1');
     if (url.pathname === '/.well-known/agent-card.json') {
       node.cards++;
+      await node.onCard?.();
       return json(res, 200, signCard({ capabilities: {}, expiresAt: Date.now() + 60_000, name: 'fixture', session: 'fixture', team: 'fixture', ...(node.version ? { version: node.version } : {}) }, privateKey));
     }
     const chunks = [];

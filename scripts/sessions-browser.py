@@ -983,9 +983,9 @@ def walk(p):
     pg.context.close()
     # 名字很长、三件等他的，笔记本屏幕也摆得下
     LENGTHY = '八张装配图和总图逐张核对，孔距、倒角、公差都对一遍，对不上的列出来'
-    for w, h in [(1366, 768), (1093, 614)]:
+    for w, h, most in [(1366, 768, 62), (1093, 614, 74)]:   # 窄的那档小标在第二行，高 11 像素；省出来的地方给名字
         pg = page(cfg['owner'], w, h); stands_as(name=LENGTHY, waiting=[*held_two, {'what': '第 7 张的公差按哪一版？', 'since': (time.time() - 300) * 1000}]); pg.goto(M + '/sessions?s=' + urllib.request.quote('claude-code:c4')); said(pg).first.wait_for(); pg.wait_for_timeout(300); bar, room = title_row(pg), pg.evaluate("() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); return [Math.round(r('[data-composer-seat]').top - r('.wm-ss-chat').top), r('[data-testid=session-phrases]').bottom <= innerHeight, Math.round(r('.wm-ss-head [data-testid=session-n]').height)] }"); small, pale = pg.evaluate(SMALL, '[data-testid=session-window]'), pale_in_both(pg, '[data-testid=session-window]')
-        check(f'{w}×{h}：名字很长、又有三件等他的：标题还是一行，小标写全，按钮在右边；三件自己滚，对话至少还露着三行，输入框和常用的话都看得见', bar['full'] == LENGTHY and (bar['cut'] or w > 1093) and bar['name'] >= 100 and bar['acts'] and bar['high'] <= 62 and room[0] >= 60 and room[1:] == [True, 32] and pg.locator('.wm-ss-head').get_by_test_id('session-n').inner_text() == '3 件等你定' and small == [] and pale == [], [bar, room, small[:6], pale[:6]]); pg.context.close()
+        check(f'{w}×{h}：名字很长、又有三件等他的：名字只占一行，小标写全，按钮在它右边；三件自己滚，对话至少还露着三行，输入框和常用的话都看得见', bar['full'] == LENGTHY and (bar['cut'] or w > 1093) and bar['name'] >= 100 and bar['acts'] and bar['high'] <= most and room[0] >= 60 and room[1:] == [True, 32] and pg.locator('.wm-ss-head').get_by_test_id('session-n').inner_text() == '3 件等你定' and small == [] and pale == [], [bar, room, small[:6], pale[:6]]); pg.context.close()
     # 别家报上来、只能看的：停了好些天的不占红的；中断的算歇着；点开就写着去哪台的哪一个里说
     pg = page(cfg['owner'], clock=True); LEDGER = '量具台账整理'; stands_as('stopped', 'error', name=LEDGER, harness='pi-web', can=['read'], mtimeMs=(time.time() - 56 * 86400) * 1000, said={'text': '第 3 号卡尺的校准日期没找到。', 'at': (time.time() - 56 * 86400) * 1000}); pg.goto(M + '/sessions?s=' + urllib.request.quote(cfg['talk'])); said(pg).first.wait_for(); until(pg, lambda: LEDGER in in_part(pg, 'old'))
     faint = [in_part(pg, 'old').count(LEDGER), in_part(pg, 'stopped').count(LEDGER), re.search(r'(\d+) 个停了', top(pg))[1]]

@@ -3982,7 +3982,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "no-store", "content-length": "108436", "etag": "W/\"1a794-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "no-store", "content-length": "108907", "etag": "W/\"1a96b-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "openapi": "3.1.0",
               "info": { "title": "workbench-market MCP tools (REST)", "version": "0.1.0", "description": "与 /mcp 同一批工具、同一个会话令牌（Authorization: Bearer <会话令牌>）。含两部分：文件与资源接口（大文件原始字节上传、二进制下载支持 Range/ETag、列文件/读台数据/读 SOP run，授权映射到对应工具）与工具映射（每个工具一个 POST /api/mcp-rest/tools/{name}）。只列当前会话可调用的；缺权限时调 access_info 查看目录、用 access_request 申请。" },
@@ -5506,8 +5506,8 @@
                   "post": {
                     "tags": ["tools"],
                     "operationId": "session_say",
-                    "summary": "用你自己的名字对一个会话说一句，睡着的会叫醒。会话看到是你说的，不算市场属主说的；要他本人点头的事，用 session_draft_put 请他点。改目标（/goal）、停会话、答选择题都不行。每一句都记下来，属主看得到。delivered",
-                    "description": "用你自己的名字对一个会话说一句，睡着的会叫醒。会话看到是你说的，不算市场属主说的；要他本人点头的事，用 session_draft_put 请他点。改目标（/goal）、停会话、答选择题都不行。每一句都记下来，属主看得到。delivered：woken 是叫醒了它、正在处理，steered 是插进它这一轮了，queued 是排在这一轮后面。没等到节点答复时照原样再说一遍，十分钟里不会重复送到。",
+                    "summary": "用你自己的名字对一个会话说一句，睡着的会叫醒。会话看到是你说的，不算市场属主说的；要他本人点头的事，用 session_draft_put 请他点。改目标（/goal）、停会话、答选择题都不行。每一句都记下来，属主看得到。别的电脑上开着的窗",
+                    "description": "用你自己的名字对一个会话说一句，睡着的会叫醒。会话看到是你说的，不算市场属主说的；要他本人点头的事，用 session_draft_put 请他点。改目标（/goal）、停会话、答选择题都不行。每一句都记下来，属主看得到。别的电脑上开着的窗口，要属主先在会话页上给它打开让你说话的开关，清单里那一行没有 say: false 的才说得进去。delivered：woken 是叫醒了它、正在处理，steered 是插进它这一轮了，queued 是排在这一轮后面。没等到节点答复时照原样再说一遍，十分钟里不会重复送到。text 和 recall 写一样：说一句写 text，撤回写 recall。",
                     "x-category": "write",
                     "x-granted": true,
                     "requestBody": {
@@ -5517,12 +5517,13 @@
                           "schema": {
                             "type": "object",
                             "additionalProperties": false,
-                            "required": ["node", "session", "text"],
+                            "required": ["node", "session"],
                             "properties": {
                               "node": { "type": "string", "description": "哪个节点：session_list 里的 node（会话页地址里 node= 后面的），或者它的主机:端口" },
                               "session": { "type": "string", "description": "会话编号，写全：session_list 里的 id（会话页地址里 s= 后面的）" },
                               "text": { "type": "string", "description": "要说的话，4000 字以内。先写清做完是什么样、下一步做什么" },
-                              "how": { "type": "string", "enum": ["queue", "steer"], "description": "它正在干活时怎么送：queue 排到这一轮后面（不写就是它），steer 现在插进去" }
+                              "recall": { "type": "string", "description": "撤回你对这个窗口说过、还排着没进去的一句：照说的时候应答里的 id 写。只有别的电脑上开着的窗口撤得回" },
+                              "how": { "type": "string", "enum": ["steer", "queue"], "description": "它正在干活时怎么送：steer 现在插进去，做完手上这一步就读到（不写就是它）；queue 排到这一轮后面，不急的才用" }
                             }
                           }
                         }

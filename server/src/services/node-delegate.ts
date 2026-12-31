@@ -326,23 +326,25 @@ export abstract class OwnDelegateService extends NodeDelegateService {
   }
 
   /** 他本人这份委托的令牌；那台不认了就 refuse：记下来，之后当没配过。没有这份、不是他配的给不出。gone：给不出、不认了怎么说，code：回哪个代号 */
-  protected async own(node: PinnedPeer, principal: string, gone: string, code: string): Promise<{ secret: string; refuse: () => UserFailure } | UserFailure> {
+  protected async own(node: PinnedPeer, principal: string, gone: string, code: string, exact = false): Promise<{ secret: string; refuse: () => UserFailure } | UserFailure> {
     if (!this.isOwner(principal)) return this.notOwner();
-    if (await this.wider?.holds(node, principal)) return this.wider!.own(node, principal, gone, code);
+    if (!exact && await this.wider?.holds(node, principal)) return this.wider!.own(node, principal, gone, code);
     const title = this.credentialTitle(node), secret = this.refused.has(title) ? null : await this.storedSecret(node, principal);
     return secret ? { secret, refuse: () => { this.refused.add(title); return fail(409, code, gone); } } : fail(409, code, gone);
   }
 
-  /** 能用他本人这份委托办事的口子。同一件事可能发几次，每次都按现状再核一遍人和节点 */
-  async hand(node: PinnedPeer, who: Person, gone: string): Promise<Hand | UserFailure> {
-    const mine = await this.own(node, who.principal, gone, this.spec.code + '_refused');
+  /** 能用他本人这份委托办事的口子。同一件事可能发几次，每次都按现状再核一遍人和节点。
+   *  exact：只用这一份，不换成更大的那一份；speaker：他打开了开关的智能体借这一份说话，写明说话的是它（session-lets.ts） */
+  async hand(node: PinnedPeer, who: Person, gone: string, { exact = false, speaker = { kind: 'owner', ...nameTag(who) } }: { exact?: boolean; speaker?: JsonObject } = {}): Promise<Hand | UserFailure> {
+    const mine = await this.own(node, who.principal, gone, this.spec.code + '_refused', exact);
     if ('ok' in mine) return mine;
-    const speaker = { kind: 'owner', ...nameTag(who) };
     return async (path, body, timeoutMs) => {
       if (!this.isOwner(who.principal)) return this.notOwner();
       if (!this.current(node)) return this.nodeChanged();
       const done = await this.ask(node, mine.secret, path, body && { ...body, speaker }, timeoutMs);
-      return done.ok || !this.lost(done, path) ? done : mine.refuse();
+      // 开关没动成、智能体借着说没说成，只算这一件：他本人说话的这一份还好好的
+      const aside = done.ok || (done.status === 403 && (path === 'lets' || speaker.kind === 'agent'));
+      return aside || !this.lost(done, path) ? done : mine.refuse();
     };
   }
 

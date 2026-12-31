@@ -12,6 +12,8 @@ from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
 from theme_look import PALE
 
+SMALL = open('scripts/lib/mouse-targets.js', encoding='utf-8').read()
+
 cfg = json.load(open(sys.argv[1]))
 M, (W, H), SHOT = cfg['base'], cfg.get('size', [1366, 768]), os.environ.get('WM_SHOT')
 MOST = 5
@@ -87,6 +89,18 @@ def selftest(b):
     ]:
         pg.set_content(f'<!doctype html><body style="color:#000;background:#fff">{html}</body>')
         got = [x[1] for x in pg.evaluate(PALE, 'body')]
+        bad += got != want
+        if got != want: print('  ✗ 量法自检：', name, '该是', want, '量出', got)
+    # 点得中的范围：滚到正中恰好被贴着下沿的条盖住的，人会再滚一截；哪儿都点不中的照样报
+    KEY, SPACE = '<button style="width:60px;height:32px;padding:0">点我</button>', '<div style="height:300px"></div>'
+    for name, html, want in [
+        ('够大的不报', KEY, []),
+        ('矮了 8 像素要报', KEY.replace('32px', '24px'), [['点我', 60, 24]]),
+        ('滚到正中被下沿的条盖住、再滚一截就点得中的不报', f'{SPACE}{KEY}{SPACE}<div style="position:sticky;bottom:0;height:120px;background:#fff"></div>', []),
+        ('怎么滚都被盖着的要报', f'{SPACE}<div style="position:relative">{KEY}<div style="position:absolute;inset:0"></div></div>{SPACE}', [['点我', 0, 0]]),
+    ]:
+        pg.set_content(f'<!doctype html><body style="margin:0"><div style="height:200px;overflow-y:auto">{html}</div></body>')
+        got = [x[:3] for x in pg.evaluate(SMALL, 'body')]
         bad += got != want
         if got != want: print('  ✗ 量法自检：', name, '该是', want, '量出', got)
     pg.close()

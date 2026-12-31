@@ -20,6 +20,7 @@
     "POST /api/node-sessions/reset",
     "POST /api/node-sessions/rename",
     "POST /api/node-sessions/watch",
+    "POST /api/node-sessions/lets",
     "GET /api/node-sessions/watch-rounds",
     "GET /api/node-sessions/files",
     "GET /api/node-sessions/file",
@@ -2022,6 +2023,160 @@
           "response": { "status": 200, "type": "application/json; charset=utf-8", "headers": { "cache-control": "private, no-store", "content-length": "24", "etag": "W/\"18-<指纹>\"", "x-powered-by": "Express" }, "body": { "ok": true, "watch": null } }
         },
         {
+          "id": "lets-anonymous",
+          "route": "POST /api/node-sessions/lets",
+          "class": "unauthorized",
+          "what": "没登录开不了：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/lets",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "codex:synthetic-1", "on": true, "request_id": "replay-lets-0001", "own": true }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "lets-staff",
+          "route": "POST /api/node-sessions/lets",
+          "class": "unauthorized",
+          "what": "普通员工开不了：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/lets",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "codex:synthetic-1", "on": true, "request_id": "replay-lets-0001", "own": true }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "lets-by-program",
+          "route": "POST /api/node-sessions/lets",
+          "class": "unauthorized",
+          "what": "拿着属主的登录、没写明是亲手点的，开不了：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/lets",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "codex:synthetic-1", "on": true, "request_id": "replay-lets-0001" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "119", "etag": "W/\"77-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "让智能体对它说话的开关只认市场属主本人在页面上亲手点", "code": "owner_voice_by_hand" }
+          }
+        },
+        {
+          "id": "lets-invalid",
+          "route": "POST /api/node-sessions/lets",
+          "class": "invalid",
+          "what": "on 不是布尔值：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/lets",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "codex:synthetic-1", "on": "yes", "request_id": "replay-lets-0001", "own": true }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "59", "etag": "W/\"3b-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "on 只能是 true 或 false", "code": "on_invalid" }
+          }
+        },
+        {
+          "id": "lets-none",
+          "route": "POST /api/node-sessions/lets",
+          "class": "invalid",
+          "what": "部署没指定让哪个智能体说话，属主本人也开不了：409",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] } },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/lets",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "codex:synthetic-1", "on": true, "request_id": "replay-lets-0002", "own": true }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "132",
+              "etag": "W/\"84-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": { "ok": false, "status": 409, "code": "session_lets_none", "error": "还没有指定让哪个智能体说话，或者它的登记收回了" }
+          }
+        },
+        {
+          "id": "lets-dsh",
+          "route": "POST /api/node-sessions/lets",
+          "class": "invalid",
+          "what": "节点自己的 DSH 会话没有这个开关：409",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] } },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/lets",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "on": true, "request_id": "replay-lets-0003", "own": true }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "163",
+              "etag": "W/\"a3-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": { "ok": false, "status": 409, "code": "session_lets_window", "error": "节点自己的 DSH 会话没有这个开关：智能体本来就能用自己的名字对它说话" }
+          }
+        },
+        {
+          "id": "lets-off",
+          "route": "POST /api/node-sessions/lets",
+          "class": "normal",
+          "what": "关一个没开着的：200，不去问那台",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] } },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/lets",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "codex:synthetic-1", "on": false, "request_id": "replay-lets-0004", "own": true }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "23",
+              "etag": "W/\"17-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": { "ok": true, "lets": null }
+          }
+        },
+        {
           "id": "nodes-after-hands",
           "route": "GET /api/node-sessions",
           "class": "normal",
@@ -2849,11 +3004,11 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "247", "etag": "W/\"f7-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "248", "etag": "W/\"f8-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "says": [
-                { "id": "<每个实例随机·string·28>", "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "how": "queue", "text": "合成的一句", "state": "sent", "result": "queued", "by": "replay-drafter", "at": 1893456000000 }
+                { "id": "<每个实例随机·string·28>", "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "how": "steer", "text": "合成的一句", "state": "sent", "result": "steered", "by": "replay-drafter", "at": 1893456000000 }
               ]
             }
           }

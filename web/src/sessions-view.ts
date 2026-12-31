@@ -45,10 +45,10 @@ export interface SessionWatch {
 }
 export interface SessionRow {
   id: string; name: string; harness: string; state: string;
-  /** 在这里能对它办的：翻看（read）、说一句（say）、停下这一轮（stop）、看它写的文件（files）、改名（rename）、撤回排着的话（recall）、立长期目标（goal）、换别的电脑上那个窗口的模型（model）。别的电脑上的还写着，说的话能插进手上这一轮（steer）、能排到这一轮完（queue） */
+  /** 在这里能对它办的：翻看（read）、说一句（say）、停下这一轮（stop）、看它写的文件（files）、改名（rename）、撤回排着的话（recall）、立长期目标（goal）、换别的电脑上那个窗口的模型（model）、动「让一个智能体对它说话」的开关（lets）。别的电脑上的还写着，说的话能插进手上这一轮（steer）、能排到这一轮完（queue） */
   can: readonly string[];
-  /** 插不了话（steer）、停不下来（stop）、撤不回（recall）、换不了模型（model）的，为什么：那台给的代号 */
-  cannot?: { steer?: string; stop?: string; recall?: string; model?: string };
+  /** 插不了话（steer）、停不下来（stop）、撤不回（recall）、换不了模型（model）、动不了开关（lets）的，为什么：那台给的代号 */
+  cannot?: { steer?: string; stop?: string; recall?: string; model?: string; lets?: string };
   /** 节点只按编号取正文，跨机器重号时只能展示摘要。 */
   ambiguous?: boolean;
   /** until：额度用完停下的（limit），几时恢复。那一家说了才有 */
@@ -78,13 +78,15 @@ export interface SessionRow {
   memory?: SessionMemory;
   asleep?: boolean;
   watch?: SessionWatch;
+  /** 他让指定的那个智能体对它说话，几时开的（web/src/session-lets.ts）。on 是 false：这边关了，那台还没跟着关。没有的，没开 */
+  lets?: { on: boolean; at?: number };
 }
 export type Machine = { id?: string; name?: string; seen_at?: number };
 export interface NodeRow { id: string; address: string; /** 市场里起的名字（工作台名或唯一对端名） */ name?: string; /** 那台 DSH 的网页 */ url: string; paired: boolean; /** 他亲手说的话，那台认不认是他本人说的 */ voice?: boolean; /** 他亲手办的几样（换模型、重置），那台给没给；files：看会话文件夹里的文件；deputy：帮我盯轮数用完替他加轮数开通了没有；until：看会话、代办发话那一份管到几时，没记的是 null。都只告诉市场属主本人 */ hands?: boolean; files?: boolean; deputy?: boolean; until?: string | null }
 /** 有程序想替他在那台上办事（terminal）、有另一台想和它配对（host），等他去那台的页面上点「允许」。name 是对方自己报的；link 是那台上的路径 */
 export interface Click { id: string; kind: string; name?: string; code?: string; scope?: string[]; days?: number; since?: number; until?: number; link: string }
 /** 一个节点读到的清单；sessions 为 null：还没读到，或者没应答（problem 写着原因） */
-export interface NodeList { node: NodeRow; machine?: Machine; /** 0.8.44 起各台机器的 CPU、内存与 DSH 宿主水位 */ machine_stats?: readonly MachineStat[]; sessions: SessionRow[] | null; /** 没入网、目标没做完的 */ outside?: { id: string; name: string; goal: Goal }[]; /** 等他点「允许」的；没有这一项的，那台还说不出来 */ clicks?: Click[]; truncated?: boolean; /** 那台的网页能直接打开某一个会话 */ direct?: boolean; problem?: string; /** 几时去读的（这个浏览器的钟） */ asked?: number }
+export interface NodeList { node: NodeRow; machine?: Machine; /** 0.8.44 起各台机器的 CPU、内存与 DSH 宿主水位 */ machine_stats?: readonly MachineStat[]; sessions: SessionRow[] | null; /** 没入网、目标没做完的 */ outside?: { id: string; name: string; goal: Goal }[]; /** 等他点「允许」的；没有这一项的，那台还说不出来 */ clicks?: Click[]; truncated?: boolean; /** 那台的网页能直接打开某一个会话 */ direct?: boolean; /** 别的电脑上的窗口，他可以让哪一个智能体对它说话：叫什么。没指定的没有 */ lets?: string; problem?: string; /** 几时去读的（这个浏览器的钟） */ asked?: number }
 /** 在哪台机器。where：清单上写的，短的；place：全名，鼠标放上去看 */
 export interface Place { where: string; place: string }
 /** 人问了一句，它没答完就停了：问的是什么、几时问的 */
@@ -98,8 +100,8 @@ export interface Asked extends Asks { seq: number; agent?: true }
 /** 别的会话替他答了的一件：who 几时、哪一行说的；ask：答的是哪一件，那一件是第几件（asked）、几时问的 */
 export interface Handled { seq: number; at: number; who: string; text: string; ask: string; asked: number; askedAt: number; agent?: true }
 /** 清单里的一行：哪个节点报的、在哪台机器、这份清单几时去读的；site：它那台 DSH 的网页，direct：能直接打开这个会话，别家的会话两样都没有；held：智能体放在这里等他的几份；calm：最后这句没有要你看的，是哪一种；wrong：这一行写的那句说出了事；choice：它停下来让人选的一次；dialog：它自己的窗口里弹着一个框等人点，从几时起，那台没说里面问的是什么；
- *  owed：它以前问过、他还没答的几件，新的在前，older：更早的几件，handled：别的会话替他答了、他还没看过的几件 */
-export interface Row extends SessionRow, Place { node: string; key: string; asked: number; site?: string; direct?: boolean; left?: Left; asks?: Asks; owed?: readonly Asked[]; older?: readonly Asked[]; handled?: readonly Handled[]; calm?: Quiet; wrong?: true; result?: Words; held?: readonly Held[]; choice?: Choice; dialog?: number }
+ *  owed：它以前问过、他还没答的几件，新的在前，older：更早的几件，handled：别的会话替他答了、他还没看过的几件；speaker：别的电脑上的窗口，他可以让哪一个智能体对它说话 */
+export interface Row extends SessionRow, Place { node: string; key: string; asked: number; site?: string; direct?: boolean; speaker?: string; left?: Left; asks?: Asks; owed?: readonly Asked[]; older?: readonly Asked[]; handled?: readonly Handled[]; calm?: Quiet; wrong?: true; result?: Words; held?: readonly Held[]; choice?: Choice; dialog?: number }
 /** 智能体放在一个会话上等他的一份：替他拟好的一句，或者请他办的一件事（todo，by 是几点前） */
 export interface Held { id: string; session: string; by: string; at: number; todo?: { title: string; by?: number } }
 
@@ -133,7 +135,7 @@ export function allRows(lists: readonly NodeList[]): Row[] {
     const at = s.machine?.id ?? l.node.id, key = `${at} ${s.id}`;
     const desk = s.machine && !told.has(at) ? deskPlace(lists, s.machine, names) : undefined;
     if (desk) told.set(at, desk);
-    if ((seen.get(key)?.can.length ?? -1) < s.can.length) seen.set(key, { ...s, ...(s.waiting?.some((w) => w.questions) ? { waiting: s.waiting.filter((w) => w.questions || !offeredIn(w.what)) } : {}), node: l.node.id, key, ...(told.get(at) ?? places.get(l.node.id)!), asked: l.asked ?? 0, ...(s.machine || s.harness !== 'dsh' ? {} : { site: l.node.url, direct: l.direct }) });
+    if ((seen.get(key)?.can.length ?? -1) < s.can.length) seen.set(key, { ...s, ...(s.waiting?.some((w) => w.questions) ? { waiting: s.waiting.filter((w) => w.questions || !offeredIn(w.what)) } : {}), node: l.node.id, key, ...(told.get(at) ?? places.get(l.node.id)!), asked: l.asked ?? 0, ...(s.machine || s.harness !== 'dsh' ? (l.lets ? { speaker: l.lets } : {}) : { site: l.node.url, direct: l.direct }) });
   }
   return [...seen.values()];
 }
@@ -164,7 +166,7 @@ export const withDrafts = (rows: readonly Row[], drafts: readonly Held[]): Row[]
 export const harnessText = (h: string): string => h === 'dsh' ? 'DSH' : REPORT_SOURCES.find((s) => s.id === h)?.name ?? h;
 /** harness 筛选按钮的固定次序；不认识的排最后。 */
 export const HARNESS_ORDER = ['dsh', 'claude-code', 'codex', 'antigravity', 'pi-web'] as const;
-export interface SessionSift { where?: string; sources: readonly string[]; watched?: boolean; find: string }
+export interface SessionSift { where?: string; sources: readonly string[]; watched?: boolean; lets?: boolean; find: string }
 export interface HarnessChoice { source: string; count?: number; active: boolean }
 export function compareHarness(a: string, b: string): number {
   const ia = HARNESS_ORDER.indexOf(a as typeof HARNESS_ORDER[number]);
@@ -179,18 +181,14 @@ export const toggleHarness = (selected: readonly string[], source: string): stri
   (selected.includes(source) ? selected.filter((s) => s !== source) : [...selected, source]).sort(compareHarness);
 /** 未选任何来源（即全部）或包含 DSH 时，DSH 专属区块（打开这台、没入网）照常显示。 */
 export const includesDsh = (sources: readonly string[]): boolean => sources.length === 0 || sources.includes('dsh');
-/** 按机器、多选 harness、「在帮你盯」组合筛选会话清单。 */
-export function filterRows<T extends Pick<Row, 'where' | 'harness' | 'watch'>>(
-  rows: readonly T[],
-  sift: Pick<SessionSift, 'where' | 'sources' | 'watched'>,
-): T[] {
-  return rows.filter((r) => (!sift.where || r.where === sift.where)
-    && (!sift.sources.length || sift.sources.includes(r.harness))
-    && (!sift.watched || !!r.watch?.enabled));
-}
-/** 计算各 harness 筛选按钮的固定次序、选中态与个数：按机器和「在帮你盯」筛后计数，正在按名字找时不写个数；已选但当前 0 会话的来源也保留在原位。 */
+type Sifted = Pick<Row, 'where' | 'harness' | 'watch' | 'lets'>;
+/** 除了来源，别的几样都对得上：哪台机器，在帮你盯的，让那个智能体说话的 */
+const kept = (r: Sifted, { where, watched, lets }: Pick<SessionSift, 'where' | 'watched' | 'lets'>): boolean => (!where || r.where === where) && (!watched || !!r.watch?.enabled) && (!lets || !!r.lets?.on);
+/** 按机器、多选 harness、「在帮你盯」、「让某某说话」组合筛选会话清单。 */
+export const filterRows = <T extends Sifted>(rows: readonly T[], sift: Omit<SessionSift, 'find'>): T[] => rows.filter((r) => kept(r, sift) && (!sift.sources.length || sift.sources.includes(r.harness)));
+/** 计算各 harness 筛选按钮的固定次序、选中态与个数：按别的几样筛后计数，正在按名字找时不写个数；已选但当前 0 会话的来源也保留在原位。 */
 export function harnessCounts(
-  rows: readonly Pick<Row, 'where' | 'harness' | 'watch'>[],
+  rows: readonly Sifted[],
   sift: SessionSift,
 ): HarnessChoice[] {
   const all = [...new Set([...rows.map((r) => r.harness), ...sift.sources])].sort(compareHarness);
@@ -198,9 +196,7 @@ export function harnessCounts(
   const counts = new Map<string, number>();
   if (showCount) {
     for (const r of rows) {
-      if ((!sift.where || r.where === sift.where) && (!sift.watched || !!r.watch?.enabled)) {
-        counts.set(r.harness, (counts.get(r.harness) ?? 0) + 1);
-      }
+      if (kept(r, sift)) counts.set(r.harness, (counts.get(r.harness) ?? 0) + 1);
     }
   }
   return all.map((source) => ({
@@ -1025,10 +1021,17 @@ function letterIn(text: string, from?: string): Said | null {
   };
 }
 
+/** 他打开了开关的智能体对窗口说的：那台在最前面固定接的一行。名字照节点核过的写，这一行只收起来 */
+const BY_ITSELF = /^（智能体「[^」\n]{1,64}」发来的，不是属主本人说的[^）\n]{0,60}）\s*/;
+/** 收起那一行，只剩它说的 */
+export const bareWords = (text: string): string => text.replace(BY_ITSELF, '');
+
 /** 会话里「用户」那一侧的一句话到底是谁说的。节点写明了是人说的（0.8.29 起）照它写；没写明的，来历在正文前面，这里认出来、从正文里拿掉 */
 function saidBy(text: string, from?: string, speaker?: SessionEvent['speaker']): Said {
   // 他批准过的智能体替他说的：会话照着办，页面上不写成他本人说的
   if (speaker?.via !== undefined) return { who: `${speaker.via || '智能体'}（替属主说）`, by: 'deputy', text, ...(speaker.note ? { origin: speaker.note } : {}) };
+  const itself = speaker?.kind === 'agent' && BY_ITSELF.exec(text);
+  if (itself) return { who: `${speaker!.name}（智能体）`, by: 'agent', text: text.slice(itself[0].length), origin: itself[0].trim() };
   if (speaker && speaker.kind !== 'agent') return { who: speaker.kind === 'owner' ? `${speaker.name}（本人）` : speaker.name, by: 'person', text, origin: '节点核过，是本人亲手发的，不是代办' };
   if (from === 'schedule' || text.startsWith('[SCHEDULE REMINDER')) return { who: '定时提醒', by: 'plan', text: scheduled(text) };
   const letter = letterIn(text, from);

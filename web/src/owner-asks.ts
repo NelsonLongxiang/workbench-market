@@ -8,8 +8,8 @@ import { askIn, forHim, isAbout, matterOf, same, sameAsk, takesBack } from './cl
 import { alone, answerable, answered, drafted, far, goesOn, isClosed, noteReplied, partLeft, PHRASES, quoteOf, reportedChat, resting, saidIn, stillAsks, wordsIn, type Asked, type Asks, type By, type Handled, type Marks, type Row } from './sessions-view.ts';
 import type { SessionEvent } from './seat-session.ts';
 
-/** 跟到哪了。seq、time：最后看过的一件；by：这一轮是谁叫它做的；closed：这一轮收过尾了；open：还没答的，先问的在前；handled：替他答了的 */
-export interface Followed { seq: number; time: number; by?: By; closed?: boolean; open: readonly Asked[]; handled: readonly Handled[] }
+/** 跟到哪了。seq、time：最后看过的一件；by：这一轮是谁叫它做的；lets：开头的是他让对它说话的那个智能体；closed：这一轮收过尾了；open：还没答的，先问的在前；handled：替他答了的 */
+export interface Followed { seq: number; time: number; by?: By; lets?: boolean; closed?: boolean; open: readonly Asked[]; handled: readonly Handled[] }
 export const NOTHING: Followed = { seq: -1, time: 0, open: [], handled: [] };
 
 const HOUR = 3_600_000, MINUTE = 60_000;
@@ -73,9 +73,9 @@ function askAt(e: SessionEvent, agent: boolean): Asked | undefined {
   return found && { ...answerable(found, text, e.content.some((b) => b.cut)), seq: e.seq, at: e.time!, ...(agent ? { agent: true } : {}) };
 }
 
-/** 往后看几件。dsh：DSH 的会话，一轮可能是别的智能体叫它做的；开在自己窗口里的，话都是对他说的 */
+/** 往后看几件。dsh：DSH 的会话，一轮可能是别的智能体叫它做的；开在自己窗口里的，话都是对他说的，只有他让说话的那个智能体开头的几轮，话是对它说的 */
 export function follow(was: Followed, events: readonly SessionEvent[], dsh: boolean): Followed {
-  let { seq, time, by, closed, open, handled } = was;
+  let { seq, time, by, lets, closed, open, handled } = was;
   for (const e of events) {
     if (e.seq <= seq) continue;
     seq = e.seq; time = Math.max(time, e.time ?? 0);
@@ -83,7 +83,7 @@ export function follow(was: Followed, events: readonly SessionEvent[], dsh: bool
       const said = saidIn(e);
       if (!said) continue;
       // 收过尾了、或者他自己开口，才算另起一轮；别人半途插进来的，还是原来那一轮
-      if (closed || !by || said.by === 'person') by = said.by;
+      if (closed || !by || said.by === 'person') { by = said.by; lets = by === 'agent' && !!e.speaker; }
       closed = false;
       if (said.by === 'person') { open = stillOpen(open, said.text); handled = []; continue; }
       if (said.by === 'plan' || !e.time) continue;
@@ -94,12 +94,12 @@ export function follow(was: Followed, events: readonly SessionEvent[], dsh: bool
     }
     if (!answered(e) || !e.time) continue;
     closed = true;
-    const words = wordsIn(e), back = takesBack(taskIn(words)?.rest ?? words), one = askAt(e, dsh && !!by && by !== 'person' && by !== 'plan');
+    const words = wordsIn(e), back = takesBack(taskIn(words)?.rest ?? words), one = askAt(e, (dsh || !!lets) && !!by && by !== 'person' && by !== 'plan');
     open = open.filter((a) => !back.some((line) => isAbout(a.ask, line)));
     // 又问了一遍的，只留这一次；列全了的那张单子顶掉以前零散问的；顺带提一句的，有新的就不留
     if (one) open = [...open.filter((a) => one.kind !== 'list' && a.kind !== 'aside' && !sameAsk(a, one)), one];
   }
-  return { seq, time, ...(by ? { by } : {}), ...(closed ? { closed } : {}), open, handled };
+  return { seq, time, ...(by ? { by } : {}), ...(lets ? { lets } : {}), ...(closed ? { closed } : {}), open, handled };
 }
 
 // —— 记着的：看到第几件、哪几件还挂着。浏览器里只存编号和时刻，原话刷新以后照着编号读回来 ——
@@ -126,17 +126,17 @@ export function parseAsks(raw: string | null, who: string): Watching {
   try { d = JSON.parse(raw ?? ''); } catch { /* 没存过、存坏了 */ }
   if (!who || d?.who !== who || !d.at || typeof d.at !== 'object') return {};
   return Object.fromEntries(Object.entries(d.at).flatMap(([key, x]) => {
-    const { s, t, a, b, c, q = [], d: done = [] } = x ?? {}, by = BY.find((k) => k === b);
+    const { s, t, a, b, l, c, q = [], d: done = [] } = x ?? {}, by = BY.find((k) => k === b);
     if (![s, t, a].every(Number.isFinite) || !isPins(q, 3) || !isPins(done, 5)) return [];
     const lost = { q, d: done } as Pins;
-    return [[key, { ...NOTHING, seq: s as number, time: t as number, at: a as number, looked: 0, rested: true, ...(by ? { by } : {}), ...(c ? { closed: true } : {}), ...(lost.q.length || lost.d.length ? { lost } : {}) }]];
+    return [[key, { ...NOTHING, seq: s as number, time: t as number, at: a as number, looked: 0, rested: true, ...(by ? { by } : {}), ...(l ? { lets: true } : {}), ...(c ? { closed: true } : {}), ...(lost.q.length || lost.d.length ? { lost } : {}) }]];
   }));
 }
 export function asksText(who: string, all: Watching): string {
   const newest = Object.entries(all).sort(([, a], [, b]) => b.at - a.at).slice(0, KEEP);
   return JSON.stringify({ who, at: Object.fromEntries(newest.map(([key, w]) => {
     const { q, d } = pinsOf(w);
-    return [key, { s: w.seq, t: w.time, a: w.at, ...(w.by ? { b: w.by } : {}), ...(w.closed ? { c: 1 } : {}), ...(q.length ? { q } : {}), ...(d.length ? { d } : {}) }];
+    return [key, { s: w.seq, t: w.time, a: w.at, ...(w.by ? { b: w.by } : {}), ...(w.lets ? { l: 1 } : {}), ...(w.closed ? { c: 1 } : {}), ...(q.length ? { q } : {}), ...(d.length ? { d } : {}) }];
   })) });
 }
 /** 别的标签页也在记：它看得更靠后的那几个，照它的存 */

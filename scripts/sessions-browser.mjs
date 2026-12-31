@@ -3,7 +3,7 @@
  *  全新的合成实例 + 回环上的三个假节点（两个配好对、一个没配对）：清单、读、说、停都真的经过服务端走到节点。
  *  甲是新版：会话读得到每一步，也给了「属主本人的话」那份委托。乙是旧版：只有两边说的话，按第几条编号，清单上也不写能办哪几样，从市场说的都算代办。
  *  闲着的会话有新有旧：最近一天说完话的三个，只被宿主提示碰过的一个，三天以内的十五个，更早的六个。
- *  另有两个登记过的智能体，拿自己的 MCP 令牌往市场里放等他发的草稿。
+ *  另有三个登记过的智能体，拿自己的 MCP 令牌来：两个往市场里放等他发的草稿，一个（合成策划）是部署方指定的，他打开了开关的窗口它说得进去。
  *  浏览器脚本经一个小口子（POST <ctl>）让节点断开、让一个会话读不到、往会话里添话、让智能体调工具，并取节点收到的请求来核。需先 pnpm --filter web build。
  *  node scripts/sessions-browser.mjs [别的脚本.py]：同一套实例跑另一个脚本（出图用）。 */
 import { spawn } from 'node:child_process';
@@ -141,9 +141,9 @@ const machineStatsByNode = { 甲: null, 乙: null };
 /** 新版节点自己的会话也写明在哪台机器、什么状态、能办哪几样、最后说了什么；旧版这些都不写 */
 const rowsOf = (name) => (name === '乙' ? LISTS.乙 : [...LISTS[name], ...(mac === null ? [] : macRows(mac))].map((s) => {
   // 窗口关了、那台停了代打的：手上还有他没送进去的话，才多写一样能撤回（0.8.48 起）；刚撤完的，等那台再报（lag）才去掉
-  if (s.mute === 'exited' || s.mute === 'off') return { ...s, ...stuckOn(s.id), can: [...s.can.filter((c) => c !== 'recall'), ...(held.get(s.id)?.length || Date.now() < (late.get(s.id) ?? 0) ? ['recall'] : [])] };
+  if (s.mute === 'exited' || s.mute === 'off') return { ...s, ...stuckOn(s.id), ...doorOn(s), can: [...s.can.filter((c) => c !== 'recall'), ...(held.get(s.id)?.length || Date.now() < (late.get(s.id) ?? 0) ? ['recall'] : [])] };
   // 从网页上开的，排着几句写在行上
-  if (!s.id.startsWith('session-')) return s.asksFirst === undefined ? { ...s, ...stuckOn(s.id) } : { ...s, queued: held.get(s.id)?.length || undefined };
+  if (!s.id.startsWith('session-')) return s.asksFirst === undefined ? { ...s, ...stuckOn(s.id), ...doorOn(s) } : { ...s, ...doorOn(s), queued: held.get(s.id)?.length || undefined };
   const { status, ...row } = s, last = short(s.id).findLast((e) => e.type === 'assistant/message' && words(e));
   return { ...row, harness: 'dsh', machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(status === 'running' ? { state: 'working' } : row.waiting?.length ? { state: 'stopped', why: 'dialog' } : { state: 'idle' }), can: row.can ?? ['read', 'say', ...(s.live ? ['stop'] : []), ...(disk.size && name === '甲' ? ['files'] : [])], ...(last ? { said: { text: words(last), at: last.time } } : {}), ...tells.get(s.id) };
 }));
@@ -348,6 +348,54 @@ function typeInto(row, { id, text, images, mode, speaker, browser, request_id: a
   typed.set(ask, told);
   return how === 'lost' ? (res) => res.destroy() : [200, told];
 }
+/** 「某某可以对他说话」（0.8.49）：哪几个会话开着、让的是谁、几时开的、凭哪一份委托（by）。letsOn：甲节点认不认得这个开关；letsReplies：接下来几次开关那台怎么答（silent 没应答，lost 办成了、答复丢在半路，[状态码, 代号]）；
+ *  slips：关的时候，它排着的有几句来不及撤 */
+const doors = new Map();
+let letsOn = false, letsReplies = [], slips = 0;
+const doorOn = ({ id, can, cannot }) => (!letsOn ? {} : { can: can.includes('say') && !cannot?.lets ? [...can, 'lets'] : can, ...(doors.has(id) ? { opened: [doors.get(id)] } : {}) });
+const grantOf = (by) => `synthetic-grant-${by}`;
+/** 开、关。开要过他那个浏览器的那道关；关什么都不看，它排着的一起撤下 */
+function openDoor({ id, agent, on, speaker, browser }, by, now) {
+  const no = (status, code, more) => [status, { ok: false, code, error: 'the switch was not changed', ...more }], row = rowsOf('甲').find((s) => s.id === id);
+  if (!letsOn || !his(by) || !heeds) return no(403, 'owner-delegate-scope');
+  if (!row) return no(404, 'unknown-session');
+  if (on && speaker?.kind !== 'owner') return no(403, 'owner-voice-required');
+  const how = letsReplies[0] === undefined || (on && !browsers.get(browser?.id) && allow !== true) ? undefined : letsReplies.shift();
+  if (how === 'silent') return no(504, 'machine-silent');
+  if (Array.isArray(how)) return no(how[0], how[1], how[2]);
+  let recalled = [], going = [];
+  if (on) {
+    const why = barred(browser);
+    if (why) return no(...why);
+    doors.set(id, { id: agent.id, name: agent.name, at: now, by: grantOf(by) });
+  } else if (doors.get(id)?.id === agent.id) {
+    doors.delete(id);
+    const all = held.get(id) ?? [], mine = all.filter((e) => e._from), stay = slips ? mine.slice(-slips) : [];
+    recalled = mine.filter((e) => !stay.includes(e)).map((e) => e._said); going = stay.map((e) => e._said);
+    held.set(id, all.filter((e) => !recalled.includes(e._said)));
+  }
+  return how === 'lost' ? (res) => res.destroy() : [200, { ok: true, id, opened: doors.has(id) ? [doors.get(id)] : [], recalled, going }];
+}
+/** 让进来的智能体说一句：门开着、是那一个、凭的是开门的那一份委托，才打进去。头一行写着是谁说的，由那台写 */
+function byItself(row, { id, text, images, mode, speaker, request_id: ask }, by, now) {
+  const no = (status, code, more) => [status, { ok: false, code, error: 'nothing was typed', ...more }], door = doors.get(id);
+  if (!row || !door || door.id !== speaker.id || door.by !== grantOf(by)) return no(403, 'speaker-not-open');
+  if (images?.length) return no(403, 'owner-voice-required');
+  if (/^[/!]/.test(text)) return no(422, 'command');
+  if (typed.has(ask)) return [200, { ...typed.get(ask), replayed: true }];
+  if (!row.can.includes('say')) return no(409, 'window', { why: row.mute });
+  const how = windows.shift();
+  if (how === 'silent') return no(504, 'machine-silent');
+  if (how) return no(409, 'window', { why: how });
+  const from = { kind: 'agent', id: door.id, name: door.name }, works = doing(id).state === 'working', waits = works || held.get(id)?.length > 0;
+  const line = Object.assign(they(`（智能体「${door.name}」发来的，不是属主本人说的；要属主点头的事，等属主本人。）\n\n${text}`, now, { kind: 'user', speaker: from }), { _said: ask, _at: now, _from: { kind: 'agent', name: door.name } });
+  if (waits) held.set(id, [...held.get(id) ?? [], line]); else { add(short(id), line); lives.set(id, { state: 'working' }); }
+  // 页面上没人说过话，只有清单上那一行往前挪了，它才知道该再读一遍：像真的那台下一次报的
+  for (const s of Object.values(LISTS).flat()) if (s.id === id) s.mtimeMs = now;
+  const told = { ok: true, id, delivered: waits ? 'queued' : 'steered', ...(waits ? { until: mode === 'steer' ? 'step' : 'turn' } : {}), request_id: ask };
+  typed.set(ask, told);
+  return [200, told];
+}
 /** 从网页上开会话（0.8.34、0.8.35），规矩照真的节点：甲节点上能开在哪由 opening 给，没给就像旧版那样没有这个地址；一个编号开一个，再来答的是它开过的那一个。
  *  misses：接下来几次怎么不成（[状态码, 代号, 另带的]；lost 是开成了、答复丢在半路，alone 是那台 DSH 开成了、没接进网络）；lag：开好了，过几毫秒清单才报出来 */
 let opening = null, misses = [], lag = 0;
@@ -416,6 +464,12 @@ const answers = (name) => ({
   },
   '/__dsh_a2a/user/session/recall': ({ body, by }) => {
     if (name !== '甲') return (res) => { res.writeHead(404); res.end(); };
+    const self = body.speaker?.kind === 'agent' && his(by) && heeds;
+    if (self) {
+      const list = held.get(body.id) ?? [], mine = doors.get(body.id)?.id === body.speaker.id && doors.get(body.id).by === grantOf(by) && list.find((e) => e._from && e._said === body.said);
+      if (mine) held.set(body.id, list.filter((e) => e !== mine));
+      return [200, { ok: true, id: body.id, recalled: !!mine, ...(mine ? {} : { why: 'gone' }) }];
+    }
     if (!his(by) || body.speaker?.kind !== 'owner' || !heeds) return [403, { ok: false, code: 'owner-voice-required', error: 'synthetic refusal' }];
     const row = LISTS[name].find((s) => s.id === body.id);
     if (!row) return [404, { ok: false, code: 'unknown-session', error: 'not found' }];
@@ -445,6 +499,7 @@ const answers = (name) => ({
     recalledIds.set(body.request_id, { said: body.said, told });
     return [200, told];
   },
+  '/__dsh_a2a/user/session/lets': ({ body, by }) => (name === '甲' ? openDoor(body, by, Date.now() + ahead) : (res) => { res.writeHead(404); res.end(); }),
   // 给会话改名：只认属主本人委托（voice 或 hands）；支持脚本排错/截断/reopen/幂等
   '/__dsh_a2a/user/session/rename': ({ body, by }) => {
     if (name !== '甲') return (res) => { res.writeHead(404); res.end(); };
@@ -564,6 +619,8 @@ const answers = (name) => ({
     } else if (name === '甲' && (recallOn || row?.can?.includes('recall') || list.some((e) => e._lost || e._rawQueued))) {
       queued = list.flatMap((e) => (e._rawQueued
         ? [e._rawQueued]
+        : e._from
+          ? [{ text: words(e).slice(0, 300), at: e._at, ...(words(e).length > 300 ? { cut: true } : {}), from: e._from }]
         : e._said
           ? [{ said: e._said, at: e._at ?? e.time, ...(e._lost ? { lost: e._lost } : blocked.has(query.id) ? { why: blocked.get(query.id).why } : {}) }]
           : []));
@@ -573,7 +630,8 @@ const answers = (name) => ({
   '/__dsh_a2a/user/session/prompt': ({ body, by }) => {
     if (down.has(name)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
     const all = short(body.id), row = LISTS[name].find((s) => s.id === body.id), now = Date.now() + ahead, own = his(by);
-    // 本人的话只认单独那份委托，那份也只送本人的话；委托撤了就都不认
+    if (own && heeds && body.speaker?.kind === 'agent') return byItself(rowsOf(name).find((s) => s.id === body.id), body, by, now);
+    // 本人的话只认单独那份委托，那份只送本人的话和他让进来的智能体的话；委托撤了就都不认
     if (own !== (body.speaker?.kind === 'owner')) return [403, { ok: false, code: 'owner-voice-required', error: 'nothing was delivered' }];
     if (own && !heeds) return [403, { ok: false, code: 'owner-delegate', error: 'revoked' }];
     if (!body.id.startsWith('session-')) return typeInto(row, body, now);
@@ -611,6 +669,7 @@ Object.assign(nodes.甲, { version: '0.8.30', pairs: onAsk, front: itsPage }); n
  *  files: { 全路径: 怎么给 } 会话的文件，写成 null 的拿走；给过一次，甲节点自己的会话就都写着能看文件,
  *  asks: 甲节点给委托，是等他在那台自己的页面上点（true），还是一要就给, uses: [会话号, 用着哪个] 在它自己那边换过（空的是没选过）, touches: 别的电脑上的窗口换模型还动到什么, refusals: 接下来几次换模型、重置那台怎么不成,
  *  reset: [会话号, 怎么答] 重置时要特别答的几样（看上面 resets，空的照常）, queue: [会话号, 几句] 排着没读的话, blocked: [会话号, 他的话卡在哪, 卡了几毫秒] 那台说得出排着的话为什么没进去（空的就是不卡了）, timers: [会话号, 几个] 挂着的定时, version: 甲节点换成哪一版, unlisted: [哪几家没应答] 能换的一个都列不出来（null 是都好）,
+ *  lets: 甲节点认不认得「某某可以对他说话」, letsReplies: 接下来几次开关那台怎么答, slips: 关的时候它排着的几句来不及撤, door: [会话号, 那台上此刻开着的那一条（空的是关掉）] 在那台自己的页面上动过的,
  *  agent: [第几个智能体, 工具, 参数] }，会话号写整个的也行；回向甲节点要过的委托（wanted）、节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪；跟着它往后看问没问过他的那几次，一次要一百件，不算）、智能体那一下的结果、收到过的开会话、批一步、换模型和重置（made）、甲节点被要过的文件（looked：是什么还是内容、路径、写在哪一条、用第几份委托） */
 let agents = [];
 const numbered = (n) => (typeof n === 'number' ? dsh(n) : n);
@@ -630,6 +689,10 @@ const ctl = createServer(async (req, res) => {
   if (ask.windows) windows = ask.windows;
   hint = ask.hint ?? hint;
   if (ask.halts) halts = ask.halts;
+  letsOn = ask.lets ?? letsOn;
+  if (ask.letsReplies) letsReplies = ask.letsReplies;
+  slips = ask.slips ?? slips;
+  if (ask.door) { const [n, door] = ask.door; if (door) doors.set(numbered(n), { ...door, at: Date.now() + ahead }); else doors.delete(numbered(n)); }
   if (ask.opening !== undefined) opening = ask.opening;
   if (ask.misses) misses = ask.misses;
   lag = ask.lag ?? lag;
@@ -733,7 +796,7 @@ const ctl = createServer(async (req, res) => {
     if (!TALKS[row.id]) TALKS[row.id] = log([they('近况如何？', (row.mtimeMs ?? Date.now()) - MIN, 'user'), it('一切正常，已就绪。', row.mtimeMs ?? Date.now())]);
   }
   if (ask.row) Object.assign(LISTS[ask.row[0]].find((s) => [ask.row[1], dsh(ask.row[1])].includes(s.id)), ask.row[2]);
-  const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop|rename|recall|image)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body, query: r.query, by: r.by })));
+  const got = Object.values(nodes).flatMap((n) => n.requests.filter((r) => /\/(prompt|stop|rename|recall|image|lets)$/.test(r.path)).map((r) => ({ path: r.path, body: r.body, query: r.query, by: r.by })));
   res.setHeader('content-type', 'application/json');
   const reads = nodes.乙.requests.filter((r) => r.path.endsWith('/user/session')).map((r) => [Number(r.query.id.slice(-12)), r.query.steps === 'none' && r.query.limit !== '100']);
   const wanted = nodes.甲.requests.filter((r) => r.path.endsWith('/pair') && r.body.action === 'start').map(({ body: { name, scope, days } }) => ({ name, scope, days }));
@@ -747,7 +810,7 @@ async function start(i) {
   for (const d of ['data', 'home', 'ext']) mkdirSync(join(TMP, d), { recursive: true });
   data = join(TMP, 'data');
   const env = { ...process.env, NODE_ENV: 'test', PORT: String(PORT), DATA_DIR: data, HOME: join(TMP, 'home'), ADMIN_TOKEN, REDIS_URL: '', MCP_GATEWAY: 'on', WM_CONTROL_PORT: '0',
-    IDENTITY_SEAM_ROOT: ROOT, WM_EXTENSIONS_DIR: join(TMP, 'ext'), WM_OUTBOUND: 'on', DSH_VAULT_PASSWORD: VAULT, WM_SESSION_MODEL_PROVIDERS: 'workshop' };
+    IDENTITY_SEAM_ROOT: ROOT, WM_EXTENSIONS_DIR: join(TMP, 'ext'), WM_OUTBOUND: 'on', DSH_VAULT_PASSWORD: VAULT, WM_SESSION_MODEL_PROVIDERS: 'workshop', WM_SESSION_SPEAKER: 'synthetic-speaker' };
   for (const k of ['WM_ODOO_URL', 'WM_ODOO_ORIGINS']) delete env[k];
   server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', pathToFileURL(join(ROOT, 'scripts/identity-fake-preload.mjs')).href, 'server/src/index.ts'], { stdio: ['ignore', 'ignore', 'pipe'], env });
   serverErr = '';
@@ -759,14 +822,15 @@ async function start(i) {
   }
 }
 try {
-  for (const s of [...Object.values(nodes).map((n) => n.server), ctl]) { s.listen(0, '127.0.0.1'); await once(s, 'listening'); }
+  // 清单按地址排。端口有的机器顺着给、有的随机给：没开通的那台先占一个，顺着给的也让它排在最前，走查不许当作头一台就有会话
+  for (const s of [nodes.丙.server, nodes.甲.server, nodes.乙.server, ctl]) { s.listen(0, '127.0.0.1'); await once(s, 'listening'); }
   const base = await startWithEnvironmentRetry(start);
   const send = async (headers, path, body, method = body ? 'POST' : 'GET') => {
     const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...headers }, body: body && JSON.stringify(body) }), text = await r.text();
     if (!r.ok) throw new Error(`造数据没成：${path} → ${r.status} ${text.slice(0, 300)}`);
     return JSON.parse(text);
   };
-  const owner = (path, body) => send({ origin: base, 'sec-fetch-site': 'same-origin', cookie: `session_id=${SESSIONS.admin}` }, path, body);
+  const owner = (path, body, method) => send({ origin: base, 'sec-fetch-site': 'same-origin', cookie: `session_id=${SESSIONS.admin}` }, path, body, method);
   await owner('/api/auth/viewer');
   for (const [name, n] of Object.entries(nodes)) {
     const peer = (await send({ 'x-admin-token': ADMIN_TOKEN }, '/api/a2a/peers', { root_url: `http://127.0.0.1:${n.server.address().port}` })).peer;
@@ -783,9 +847,10 @@ try {
   // 看会话那一份都是以前配的，没记管到几时：「开通换模型」的时候一起请他续上
   const vault = await openVault({ masterPassword: VAULT, path: join(data, 'vault', 'default.json'), clearStaleLock: false });
   for (const { id } of vault.list().filter((e) => e.title.startsWith('Market seat sessions '))) { const { until: _, ...fields } = vault.get(id).fields; await vault.update(id, { fields }); }
-  for (const name of ['synthetic-planner', 'synthetic-keeper']) {
-    const admin = { 'x-admin-token': ADMIN_TOKEN }, { id, token } = await send(admin, '/api/mcp/sessions', { name, responsibility: 'system' });
-    await send(admin, `/api/mcp/sessions/${id}/grants`, { grants: ['session_draft_put', 'session_draft_list', 'session_draft_withdraw'] }, 'PUT');
+  const DRAFTS = ['session_draft_put', 'session_draft_list', 'session_draft_withdraw'];
+  for (const [name, grants, display_name] of [['synthetic-planner', DRAFTS], ['synthetic-keeper', DRAFTS], ['synthetic-speaker', ['session_list', 'session_read', 'session_say'], '合成策划']]) {
+    const admin = { 'x-admin-token': ADMIN_TOKEN }, { id, token } = await send(admin, '/api/mcp/sessions', { name, responsibility: 'system', ...(display_name ? { display_name } : {}) });
+    await owner(`/api/mcp/sessions/${id}/grants`, { grants }, 'PUT');
     agents.push(async (tool, args = {}) => (await fetch(base + '/api/mcp-rest/tools/' + tool, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token }, body: JSON.stringify(args) })).json());
   }
   const cfg = join(WORK, 'browser.json');

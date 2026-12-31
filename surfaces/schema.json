@@ -1031,6 +1031,17 @@
       "picked TEXT",
       "delivered INTEGER"
     ],
+    "session_lets": [
+      "node TEXT NOT NULL PK",
+      "session TEXT NOT NULL PK",
+      "agent TEXT NOT NULL",
+      "opened_by TEXT NOT NULL",
+      "opened_at INTEGER NOT NULL",
+      "grant_use TEXT NOT NULL",
+      "delegate TEXT NOT NULL",
+      "closed_at INTEGER",
+      "closed_by TEXT NOT NULL DEFAULT ''"
+    ],
     "session_owner_says": [
       "request_id TEXT PK",
       "principal TEXT NOT NULL",

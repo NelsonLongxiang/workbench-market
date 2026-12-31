@@ -24,6 +24,7 @@ import WmPage from '../components/WmPage';
 import AskCard from '../components/AskCard';
 import FilePane, { type FileOpened } from '../components/FilePane';
 import GoalEditor, { type GoalOpened } from '../components/GoalEditor';
+import { useLetsSwitch } from '../components/LetsSwitch';
 import OpenHands, { type Purpose } from '../components/OpenHands';
 import OpenSession, { TakeUp, type Landing } from '../components/OpenSession';
 import PermitCard from '../components/PermitCard';
@@ -82,7 +83,7 @@ export default function Sessions() {
   const here = id ? { node, s: id, ...(machine ? { machine } : {}) } : undefined;
   const pickOf = (all: Row[]) => (opening ? undefined : pickedSession(all, node, id, machine));
   const [live, setLive] = useState<Live>();
-  const { lists, problem, rows: listed, drafts, todos, me, marks, change, reading, looking, asking, clear, whole, seeking: left, note, noteChoice, forget, again, renamed, watched, nodesAgain, draftsAgain } = useSessions(true, pickOf, live);
+  const { lists, problem, rows: listed, drafts, todos, me, marks, change, reading, looking, asking, clear, whole, seeking: left, note, noteChoice, forget, again, renamed, watched, letIn, nodesAgain, draftsAgain } = useSessions(true, pickOf, live);
   useEffect(prepareConversation, []);
   useEffect(() => { if (clear) pageShown('sessions'); }, [clear]);
   useEffect(() => { if (!reading) pageShown('sessions', 'lists'); }, [reading]);
@@ -218,16 +219,18 @@ export default function Sessions() {
   };
   /** 清单先摆出来了、还没看清停在哪的几个：看完了一起换，说不定还有在等他的 */
   const many = clear ? tally(rows, look) : [], seeking = clear ? left : 0;
-  const watchCount = clear ? rows.filter((r) => !!r.watch?.enabled).length : 0;
+  const watchCount = clear ? rows.filter((r) => !!r.watch?.enabled).length : 0, letIns = clear ? rows.filter((r) => r.lets?.on) : [], letsCount = letIns.length;
+  // 筛着的一样一个都没有了，就不再筛它：不留一张空清单
   useEffect(() => {
-    if (sift.watched && clear && watchCount === 0) setSift((s) => (s.watched ? { ...s, watched: undefined } : s));
-  }, [sift.watched, clear, watchCount]);
+    if (clear && ((sift.watched && !watchCount) || (sift.lets && !letsCount))) setSift((s) => ({ ...s, ...(watchCount ? {} : { watched: undefined }), ...(letsCount ? {} : { lets: undefined }) }));
+  }, [sift.watched, sift.lets, clear, watchCount, letsCount]);
   /** 开好了，清单里还没有它，或者头一秒还读不了 */
   const arriving = chase?.opened === id && !!id && !row?.can.includes('read');
 
-  return <WmPage className="wm-ss" subTitle={many.length > 0 || watchCount > 0 ? <span className="wm-ss-many" data-testid="sessions-many">
+  return <WmPage className="wm-ss" subTitle={many.length > 0 || watchCount > 0 || letsCount > 0 ? <span className="wm-ss-many" data-testid="sessions-many">
     {many.map((x) => <button key={x.part} type="button" className="wm-state" data-tone={x.tone} onClick={() => show(x.part)}><b>{x.n}</b> {x.text}</button>)}
     {watchCount > 0 && <button type="button" className="wm-ss-watch-chip" aria-pressed={!!sift.watched} onClick={() => setSift((s) => ({ ...s, watched: s.watched ? undefined : true }))} data-testid="sessions-filter-watch"><b>{watchCount}</b> 个在帮你盯</button>}
+    {letsCount > 0 && <button type="button" className="wm-ss-watch-chip" aria-pressed={!!sift.lets} onClick={() => setSift((s) => ({ ...s, lets: s.lets ? undefined : true }))} data-testid="sessions-filter-lets"><b>{letsCount}</b> 个让{letIns[0].speaker}说话</button>}
     {seeking > 0 && <span role="status" data-testid="sessions-seeking">{seekingText(seeking)}</span>}
   </span>
     : seeking > 0 ? <span role="status" data-testid="sessions-seeking">{seekingText(seeking)}</span> : rows.length && clear ? `${rows.length} 个会话都空着` : '各台机器上的会话：看它最近做了什么，直接说一句。'}
@@ -246,7 +249,7 @@ export default function Sessions() {
           : row ? <Window key={row.key} row={row} host={host} onOpenHands={openHands} hold={hold} onFile={openFile} onHostAgain={nodesAgain} badge={badgeOf(row, { ...look, open: { ...open.current, stay: false } })} asks={(todos ?? []).filter((t) => t.kind === 'entry' && t.entry.session === row.id) as AskHim[]} pinned={marks.pins.includes(row.key)} onPin={(on) => change((m) => withPin(m, row.key, on))} onRead={onRead} onLetGo={() => dismiss(row)} change={change} onPut={(words, was) => setReady({ id: row.id, words, was })}
           drafts={drafts} onDrafted={draftsAgain} words={ready?.id === row.id ? ready.words : undefined} was={ready?.id === row.id ? ready.was : undefined} why={ready?.id === row.id ? ready.why : undefined} onPlaced={() => setReady(null)} onOpened={land} onTaken={() => { again(row.node); setChase({ node: row.node, till: Date.now() + 10_000 }); }} fold={marks.fold} onFold={(fold) => change((m) => ({ ...m, fold }))}
           onStopped={() => stopped(row)} onReset={row.site && host?.hands !== undefined ? () => (host.hands ? openReset(row) : openHands('reset')) : undefined} renewed={renewed.key === row.key ? renewed.n : 0} onSaid={(r, text) => change((m) => withSeen(m, noteSaid(r, text)))} onChoice={noteChoice} onTold={(at) => change((m) => withSeen(m, letGo(row.key, at)))}
-          aiming={aiming?.key === row.key ? aiming : null} onAim={(to) => openAim(row, to)} me={me} asleep={stillAsleep(row, marks)} onAsleep={(on) => change((m) => (on ? withSeen(m, noteAsleep(row.key, Date.now())) : noteAwake(m, row.key)))} onActed={() => again(row.node)} onRenamed={(name) => { renamed(row.node, row.id, name); void again(row.node); }} onWatched={(w) => { watched(row.node, row.id, w); void again(row.node); }} />
+          aiming={aiming?.key === row.key ? aiming : null} onAim={(to) => openAim(row, to)} me={me} asleep={stillAsleep(row, marks)} onAsleep={(on) => change((m) => (on ? withSeen(m, noteAsleep(row.key, Date.now())) : noteAwake(m, row.key)))} onActed={() => again(row.node)} onRenamed={(name) => { renamed(row.node, row.id, name); void again(row.node); }} onWatched={(w) => { watched(row.node, row.id, w); void again(row.node); }} onLets={(to) => { letIn(row.node, row.id, to); void again(row.node); }} />
           : reading || looking || !clear ? <Skeleton active className="wm-ss-pad" />
             : <p className="wm-ss-pad wm-ss-quiet">{id && id === fresh ? '开好了，那台还没把它报上来。过一会儿它会出现在左边，这里也会自己打开。'
               : id ? '清单里没有这个会话了，可能已经归档。'
@@ -280,8 +283,8 @@ function List({ lists, rows, look, sift, onSift, reading, clear, picked, onPick,
   /** 「都看过了」；undone：刚才点了什么，还能撤回 */
   onAllSeen: (group: Row[]) => void; undone?: string; onUndo: () => void;
 }) {
-  const { where, sources, watched, find } = sift;
-  const filtered = !!(find.trim() || where || sources.length || watched);
+  const { where, sources, watched, lets, find } = sift;
+  const filtered = !!(find.trim() || where || sources.length || watched || lets);
   const machines = [...new Map(rows.map((r) => [r.where, r.place]))].sort(([a], [b]) => a.localeCompare(b, 'zh', { numeric: true })), places = placesOf(lists ?? []);
   const withDsh = includesDsh(sources);
   const site = where && withDsh && rows.find((r) => r.where === where && r.site)?.site;
@@ -289,7 +292,7 @@ function List({ lists, rows, look, sift, onSift, reading, clear, picked, onPick,
   const harnesses = harnessCounts(rows, sift);
   const showHarnesses = harnesses.some((h) => h.source !== 'dsh') || sources.length > 0, pickSource = (h: string) => onSift({ ...sift, sources: toggleHarness(sources, h) });
   const groups = clear ? parts(visible, { ...look, find }) : [];
-  const top = groups.filter((g) => g.part === 'pinned' || g.part === 'waiting'), outside = clear && !watched && withDsh ? outsideRows(lists ?? [], where, find) : [];
+  const top = groups.filter((g) => g.part === 'pinned' || g.part === 'waiting'), outside = clear && !watched && !lets && withDsh ? outsideRows(lists ?? [], where, find) : [];
   /** 点的是哪一行，照清单此刻的那一份找：没变的行不重画，手里拿的可能是上一份的 */
   const now = useRef({ rows, onPick });
   now.current = { rows, onPick };
@@ -340,7 +343,7 @@ function List({ lists, rows, look, sift, onSift, reading, clear, picked, onPick,
 }
 
 /** onOpened：把关掉的接上了；onTaken：批了一步，清单勤着读几遍；why：放进输入框的那句为什么没说成。me：是谁在看；onActed：对它说了、停了；onStopped：停成了。自己停的，没答完也不放进「等你」；onReset：打开「重置」的小窗，这里重置不了的没有；renewed：刚重置过，记录换了，是第几次；onChoice：窗口里看到它停下来让他选、有人选了、过了时间；onTold：说成了一句，那以前让他选的就算回过了；onAsleep：话没送到，没叫醒它，asleep：那以后它还没动过；onDrafted：一份草稿发了、不用了；onLetGo：没答完的、它在等回话的不用管了；onSaid：说成了一句，它问过的几件哪几件算答过了；words：点的、要放进输入框的一句，was 是它要换掉的那句，放好了说一声（onPlaced）；fold：「当前任务」收没收起，没点过的看窗口高矮；host：它所在的节点，给了市场哪几样委托；onOpenHands：要开通哪一样；onHostAgain：那台没让换，给没给委托再读一遍；onFile：点了它写着的一个文件；hold：窗口好了，把「眼前那一句留在原处」放在这里 */
-interface Acts { me: string; aiming: GoalOpened | null; onAim: (to: GoalOpened | null) => void; host?: NodeRow; onOpenHands: (what: Purpose) => void; onReset?: () => void; renewed: number; onFile: (r: Row, file: FileAsked) => void; hold: MutableRefObject<() => void>; onHostAgain: () => void; onOpened: (to: Landing) => void; onTaken: () => void; why?: string; onRead: OnRead; onActed: () => void; onRenamed: (name: string) => void; onWatched: (watch: SessionWatch | null) => void; onStopped: () => void; onChoice: (r: Row, choice: Choice | null) => void; onTold: (at: number) => void; onSaid: (r: Row, text: string) => void; asleep: boolean; onAsleep: (on: boolean) => void; drafts: Drafts | null; onDrafted: () => void; words?: string; was?: string; onPlaced: () => void; fold?: boolean; onFold: (fold: boolean) => void }
+interface Acts { me: string; aiming: GoalOpened | null; onAim: (to: GoalOpened | null) => void; host?: NodeRow; onOpenHands: (what: Purpose) => void; onReset?: () => void; renewed: number; onFile: (r: Row, file: FileAsked) => void; hold: MutableRefObject<() => void>; onHostAgain: () => void; onOpened: (to: Landing) => void; onTaken: () => void; why?: string; onRead: OnRead; onActed: () => void; onRenamed: (name: string) => void; onWatched: (watch: SessionWatch | null) => void; onLets: (to: Row['lets']) => void; onStopped: () => void; onChoice: (r: Row, choice: Choice | null) => void; onTold: (at: number) => void; onSaid: (r: Row, text: string) => void; asleep: boolean; onAsleep: (on: boolean) => void; drafts: Drafts | null; onDrafted: () => void; words?: string; was?: string; onPlaced: () => void; fold?: boolean; onFold: (fold: boolean) => void }
 /** 去那台的 DSH：平常就是一个链接。刚才从这里没叫醒它的（asleep）先问一句，开不开由他定。first：开之前先办的，没办成就不开 */
 function ToDsh({ row, asleep, first, children, ...button }: { row: Row; asleep?: boolean; first?: () => Promise<boolean>; children: ReactNode; size?: 'small'; 'data-testid'?: string }) {
   const to = siteOf(row), go = () => window.open(to.href, '_blank', 'noopener,noreferrer');
@@ -375,6 +378,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
     if (r.ok) acts.onWatched(r.data);
     else void message.warning(r.text, 6);
   };
+  const lets = useLetsSwitch(row, acts.onLets);
   const [renaming, setRenaming] = useState<'edit' | 'saving' | null>(null), [draftName, setDraftName] = useState(''), [renameErr, setRenameErr] = useState<string | null>(null), [renameConfirm, setRenameConfirm] = useState<string | null>(null);
   const renameBox = useRef<InputRef>(null), renameAbort = useRef<AbortController | null>(null);
   useEffect(() => () => { renameAbort.current?.abort(); }, []);
@@ -471,6 +475,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
       {count && strip.length > 0 ? <button type="button" className="wm-state wm-ss-n" data-tone={toneOf('waiting')} aria-expanded={!shut} title={shut ? '看是哪几件' : '先收起来'} onClick={() => setShut(!shut)} data-testid="session-n">{count}<DownOutlined rotate={shut ? 0 : 180} /></button> : <Count text={count} />}
       <div className="wm-ss-acts">
         <Button size="small" type={isWatched ? 'primary' : 'default'} loading={watchBusy} aria-pressed={isWatched} title={watchTitle} onClick={() => { void toggleWatch(); }} data-testid="session-watch">{isWatched ? '在帮你盯' : '帮我盯'}</Button>
+        {lets.button}
         <Button size="small" onClick={() => onPin(!pinned)} title={pinned ? undefined : '钉在清单最上面'} data-testid="session-pin">{pinned ? '不再钉住' : '钉住'}</Button>
         {row.url ? <Button size="small" href={row.url} target="_blank" rel="noopener noreferrer">去它自己的界面</Button>
           : row.site && <ToDsh size="small" row={row} asleep={acts.asleep}>在 DSH 打开</ToDsh>}
@@ -481,6 +486,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
       </div>
       {renameConfirm && <div className="wm-ss-rename-note wm-ss-quiet" role="status" data-testid="session-rename-confirm">去那台电脑点「允许」（短码 {renameConfirm}）</div>}
       {renameErr && <div className="wm-ss-rename-err" role="alert" data-testid="session-rename-error">{renameErr}</div>}
+      {lets.line}
       {watchInfo && <div className="wm-ss-watch-line" data-stale={watchInfo.stale ? 'true' : undefined} data-testid="session-watch-line">
         <span className="wm-ss-watch-status" title={watchInfo.title} data-testid="session-watch-status">{watchInfo.text}</span>
         {watchRounds && <span className="wm-ss-watch-rounds" data-uncertain={watchRounds.uncertain ? 'true' : undefined} title={watchRounds.title} data-testid="session-watch-rounds">{watchRounds.text}</span>}
