@@ -8,7 +8,9 @@ export type ReasonDraft = { readonly picks: readonly string[]; readonly note: st
 
 /** 写理由：现成的排成一排，点一下就算写好，再点去掉，可以点几个；要说别的才在下面补一句，不补也能交。
  *  label 写问的是什么。父组件只收拼好的整句（第二个参数是草稿）；换一件事时用 key 重新挂载。没有现成理由的就只有一格输入 */
-export default function ReasonPick({ options, label, note = '补一句（可不填）', max = 500, initial, disabled = false, testId, onChange }: {
+export default function ReasonPick({ id, options, label, note = '补一句（可不填）', max = 500, initial, disabled = false, testId, onChange }: {
+  /** 放在 antd 的 Form.Item 里时由它给：漏填时好滚到这里 */
+  id?: string;
   options: readonly string[];
   label: string;
   note?: string;
@@ -21,7 +23,7 @@ export default function ReasonPick({ options, label, note = '补一句（可不�
   const [draft, setDraft] = useState<ReasonDraft>({ picks: initial?.picks ?? [], note: initial?.note ?? '' });
   const put = (d: ReasonDraft) => { setDraft(d); onChange(joinReason(options, d.picks, d.note, max), d); };
   const used = joinReason(options, draft.picks, '', max).length;
-  return <div className="wm-reason" role="group" aria-label={label} data-testid="reason-pick">
+  return <div id={id} className="wm-reason" role="group" aria-label={label} data-testid="reason-pick">
     <span className="wm-reason-q">{label}</span>
     {options.length > 0 && <div className="wm-reason-tags">{options.map((o) => {
       const on = draft.picks.includes(o);

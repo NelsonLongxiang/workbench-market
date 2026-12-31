@@ -2,10 +2,11 @@
  * 知识树（/knowledge-tree）Cordis 插件主页面：
  *   · 顶部四张等高总账卡片：树长到第几层、年轮（超过 24 层标「约」）、合值（全中文公式）、里程碑进度；
  *   · 三主视角：「知识树视图」（横着看 / 圆着看 / 大纲）、「年轮生长视图」（首屏完整年轮 + 破层/撤回流水 + 贡献榜）、「系统元领域」（全员只读，管理员可维护与恢复已撤回记录）；
- *   · 节点右侧抽屉：绑定元领域、名词解释、补充词条（带字数统计）、向下分叉、本人/管理员撤回。
+ *   · 节点右侧抽屉：绑定元领域、名词解释、补充词条（带字数统计）、向下分叉、本人/管理员撤回；
+ *   · 词条「修改」：改字、挪到别的枝、标「已被哪条取代」、另见和别名在同一个窗里，存一次记一行留底（怎么排、怎么说在 entry-links.ts）。
  */
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Alert, App, Button, Card, Col, Divider, Drawer, Dropdown, Empty, Form, Input, List, Modal, Popconfirm, Progress, Row, Segmented, Select, Skeleton, Space, Table, Tag, Typography,
 } from 'antd';
@@ -17,9 +18,15 @@ import WmPage from '../../components/WmPage';
 import RelTime from '../../components/RelTime';
 import { attentionChanged, getMarketSkillFile } from '../../api';
 import { skillHref } from '../../market-view';
-import { activeEntry, methodHref } from '../../process-terms';
+import { activeEntry, entryHref, methodHref } from '../../process-terms';
+import { REASONS } from '../../reasons';
+import ReasonPick from '../../components/ReasonPick';
 import { TermAssetLinks } from '../market/AssetLinks';
 import { buildAgentGuidePrompt, copyTextWithFallback } from './agent-guide';
+import {
+  currentFirst, entriesById, entryChoices, entryName, entryPatch, homeChoices, leaning, revisionNotes, savedText, standing, undoText, undoneText, wroteText,
+  type EntryForm,
+} from './entry-links';
 import {
   fmtBig, knowledgeTreeApi,
   type BranchPreview, type DomainTreeNode, type EnrichedBranchProposal, type GrowthEvent, type KnowledgeEntry, type KnowledgeRevision, type KnowledgeRingsResponse, type KnowledgeTreeResponse, type KnowledgeTreeStateResponse, type MetaDomain,
@@ -43,6 +50,7 @@ function formatRings(rings: string, exact: boolean): string {
 
 export default function KnowledgeTree() {
   const { message, modal } = App.useApp();
+  const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [state, setState] = useState<KnowledgeTreeStateResponse | null>(null);
@@ -148,12 +156,15 @@ export default function KnowledgeTree() {
   const entry = useMemo(() => tree && entryId && /^[1-9]\d*$/.test(entryId) ? activeEntry(tree, Number(entryId)) : undefined,
     [tree, entryId]);
   const targetEntry = useRef<HTMLDivElement>(null);
+  const drawerShown = useRef(false);
   useEffect(() => {
     if (!entry) return;
     setSelectedId(entry.domain_id);
     setDrawerOpen(true);
     setDrawerMetaExpanded(false);
   }, [entry?.id, entry?.domain_id]);
+  // 抽屉已经开着、顺着「已被取代」「另见」点到另一条时，也滚到那条（刚打开的由 afterOpenChange 滚）
+  useEffect(() => { if (drawerShown.current) targetEntry.current?.scrollIntoView({ block: 'nearest' }); }, [entry?.id, selectedId]);
   const clearEntry = () => {
     if (entryId === null) return;
     const next = new URLSearchParams(searchParams);
@@ -170,7 +181,10 @@ export default function KnowledgeTree() {
   // 修改词条 / 改领域名弹窗
   const [editEntryTarget, setEditEntryTarget] = useState<KnowledgeEntry | null>(null);
   const [editEntryBusy, setEditEntryBusy] = useState(false);
-  const [editEntryForm] = Form.useForm();
+  const [editEntryForm] = Form.useForm<EntryForm>();
+  const [editMore, setEditMore] = useState(false);
+  const editedTerm = (Form.useWatch('term', editEntryForm) ?? '').trim();
+  const editedAliases = Form.useWatch('aliases', editEntryForm);
   const [renameDomainOpen, setRenameDomainOpen] = useState(false);
   const [renameDomainBusy, setRenameDomainBusy] = useState(false);
   const [renameDomainForm] = Form.useForm();
@@ -267,6 +281,14 @@ export default function KnowledgeTree() {
   const activeMeta = useMemo(() => (tree?.meta_domains ?? []).filter((m) => m.status === 'active'), [tree]);
   const activeMetaIds = useMemo(() => new Set(activeMeta.map((m) => m.id)), [activeMeta]);
   const domainById = useMemo(() => new Map((tree?.domains ?? []).map((d) => [d.id, d])), [tree]);
+  const entryById = useMemo(() => entriesById(tree?.domains ?? []), [tree]);
+  const editChoices = useMemo(() => {
+    const k = editEntryTarget, domains = tree?.domains ?? [];
+    return k && { home: homeChoices(domains), by: entryChoices(k, domains, k.superseded_by ? [k.superseded_by] : [], true), see: entryChoices(k, domains, k.see_also ?? []) };
+  }, [tree, editEntryTarget]);
+  // 改了名：旧名没留作别名，以后搜旧名就找不到它了
+  const oldName = editEntryTarget && editedTerm && editedTerm.toLowerCase() !== editEntryTarget.term.toLowerCase() ? editEntryTarget.term : '';
+  const oldNameKept = (editedAliases ?? []).some((a) => a.toLowerCase() === oldName.toLowerCase());
   const branchParentOptions = useMemo(() => {
     const sorted = [...(tree?.domains ?? [])].sort((a, b) => a.depth - b.depth || a.id - b.id);
     return [
@@ -447,8 +469,12 @@ export default function KnowledgeTree() {
 
   const openEditEntryModal = (entry: KnowledgeEntry) => {
     setEditEntryTarget(entry);
+    setEditMore(Boolean(entry.see_also?.length || entry.aliases?.length));
     editEntryForm.resetFields();
-    editEntryForm.setFieldsValue({ term: entry.term, definition: entry.definition, why: '' });
+    editEntryForm.setFieldsValue({
+      term: entry.term, definition: entry.definition, domain_id: entry.domain_id, superseded_by: entry.superseded_by || null,
+      see_also: entry.see_also ?? [], aliases: entry.aliases ?? [], why: '',
+    });
   };
 
   const handleSaveEditEntry = async () => {
@@ -456,17 +482,23 @@ export default function KnowledgeTree() {
     try {
       const vals = await editEntryForm.validateFields();
       setEditEntryBusy(true);
-      await knowledgeTreeApi.updateKnowledge(editEntryTarget.id, {
-        version: editEntryTarget.version ?? 1,
-        term: vals.term,
-        definition: vals.definition,
-        why: vals.why,
-      });
+      const saved = await knowledgeTreeApi.updateKnowledge(editEntryTarget.id, { version: editEntryTarget.version ?? 1, ...entryPatch(editEntryTarget, vals) });
+      const text = savedText(editEntryTarget, saved.entry, tree?.domains ?? []);
       setEditEntryTarget(null);
-      void message.success('词条已更新并留底');
+      if (saved.entry.domain_id === editEntryTarget.domain_id) void message.success(text);
+      else {
+        const key = `kt-moved-${saved.entry.id}`;
+        void message.open({ key, type: 'success', duration: 8, content: (
+          <Space size={8}><span>{text}</span>
+            <Button size="small" type="link" className="wm-kt-undo-btn" data-testid="kt-moved-open"
+              onClick={() => { message.destroy(key); navigate(entryHref(saved.entry.id)); }}>去看看</Button></Space>
+        ) });
+      }
       await loadAll();
     } catch (e) {
-      if ((e as { errorFields?: unknown }).errorFields) return;
+      const missed = (e as { errorFields?: { name: (string | number)[] }[] }).errorFields;
+      // 没填的那格滚到中间：它自己看得见，底下那句红字也可能还被挡着
+      if (missed) { editEntryForm.scrollToField(missed[0].name, { block: 'center', scrollMode: 'always' }); return; }
       void message.error((e as Error).message);
       await loadAll();
     } finally {
@@ -520,8 +552,8 @@ export default function KnowledgeTree() {
     if (!revisionsTarget) return;
     try {
       setRevertingId(rev.id);
-      await knowledgeTreeApi.revertRevision(rev.id);
-      void message.success(`已退回到第 ${rev.from_version} 版（已记为新一次改动）`);
+      const done = await knowledgeTreeApi.revertRevision(rev.id);
+      void message.success(undoneText(rev, done.revision, tree?.domains ?? []));
       const res = await knowledgeTreeApi.listRevisions(revisionsTarget.kind, revisionsTarget.id);
       setRevisionsList(res.revisions);
       await loadAll();
@@ -1302,6 +1334,7 @@ export default function KnowledgeTree() {
           <li><strong>正面看操作与景色</strong>：拖动可绕着树看，指向枝条看领域名，点击打开详情；键盘和读屏请切换上方「大纲」标签。右上可切换天气与时间倍速，天气与昼夜只是景色，不改变领域、词条和年轮数。</li>
           <li><strong>实长年轮（管树干粗细与里程碑）</strong>：从 84 起，每写一个生效领域或生效词条加 1，合值（84 + 领域数 + 词条数）以内有几个质数就是几圈（0 条 23 圈、100 条 42 圈、300 条 76 圈、1,000 条 180 圈），撤回即减、恢复即加。</li>
           <li><strong>按层数算的圈数与架子（管长高、分枝、生根）</strong>：每长深一层，枝位按 12×3^层一分为三、根按 55×2^层一分为二，合值（12×3^层 + 55×2^层 + 17）以内的质数个数为「按层数算的圈数」（当前第 {state?.max_depth ?? 0} 层为 {state ? formatRings(state.formula.rings_total, state.formula.exact) : '23 圈'}）。实长年轮与按层数算的圈数各自独立，谁大谁小都有可能。</li>
+          <li><strong>放错枝、说重了</strong>：词条点「修改」，换一根枝就挪过去，编号和改动记录都留着；两条说的是一回事，就在旧的那条上选「被哪一条取代」，搜的时候先给新的；旧名、简称记成别名，搜旧名也找得到。</li>
           <li><strong>撤回与恢复</strong>：本人可以撤回自己写的词条，以及自己新建且下面还没有子分叉的领域；撤回后 5 分钟内可点提示条上的「撤销」自己恢复，超时后管理员仍可在「系统元领域」页恢复。撤回唯一最深的领域时，树的层数会自动退回并在流水里记一行「撤回」；同层若还有别的领域，最早的那个会自动顶上。</li>
         </ul>
       </Modal>
@@ -1310,7 +1343,7 @@ export default function KnowledgeTree() {
       <Drawer
         open={drawerOpen}
         width={520}
-        afterOpenChange={open => { if (open) targetEntry.current?.scrollIntoView({ block: 'nearest' }); }}
+        afterOpenChange={open => { drawerShown.current = open; if (open) targetEntry.current?.scrollIntoView({ block: 'nearest' }); }}
         onClose={() => { setDrawerOpen(false); clearEntry(); }}
         title={selectedDomain ? (
           <Space size={6} wrap>
@@ -1430,9 +1463,10 @@ export default function KnowledgeTree() {
               <List
                 size="small"
                 className="wm-mt-2 wm-kt-drawer-list"
-                dataSource={selectedDomain.knowledge}
+                dataSource={currentFirst(selectedDomain.knowledge)}
                 locale={{ emptyText: '暂无词条' }}
                 renderItem={(k) => {
+                  const stands = standing(k, entryById);
                   const lockedAny = Boolean(k.locked || selectedDomain.locked);
                   const canWithdrawEntry = !lockedAny && (canManageMeta || (canContribute && k.created_by === actorBy));
                   const canEditEntry = canContribute && !lockedAny;
@@ -1482,7 +1516,8 @@ export default function KnowledgeTree() {
                       <Popconfirm
                         key="withdraw"
                         title={`撤回词条「${k.term}」？`}
-                        description="撤回后别人看不到，5 分钟内可点提示条上的「撤销」恢复。"
+                        description={<>撤回后别人看不到，5 分钟内可点提示条上的「撤销」恢复。{leaning(k.id, tree?.domains ?? [])}</>}
+                        classNames={{ root: 'wm-kt-confirm' }}
                         okText="撤回"
                         cancelText="取消"
                         onConfirm={() => void handleWithdrawKnowledge(k.id, k.term)}
@@ -1492,7 +1527,8 @@ export default function KnowledgeTree() {
                     );
                   }
                   return (
-                    <List.Item className={'wm-kt-list-flush wm-kt-drawer-item' + (k.id === entry?.id ? ' wm-kt-linked' : '')} actions={actions}>
+                    <List.Item ref={k.id === entry?.id ? targetEntry : undefined} actions={actions}
+                      className={'wm-kt-list-flush wm-kt-drawer-item' + (k.id === entry?.id ? ' wm-kt-linked' : '')}>
                       <List.Item.Meta
                         title={(
                           <Space size={6} wrap>
@@ -1500,13 +1536,21 @@ export default function KnowledgeTree() {
                             <Typography.Text strong>{k.term}</Typography.Text>
                             {k.locked && <Tag color="warning">已锁</Tag>}
                             <Typography.Text type="secondary" className="wm-caption">
-                              v{k.version ?? 1} · {k.created_by_name}
+                              #{k.id} · v{k.version ?? 1} · {k.created_by_name}
                             </Typography.Text>
                           </Space>
                         )}
-                        description={<div ref={k.id === entry?.id ? targetEntry : undefined}>
+                        description={<div>
+                          {stands && <div className="wm-kt-standing" data-testid={`kt-standing-${k.id}`}>
+                            {stands.to ? <Link className="wm-tap" to={entryHref(stands.to)}>{stands.text} <RightOutlined /></Link> : stands.text}
+                          </div>}
                           {k.definition}
-                          {activeMetaIds.has(selectedDomain.meta_domain_id) && selectedDomain.status !== 'withdrawn' &&
+                          {!!k.aliases?.length && <div data-testid={`kt-aliases-${k.id}`}>也叫：{k.aliases.join('、')}</div>}
+                          {!!k.see_also?.some((id) => entryById.has(id)) && <Space wrap className="wm-kt-see" data-testid={`kt-see-also-${k.id}`}>
+                            <span>另见：</span>
+                            {k.see_also.filter((id) => entryById.has(id)).map((id) => <Link key={id} className="wm-tap" to={entryHref(id)}>{entryName(id, entryById)}</Link>)}
+                          </Space>}
+                          {!stands?.to && activeMetaIds.has(selectedDomain.meta_domain_id) && selectedDomain.status !== 'withdrawn' &&
                             k.status !== 'withdrawn' && k.definition.trim() && k.domain_id === selectedDomain.id &&
                             <Space wrap>
                               <Link className="wm-tap" to={methodHref(k.id)} data-testid={'kt-flow-' + k.id}
@@ -1751,22 +1795,50 @@ export default function KnowledgeTree() {
       <Modal
         open={Boolean(editEntryTarget)}
         title={editEntryTarget ? `修改词条 · ${editEntryTarget.term}（v${editEntryTarget.version ?? 1}）` : '修改词条'}
+        centered
+        width={600}
+        className="wm-kt-branch-modal"
         okText="保存修改"
         cancelText="取消"
         confirmLoading={editEntryBusy}
         onCancel={() => setEditEntryTarget(null)}
         onOk={() => void handleSaveEditEntry()}
       >
-        <Form form={editEntryForm} layout="vertical" data-testid="kt-edit-entry-form">
-          <Form.Item name="term" label="名词（最多 120 字）" rules={[{ required: true, message: '请输入名词' }]}>
+        <Form form={editEntryForm} name="kt-edit-entry" layout="vertical" data-testid="kt-edit-entry-form">
+          <Form.Item name="term" label="名词（最多 120 字）" rules={[{ required: true, message: '请输入名词' }]}
+            extra={oldName ? <Space size={8} wrap data-testid="kt-old-name">
+              <span>{oldNameKept ? `旧名「${oldName}」留作别名，搜它也找得到这条` : `以后搜「${oldName}」就找不到这条了`}</span>
+              {!oldNameKept && <Button size="small" onClick={() => editEntryForm.setFieldValue('aliases', [...(editedAliases ?? []), oldName])}>把旧名留作别名</Button>}
+            </Space> : undefined}>
             <Input maxLength={120} showCount />
           </Form.Item>
           <Form.Item name="definition" label="名词解释（最多 4000 字）" rules={[{ required: true, message: '请输入解释' }]}>
-            <Input.TextArea rows={4} maxLength={4000} showCount />
+            <Input.TextArea rows={3} maxLength={4000} showCount />
           </Form.Item>
-          <Form.Item name="why" label="为什么改（一句，最多 200 字，会留底）" rules={[{ required: true, message: '请写修改原因' }]}>
-            <Input maxLength={200} showCount placeholder="例如：补充最新口径与适用边界" />
+          <Row gutter={12}>
+            <Col span={12}>
+              <Form.Item name="domain_id" label="放在哪根枝上（换一根就是挪过去）">
+                <Select<number> showSearch optionFilterProp="label" options={editChoices?.home ?? []} data-testid="kt-edit-home" />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item name="superseded_by" label="被哪一条取代（没有就空着）">
+                <Select<number> showSearch allowClear optionFilterProp="label" placeholder="没有" options={editChoices?.by ?? []} popupMatchSelectWidth={360} data-testid="kt-edit-superseded" />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Form.Item name="why" rules={[{ required: true, message: '点一个原因，或写一句' }]}>
+            <ReasonPick key={editEntryTarget?.id ?? 0} options={REASONS.entry} label="为什么改（会留底）" max={200} testId="kt-edit-why" onChange={() => undefined} />
           </Form.Item>
+          <details className="wm-kt-edit-more" open={editMore}>
+            <summary data-testid="kt-edit-more" onClick={(e) => { e.preventDefault(); setEditMore((v) => !v); }}>别名和另见（可不填）</summary>
+            <Form.Item name="aliases" label="别名：旧名、简称，搜这些也找得到它（打一个按回车，最多 10 个）">
+              <Select<string[]> mode="tags" open={false} suffixIcon={null} maxCount={10} placeholder="没有" data-testid="kt-edit-aliases" />
+            </Form.Item>
+            <Form.Item name="see_also" label="另见：看这条的人还该看哪几条（最多 10 条）">
+              <Select<number[]> mode="multiple" optionFilterProp="label" maxCount={10} placeholder="没有" options={editChoices?.see ?? []} data-testid="kt-edit-see" />
+            </Form.Item>
+          </details>
         </Form>
       </Modal>
 
@@ -1828,12 +1900,13 @@ export default function KnowledgeTree() {
                           data-testid={`kt-revision-revert-btn-${rev.id}`}
                           onClick={() => void handleRevertRevision(rev)}
                         >
-                          退回这一版
+                          {undoText(rev)}
                         </Button>
                       )}
                     </Space>
                     <Typography.Text type="secondary">原因：{rev.why}</Typography.Text>
-                    <div className="wm-kt-rev-diff">
+                    {revisionNotes(rev, entryById).map((line) => <div key={line}>{line}</div>)}
+                    {wroteText(rev) && <div className="wm-kt-rev-diff">
                       <div className="wm-kt-rev-box wm-kt-rev-before">
                         <div className="wm-kt-rev-label">改前（v{rev.from_version}）</div>
                         <div><strong>{rev.before_term}</strong></div>
@@ -1844,7 +1917,7 @@ export default function KnowledgeTree() {
                         <div><strong>{rev.after_term}</strong></div>
                         {rev.after_definition && <div>{rev.after_definition}</div>}
                       </div>
-                    </div>
+                    </div>}
                   </Space>
                 </List.Item>
               )}

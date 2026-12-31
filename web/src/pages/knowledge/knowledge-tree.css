@@ -384,6 +384,24 @@
   padding-bottom: var(--wm-space-2);
 }
 
+/* 文字占满一行，按钮另起一行：并排放的话，三四个按钮会把文字挤成十来个字一行 */
+.wm-kt-drawer-list .wm-kt-drawer-item.ant-list-item {
+  flex-wrap: wrap;
+  row-gap: var(--wm-space-2);
+}
+
+.wm-kt-drawer-list .wm-kt-drawer-item .ant-list-item-meta {
+  flex: 1 1 100%;
+}
+
+.wm-kt-drawer-list .wm-kt-drawer-item .ant-list-item-action {
+  margin-inline-start: 0;
+}
+
+.wm-kt-drawer-list .wm-kt-drawer-item .ant-list-item-action > li:first-child {
+  padding-inline-start: 0;
+}
+
 .wm-kt-drawer-item.wm-kt-linked {
   background: var(--wm-color-primary-subtle);
   box-shadow: inset 3px 0 var(--wm-color-primary);
@@ -392,6 +410,33 @@
 
 .wm-kt-drawer-field {
   margin-bottom: var(--wm-space-2);
+}
+
+/* 「已被哪条取代」是这条里最要紧的一句，用正文色；下面让出 5px，解释那行字不盖住它点得中的范围 */
+.wm-kt-standing {
+  margin-bottom: 5px;
+  color: var(--wm-color-text);
+}
+
+/* 链接点得中的范围比字高 10px：几行挨着时隔开，免得互相盖住 */
+.wm-kt-see {
+  display: flex;
+  row-gap: 10px;
+  margin-bottom: 10px;
+}
+
+.wm-kt-confirm {
+  max-width: 320px;
+}
+
+.wm-kt-edit-more {
+  margin-bottom: var(--wm-space-3);
+}
+
+.wm-kt-edit-more > summary {
+  width: fit-content;
+  color: var(--wm-color-primary);
+  cursor: pointer;
 }
 
 .wm-kt-meta-option {

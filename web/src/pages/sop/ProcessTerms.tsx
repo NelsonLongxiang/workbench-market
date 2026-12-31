@@ -22,7 +22,7 @@ export default function ProcessTerms({ method }: { method?: string }) {
     return () => { live = false; };
   }, [open, attempt, method]);
 
-  const missing = entries && (method ? [method] : flowTerms).filter(name => !entries.some(e => e.term === name));
+  const missing = entries && (method ? [method] : flowTerms).filter(name => !entries.some(e => e.asked === name));
   return <>
     {method
       ? <button type="button" className="wm-proc-reference" onClick={() => setOpen(true)} data-testid="process-method">{method} <BookOutlined /></button>
@@ -40,6 +40,7 @@ export default function ProcessTerms({ method }: { method?: string }) {
         <Typography.Title level={5}>{e.term}{e.version != null && <Typography.Text type="secondary"> · 词条第 {e.version} 版</Typography.Text>}
           {!method && <Link className="wm-tap" to={entryHref(e.id)}>查看词条</Link>}
         </Typography.Title>
+        {e.asked !== e.term && <Typography.Paragraph type="secondary">「{e.asked}」已被这一条取代，以这条为准。</Typography.Paragraph>}
         <Typography.Paragraph>{e.definition.split('\n').map((line, i) => <span key={i}>{i > 0 && <br />}{line}</span>)}</Typography.Paragraph>
       </section>)}
       {method && entries?.length === 1 && <Typography.Text type="secondary">此处显示知识树现行解释。执行时以本版规程的规则为准。</Typography.Text>}

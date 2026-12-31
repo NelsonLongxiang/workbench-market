@@ -5,6 +5,8 @@
  *   · 生成真实 depthFormula 计算的 0/1/3/6 层（写满与四分之一）场景数据；
  *   · 调 Playwright（.venv/bin/python）验证默认「正面看」、悬停显名、点击开抽屉、拖动旋转、
  *     「从种子长起」重放、切大纲、prefers-reduced-motion 停画，以及 1366×768 / 1093×614 × 浅/深截图。
+ * 命令后面写了别的脚本，就用同一个实例跑那一个：
+ *   node scripts/knowledge-tree-front-browser.mjs scripts/knowledge-tree-move-browser.py   （挪枝、已被取代、别名）
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -261,7 +263,7 @@ async function main() {
     scenarios,
   }));
 
-  execFileSync(PY, [join(HERE, 'knowledge-tree-front-browser.py'), cfgPath], { stdio: 'inherit' });
+  execFileSync(PY, [process.argv[2] ?? join(HERE, 'knowledge-tree-front-browser.py'), cfgPath], { stdio: 'inherit' });
 }
 
 try {
