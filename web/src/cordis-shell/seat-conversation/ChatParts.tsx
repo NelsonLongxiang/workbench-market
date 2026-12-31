@@ -172,7 +172,8 @@ export function Left({ node: { data }, useSession }: { node: { readonly data: Le
   return <p role="status" className="wm-chat-left" data-testid="seat-conversation-left">{data.ask && <span>「{data.ask}」</span>}这句还没有回答，那一轮停了</p>;
 }
 
-/** 输入框上方排队区：画还在排着（或没送进去）的几句，带「撤回」/「放回输入框」/「不要了」；2 句以上默认折叠可展开，出现没送进去的自动展开 */
+/** 输入框上方排队区：画还在排着（或没送进去）的几句，带「撤回」/「放回输入框」/「不要了」；2 句以上默认折叠可展开，出现没送进去的自动展开，他点过「收起」「展开」的照他点的。
+ *  没有输入框的窗口（shut）：到这里来就是看这几句的，也先展开；每句只有一个按钮，收走的同时原文留进草稿；下面写着几时才送 */
 export function QueueLine({ useSession, recall, putDraft, clearRecall }: {
   useSession: UseSession;
   recall: (said: string) => Promise<void>;
@@ -183,20 +184,18 @@ export function QueueLine({ useSession, recall, putDraft, clearRecall }: {
   const canRecall = useSession((s) => s.canRecall);
   const cannotRecall = useSession((s) => s.cannotRecall);
   const recallingId = useSession((s) => s.recallingId);
-  const notice = useSession((s) => s.recallNotice);
-  const [collapsed, setCollapsed] = useState(true);
+  const notice = useSession((s) => s.recallNotice), shut = useSession((s) => s.shut);
+  const [picked, setPicked] = useState<boolean | null>(null);
   const hasLost = items.some((x) => !!x.lost);
-  useEffect(() => {
-    if (items.length <= 1 && !collapsed) setCollapsed(true);
-  }, [items.length, collapsed]);
+  useEffect(() => { if (items.length <= 1) setPicked(null); }, [items.length]);
   if (!items.length && !notice) return null;
-  const expanded = !collapsed || hasLost || recallingId !== null;
+  const expanded = recallingId !== null || (picked ?? (hasLost || !!shut));
   const listVisible = items.length === 1 || expanded;
   const hasNormal = items.some((x) => !x.lost);
   return <div className="wm-chat-queue-wrap">
     {items.length > 0 && <div className="wm-chat-queue" data-queue-dock="" data-wm-queue="">
       {items.length > 1 && <button type="button" className="wm-chat-queue-toggle" aria-expanded={expanded} disabled={recallingId !== null}
-        onClick={() => setCollapsed((v) => !v)} data-testid="seat-conversation-queue-toggle">
+        onClick={() => setPicked(!expanded)} data-testid="seat-conversation-queue-toggle">
         <span>排着 {items.length} 句</span>
         <span className="wm-chat-queue-chevron" aria-hidden>{expanded ? '收起' : '展开'}</span>
       </button>}
@@ -223,8 +222,8 @@ export function QueueLine({ useSession, recall, putDraft, clearRecall }: {
                 {lost ? lost.label : item.serverBacked ? '排着' : '已加入队列'}
               </span>
               {lost ? <span className="wm-chat-queue-acts">
-                {item.text && item.mine && <button type="button" className="wm-chat-more" data-testid="seat-conversation-lost-put" disabled={busyAny} onClick={() => putDraft(item.text)}>放回输入框</button>}
-                {canRecall && item.serverBacked && item.mine && item.requestId && <button type="button" className="wm-chat-more" data-testid="seat-conversation-lost-drop" disabled={busyAny} onClick={() => { void recall(item.requestId!); }}>{busyThis ? '处理中…' : '不要了'}</button>}
+                {item.text && item.mine && !shut && <button type="button" className="wm-chat-more" data-testid="seat-conversation-lost-put" disabled={busyAny} onClick={() => putDraft(item.text)}>放回输入框</button>}
+                {canRecall && item.serverBacked && item.mine && item.requestId && <button type="button" className="wm-chat-more" data-testid="seat-conversation-lost-drop" disabled={busyAny} onClick={() => { void recall(item.requestId!); }}>{busyThis ? '处理中…' : shut ? '收起' : '不要了'}</button>}
               </span> : canRecall && item.serverBacked && item.mine && item.requestId ? <span className="wm-chat-queue-acts">
                 <button type="button" className="wm-chat-more wm-chat-recall-btn" data-testid="seat-conversation-recall" disabled={busyAny} onClick={() => { void recall(item.requestId!); }}>{busyThis ? '撤回中…' : '撤回'}</button>
               </span> : null}
@@ -233,11 +232,12 @@ export function QueueLine({ useSession, recall, putDraft, clearRecall }: {
         })}
       </ul>
       {!canRecall && cannotRecall && hasNormal && <p className="wm-chat-queue-why" data-testid="seat-conversation-no-recall">{cannotRecall}</p>}
+      {shut && hasNormal && <p className="wm-chat-queue-why" data-testid="seat-conversation-queue-shut">{shut}</p>}
     </div>}
     {notice && <div className="wm-chat-line">
       <p role={notice.tone === 'warn' ? 'alert' : 'status'} className="wm-chat-goal" data-testid="seat-conversation-recall-status">
         <span>{notice.text}</span>
-        {(notice.restoreText || notice.restoreFiles?.length) && <button type="button" className="wm-chat-more" data-testid="seat-conversation-recall-restore" onClick={() => { putDraft(notice.restoreText ?? '', notice.restoreFiles); clearRecall(); }}>放回输入框</button>}
+        {(notice.restoreText || notice.restoreFiles?.length) && <button type="button" className="wm-chat-more" data-testid="seat-conversation-recall-restore" onClick={() => { putDraft(notice.restoreText ?? '', notice.restoreFiles); clearRecall(); }}>{shut ? '原文先留着' : '放回输入框'}</button>}
       </p>
     </div>}
   </div>;

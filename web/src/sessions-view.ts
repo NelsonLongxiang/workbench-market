@@ -55,6 +55,8 @@ export interface SessionRow {
   why?: string; until?: number;
   /** 它的窗口里弹着一个让不让做的框，十分钟没人点的：几时弹出来的（A2A-NET 0.8.48 起）。弹框的可能是它后台的帮手，它自己还在干活 */
   dialog_since?: number;
+  /** 窗口关掉了的（mute 是 exited）：几时关的。那台看着它关的才有（A2A-NET 0.8.48 起） */
+  closed_at?: number;
   /** 别的电脑上开着的窗口，为什么不能从这里对它说：那台没开（off）、不在能代打的窗口里（window）、窗口关掉了（exited）、那台 Mac 的「终端」不收字（access）、窗口里弹着一道题或者一个框（dialog） */
   mute?: string;
   /** 从这里说的话，它当成是别的会话说的（AS_PEER） */
@@ -310,8 +312,8 @@ export function alone<T extends Asks>(a: T, r: Pick<Row, 'waiting' | 'held'>): T
 /** 它问过以后，有人照着替他拟了一句：等他发的就是那一句 */
 export const drafted = ({ at }: Pick<Asks, 'at'>, { held = [] }: Pick<Row, 'held'>): boolean => held.some((d) => !d.todo && d.at > at);
 
-/** 它自己最后有动静是什么时候；几时放了东西等他的不算。空着的看最后一句是几时说的：宿主插的提示、重启也会改记录的时刻，不算它动过 */
-export const movedAt = (r: Pick<Row, 'state' | 'said' | 'at' | 'left' | 'asks'>): number | undefined => (r.state === 'idle' ? r.left?.at ?? r.asks?.at ?? r.said?.at ?? r.at : r.at ?? r.said?.at);
+/** 它自己最后有动静是什么时候；几时放了东西等他的不算。空着的看最后一句是几时说的：宿主插的提示、重启也会改记录的时刻，不算它动过。窗口关掉了的，知道几时关的就照那一刻 */
+export const movedAt = (r: Pick<Row, 'state' | 'said' | 'at' | 'left' | 'asks' | 'closed_at'>): number | undefined => r.closed_at ?? (r.state === 'idle' ? r.left?.at ?? r.asks?.at ?? r.said?.at ?? r.at : r.at ?? r.said?.at);
 /** 窗口里目标那一行。line：走到哪，和清单、标题上写的是同一句；act：点一下，停下、接着转，都是一条命令。more 也是接着转，轮数用完的窗口会再加 20 轮；edit：能在这里改 */
 export interface GoalNow { readonly line: string; readonly act?: 'pause' | 'resume' | 'more'; readonly edit?: true }
 /** 停着，轮数也用完了：按停、说做不下去的时候正好用完的也是。DSH 的这时候「恢复」那台不办，要先加轮数 */
@@ -326,15 +328,15 @@ export function goalNow(r: Row, asleep = false, now = Date.now()): GoalNow | nul
   const act = goal.state === 'active' ? 'pause' : !spent(goal) ? 'resume' : remote ? 'more' : undefined;
   return { line: goalOf(r, now) + (goal.why === 'blocked' ? '，先答它缺什么' : ''), ...(act ? { act } : {}), edit: true };
 }
-/** 窗口要知道的：它在不在干活、停没停、清单是几时的、它那里还排着几句、目标走到哪、是哪一个（goalId，做完了的也写）。停在一道题上等他答的不算停；断了联系的不知道停没停，也不替它说「已停止」。asleep：从这里叫不醒它，命令也送不到 */
-export const standingOf = (r: Row, asleep = false): { running: boolean; stopped: boolean; rests: boolean; picks?: true; aborted?: true; at?: number; asked: number; goal?: GoalNow | null; goalId?: string; queued?: number } => {
-  const goal = goalNow(r, asleep), running = r.state === 'working' && !unheard(r);
+/** 窗口要知道的：它在不在干活、停没停、清单是几时的、它那里还排着几句、目标走到哪、是哪一个（goalId，做完了的也写）、说不了话却有几句没送进去的写几时才送（shut）。停在一道题上等他答的不算停；断了联系的不知道停没停，也不替它说「已停止」。asleep：从这里叫不醒它，命令也送不到 */
+export const standingOf = (r: Row, asleep = false): { running: boolean; stopped: boolean; rests: boolean; picks?: true; aborted?: true; at?: number; asked: number; goal?: GoalNow | null; goalId?: string; queued?: number; shut?: string } => {
+  const goal = goalNow(r, asleep), shut = heldText(r), running = r.state === 'working' && !unheard(r);
   return {
     running, ...(picks(r) && !running ? { picks: true } : {}), stopped: (r.state === 'idle' || r.state === 'stopped') && !needsOf(r).some((n) => n.stops), at: r.at, asked: r.asked,
     // 歇着：没停在弹窗上，那台队里也没有排着的话。对它说过的都该在记录里了
     rests: (r.state === 'idle' || (r.state === 'stopped' && r.why !== 'dialog')) && !unheard(r) && !r.queued, ...(r.queued ? { queued: r.queued } : {}),
     ...(reportedChat(r) && r.state === 'stopped' && ['interrupted', 'error', 'limit'].includes(r.why ?? '') ? { aborted: true } : {}),
-    ...(goal === undefined ? {} : { goal }), ...(r.goal?.id ? { goalId: r.goal.id } : {}),
+    ...(goal === undefined ? {} : { goal }), ...(r.goal?.id ? { goalId: r.goal.id } : {}), ...(shut ? { shut } : {}),
   };
 };
 /** 这一轮停下了。记着有事等他的也算：那是另一回事 */
@@ -351,6 +353,11 @@ export const fromWeb = ({ asks_first }: Pick<Row, 'asks_first'>): boolean => ask
 const inWindow = (r: Row): boolean => far(r) && !fromWeb(r);
 /** 没开着：它的窗口关掉了，在这里看得到、说不了话。那台后来没消息了，它也还是关着。从网页上开的没有窗口，进程没了对它说一句就接着做，不算 */
 export const isClosed = (r: Row): boolean => r.mute === 'exited' || (r.why === 'exited' && inWindow(r));
+/** 他说的话还没送进去，窗口就关了、那台就停了代打：说不了话，却还撤得回，排着的就是这几句。清单刚说它关了的先不算，等那台报上来 */
+export const unsent = (r: Row): boolean => (isClosed(r) || r.mute === 'off') && r.can.includes('recall');
+/** 排着的那几句几时才送得出去；窗口里没有输入框，写在它们下面。那台替他留一天 */
+export const heldText = (r: Row): string | undefined => (!unsent(r) ? undefined
+  : `${isClosed(r) ? '它在那台上重新打开' : '那台又打开「替你打字」'}，这几句才送得进去；说过一天还没送成，就不送了。`);
 /** 窗口里弹着让不让做的框，说的话那台先替他留着，框没了才送进去（0.8.48 起）。停不了它：按 Esc 就是答了那个框 */
 export const boxed = ({ can, cannot }: Pick<Row, 'can' | 'cannot'>): boolean => can.includes('say') && cannot?.stop === 'dialog';
 /** 说的话不是马上看得到、给他挑先后的：在干活的，窗口里弹着框的 */
@@ -367,15 +374,17 @@ export interface Live { key: string; state: string; why?: string; heard: number;
 export function withLive(r: Row, live?: Live): Row {
   if (!r.machine || live?.key !== r.key || live.heard <= (r.machine.seen_at ?? Infinity)) return r;
   const now: Row = { ...r, state: live.state, why: live.why, at: Math.max(r.at ?? 0, live.at ?? 0) || undefined, machine: { ...r.machine, seen_at: live.heard }, ...(live.why === 'dialog' ? {} : { waiting: r.waiting?.filter((w) => (w.questions ? !blocks(r, w) : !offeredIn(w.what))), permits: undefined, ...(r.why === 'dialog' ? { dialog_since: undefined } : {}) }), mute: r.mute === 'exited' ? undefined : r.mute };
-  // 刚关掉的，从这一刻起就只能看；又打开了的，等那台报上来才说得了话
-  return isClosed(now) ? { ...now, mute: 'exited', can: r.can.filter((c) => c === 'read' || c === 'files') } : now;
+  // 又打开了的，等那台报上来才说得了话。刚关掉的，从这一刻起就只能看；那台早就报过关了的，撤不撤得回排着的话照它说的
+  if (!isClosed(now)) return { ...now, closed_at: undefined };
+  return { ...now, mute: 'exited', can: r.mute === 'exited' ? r.can : r.can.filter((c) => c === 'read' || c === 'files') };
 }
 const MUTE: Record<string, string> = { off: '那台电脑上还没打开「替你打字」，', window: '它不在能代打的窗口里（Mac 上只认「终端」和 tmux），', access: '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，', dialog: '它的窗口里弹着一道题，或者一个要你点的框，' };
 /** 开在自己的窗口里的几家；别的（Codex、Pi Web）是一个程序管着好些会话，写去哪台的哪一个里说 */
 const WINDOWED = new Set(['dsh', 'claude-code', 'antigravity']);
 /** 只能看的，写明为什么、去哪说。heard：那台认不认他从这里说的话；offer：没开着，可是那台列着它，从这里就能接着用 */
 export function muteText(r: Row, heard: boolean, offer = false): string {
-  if (isClosed(r)) return `它没开着。要接着说，${offer ? '点「接着用」，或者' : ''}到「${r.where}」上重新打开。`;
+  // 从网页上接着用的，没送进去的那几句不跟过去
+  if (isClosed(r)) return `它没开着。要接着说，${offer ? '点「接着用」，或者' : ''}到「${r.where}」上重新打开。${offer && unsent(r) ? '没送进去的那几句不会跟到「接着用」里，要用先撤回。' : ''}`;
   // 弹着的那道题、要他批的那一件，上面就能答
   if (r.mute === 'dialog' && needsOf(r).some((need) => need.stops && (need.choose || need.kind === 'permit'))) return '先答上面那一件。答了以后，这里就能接着说。';
   if (reportedChat(r) && r.can.includes('say') && !heard) return '这个节点尚未授权市场以你的身份发送消息。';
@@ -609,11 +618,11 @@ export function partOf(r: Row, look: Look): Part {
 
 // —— 等他本人的 ——
 
-/** 一个会话里等他本人的一件。permit：动手前等他批的一步；choice：让他选的几题，choose：在这里就答得了的，编号和每一题都在；asked：它问的、记着等他定的；dialog：它自己的窗口里弹着一个框，只能到那台上去点；todo：请他办的事；draft：替他拟好的话；left：他问了没答完的；asks：它最后在问他的。
+/** 一个会话里等他本人的一件。permit：动手前等他批的一步；choice：让他选的几题，choose：在这里就答得了的，编号和每一题都在；asked：它问的、记着等他定的；dialog：它自己的窗口里弹着一个框，只能到那台上去点；unsent：他说的话没送进去；todo：请他办的事；draft：替他拟好的话；left：他问了没答完的；asks：它最后在问他的。
  *  ask：清单上写的那一句，alone：单独摆出来时怎么写，about：那句太短、单看不懂的，它前面说的；options、rest：几样选项、到哪去答；
  *  replies：能直接点的几个回答，whole：点之前给他看的整段（没有的，ask 就是全部）；past：它后来又说了别的，这一件是以前问的；more：更早还有几件没答，没单独摆出来；
  *  at：从几时等起；until：到几时为止；stops：不答这一件，它就停在那里动不了 */
-export interface Need { key: string; kind: 'permit' | 'choice' | 'asked' | 'dialog' | 'todo' | 'draft' | 'left' | 'asks'; ask: string; alone?: string; about?: string; options: readonly Option[]; rest: string; choose?: Keyed; replies?: readonly Reply[]; whole?: string; past?: true; more?: number; at: number; until?: number; stops?: boolean }
+export interface Need { key: string; kind: 'permit' | 'choice' | 'asked' | 'dialog' | 'unsent' | 'todo' | 'draft' | 'left' | 'asks'; ask: string; alone?: string; about?: string; options: readonly Option[]; rest: string; choose?: Keyed; replies?: readonly Reply[]; whole?: string; past?: true; more?: number; at: number; until?: number; stops?: boolean }
 /** 歇着，最后那句在问他，或者他问的没答完；三天没动的不算 */
 const hangs = (r: Row, now: number): boolean => r.state === 'idle' && !!(r.left || r.asks) && recent(r, now);
 /** 期限写成字的：只写了哪天的，算到那天结束；认不出是几时的，没有 */
@@ -651,6 +660,7 @@ export function needsOf(r: Row, now = Date.now()): Need[] {
   });
   // 框挂了多久，清单上写在签后面（beside）；写了的，这一行只写办了会怎样
   if (r.dialog) add('dialog', r.dialog_since ?? '', r.dialog, boxText(r, now) ? CLICK_IT : AT_DIALOG, { alone: AT_DIALOG, stops: r.state === 'stopped' && r.why === 'dialog' });
+  if (unsent(r)) add('unsent', r.closed_at ?? '', r.closed_at, `你说的话没送进去，${isClosed(r) ? '它的窗口关了' : '那台停了「替你打字」'}`);
   for (const { id, by, at, todo } of r.held ?? []) if (todo) add('todo', id, at, todo.title, { until: todo.by }); else add('draft', id, at, draftText({ by }));
   const hung = hangs(r, now), last = hung && !left ? asks : undefined;
   // 他问了、它没答完的：上面一件都没有才算，免得一件事数成两件
@@ -659,8 +669,8 @@ export function needsOf(r: Row, now = Date.now()): Need[] {
   const owed = [...(last ? [last] : []), ...(r.owed ?? []).filter((a) => a.at !== last?.at)].filter((a) => !drafted(a, r)).flatMap((a) => alone(a, r) ?? []);
   owed.forEach((a, n) => all.push(needOfAsk(a, { ...(a.at === last?.at && !a.past ? {} : { past: true }), ...(n === owed.length - 1 && r.older?.length ? { more: r.older.length } : {}) })));
   const rank = ({ kind, stops }: Need): number => (kind === 'permit' ? 0 : stops ? 1 : 2);
-  // 窗口关掉了的，它问过的、停在那里等他点的、替他拟好的话，都要等它再打开才办得了，先不提；请他办的事和它开没开着无关
-  return all.filter(({ kind }) => kind === 'todo' || !isClosed(r)).sort((a, b) => rank(a) - rank(b) || (a.kind === 'permit' ? a.at - b.at : (a.until ?? Infinity) - (b.until ?? Infinity) || b.at - a.at));
+  // 窗口关掉了的，它问过的、停在那里等他点的、替他拟好的话，都要等它再打开才办得了，先不提；请他办的事和它开没开着无关，没送进去的话现在就能撤回
+  return all.filter(({ kind }) => kind === 'todo' || kind === 'unsent' || !isClosed(r)).sort((a, b) => rank(a) - rank(b) || (a.kind === 'permit' ? a.at - b.at : (a.until ?? Infinity) - (b.until ?? Infinity) || b.at - a.at));
 }
 /** 在别处能不能直接回它，不用进它的窗口：说得了话、叫得醒、没停在弹窗上，也没有等他批的。别的电脑上的，那台要认他本人的话（voice） */
 export const canReply = (r: Row, m: Marks, voice?: boolean): boolean => !elsewhere(r) && r.why !== 'dialog' && !r.permits?.length && !helpless(r) && !stillAsleep(r, m) && (!far(r) || !!voice);
@@ -766,7 +776,7 @@ const signed = (r: Row, state: Part, now: number): Badge => {
 };
 /** 签后面接着写的：为什么停、窗口里的框等他点了多久、目标走到哪、还剩几分钟，签上已经说了的不写 */
 export function beside(r: Row, now = Date.now()): string {
-  if (isClosed(r)) return besides(r, now);
+  if (isClosed(r)) return [r.closed_at ? `${clockOf(r.closed_at, now)} 关的` : '', besides(r, now)].filter(Boolean).join(' · ');
   const choice = choosing(r), stands = r.waiting?.find((w) => w.questions && blocks(r, w)) ?? (choice?.over ? undefined : choice);
   if (stands) return [stands.questions!.length > 1 ? `${stands.questions!.length} 题` : '', stands.until ? leftText(stands.until, now) : ''].filter(Boolean).join(' · ');
   // 很久没报的，停下来的原因是那时候的；停在弹窗上的，签上写着「停着等你」、或者后面写着框挂了多久，也不用再说一遍

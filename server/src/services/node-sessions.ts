@@ -172,6 +172,8 @@ function rowOf(raw: unknown, tells = false, withStats = false): JsonObject | nul
     ...(raw.why === 'limit' && instant(raw.until) ? { until: instant(raw.until) } : {}),
     // 它的窗口里弹着一个让不让做的框，十分钟没人点：几时弹出来的（0.8.48 起）。它自己可能还在干活
     ...(!own && instant(raw.dialogSince) ? { dialog_since: instant(raw.dialogSince) } : {}),
+    // 它的窗口几时关的（0.8.48 起）：那台看着它关的才有
+    ...(raw.mute === 'exited' && instant(raw.closedAt) ? { closed_at: instant(raw.closedAt) } : {}),
     // 上一轮是怎么断的，只给代号；宿主的原话节点也不给
     ...(own
       ? { failed: object(raw.failed) ? clip(raw.failed.code, 64) : undefined, goal: goal ?? (tells ? null : undefined), ...(cannot ? { cannot } : {}) }

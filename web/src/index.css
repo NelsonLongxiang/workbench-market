@@ -1525,7 +1525,8 @@ body .wm-dsh-conversation [data-chat-flow] [data-clock] { opacity: 1; gap: var(-
 .wm-chat-queue { border: 1px solid var(--wm-color-border-strong); border-radius: var(--wm-radius-md); background: var(--wm-color-surface); font-size: var(--wm-font-size-body-sm); }
 .wm-chat-queue-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 32px; padding: var(--wm-space-1) var(--wm-space-3); border: 0; background: none; color: var(--wm-color-text); font: inherit; font-weight: var(--wm-font-weight-body-strong); text-align: left; cursor: pointer; }
 .wm-chat-queue-chevron { color: var(--wm-color-primary); font-weight: var(--wm-font-weight-body); }
-.wm-chat-queue-list { margin: 0; padding: 0; list-style: none; }
+/* 摆得下四句半：第五句露一半，看得出底下还有；再多的在这里面滚，不把对话挤没 */
+.wm-chat-queue-list { max-height: 186px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
 .wm-chat-queue-list[hidden] { display: none; }
 .wm-chat-queue-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--wm-space-1) var(--wm-space-3); padding: var(--wm-space-1) var(--wm-space-3); border-top: 1px solid var(--wm-color-border); }
 .wm-chat-queue-row:first-child { border-top: 0; }
@@ -1914,8 +1915,9 @@ button.wm-ss-row { cursor: pointer; }
 /* 上游把这一栏限在 680～920 宽、居中，两边留着空。这里跟着窗口走：字一行到 960 为止，表格用满，输入框和下面常用的话左右对齐 */
 .wm-ss-chat [data-conversation-scroll] { --dsh-chat-content-width: 100%; --dsh-composer-card-max-width: 100%; --dsh-composer-side-clearance: 0px; }
 .wm-ss-chat [data-width-handle] { display: none; }
-/* 只能看的会话（它自己的窗口在别处）：不摆输入框。写目标的那一块开着时，它就摆在输入框的位置上 */
-.wm-ss-chat:is(.mute, .aiming) [data-composer-seat] { display: none; }
+/* 只能看的会话（它自己的窗口在别处）：不摆输入框，有几句没送进去的只摆排队的那一块。写目标的那一块开着时，它就摆在输入框的位置上 */
+.wm-ss-chat.aiming [data-composer-seat], .wm-ss-chat.mute [data-composer-seat]:not(:has(.wm-chat-queue-wrap)) { display: none; }
+.wm-ss-chat.mute [data-composer-seat] :is(:has(> .wm-chat-queue-wrap) > :not(.wm-chat-queue-wrap), :has(> [data-composer-card])) { display: none; }
 .wm-ss-chat .wm-chat-answer > * > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 960px; }
 /* 从这里说的话它当成谁说的：紧挨着输入框 */
 .wm-ss-peer { flex: none; margin: 0; padding: var(--wm-space-2) var(--wm-space-4) 0; }
