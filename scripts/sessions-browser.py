@@ -58,6 +58,10 @@ def by_script(pg, what):
     """页面里的脚本点一下，不是人按的。先歇过浏览器认「刚按过」的 5 秒；点完也歇一下：读页面也算「刚按过」，会抢在页面自己判断之前"""
     time.sleep(5.5); pg.context.new_cdp_session(pg).send('Runtime.evaluate', {'expression': f'document.querySelector({json.dumps(what)}).click()'}); time.sleep(.5)
 
+def veiled(pg, shut):
+    """无头浏览器里标签页一直算看得见：照真的那样两个属性一起变、发一次事件（页面里 look() 是翻到这一页，look(false) 是藏到后面）。浏览器自己说看不见的（页面正在走）照它说的"""
+    pg.add_init_script("let shut = %s; const real = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden').get, hidden = () => shut || real.call(document); Object.defineProperty(Document.prototype, 'hidden', { get: hidden }); Object.defineProperty(Document.prototype, 'visibilityState', { get: () => (hidden() ? 'hidden' : 'visible') }); window.look = (on = true) => { shut = !on; document.dispatchEvent(new Event('visibilitychange')) }" % json.dumps(shut))
+
 def hold(pg, url, which=lambda r: True):
     """扣住这个地址的请求；返回的函数一调，扣着的和以后的都照常走"""
     late, go = [], []
@@ -358,7 +362,7 @@ def walk(p):
     pg.context.close()
 
     # —— 从一页点到另一页、标签页翻走又翻回来：看到一半的接着看，摆出来过的清单马上就在 ——
-    pg = page(cfg['owner'], clock=True); pg.add_init_script("let shut = false; Object.defineProperty(document, 'visibilityState', { get: () => shut ? 'hidden' : 'visible' }); window.look = (on = true) => { shut = !on; document.dispatchEvent(new Event('visibilitychange')) }")
+    pg = page(cfg['owner'], clock=True); veiled(pg, False)
     def settled(): n = len(ctl()['reads']); pg.wait_for_timeout(600); return len(ctl()['reads']) == n
     until(pg, settled)   # 上一段那一页关掉以前问出去的，落完了再数
     from_here = len(ctl()['reads']); looks_now = lambda: sorted(i for i, look in ctl()['reads'][from_here:] if look); slow_one, others_seen = f'{101:012d}', [100, *range(102, 118)]
@@ -1303,11 +1307,11 @@ def walk(p):
     check('别人的事不进这张单子，另列在下面，写明可以代办', len(home(pg)) == len(up) + 1 and '另有 ' in line(pg) and '1 件别人的事你可以代办' in line(pg) and pg.get_by_test_id('decisions-proxy').get_by_test_id('decision-card').count() == 1, [line(pg), kinds(pg)])
     attention([], 500); pg.reload(); land(pg)
     check('等他拍板的读不到：先说单子上还有几件，再说读不到；别的几样照列', line(pg).startswith(f'有 {len(up)} 件要你动手。') and '等你拍板的事' in line(pg) and len(home(pg)) == len(up) and pg.get_by_test_id('home-decide-failed').count() == 1, [line(pg), heads(pg)]); pg.unroute(re.compile(r'/api/attention$')); pg.context.close()
-    pg = page(cfg['owner']); pg.add_init_script("let shut = true; Object.defineProperty(document, 'visibilityState', { get: () => shut ? 'hidden' : 'visible' }); window.look = (on = true) => { shut = !on; document.dispatchEvent(new Event('visibilitychange')) }")
+    pg = page(cfg['owner'], clock=True); veiled(pg, True)
     asked, lost = [], []; counted = lambda r: '/api/node-sessions' in r.url and not r.url.endswith('/held')   # 还有哪几句没送，藏在后面的标签页也要问
-    pg.on('request', lambda r: counted(r) and asked.append(r.url)); pg.on('requestfailed', lambda r: counted(r) and lost.append(r.url)); pg.goto(M + '/'); pg.get_by_test_id('home-decide-loading').wait_for(); pg.wait_for_timeout(3200); early = [pg.get_by_test_id('home-summary').get_attribute('aria-busy'), line(pg), asked[:]]
-    pg.evaluate("() => { window.told = []; const e = document.querySelector('[data-testid=home-summary]'); new MutationObserver(() => told.push(e.innerText)).observe(e, { childList: true, characterData: true, subtree: true }) }"); held = hold(pg, re.compile(r'/api/node-sessions$')); pg.evaluate('look()'); pg.wait_for_timeout(1200); calm = [pg.get_by_test_id('home-summary').get_attribute('aria-busy'), line(pg)]; held(); land(pg)
-    check('开在后台的标签页不读会话，也不先说「没有」；翻到这一页才读，读全了一起摆', early == ['true', '', []] and calm == ['true', ''] and len(asked) > 0 and len(home(pg)) == len(up) and all('还在读' not in t and '没有' not in t for t in pg.evaluate('told')), [early, calm, line(pg), pg.evaluate('told')])
+    pg.on('request', lambda r: counted(r) and asked.append(r.url)); pg.on('requestfailed', lambda r: counted(r) and lost.append(r.url)); pg.goto(M + '/'); land(pg); early = len(home(pg)); until(pg, settled); n = len(asked); pg.clock.fast_forward(61_000); pg.wait_for_timeout(600); calm = len(asked) - n
+    pg.evaluate("() => { window.told = []; const e = document.querySelector('[data-testid=home-summary]'); new MutationObserver(() => told.push(e.innerText)).observe(e, { childList: true, characterData: true, subtree: true }) }"); held = hold(pg, re.compile(r'/api/node-sessions$')); pg.evaluate('look()'); again = until(pg, lambda: len(asked) > n, 2000); pg.wait_for_timeout(1200); held(); land(pg)
+    check('开在后台的标签页：读一遍就摆好，之后不再问；翻到这一页马上重读，摆着的不收走，也不先说「没有」', early == len(up) and calm == 0 and again and len(home(pg)) == len(up) and all('还在读' not in t and '没有' not in t for t in pg.evaluate('told')), [early, calm, again, line(pg), pg.evaluate('told')])
     held = hold(pg, re.compile(r'/api/node-sessions$')); pg.reload(); pg.evaluate('look()'); slow = until(pg, lambda: '会话还在读' in line(pg), 6000); early = line(pg); held(); land(pg)
     check('连有几台机器都迟迟问不到：先摆别的，写明会话还在读，问到了补上', slow and '没有' not in early and until(pg, lambda: len(home(pg)) == len(up) and line(pg).startswith(f'有 {len(up)} 件要你动手。')), [early, line(pg)])
     held = hold(pg, '**/api/node-sessions?node=*'); pg.reload(); pg.evaluate('look()'); lost.clear(); until(pg, lambda: sum('?node=' in u for u in asked[-3:]) >= 2); pg.wait_for_timeout(300); pg.evaluate('look(false)'); cut = until(pg, lambda: len(lost) >= 2, 2000); held(); n = len(asked); pg.wait_for_timeout(700); quiet = len(asked) == n; pg.evaluate('look()'); land(pg)

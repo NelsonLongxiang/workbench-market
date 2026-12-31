@@ -41,10 +41,12 @@ def walk(p):
         ctx = b.new_context(viewport={'width': w, 'height': h}, locale='zh-CN', timezone_id='Asia/Shanghai'); ctx.clock.install(); ctx.add_init_script(HIDE)
         ctx.add_cookies([{'name': 'session_id', 'value': cfg[who], 'url': M}])
         ctx.route('**/*', lambda r: r.continue_() if r.request.url.startswith((M + '/', 'data:', 'blob:')) else (outside.append(r.request.url), r.abort()))
-        pg = ctx.new_page(); pg.errors, pg.loads, pg.looks, pg.flying, pg.shell = [], [], [], {}, None; every.append(pg); pg.on('pageerror', lambda e: pg.errors.append(str(e)))
+        pg = ctx.new_page(); pg.errors, pg.loads, pg.looks, pg.asks, pg.flying, pg.shell = [], [], [], [], {}, None; every.append(pg); pg.on('pageerror', lambda e: pg.errors.append(str(e)))
         def out(r):
             if r.resource_type == 'document': pg.loads.append(r.url); pg.flying.clear()
-            elif '/api/node-sessions' in r.url: pg.flying[r] = time.time()
+            elif '/api/node-sessions' in r.url:
+                pg.flying[r] = time.time()
+                if not r.url.endswith('/held'): pg.asks.append(r.url)   # 还有哪几句没送，在后台也要问
         pg.on('request', out)
         for over in ('requestfinished', 'requestfailed'): pg.on(over, lambda r: pg.flying.pop(r, None))
         def shell(r):
@@ -85,6 +87,8 @@ def walk(p):
     check('在后台十分钟没碰过，市场上了新版：问一次就换，只换一次，还是原来的地址；五分钟的时候还不问', early == [0, 0] and more(pg, was) == [1, 1] and pg.url == at, [early, more(pg, was), pg.url])
     ready = until(pg, lambda: laid(pg) and talk(pg).last.inner_text().strip().startswith(LATE)) and pg.evaluate('document.hidden'); still = typed(pg); shot(pg, 'behind')
     check('换好了，人还没回来：清单、对话都摆好了；写了一半的话还在框里', ready and until(pg, lambda: typed(pg) == HALF), [ready, still, typed(pg), T(pg, 'session-row').count(), talk(pg).count()])
+    until(pg, lambda: not flying(pg)); n = len(pg.asks); later(pg, 1, 1)
+    check('摆好以后还在后台：不再去问各台', len(pg.asks) == n, pg.asks[n:][:4])
     kept = seen(pg); behind(pg, False); back = until(pg, lambda: seen(pg) > kept)
     check('他不在的时候到的回话，不算他看过；他回来了才算', kept == before and back, [before, kept, seen(pg)])
     behind(pg, True); was = counts(pg); later(pg, 5, 5, 5); same = more(pg, was); issue(pg, 'bbbb2222'); later(pg, 5)
@@ -106,9 +110,10 @@ def walk(p):
 
     # —— 重新载入就没了的还在：不换，也不去问 ——
     until(pg, lambda: laid(pg)); issue(pg, 'ffff6666')
-    def stays(pg, begin, end):
-        """有这一样在，离开多久、回来，都不换；返回：问了几回、换了几回"""
-        begin(); pg.wait_for_timeout(200); behind(pg, True); was = counts(pg); later(pg, 5, 5, 5); behind(pg, False); pg.wait_for_timeout(300); got = more(pg, was); end(); pg.wait_for_timeout(200); return got
+    def low(): pg.evaluate("() => { const s = document.querySelector('[data-conversation-scroll]'); s.scrollTop = s.scrollHeight }"); pg.wait_for_timeout(200)
+    def stays(pg, begin, end, up=False):
+        """有这一样在，离开多久、回来，都不换；返回：问了几回、换了几回。别的几样先回到底：窗口窄了、上面多了一张卡，字会重新折行，不然都算在「往上翻着」头上"""
+        begin(); pg.wait_for_timeout(200); up or low(); behind(pg, True); was = counts(pg); later(pg, 5, 5, 5); behind(pg, False); pg.wait_for_timeout(300); got = more(pg, was); end(); pg.wait_for_timeout(200); low(); return got
     def wheel(dy): pg.locator('[data-conversation-scroll]').hover(); pg.mouse.wheel(0, dy); pg.wait_for_timeout(200)
     def ask(*all): ctl(row=['甲', 42, {'status': 'idle', 'waiting': list(all)}]); until(pg, lambda: not flying(pg)); pg.clock.fast_forward(31_000)
     def half(): ask({'key': 'k-1', 'what': ASKED[0]['question'], 'since': round(time.time() * 1000), 'questions': ASKED}); T(pg, 'choose-option').first.wait_for(); T(pg, 'choose-option').first.click()
@@ -127,7 +132,7 @@ def walk(p):
         else: pg.locator('.ant-modal-close:visible').click(); until(pg, lambda: pg.get_by_role('dialog').count() == 0)
     held, side = {}, lambda: T(pg, 'sessions-machines-toggle').click()
     for what, begin, end in (('往上翻着', lambda: wheel(-900), lambda: wheel(9000)), ('选了一半的答案', half, gone), ('筛着来源', lambda: source(True), lambda: source(False)), ('正在改名', lambda: name(True), lambda: name(False)), ('写着目标', lambda: aims(True), lambda: aims(False)),
-                             ('贴着图', lambda: image(True), lambda: image(False)), ('开着小窗', lambda: small(True), lambda: small(False)), ('开着机器那一栏', side, side)): held[what] = stays(pg, begin, end)
+                             ('贴着图', lambda: image(True), lambda: image(False)), ('开着小窗', lambda: small(True), lambda: small(False)), ('开着机器那一栏', side, side)): held[what] = stays(pg, begin, end, what == '往上翻着')
     check('往上翻着、选了一半的答案、筛着、正在改名、写着目标、贴着图、开着小窗、开着面板：都不换，也不去问', all(x == [0, 0] for x in held.values()), held)
     was = counts(pg); behind(pg, True); later(pg, 5, 5); free = more(pg, was); until(pg, lambda: laid(pg)); behind(pg, False)
     check('这几样都收起来了：照旧换', free == [1, 1], free)
