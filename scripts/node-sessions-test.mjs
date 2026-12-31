@@ -135,6 +135,12 @@ const reset = async ({ node, body, by }) => {
   if (Array.isArray(node.resets)) return node.resets;
   return body ? [202, { ok: true, id: body.id, operation: 'op-synthetic-1', secret: node.tokens[2] }] : [200, { ok: true, secret: node.tokens[2], ...node.resets }];
 };
+/** 那台设了哪些定时（A2A-NET 0.8.37）：带着属主本人的话的委托才给看。答什么由 node.timers 定：几条，或者写成 [状态码, 答复]；不给就像旧版那样不认得这个地址：带着委托来问的，答不在这份委托的范围里 */
+const timed = ({ node, by }) => {
+  if (!node.timers) return [403, { ok: false, status: 403, code: 'owner-delegate-scope', error: 'not in the scope of this delegate' }];
+  if (!his(by)) return [403, { ok: false, code: 'owner-voice-required', error: 'synthetic refusal' }];
+  return typeof node.timers[0] === 'number' ? node.timers : [200, { ok: true, now: new Date().toISOString(), total: node.timers.length, schedules: node.timers, secret: node.tokens[by] }];
+};
 /** 批它动手前问的那一步，或者答它问的几题。答什么由 node.took 定，不给就是收下了。它自己的 DSH 会话不用报是哪个浏览器 */
 const answered = ({ node, body, by }) => {
   if (by !== 1 || body.speaker?.kind !== 'owner') return [403, { ok: false, code: 'owner-voice-required', error: 'synthetic refusal' }];
@@ -193,8 +199,9 @@ const fakeNode = (name, old = false) => Object.assign(fakeDshNode(name, old ? sc
   '/__dsh_a2a/user/session/answer': answered,
   '/__dsh_a2a/user/session/model': chosen,
   '/__dsh_a2a/user/session/reset': reset,
+  '/__dsh_a2a/user/schedules': timed,
   '/__dsh_a2a/user/session/rename': renamed,
-}), { models: undefined, resets: undefined, renaming: undefined, renameTruncate: 0, renamedCount: 0, renamedIds: new Map(), opening: undefined, opened: new Map(), made: undefined, refuses: undefined, took: undefined, busy: false, wakeMs: 0, window: undefined, halts: undefined, during: undefined, bad: false, many: false, list: undefined, outside: undefined, clicks: undefined, page: PAGE, refusal: undefined, entries: undefined, asleep: undefined, revoked: false, breaks: false, mumbles: undefined, goal: { kind: 'success', text: 'Goal resumed\nStatus: active' } });
+}), { models: undefined, resets: undefined, timers: undefined, renaming: undefined, renameTruncate: 0, renamedCount: 0, renamedIds: new Map(), opening: undefined, opened: new Map(), made: undefined, refuses: undefined, took: undefined, busy: false, wakeMs: 0, window: undefined, halts: undefined, during: undefined, bad: false, many: false, list: undefined, outside: undefined, clicks: undefined, page: PAGE, refusal: undefined, entries: undefined, asleep: undefined, revoked: false, breaks: false, mumbles: undefined, goal: { kind: 'success', text: 'Goal resumed\nStatus: active' } });
 const one = fakeNode('one'), two = fakeNode('two', true);
 const heard = () => one.requests.length + two.requests.length + one.cards + two.cards;
 
@@ -1909,6 +1916,8 @@ try {
   const lookReset = (query = NEAR, opts = owner) => srv.call('GET', RESET + query, opts), goReset = (over = {}, opts = owner) => srv.call('POST', RESET, { ...opts, body: { node: 'peer_01', session, request_id: 'fixture-reset', own: true, ...over } });
   const CAN = { can: true, turns: 312, messages: 41, keeps: 20, queued: 2, schedules: ['每天 09:00 合成定时', '合成二'], goal: { objective: AIM, phase: 'active', more: '不该交出去' }, model: { provider: 'yard', model: 'small', reasoningEffort: 'low', more: '不该交出去' }, permission: 'default', plan: true, stopped: true };
   const LAST = { operation: 'op-1', at: 1_790_000_000_000, endedAt: 1_790_000_004_000, step: 'done', backup: 'session-backup-1', backupCut: true, missing: [{ what: 'model', was: 'yard small low', why: 'Error: gone' }, { what: 'words', was: '合成：排着的那句', key: 'k1', cut: true }] };
+  /** 挂着定时的会话也重置得了的那一版，和差一点的 */
+  const NOW = '0.8.49', BEFORE = [undefined, '0.8.30', '0.8.48', '0.8.49-rc.1'];
   const pairHands = async (opts) => { const { handle } = (await pair({ use: 'hands', action: 'start', node: 'peer_01' }, opts)).json; assert.equal((await pair({ use: 'hands', action: 'poll', handle }, opts)).json.state, 'approved'); };
   await check('重置：没登录、管理口令、命令行、智能体、普通人、带着管理口令的普通人、系统管理员、别的网站，看和做都不行；没标成他亲手点的、写法不对的、别家的会话，都不往节点发', async () => {
     const before = heard(), token = (await srv.call('POST', '/api/mcp/sessions', { body: { name: 'synthetic-resetter', responsibility: 'system' }, headers: { ...LOCAL, 'x-admin-token': ADMIN } })).json.token;
@@ -1923,7 +1932,7 @@ try {
   });
   await check('重置：那台没开通、收回了的，看和做都回没开通，不拿别的委托去试；开通了的才往下走', async () => {
     const off = async () => [told(await lookReset()), told(await goReset())], NO = [[409, 'owner_hands_refused'], [409, 'owner_hands_refused']];
-    await pairHands(owner); one.revoked = 2; one.resets = CAN;
+    await pairHands(owner); one.revoked = 2; one.resets = CAN; one.version = NOW;
     const before = one.requests.length; assert.deepEqual(await off(), NO); assert.deepEqual(one.requests.slice(before).filter((r) => r.path.endsWith('/reset')).map((r) => [r.method, r.by]), [['GET', 2]], '那台说不认了以后不再试，也不换一份');
     one.revoked = false; assert.deepEqual(await off(), NO, '重新开通之前都当没开通'); await pairHands(owner); assert.equal((await lookReset()).status, 200);
   });
@@ -1968,6 +1977,40 @@ try {
     const lines = srv.log.split('\n').filter((l) => l.startsWith('{') && l.includes('"source":"node-sessions"')).map((l) => JSON.parse(l)).filter((l) => l.action.startsWith('reset'));
     assert(lines.some((l) => l.action === 'reset' && l.own === true && l.status === 200 && l.session === session && l.by === 'user:root-admin') && lines.some((l) => l.action === 'reset-look' && !('own' in l)) && lines.some((l) => l.action === 'reset' && l.status === 409));
     for (const word of [AIM, '合成：排着的那句', '不该交出去', 'op-synthetic-1', one.tokens[2]]) assert(!srv.log.includes(word), word.slice(0, 6));
+  });
+  // 旧一点的那台，重置插件拿两边的定时一对就停下，再点几次都一样；它在干活的时候又不说有定时，人先停下了这一轮，还是重置不了
+  const HELD = (n) => `它挂着 ${n} 个定时，那台现在的版本还重置不了这样的会话，要等那台升级`, timer = (more) => ({ id: 'schedule-1', title: '合成定时的标题', status: 'active', kind: 'daily', time: '09:00', target: 'session', session, ...more });
+  const since = async (act) => { const before = one.requests.length, got = await act(); return [got, one.requests.slice(before).map((r) => [r.method, r.path.replace('/__dsh_a2a/user/', ''), r.by])]; };
+  const LOOK = ['GET', 'session/reset', 2], TIMERS = ['GET', 'schedules', 2], RESETS = ['POST', 'session/reset', 2];
+  await check('重置：挂着定时、那台又旧的，看的时候就说重置不了、为什么，点了也不往那台送；到了能重置的那一版自己放开，不去问定时', async () => {
+    try {
+      for (const version of BEFORE) {
+        one.version = version; one.resets = { ...CAN, last: LAST }; one.timers = [timer(), timer({ id: 'schedule-2', target: 'new_once' })];
+        const [seen, asked] = await since(lookReset); assert.deepEqual([seen.status, seen.json.can, seen.json.code, seen.json.said, seen.json.last?.operation, Object.keys(seen.json).sort()], [200, false, 'schedules', HELD(2), 'op-1', ['can', 'code', 'last', 'ok', 'said']], String(version));
+        assert.deepEqual(asked, [LOOK], '那台自己说了有几个，不再去问');
+        const [made, sent] = await since(goReset); assert.deepEqual([...told(made), made.json.error], [409, 'session_reset_schedules', HELD(2)]); assert.deepEqual(sent, [TIMERS], '没往那台送');
+      }
+      for (const version of [NOW, '0.9.0']) {
+        one.version = version; const [seen, asked] = await since(lookReset); assert.deepEqual([seen.json.can, seen.json.schedules, asked], [true, 2, [LOOK]], version);
+        const [made, sent] = await since(goReset); assert.deepEqual([made.status, made.json.operation, sent], [200, 'op-synthetic-1', [RESETS]], version);
+      }
+    } finally { one.version = NOW; one.timers = undefined; }
+  });
+  await check('重置：它在干活的时候那台不说有没有定时，先去问一声：有在用的就直说，不叫人先停下这一轮；停着的、跑完的、别的会话的不算。别的挡着的照旧说那一样，不去问', async () => {
+    const seen = async (resets, timers) => { one.resets = resets; one.timers = timers; const [got, asked] = await since(lookReset); assert.equal(got.status, 200); return [got.json.code, got.json.said, asked.length]; };
+    const BUSY = { can: false, code: 'busy', error: 'at work' }, NONE = [timer({ status: 'paused' }), timer({ status: 'ended' }), timer({ session: named }), timer({ session: undefined, target: 'new' }), null, 'x', { status: 'active' }];
+    try {
+      one.version = '0.8.48';
+      assert.deepEqual(await seen(BUSY, [timer(), ...NONE]), ['schedules', HELD(1), 2]);
+      for (const timers of [NONE, [], undefined, [404, {}], [401, {}], [501, { ok: false, code: 'no-schedules', why: 'absent', error: 'x' }], [502, { ok: false, code: 'schedules-failed', error: 'x' }], [200, { ok: true, schedules: 'x' }], [200, { ok: true }]]) assert.deepEqual(await seen(BUSY, timers), ['busy', 'at work', 2], String(JSON.stringify(timers)));
+      for (const code of ['not-live', 'resetting', 'unfinished', 'no-reset-plugin', 'not-resettable', 'elsewhere']) assert.deepEqual(await seen({ can: false, code, error: 'x' }, [timer()]), [code, 'x', 1], code);
+      assert.deepEqual(await seen({ can: false }, [timer()]), [undefined, undefined, 1], '没说为什么的，照旧');
+      // 一个定时都没有的，照旧能重置；没问出来的不拦，由那台自己答
+      one.resets = { ...CAN, schedules: [] }; one.timers = NONE; assert.equal((await lookReset()).json.can, true);
+      for (const timers of [NONE, undefined, [404, {}], [401, {}], [502, { ok: false, code: 'schedules-failed', error: 'x' }]]) { one.timers = timers; const [made, sent] = await since(goReset); assert.deepEqual([made.status, sent], [200, [TIMERS, RESETS]], String(JSON.stringify(timers))); }
+      one.version = NOW; assert.deepEqual(await seen(BUSY, [timer()]), ['busy', 'at work', 1], '那一版重置得了，不去问');
+      assert(!srv.log.includes('合成定时的标题'));
+    } finally { one.version = one.resets = one.timers = undefined; }
   });
 
   await check('会话改名（POST /api/node-sessions/rename）：只认属主本人、同源、亲手点；匿名 401/403、只读/非属主 403、跨站 403、空名/超长 400、同 request_id 只改一次、返回实存名与 shows: reopen、审计不记名原文', async () => {

@@ -185,7 +185,7 @@ export abstract class NodeDelegateService extends Service {
   /** 对节点上的会话办一件 SDK 还没有的事：写法照它，同样的头、不跟着跳转、答复有上限；没收到答复、节点不接，也回同样的失败。不带 body 是读 */
   protected async ask(node: PinnedPeer, secret: string, path: string, body?: JsonObject, timeoutMs = READ_TIMEOUT_MS): Promise<UserResult<JsonObject>> {
     try {
-      const reply = await boundedFetch(timeoutMs)(node.root_url + '/__dsh_a2a/user/session/' + path, {
+      const reply = await boundedFetch(timeoutMs)(node.root_url + '/__dsh_a2a/user' + (path.startsWith('/') ? path : '/session/' + path), {
         cache: 'no-store', ...(body ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-owner-delegate': secret }, body: JSON.stringify(body) } : { headers: { 'x-dsh-owner-delegate': secret } }),
       });
       const fields: unknown = await reply.json().catch(() => null);
@@ -291,7 +291,7 @@ export abstract class NodeDelegateService extends Service {
 }
 
 export type Person = { principal: string; display_name: string };
-/** 用他本人那份委托对一个节点办一件事。不带 body 是读；带的，写明是他本人 */
+/** 用他本人那份委托对一个节点办一件事：path 对着会话，/ 开头的是那台别的地址。不带 body 是读；带的，写明是他本人 */
 export type Hand = (path: string, body?: JsonObject, timeoutMs?: number) => Promise<UserResult<JsonObject>>;
 /**
  * 属主本人的委托：是谁配的，就只认谁，别的人就算也是市场属主也用不上。
@@ -341,7 +341,8 @@ export abstract class OwnDelegateService extends NodeDelegateService {
       if (!this.isOwner(who.principal)) return this.notOwner();
       if (!this.current(node)) return this.nodeChanged();
       const done = await this.ask(node, mine.secret, path, body && { ...body, speaker }, timeoutMs);
-      return done.ok || !this.lost(done) ? done : mine.refuse();
+      // 顺带问的（/ 开头，不是对着会话的）没让看，不当成这份委托没了：旧一点的那台不认得那个地址，答的也是 403
+      return done.ok || path.startsWith('/') || !this.lost(done) ? done : mine.refuse();
     };
   }
 }
