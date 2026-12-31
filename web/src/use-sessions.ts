@@ -219,6 +219,8 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
   const renamed = useCallback((nodeId: string, sessionId: string, name: string) => setRow(nodeId, sessionId, (s) => ({ ...s, name })), [setRow]);
   /** 开了、关了「帮我盯」 */
   const watched = useCallback((nodeId: string, sessionId: string, watch: SessionWatch | null) => setRow(nodeId, sessionId, ({ watch: _, ...rest }) => (watch ? { ...rest, watch } : rest)), [setRow]);
+  /** 开了、关了「让它对他说话」 */
+  const letIn = useCallback((nodeId: string, sessionId: string, lets: SessionRow['lets']) => setRow(nodeId, sessionId, ({ lets: _, ...rest }) => (lets ? { ...rest, lets } : rest)), [setRow]);
   const latest = useRef(lists);
   latest.current = lists;
 
@@ -250,5 +252,5 @@ export function useSessions(on: boolean, pickOf: (all: Row[]) => Row | undefined
   useEffect(() => { if (on && known && settled) tellSide(todos?.length); }, [on, known, todos, settled]);
   useEffect(() => { if (known && lists) carry.set(KEPT, { who: who.current, lists, drafts, found, read: read.current, asks: asks.current, began, clear: clear.current, whole: whole.current } satisfies Kept); }, [known, lists, drafts, found, who, asks, shown, began, clear.current, whole.current]);
   useEffect(() => () => { const kept = carry.get<Kept>(KEPT); if (kept) carry.set(KEPT, { ...kept, found: half(kept.found) }); }, [half]);
-  return { lists, problem, rows, drafts: placed, todos, older, me: who.current, marks, change, reading, looking, asking, clear: clear.current, settled, whole: whole.current, seeking: whole.current ? 0 : left, note, noteChoice, forget: renewed, again, renamed, watched, nodesAgain: useCallback(() => void readNodes(page.current.signal), [readNodes]), draftsAgain: useCallback(() => void readDrafts(page.current.signal), [readDrafts]) };
+  return { lists, problem, rows, drafts: placed, todos, older, me: who.current, marks, change, reading, looking, asking, clear: clear.current, settled, whole: whole.current, seeking: whole.current ? 0 : left, note, noteChoice, forget: renewed, again, renamed, watched, letIn, nodesAgain: useCallback(() => void readNodes(page.current.signal), [readNodes]), draftsAgain: useCallback(() => void readDrafts(page.current.signal), [readDrafts]) };
 }

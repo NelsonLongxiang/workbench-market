@@ -19,6 +19,7 @@
  *   POST /api/node-sessions/rename                给会话改名（services/session-rename.ts）。只收本人在页面上亲手点的，一个 request_id 只改一次
  *   POST /api/node-sessions/watch                 开关会话的「帮我盯」（services/session-watches.ts）。只收市场属主本人在页面上亲手点的
  *   GET  /api/node-sessions/watch-rounds          看「帮我盯」替属主加轮数的记录（services/session-watches.ts），新的在前
+ *   POST /api/node-sessions/lets                  让指定的那个智能体可以对一个窗口说话的开关（services/session-lets.ts）。只收市场属主本人在页面上亲手点的，关了当场就算
  *   GET  /api/node-sessions/files?node&session&path&at   会话那台电脑上的一个路径是什么：文件夹列名字，文件给大小和时间（services/session-files.ts）
  *   GET  /api/node-sessions/file?node&session&path&at    一个文件的字节，一律按附件给
  *   POST /api/node-sessions/pair                  给一个节点配一份委托（use：voice 是属主本人的话，hands 是他亲手办的几样：说话、换模型、重置，deputy 是帮我盯替属主加轮数，files 是看会话文件夹里的文件，handed 再加上会话亲手交给他的，sessions 是看会话、替人说话那一份），start 出要对的短码和去哪点，节点上点过「允许」以后 poll 领
@@ -40,6 +41,7 @@ import { modelChoice, type SessionModelService } from '../services/session-model
 import { waitingWords, type SessionResetService } from '../services/session-reset.ts';
 import { cleanRename, type SessionRenameService } from '../services/session-rename.ts';
 import type { SessionDeliverService } from '../services/session-deliver.ts';
+import type { SessionLetsService } from '../services/session-lets.ts';
 import type { SessionWatchService } from '../services/session-watches.ts';
 import type { OwnerHandsService } from '../services/owner-hands.ts';
 import type { OwnerDeputyService } from '../services/owner-deputy.ts';
@@ -219,6 +221,13 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
     if (typeof body.enabled !== 'boolean') throw new HttpError(400, 'enabled 只能是 true 或 false', { code: 'enabled_invalid' });
     byHand(req, body, '开关「帮我盯」');
     return svc<SessionWatchService>('sessionWatches').set(person, node, session, body.enabled);
+  }));
+
+  app.post('/api/node-sessions/lets', { action: 'node-session.lets', kind: 'write', statusNotVerdict: JUDGED_HERE }, route((req, person) => {
+    const body = bodyOf(req), node = nodeOf(body.node), session = sessionOf(body.session), requestId = requestOf(body.request_id);
+    if (typeof body.on !== 'boolean') throw new HttpError(400, 'on 只能是 true 或 false', { code: 'on_invalid' });
+    byHand(req, body, '让智能体对它说话的开关');
+    return svc<SessionLetsService>('sessionLets').set(person, node, session, body.on, requestId, browserOf(req, person));
   }));
 
   app.get('/api/node-sessions/watch-rounds', { action: 'node-session.watch-rounds', kind: 'read', statusNotVerdict: JUDGED_HERE }, route(async (req, person) => {

@@ -275,6 +275,7 @@
       "POST /api/node-sessions/reset  -> node-session.reset  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/rename  -> node-session.rename  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/watch  -> node-session.watch  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "POST /api/node-sessions/lets  -> node-session.lets  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/watch-rounds  -> node-session.watch-rounds  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/files  -> node-session.file-list  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/file  -> node-session.file-read  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
@@ -1030,6 +1031,13 @@
           "owner"
         ],
         "why": "查看「帮我盯」替属主加轮数的留痕只给属主本人看"
+      },
+      {
+        "action": "node-session.lets",
+        "only": [
+          "owner"
+        ],
+        "why": "让哪个智能体能对他电脑上的窗口说话，只有属主本人定；智能体自己打不开，别的管理层也不行"
       },
       {
         "action": "node-session.file-list",

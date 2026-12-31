@@ -1711,11 +1711,11 @@ try {
     assert.deepEqual([(await nora('session_read', { node: 'peer_01', session })).json.messages.length, stored()], [1, 0], '一条就超过的也给这一条');
     one.page = PAGE;
   });
-  await check('说一句：在节点上记成代办，写它的名字，从不带「属主本人说的」；自称是谁、是亲手点的都不看；空着的叫醒，忙着的照它选的排在后面或者插进去', async () => {
+  await check('说一句：在节点上记成代办，写它的名字，从不带「属主本人说的」；自称是谁、是亲手点的都不看；空着的叫醒，忙着的插进去，写明排着的排在后面', async () => {
     const before = one.requests.length, claims = { own: true, speaker: { kind: 'owner', id: ME, name: '合成属主' }, time_zone: ZONE, on_behalf_of: ME, name: '合成属主', draft: 'draft_1' };
     const woken = await sayTo(nora, claims);
     one.busy = true;
-    const queued = await sayTo(nora, { text: asked + '二' }), steered = await sayTo(nora, { text: asked + '三', how: 'steer' });
+    const queued = await sayTo(nora, { text: asked + '二', how: 'queue' }), steered = await sayTo(nora, { text: asked + '三' });
     one.busy = false;
     for (const r of [woken, queued, steered]) assert.match(r.json.id, /^say_[0-9a-f]{24}$/);
     assert.deepEqual([woken, queued, steered].map(({ json: { id: _id, ...r } }) => r), [{ delivered: 'woken' }, { delivered: 'queued' }, { delivered: 'steered' }]);
@@ -1724,7 +1724,7 @@ try {
     for (const r of sent) assert.deepEqual([r.by, behalf(r)], [0, { id: 'mcp:synthetic-nora-2', name: '巡检助理（智能体）' }]);
     assert.deepEqual((await says()).map(({ at, ...s }) => (assert(Math.abs(at - Date.now()) < 60_000), s)), [
       { id: steered.json.id, node: 'peer_01', session, how: 'steer', text: asked + '三', state: 'sent', result: 'steered', by: '巡检助理' }, { id: queued.json.id, node: 'peer_01', session, how: 'queue', text: asked + '二', state: 'sent', result: 'queued', by: '巡检助理' },
-      { id: woken.json.id, node: 'peer_01', session, how: 'queue', text: asked, state: 'sent', result: 'woken', by: '巡检助理' }]);
+      { id: woken.json.id, node: 'peer_01', session, how: 'steer', text: asked, state: 'sent', result: 'woken', by: '巡检助理' }]);
     assert.notEqual((await sayTo(nora)).json.id, woken.json.id, '送到了的，再说一遍就是另一句');
   });
   await check('不发的都说清为什么：改目标的命令、别的机器报来的会话、藏着看不见的字、太长、写错怎么送；叫不醒的写明别去那台打开', async () => {
@@ -1744,14 +1744,14 @@ try {
     const before = one.requests.length, lost = () => one.server.closeAllConnections(), text = asked + '没答复', ids = () => one.requests.slice(before).map((r) => r.body.request_id);
     one.during = lost;
     assert.deepEqual([why(await sayTo(nora, { text })), (await says())[0].state], [[502, 'session_say_unknown'], 'unknown']);
-    assert.deepEqual(why(await sayTo(nora, { text, how: 'steer' })), [502, 'session_say_unknown']);
+    assert.deepEqual(why(await sayTo(nora, { text, how: 'queue' })), [502, 'session_say_unknown']);
     assert.equal((await sayTo(omar, { text })).status, 502);
     one.during = undefined;
-    const again = await sayTo(nora, { text }), [first, steer, his] = ids();
-    assert.deepEqual([again.status, again.json.id === first, new Set([first, steer, his]).size], [200, true, 3]);
-    assert.deepEqual((await says()).filter((s) => s.text === text).map((s) => [s.how, s.by, s.state]), [['queue', 'synthetic-omar', 'unknown'], ['steer', '巡检助理', 'unknown'], ['queue', '巡检助理', 'sent']]);
-    srv.db.prepare("UPDATE session_says SET created_at = created_at - 541000 WHERE how = 'steer' AND state = 'unknown'").run();
-    assert.notEqual((await sayTo(nora, { text, how: 'steer' })).json.id, steer, '过了时限，节点可能已经不记得那个编号了');
+    const again = await sayTo(nora, { text }), [first, other, his] = ids();
+    assert.deepEqual([again.status, again.json.id === first, new Set([first, other, his]).size], [200, true, 3]);
+    assert.deepEqual((await says()).filter((s) => s.text === text).map((s) => [s.how, s.by, s.state]), [['steer', 'synthetic-omar', 'unknown'], ['queue', '巡检助理', 'unknown'], ['steer', '巡检助理', 'sent']]);
+    srv.db.prepare("UPDATE session_says SET created_at = created_at - 541000 WHERE how = 'queue' AND state = 'unknown'").run();
+    assert.notEqual((await sayTo(nora, { text, how: 'queue' })).json.id, other, '过了时限，节点可能已经不记得那个编号了');
   });
   await check('等节点的时候被收回授予、被吊销登记：清单和内容不交出去，话不再发第二次，写着没送', async () => {
     const take = { 收回授予: (use) => give(use.id, [], PASSWORD), 吊销登记: (use) => srv.call('DELETE', '/api/mcp/sessions/' + use.id, PASSWORD) };

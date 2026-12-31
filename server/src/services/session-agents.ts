@@ -4,6 +4,7 @@
  *
  * - 是谁照令牌认，自报的名字不看。登记和授予每次等过节点以后都现查：刚被收回的，内容不交出去，话不再发。
  * - 说的话在节点上记成代办，写明「<名字>（智能体）」，从不算属主本人说的；改目标的命令不发。停会话、重置、换模型、看文件、答选择题都没有口子。
+ * - 别的电脑上开着的窗口只收属主本人的话。属主给哪个会话打开了开关，指定的那一个智能体才说得进去，也撤得回自己排着的（session-lets.ts）。
  * - 每一句先记一笔再发（session_says）：谁、几时、对哪个会话、原话、送到没有。只有属主看得到，原话留三十天。
  * - 没等到节点答复的，不知道送到没有。照原样再说一遍，用的还是那一个编号：节点记得住十分钟，不会送两遍。
  * - 会话里什么都可能打印出来。认得出样子的令牌、私钥、密码先遮住再交出去，免得从一个会话流到另一个。
@@ -19,6 +20,7 @@ import type { McpService } from './mcp.ts';
 import { fail, object, type JsonObject } from './node-delegate.ts';
 import { isSessionId, type Actor, type NodeSessionService } from './node-sessions.ts';
 import type { OwnerDeputyService } from './owner-deputy.ts';
+import type { SessionLetsService } from './session-lets.ts';
 import { SESSION_ID, type SessionOperation } from './seat-sessions.ts';
 import { nodeAt, wordsFrom } from './session-drafts.ts';
 import { cleanWatchAchievement, WATCH_ADD_ROUNDS_DAILY_MAX, WATCH_ADD_ROUNDS_DELTA, WATCH_ADD_ROUNDS_TEXT, type SessionWatchService } from './session-watches.ts';
@@ -60,8 +62,8 @@ export function fitting<T>(all: readonly T[]): T[] {
   const end = all.findIndex((x, n) => (left -= Buffer.byteLength(JSON.stringify(x), 'utf8') + 1) < 0 && n > 0);
   return end < 0 ? [...all] : all.slice(0, end);
 }
-/** 清单上的一行，照会话页那一行收成智能体用得着的几样 */
-function lineOf(r: JsonObject): JsonObject {
+/** 清单上的一行，照会话页那一行收成智能体用得着的几样。lent：属主的开关指定的就是它 */
+function lineOf(r: JsonObject, lent: boolean): JsonObject {
   const { said, machine, waiting = [], permits, dialog_since: box } = r as { said?: { text: string; at?: number }; machine?: { id?: string; name?: string; seen_at?: number }; waiting?: { what: string }[]; permits?: unknown[]; dialog_since?: number };
   const own = SESSION_ID.test(String(r.id)), can = r.can as string[], { id: _, ...goal } = object(r.goal) ? r.goal : {};
   // 动手前问的是什么命令、改哪几个文件，只有属主看得到；这里只写它在等
@@ -70,8 +72,8 @@ function lineOf(r: JsonObject): JsonObject {
     id: r.id, name: noSecrets(String(r.name)), ...(own ? {} : { harness: r.harness, machine: machine?.name ?? machine?.id, reported_at: iso(machine?.seen_at) }),
     state: r.state, why: r.why, failed: r.failed, goal: r.goal ? goal : undefined, queued: r.queued, ...(waits.length ? { waiting: waits } : {}),
     ...(said ? { said: noSecrets([...said.text].slice(0, 120).join('')), said_at: iso(said.at) } : {}), at: iso(r.at),
-    // 别的机器报来的，就算说得了话，那台也只收属主本人的
-    ...(can.includes('read') ? {} : { read: false }), ...(own && can.includes('say') ? {} : { say: false }),
+    // 别的机器报来的，就算说得了话，那台也只收属主本人的；他给这个会话打开了开关的，指定的那一个也说得进去
+    ...(can.includes('read') ? {} : { read: false }), ...(can.includes('say') && (own || (lent && object(r.lets) && r.lets.on === true)) ? {} : { say: false }),
     ...(r.watch ? { watch: r.watch } : {}),
   };
 }
@@ -95,6 +97,7 @@ export class SessionAgentService extends Service {
   private get sessions(): NodeSessionService { return this.ctx.get('nodeSessions') as NodeSessionService; }
   private get watches(): SessionWatchService { return this.ctx.get('sessionWatches') as SessionWatchService; }
   private get ownerDeputy(): OwnerDeputyService { return this.ctx.get('ownerDeputy') as OwnerDeputyService; }
+  private get lets(): SessionLetsService { return this.ctx.get('sessionLets') as SessionLetsService; }
   private sweep(now: number): void { db.prepare(`UPDATE session_says SET text = '' WHERE text <> '' AND created_at < ?`).run(now - KEEP); }
 
   /** 会话侧智能体工具都从这里进（mcpInvokeTool 已经核过授权）。没有登记过的身份不行，网关关着也一样 */
@@ -306,7 +309,7 @@ export class SessionAgentService extends Service {
     const read = await Promise.all(peers.map(async (peer) => {
       const at = { node: peer.id, address: new URL(peer.root_url).host }, r = await this.sessions.sessions(`mcp:${by.name}`, peer.id, who);
       if (!r.ok) return node === undefined && r.code !== 'session_agent_revoked' ? { at: { ...at, error: r.error } } : passOn(r);
-      return { at: { ...at, ...(r.truncated ? { truncated: true } : {}) }, lines: (r.sessions as JsonObject[]).map(lineOf).filter((l) => [l.id, l.name, l.machine].some((x) => String(x ?? '').toLowerCase().includes(want))) };
+      return { at: { ...at, ...(r.truncated ? { truncated: true } : {}) }, lines: (r.sessions as JsonObject[]).map((row) => lineOf(row, this.lets.named === by.name)).filter((l) => [l.id, l.name, l.machine].some((x) => String(x ?? '').toLowerCase().includes(want))) };
     }));
     const since = new Date(Date.now() - QUIET).toISOString(), late = (l: JsonObject): string => String(l.at ?? '');
     const all = read.flatMap(({ lines = [] }) => lines).sort((a, b) => late(b).localeCompare(late(a), 'en'));
@@ -360,20 +363,41 @@ export class SessionAgentService extends Service {
   }
 
   private async say(args: JsonObject, by: Caller, author: string, who: () => Actor | UserFailure): Promise<JsonObject> {
-    const { node, session } = this.target(args), text = wordsFrom(args.text, 'text', 4000, 'session_say_text'), { how = 'queue' } = args, now = Date.now();
-    if (how !== 'queue' && how !== 'steer') return refuse(400, 'session_say_how_invalid', 'how 写 queue（排在后面）或者 steer（现在插进去）');
-    if (!SESSION_ID.test(session)) return refuse(409, 'session_say_mute', '这个会话是别的机器报来的，在市场里只有属主本人说得了话，你只能看');
+    const { node, session } = this.target(args), far = !SESSION_ID.test(session), now = Date.now();
+    if (far) {
+      const pass = this.lets.gate(by.name, node, session);
+      if ('ok' in pass) return passOn(pass);
+      // 那台收的是他开了开关的这一个说的话：多写的一样都不替它传，自称是谁也不行
+      const more = Object.keys(args).find((k) => !['node', 'session', 'text', 'how', 'recall'].includes(k));
+      if (more) return refuse(400, 'session_say_args_invalid', `不支持参数：${more}`);
+    }
+    if (args.recall !== undefined) return this.takeBack(args, by, node, session, far, who);
+    // 不写怎么送的就是现在插进去：排在后面的，常要等它几十分钟的一轮做完才读到
+    const text = wordsFrom(args.text, 'text', 4000, 'session_say_text'), { how = 'steer' } = args;
+    if (how !== 'queue' && how !== 'steer') return refuse(400, 'session_say_how_invalid', 'how 写 steer（现在插进去）或者 queue（排在后面）');
     this.sweep(now);
     const again = db.prepare(`SELECT id FROM session_says WHERE mcp_session = ? AND node = ? AND session = ? AND how = ? AND text = ? AND state = 'unknown' AND created_at > ? ORDER BY created_at DESC LIMIT 1`)
       .get(by.id, node, session, how, text, now - AGAIN) as { id: string } | undefined;
     const id = again?.id ?? this.note({ node, session, how, text, author }, by, now);
-    const r = await this.sessions.act(`mcp:${by.name}`, node, session, { kind: how, text, requestId: id }, who);
+    const r = await (far ? this.lets.say(by.name, node, session, { mode: how, text, requestId: id }, who) : this.sessions.act(`mcp:${by.name}`, node, session, { kind: how, text, requestId: id }, who));
     // 502、504：没收到答复，也可能送到了。别的都是明说没送
     if (!r.ok && (r.status === 502 || r.status === 504)) return refuse(r.status, 'session_say_unknown', '没等到那台的答复，不知道送到没有。十分钟里照原样再说一遍，不会送两遍；也可以先用 session_read 看一眼');
     const result = r.ok ? (r.woken ? 'woken' : String(r.delivered)) : r.code;
     db.prepare('UPDATE session_says SET state = ?, result = ? WHERE id = ?').run(r.ok ? 'sent' : 'refused', result, id);
     if (!r.ok) return passOn('why' in r && r.why === 'memory' ? { ...r, error: '它的记录太大，那台现在放不下，叫不醒。也别去那台的网页里点开它，会把整台拖停' } : r);
-    return { id, delivered: result, ...(r.replayed ? { replayed: true } : {}) };
+    return { id, delivered: result, ...(r.until ? { until: r.until } : {}), ...(r.replayed ? { replayed: true } : {}) };
+  }
+
+  /** 撤回它自己对窗口说过、还排着的一句。照账上记的认：是不是它说的、是不是对这个会话说的 */
+  private async takeBack(args: JsonObject, by: Caller, node: string, session: string, far: boolean, who: () => Actor | UserFailure): Promise<JsonObject> {
+    if (args.text !== undefined || args.how !== undefined) return refuse(400, 'session_say_recall_alone', '撤回只写 node、session、recall，不和 text、how 一起写');
+    if (!far) return refuse(409, 'session_say_recall_window', '只有别的电脑上开着的窗口，撤得回排着的话');
+    const said = String(args.recall), mine = /^say_[0-9a-f]{24}$/.test(said) && db.prepare('SELECT id FROM session_says WHERE id = ? AND mcp_session = ? AND node = ? AND session = ?').get(said, by.id, node, session);
+    if (!mine) return refuse(404, 'session_say_unknown_id', '你没有对这个会话说过这一句：recall 照说的时候应答里的 id 写');
+    const r = await this.lets.recall(by.name, node, session, said, who);
+    if (!r.ok) return r.status === 502 || r.status === 504 ? refuse(r.status, 'session_say_recall_unsure', '没等到那台的答复，不知道撤回来没有。照原样再撤一次') : passOn(r);
+    if (r.recalled) db.prepare("UPDATE session_says SET result = 'recalled' WHERE id = ?").run(said);
+    return r.recalled ? { id: said, recalled: true } : { id: said, recalled: false, note: '已经进去了，或者没在排着' };
   }
 
   private note(row: Pick<SayRow, 'node' | 'session' | 'how' | 'text' | 'author'>, by: Caller, now: number): string {

@@ -310,6 +310,7 @@ export const NARROWED: readonly NarrowedAction[] = [
   { action: 'node-session.rename', only: ['owner'], why: '改会话名字只有属主本人能做：改了同步到那台电脑上的对应程序，节点上写的是他本人改的' },
   { action: 'node-session.watch', only: ['owner'], why: '开关会话「帮我盯」只有属主本人能做，智能体只能读名单、写看过记录、按条件替属主加轮数' },
   { action: 'node-session.watch-rounds', only: ['owner'], why: '查看「帮我盯」替属主加轮数的留痕只给属主本人看' },
+  { action: 'node-session.lets', only: ['owner'], why: '让哪个智能体能对他电脑上的窗口说话，只有属主本人定；智能体自己打不开，别的管理层也不行' },
   { action: 'node-session.file-list', only: ['owner'], why: '会话那台电脑上的文件只给属主本人看：是各处的业务材料，管理层、系统管理员也看不到；管理口令、本机命令行都不是属主本人' },
   { action: 'node-session.file-read', only: ['owner'], why: '一个文件的内容只给属主本人看，理由同上' },
   { action: 'node-session.pair', only: ['owner'], why: '给节点配「属主本人的话」「他亲手办的几样」「看会话的文件」，续看会话那一份，都只有属主本人能做：配的是谁，节点以后就把谁当成本人；管理口令、本机命令行都不是属主本人' },

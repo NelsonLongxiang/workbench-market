@@ -311,6 +311,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/sessions-browser.mjs scripts/session-deliver-browser.py
+      - name: 会话页「某某可以对他说话」的开关浏览器回归（默认关，点一下才开·记录里、排着的写着是它说的·关掉当场就算，写明撤下几句·那台没应答、换了浏览器·两档桌面深浅；假节点）
+        env:
+          PYTHON: python
+        run: node scripts/sessions-browser.mjs scripts/session-lets-browser.py
       - name: 会话页·长话都是全文（表格、代码不断·别的电脑上的、往前翻出来的、新说的都补·换上来画面不跳·读不到的写还差多少、能再试；假节点）
         env:
           PYTHON: python
@@ -745,6 +749,8 @@ jobs:
         run: node scripts/courier-unit.mjs
       - name: 开着的标签页自己换到新版的单测（在后台、刚回来、摆在眼前各要多久没碰过·同一版只换一次·读不到的不动；单列一步）
         run: node scripts/page-renew-unit.mjs
+      - name: 「某某可以对他说话」的开关单测（有没有这个开关·开不了的为什么·开和关、答复丢了各怎么说·记录里、排着的写着是谁说的；单列一步）
+        run: node scripts/session-lets-unit.mjs
       - name: 会话里的长话读全的单测（和原文一字不差·段乱着回来、断在半个字上·没读成的隔多久再试、几时写没读到·太长的先停；单列一步）
         run: node scripts/whole-words-unit.mjs
       - name: 会话里眼前那一行不动的单测（字在哪一层长高都知道·认哪一行·按多久·他自己动了就松手；单列一步）

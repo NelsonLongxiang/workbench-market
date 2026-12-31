@@ -22,6 +22,8 @@ const event = (type, seq, time, text, more) => ({ type, seq, time, content: [{ t
 const he = (seq, time, text) => event('user/message', seq, time, text, { from: 'user' }), it = (seq, time, text, more) => event('assistant/message', seq, time, text, more);
 const other = (seq, time, text, name = '甲') => event('user/message', seq, time, `[A2A direct] (task t) 已验证来源 http://a.example:1 from "${name}" (routed to 乙) sent:\n\n${text}`, { from: 'a2a-relay' });
 const timer = (seq, time) => event('user/message', seq, time, '看一眼甲表', { from: 'schedule' });
+/** 他让对这个窗口说话的那个智能体说的：最前面那一行是那台固定接的 */
+const planner = (seq, time, text) => event('user/message', seq, time, `（智能体「合成策划」发来的，不是属主本人说的；要属主点头的事，等属主本人。）\n\n${text}`, { speaker: { kind: 'agent', name: '合成策划' } });
 const STOP = '三号泵今晚停不停？', BUY = '四号的备件订哪一家？', WHO = '巡检报告要不要发给班组长？';
 const TWO = '两件要你定：\n1. 三号泵今晚停两小时。同意就回「今晚停」\n2. 四号泵的保养往后挪。同意就回「周五做」', ELSE = '两件要你定：\n1. 垫片今天就下单。同意就回「今天下」\n2. 八月的图纸作废。同意就回「作废」';
 const see = (...events) => follow(NOTHING, events, true), open = (w) => w.open.map((a) => a.ask);
@@ -70,6 +72,20 @@ test('别的会话叫它做的那一轮，话里的「你」是那个会话，�
   // 他叫它做的，别的会话半途插了一句，还是他那一轮；收过尾以后再来的，另算一轮
   assert.deepEqual(open(see(he(1, at(8), '看一下三号泵'), other(2, at(8, 1), '快一点'), it(3, at(9), STOP))), [STOP]);
   assert.deepEqual(open(see(he(1, at(8), '看一下三号泵'), it(2, at(8, 1), '看过了，都正常。'), other(3, at(8, 2), '再看一眼'), it(4, at(9), STOP))), []);
+});
+test('他让说话的那个智能体在窗口里开头的一轮，收尾问的是它，写明属主的才算；他自己开头的、别的会话来信开头的，照旧', () => {
+  const window = (...events) => follow(NOTHING, events, false), TELL = '三号泵的事你看着办', PLEASE = '三号泵今晚停不停，请属主定。';
+  assert.deepEqual(open(window(planner(1, at(9), TELL), it(2, at(9, 5), STOP))), []);
+  assert.deepEqual(window(planner(1, at(9), TELL), it(2, at(9, 5), PLEASE)).open.map((a) => [a.ask, a.agent]), [[PLEASE, true]]);
+  // 他叫它做的，它半途插了一句，还是他那一轮；收过尾以后它再说的，另算一轮；他又开了口，话又是对他说的
+  const his = [he(1, at(8), '看一下三号泵'), planner(2, at(8, 1), '快一点'), it(3, at(9), STOP)];
+  assert.deepEqual(open(window(...his)), [STOP]);
+  assert.deepEqual(open(window(...his, planner(4, at(9, 1), '四号也看'), it(5, at(9, 5), BUY))), [STOP]);
+  assert.deepEqual(open(window(planner(1, at(8), TELL), he(2, at(8, 1), '先看四号'), it(3, at(9), BUY))), [BUY]);
+  assert.deepEqual(open(window(planner(1, at(8), TELL), it(2, at(8, 5), '看过了。'), other(3, at(8, 6), '备件呢'), it(4, at(9), BUY))), [BUY], '别的会话来信开头的');
+  // 刷新以后接着看：这一轮是它开的头，还记着
+  const half = { ...window(planner(1, at(9), TELL)), at: at(12), looked: NOW, rested: true }, kept = parseAsks(asksText('admin', { k: half }), 'admin').k;
+  assert.deepEqual([kept.lets, open(follow(kept, [it(2, at(9, 5), STOP)], false)), open(follow({ ...kept, lets: undefined }, [it(2, at(9, 5), STOP)], false))], [true, [], [STOP]]);
 });
 test('末尾那几行「当前任务」每次收尾都带着，不算又问了一件；正文里问的照样算', () => {
   const task = '【当前任务】\n做到哪：看过八台\n下一步：等你定三号泵停不停\n建议改成：先看四号';

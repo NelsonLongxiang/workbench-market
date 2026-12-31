@@ -2751,6 +2751,23 @@ CREATE INDEX IF NOT EXISTS idx_session_watches_enabled ON session_watches (enabl
 addColumnIfMissing('session_watches', "last_said_by TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('session_watches', 'last_said_at INTEGER');
 
+// 属主打开了「智能体可以对他说话」的窗口（services/session-lets.ts）：按节点＋会话全号一行，关了的留着（closed_at）。
+// agent 是哪一个登记名；grant_use、delegate 是用他的哪一份委托开的、那台记着的这份委托的编号，说话也只用这一份。时间由代码生成（毫秒）。
+db.exec(`
+CREATE TABLE IF NOT EXISTS session_lets (
+  node TEXT NOT NULL CHECK (node <> ''),
+  session TEXT NOT NULL CHECK (session <> ''),
+  agent TEXT NOT NULL CHECK (agent <> ''),
+  opened_by TEXT NOT NULL CHECK (opened_by <> ''),
+  opened_at INTEGER NOT NULL,
+  grant_use TEXT NOT NULL CHECK (grant_use IN ('voice', 'hands')),
+  delegate TEXT NOT NULL CHECK (delegate <> ''),
+  closed_at INTEGER,
+  closed_by TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (node, session)
+);
+`);
+
 // 会话「帮我盯」代办加轮记录（services/session-watches.ts）：先占名额（pending）再发往节点，
 // 结果不明（unknown）按占用算、不重送；明确拒绝（refused）释放名额但保留留痕。
 // 两个部分唯一索引在库层兜底：同一会话同时至多一条 pending；同一北京时间自然日每个序号（1..3）至多占一次。
