@@ -5,7 +5,8 @@
   · 点了「拒绝」的写明，能再要一次；都点了小窗自己收起来；小窗先关了、过一会儿才点的也算；
   · 换：只列放行的那一家，能选档的选档；换成了写明几时起算、还改了什么；在干活的也能换；没换成的写为什么，写着的还是原来那个；
   · 答复丢在半路的不会换两遍；在它自己那边换过的，这里跟着改；那台收回了，又回到「开通换模型」；
-  · 别家的只写着在用哪个；那台版本旧的写明要升级，别的几样不去要；两档桌面视口都点得中、看得清。"""
+  · 别家的只写着在用哪个；那台版本旧的写明要升级，别的几样不去要；两档桌面视口都点得中、看得清；
+  · 别的电脑上开着的 Claude Code 窗口：还换不了的点开写着为什么、去哪换；能换的和自己的会话一样点一下就换，头一次从这个浏览器去换的要他先在那台点「允许」；写明多花多少、几时起用；在那边换过的这里跟着改。"""
 import json, sys, time, traceback, urllib.request
 from playwright.sync_api import sync_playwright
 from theme_look import pale as pale_in_both
@@ -109,7 +110,7 @@ def walk(p):
     check('有哪些还没读到就点开的：先写着正在读；读到了自己列出来，点一个就换', len(late) > 0 and all('正在' in x for x in early) and came and listed == ['workshop', 'Pump 3', 'Pump 3 mini'] and made, [len(late), early, listed, label(pg)])
 
     # —— 收回了；先关小窗、过一会儿才点 ——
-    at(pg, NIGHT); ctl(voice=False); pick(pg, '思考等级', 'Max'); no = until(pg, lambda: '模型没有换：这台还没开通换模型，或者收回了。' in note(pg)); back = until(pg, lambda: seat(pg).count() == 1 and '开通换模型' in seat(pg).inner_text())
+    at(pg, NIGHT); ctl(voice=False); pick(pg, '思考等级', 'Max'); no = until(pg, lambda: note(pg) == '这台还没开通换模型，或者收回了。没有换。'); back = until(pg, lambda: seat(pg).count() == 1 and '开通换模型' in seat(pg).inner_text())
     check('在那台上收回了：写明没有换，旁边又是「开通换模型」，写着在用哪个', no and back and trigger(pg).count() == 0 and seat(pg).inner_text().split('\n')[0] == 'pump-3 · low', [note(pg), seat(pg).all_inner_texts()])
     ctl(asks=False); ctl(voice=True); ctl(asks=True); seat(pg).locator('button').click(); until(pg, lambda: states(pg) == ['waiting']); one = rows(pg).count(); href = go(pg).get_attribute('href'); dialog(pg).get_by_role('button', name='先不开').click(); gone = until(pg, lambda: dialog(pg).count() == 0); ticks(pg); still = seat(pg).count() == 1
     its = pg.context.new_page(); its.goto(href); its.get_by_text('允许', exact=True).click(); its.wait_for_load_state(); its.close(); ticks(pg); late = until(pg, lambda: label(pg) == 'Pump 3 Low')
@@ -138,9 +139,55 @@ def walk(p):
         check(f'{w}×{h}：菜单整个看得见、点得中、看得清；模型名字、输入框、「发出」在一行里', all(fits) and small == [] and pale == [] and line[0]['height'] >= 32 and line[2]['x'] + line[2]['width'] <= line[0]['x'] + 1 and line[0]['x'] + line[0]['width'] <= line[1]['x'] + 1 and abs(line[0]['y'] - line[1]['y']) < 8, [fits, small[:5], pale[:5], line])
         check(f'{w}×{h}：没有脚本错误，没有往外面去的请求', not pg.errors and outside == [], [pg.errors, outside]); pg.context.close()
 
+    # —— 别的电脑上开着的 Claude Code 窗口 ——
+    PLAN, C4, COST = '装配图校对', 'claude-code:c4', '换模型的话，下一句会把整段对话重新读一遍，慢一些、多用额度。'
+    THERE = '现在就要换：去它自己的窗口里打 /model，模型和思考等级都在那里选。'
+    ABLE = ['read', 'say', 'steer', 'queue', 'stop']
+    def window(*can, **more): ctl(away={'state': 'idle', 'can': [*ABLE, *can], **more})
+    def holds(kind, effort, writes=None): ctl(uses=[C4, {'provider': 'claude-code', 'model': kind, 'name': f'{kind.capitalize()} 9.1', 'effort': effort, 'writes': writes or f'claude-{kind}-9-1'}])
+    why, line, quit = lambda pg: pg.get_by_test_id('seat-conversation-model-why'), lambda pg: pg.get_by_test_id('seat-conversation-confirm'), lambda pg: line(pg).get_by_role('button', name='不等了')
+    def look(pg):
+        """开着会话页，数一数为模型问过市场几次"""
+        pg.goto(M + '/sessions'); pg.get_by_test_id('session-row').first.wait_for(); looks = []; pg.on('request', lambda r: '/api/node-sessions/model' in r.url and looks.append(r.method)); at(pg, PLAN); return looks
+    ctl(touches=[]); holds('opus', 'medium')
+    for w, h in [(1366, 768), (1093, 614)]:
+        window(cannot={'model': 'older'}); pg = page(cfg['owner'], w, h); looks = look(pg); sign = seat(pg).locator('button'); until(pg, lambda: seat(pg).inner_text() == 'Opus 9.1 · medium'); word = [seat(pg).inner_text(), sign.get_attribute('aria-expanded'), trigger(pg).count()]
+        sign.click(); why(pg).wait_for(); said = why(pg).inner_text().split('\n'); shows = [why(pg).evaluate(IN), pg.evaluate(SMALL, '.wm-ss-chat'), pale_in_both(pg, '.wm-chat-model-why'), pg.evaluate(WIDE), sign.get_attribute('aria-expanded')]
+        above = why(pg).bounding_box()['y'] + why(pg).bounding_box()['height'] <= sign.bounding_box()['y']; box(pg).click(); gone = until(pg, lambda: why(pg).count() == 0)
+        check(f'{w}×{h}：那台还没升级的窗口，按钮照样在，写着在用哪个；点开写明要等升级、现在要换去哪；整个看得见、点得中、看得清，点别处就收；一次都没去问那台', word == ['Opus 9.1 · medium', 'false', 0] and [x for x in said if x] == ['要等那台电脑升级，才能从这里换。', THERE] and shows == [True, [], [], True, 'true'] and above and gone and looks == [], [word, said, shows, above, gone, looks])
+        window('model'); ticks(pg, 31_000); turned = until(pg, lambda: label(pg) == 'Opus 9.1 medium') and seat(pg).count() == 0; pg.wait_for_timeout(300); trigger(pg).click(); menu(pg).wait_for(); pg.wait_for_timeout(300); until(pg, lambda: pg.evaluate(CALM)); root = lines(pg)
+        fits, small, pale, wide = [menu(pg).evaluate(IN)], pg.evaluate(SMALL, '[role=menu]'), pale_in_both(pg, '[role=menu]'), menu(pg).evaluate('(e) => e.scrollWidth <= e.clientWidth')
+        menu(pg).get_by_role('menuitem').first.click(); pg.wait_for_timeout(250); kinds = lines(pg); fits.append(menu(pg).evaluate(IN)); fold(pg)
+        check(f'{w}×{h}：那台升级了，按钮自己变成菜单：能换的几种，在用的那个写着是哪一版；点之前写明只换这一个、换模型多花多少；整个看得见、点得中、看得清', turned and root == ['模型', 'Opus 9.1', '思考等级', 'medium', '只换这一个会话。' + COST] and kinds == ['Claude Code', 'Opus 9.1', 'Fable', 'Sonnet'] and all(fits) and small == [] and pale == [] and wide, [turned, root, kinds, fits, small[:5], pale[:5], wide])
+        check(f'{w}×{h}：窗口这一段没有脚本错误，没有往外面去的请求', not pg.errors and outside == [], [pg.errors, outside])
+        if w == 1366: pg.context.close()
+    # 头一次从这个浏览器去换：先不等，再换一次、去那台点了「允许」
+    n, sent = len(changes()), lambda: changes()[n:]
+    box(pg).click(); pg.keyboard.type('先别动三号泵'); pick(pg, '思考等级', 'high'); line(pg).wait_for(); asks = ' '.join(line(pg).inner_text().split()); shut = until(pg, lambda: menu(pg).count() == 0); shows = [line(pg).evaluate(IN), pg.evaluate(SMALL, '.wm-chat-confirm'), pale_in_both(pg, '.wm-chat-confirm')]
+    check('头一次从这个浏览器去换那个窗口：写明要在那台点「允许」、短码是什么、点了模型自动换好；菜单收起来不盖着它，打了一半的字还在', asks == '第一次从这个浏览器给它换模型，要你点一下：那台电脑上弹出了一个框，短码是 HKMQ 就点「允许」，模型自动换好 不等了' and shut and shows == [True, [], []] and box(pg).inner_text() == '先别动三号泵', [asks, shut, shows, box(pg).inner_text()])
+    quit(pg).click(); no = until(pg, lambda: note(pg) == '没有再等，没有换。'); pg.wait_for_timeout(300); one = len({x['request_id'] for x in sent()})
+    check('点「不等了」：写明没有换，写着的还是原来那个，不再去问', no and line(pg).count() == 0 and label(pg) == 'Opus 9.1 medium' and one == 1, [note(pg), line(pg).count(), label(pg), sent()])
+    n = len(changes()); pick(pg, '思考等级', 'high'); line(pg).wait_for(); ctl(allow=True); ticks(pg, 3_100); done = until(pg, lambda: label(pg) == 'Opus 9.1 high'); got = sent()
+    check('在那台点了「允许」：不用再点，自己换好；写明现在用哪个；那台收到的是同一下，写着是他本人、是哪个浏览器', done and note(pg) == '换好了，现在用 Opus 9.1 · high。' and line(pg).count() == 0 and len(got) >= 2 and len({x['request_id'] for x in got}) == 1 and [got[-1][k] for k in ('id', 'provider', 'model', 'effort')] == [C4, 'claude-code', 'opus', 'high'] and got[-1]['speaker']['kind'] == 'owner' and got[-1]['browser']['name'], [note(pg), label(pg), got])
+    window('model', state='working'); ticks(pg, 31_000); n = len(changes()); pick(pg, '模型', 'Fable'); done = until(pg, lambda: label(pg) == 'Fable 9.1 high'); got = sent()
+    check('它在忙的时候换模型：点一下就换，不再问「允许」；写明从它的下一步起用新的，思考等级没变就不提', done and note(pg) == '换好了，换成 Fable 9.1 · high：从它的下一步起用新的。' and len(got) == 1, [note(pg), label(pg), got])
+    looks = []; pg.on('request', lambda r: r.method == 'GET' and '/api/node-sessions/model' in r.url and looks.append(r.url)); ticks(pg, 16_000); calm = [label(pg), len(looks)]; holds('fable', 'high'); ticks(pg, 16_000); pg.wait_for_timeout(300); calm += [label(pg), len(looks)]
+    check('刚换完，窗口里只写着名字：和写着的一样，不去多问；它答过一句、写成全的编号，还是这一个', calm[:2] == ['Fable 9.1 high', 0] and calm[2] == 'Fable 9.1 high' and calm[3] <= 1, calm)
+    holds('sonnet', 'max'); ticks(pg, 16_000); far = until(pg, lambda: label(pg) == 'Sonnet 9.1 max')
+    check('在它自己的窗口里换过的，这里跟着改', far, [label(pg)])
+    window('model'); ticks(pg, 31_000); ctl(refusals=[[409, 'window', {'why': 'draft'}]]); pick(pg, '模型', 'Opus'); no = until(pg, lambda: note(pg) == '那个窗口里有你打了一半没发的字，先去发掉或删掉。没有换。'); pg.wait_for_timeout(400)
+    check('那个窗口这会儿动不了：写明为什么、没有换，写着的还是原来那个', no and label(pg) == 'Sonnet 9.1 max', [note(pg), label(pg)]); fold(pg)
+    until(pg, lambda: toasts(pg) == '', 8000); ctl(refusals=[[503, 'model-unconfirmed']]); holds('opus', 'max'); pick(pg, '模型', 'Opus'); said = until(pg, lambda: note(pg) == '按了换，还没看到它换过来。看看写着的是哪个，没变就再点一次。'); real = until(pg, lambda: label(pg) == 'Opus 9.1 max')
+    check('键按下去了、没读回来的：不说换了也不说没换，菜单收起来，不弹「操作失败」；马上再问一遍，写着的是它现在用的', said and real and menu(pg).count() == 0 and '失败' not in toasts(pg), [note(pg), label(pg), toasts(pg)])
+    until(pg, lambda: toasts(pg) == '', 8000); window(cannot={'model': 'dialog'}); pick(pg, '思考等级', 'low'); no = until(pg, lambda: note(pg).endswith('没有换。')); turned = until(pg, lambda: seat(pg).count() == 1); at_once = [note(pg), seat(pg).all_inner_texts()]; seat(pg).locator('button').click(); why(pg).wait_for(); said = why(pg).inner_text(); box(pg).click(); until(pg, lambda: why(pg).count() == 0)
+    check('窗口里弹着框的时候去换：写明没有换；菜单马上变成写着为什么的那一处，不用等下一轮清单；点开写先答了它，不叫人去打 /model', no and turned and at_once[1] == ['Opus 9.1 · max'] and '框' in at_once[0] and said == '它的窗口里弹着一道题，或者一个要你点的框。先答了它，就能从这里换。', [at_once, said])
+    window('model'); ctl(touches=['open', 'new']); ticks(pg, 31_000); until(pg, lambda: trigger(pg).count() == 1); at(pg, NIGHT); at(pg, PLAN); until(pg, lambda: label(pg) == 'Opus 9.1 max'); trigger(pg).click(); menu(pg).wait_for(); more = lines(pg)[-1]; fold(pg)
+    check('换了还动到别的，点之前写明动到哪些', more == '换了以后，这台电脑以后新开的会话也用它，这台电脑上别的开着的会话也跟着换。' + COST, more)
+    check('别的电脑上的窗口走完：没有脚本错误，没有往外面去的请求', not pg.errors and outside == [], [pg.errors, outside]); pg.context.close()
+
     pg = page(cfg['person']); pg.goto(M + '/'); pg.get_by_test_id('home-summary').wait_for(); no = [pg.evaluate("([to, body]) => fetch(to, body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.status)", x) for x in
-        [[f"/api/node-sessions/model?node={node['id']}&session={cfg['talk']}", None], ['/api/node-sessions/model', {'node': node['id'], 'session': cfg['talk'], 'provider': 'workshop', 'model': 'pump-3', 'own': True, 'request_id': 'a' * 32}], ['/api/node-sessions/pair', {'action': 'start', 'use': 'hands', 'node': node['id']}]]]
-    check('普通员工：看不到、换不了，也要不来', no == [403, 403, 403], no)
+        [[f"/api/node-sessions/model?node={node['id']}&session={cfg['talk']}", None], ['/api/node-sessions/model', {'node': node['id'], 'session': cfg['talk'], 'provider': 'workshop', 'model': 'pump-3', 'own': True, 'request_id': 'a' * 32}], [f"/api/node-sessions/model?node={node['id']}&session={C4}", None], ['/api/node-sessions/model', {'node': node['id'], 'session': C4, 'provider': 'claude-code', 'model': 'opus', 'own': True, 'request_id': 'b' * 32}], ['/api/node-sessions/pair', {'action': 'start', 'use': 'hands', 'node': node['id']}]]]
+    check('普通员工：看不到、换不了，也要不来', no == [403] * 5, no)
     b.close()
 try:
     with sync_playwright() as p: walk(p)

@@ -71,6 +71,8 @@ export interface RecallNotice {
 export interface CutText extends Rest { readonly seqs: readonly number[] }
 export type SeatResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: SeatFailure };
 
+/** 要他去那台电脑上点「允许」的是哪一样：说一句，撤回一句，换模型 */
+export type AskedFor = 'say' | 'recall' | 'model';
 /** 上游 `SessionSnapshot` 的字段 */
 export interface SeatSnapshot {
   readonly sessionId: string;
@@ -97,8 +99,9 @@ export interface SeatSnapshot {
   readonly missed: string | null;
   /** 刚开的，一句都还没说过。只有「会话」页有；席位会话的抽屉照上游的开场画面（blank） */
   readonly empty: boolean;
-  /** 刚才那句在等他去那台电脑上点「允许」：要对的短码；null 是没在等 */
+  /** 刚才那一下在等他去那台电脑上点「允许」：要对的短码；null 是没在等。confirmFor：等的是哪一样 */
   readonly confirm: string | null;
+  readonly confirmFor: AskedFor;
   /** 停在末尾、人问的还没答的那一行；后面又说了话、又在干活，就没有 */
   readonly left: number | null;
   /** 往前补读了几段，还没见到最近一次有人对它说的那句 */
@@ -285,8 +288,8 @@ export function createSeatSessions<Scope>(options: {
   /** 几时整页对过一遍。平常只要手上最后一件以后的；隔一阵、页面藏起来再回来，先整页取一次，那边的记录换过也看得出来 */
   let wholeAt = 0;
   const whole = () => Date.now() - wholeAt >= (options.slow ? 5 : 1) * 60_000;
-  /** 不再等他去点「允许」 */
-  let giveUp: (() => void) | null = null;
+  /** 正在等他去那台电脑上点「允许」的那几下：发的一句、撤回、换模型 */
+  const knocking = new Set<AbortController>();
   let wrote: TaskSaid | undefined;
   let chose: Choice | null | undefined;
   /** 办成了目标的命令，清单还没跟上：几时办成的，点的时候目标走到哪 */
@@ -297,7 +300,7 @@ export function createSeatSessions<Scope>(options: {
   const snapshot = store<SeatSnapshot>({
     sessionId, pendingSubmissions: [], running: false, subagent: null, removed: false,
     openState: 'loading', openError: null, hasMore: false, historyWasPartial: false, loadingOlder: false,
-    historyLoadStatus: 'idle', promptError: null, unsent: null, missed: null, empty: false, confirm: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false,
+    historyLoadStatus: 'idle', promptError: null, unsent: null, missed: null, empty: false, confirm: null, confirmFor: 'say', blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false,
     left: null, long: false, goal: null, aim: null, parked: 0, choice: null, voice: null, receipt: null, goalReceipt: false, readError: null,
     queuedItems: [], canRecall: !!options.canRecall, cannotRecall: options.cannotRecall ?? null, recallingId: null, recallNotice: null, shut: null, canImages: !!options.canImages, sends: false, againId: null,
   });
@@ -707,11 +710,13 @@ export function createSeatSessions<Scope>(options: {
     return { ok: true, value: { accepted: true, text: result.data, ...(result.decision ? { decision: true } : {}), ...(result.queued ? { queued: true } : {}), ...(result.resumed ? { resumed: true } : {}), ...(result.requestId ? { requestId: result.requestId } : {}) } };
   }
 
-  /** 等他去那台电脑上点「允许」：短码写在输入框上面，他点「不等了」就不再等 */
-  const asking = (): Waits => {
+  /** 等他去那台电脑上点「允许」：短码写在输入框上面，他点「不等了」就不再等。换模型的，上一句没发成的原因还留着 */
+  const asking = (confirmFor: AskedFor): Waits => {
     const quit = new AbortController();
-    giveUp = () => quit.abort();
-    return { stop: quit.signal, confirm: (confirm) => { if (!disposed && confirm !== snapshot.getSnapshot().confirm) patch({ confirm, unsent: null }); } };
+    return { stop: quit.signal, confirm: (confirm) => {
+      if (confirm === null) knocking.delete(quit); else knocking.add(quit);
+      if (!disposed && confirm !== snapshot.getSnapshot().confirm) patch({ confirm, confirmFor, ...(confirmFor === 'model' ? {} : { unsent: null }) });
+    } };
   };
 
   /** 重新打开以后还认得上次那几句：编号不能重 */
@@ -798,7 +803,7 @@ export function createSeatSessions<Scope>(options: {
         }
         uploadedIds = ids;
       }
-      const asks = asking();
+      const asks = asking('say');
       const say = (words: string, rid?: string, imgs?: readonly string[]) => act(() => datasource.send(words, how, abort.signal, hand, asks, rid, imgs));
       let result = await say(plan?.command ?? text, plan ? undefined : requestId, plan ? undefined : uploadedIds), told: string | undefined;
       // 目标那一下有了答复，再原样说这一句：办成了、那台说办不了，都照样说。没送到的到此为止，字还留着
@@ -910,7 +915,7 @@ export function createSeatSessions<Scope>(options: {
       const isLost = !!item.lost, unwanted = snapshot.getSnapshot().sends && !!item.kept && item.kept !== 'images';
       const savedFiles = queuedFiles.get(said);
       const hand = byHand(snapshot.getSnapshot().voice ?? true);
-      const asks = asking();
+      const asks = asking('recall');
       patch({ recallingId: said, recallNotice: null });
       const removeLocal = () => {
         waiting.delete(said);
@@ -999,7 +1004,7 @@ export function createSeatSessions<Scope>(options: {
     async again(said: string): Promise<void> {
       const { queuedItems, recallingId, againId, voice } = snapshot.getSnapshot();
       if (disposed || !datasource.deliver || recallingId !== null || againId !== null || !queuedItems.some((x) => x.mine && x.requestId === said)) return;
-      const hand = byHand(voice ?? true), asks = asking();
+      const hand = byHand(voice ?? true), asks = asking('say');
       patch({ againId: said, recallNotice: null });
       try {
         const r = await datasource.deliver(said, abort.signal, hand, asks), text = r.ok ? putText(r.data) : r.text;
@@ -1027,8 +1032,10 @@ export function createSeatSessions<Scope>(options: {
     cuts: cuts as Observable<ReadonlyMap<string, CutText>>,
     /** 没读到的那几段，他点了「再试一次」 */
     readOn(seqs: readonly number[]): void { if (reader && !disposed) for (const seq of seqs) reader.again(seq); },
-    /** 不等他去那台电脑上点「允许」了：那句不送，字留着 */
-    giveUp: (): void => giveUp?.(),
+    /** 换模型也要等他点的（models.ts） */
+    asking,
+    /** 不等他去那台电脑上点「允许」了：在等的都停，那句不送，字留着 */
+    giveUp: (): void => { for (const quit of knocking) quit.abort(); },
     /** 没收下的那几句他拿回去了 */
     forget(): void { drop(); keep(); patch({ missed: null }); },
     /** 开会话时先写好的第一句没说成，字已经放进输入框：原因和在这里说没发成的写在一处 */

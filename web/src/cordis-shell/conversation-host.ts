@@ -30,7 +30,7 @@ import type { Choice } from '../choice-view.ts';
 import type { GoalBook } from '../goal-book.ts';
 import { requestId as anyId, type SeatTarget, type SessionEvent } from '../seat-session.ts';
 import { noImages, validateImageBatch } from '../session-images.ts';
-import { usesText } from '../session-model.ts';
+import { usesText, type Uses } from '../session-model.ts';
 import type { Plan, TaskSaid } from '../sessions-view.ts';
 import type { Shelf } from '../unseen.ts';
 
@@ -64,7 +64,7 @@ export interface ConversationOptions {
   readonly slow?: boolean;
   /** 说出去了、还没在会话里看到的几句记在哪。只有「会话」页有 */
   readonly shelf?: Shelf;
-  /** 看有哪些模型、换成哪一个。只有节点自己的 DSH 会话给；摆不摆由页面定（setModel） */
+  /** 看有哪些模型、换成哪一个。只有「会话」页给；摆不摆由页面定（setModel） */
   readonly models?: ModelAccess;
   /** 点了会话里写着的文件，在旁边打开。files：这个会话的文件这会儿能不能从这里看，打开的时候先给一次，变了用 setFiles 说；不能看的，点了链接照旧只复制路径 */
   readonly onFile?: (file: FileAsked) => void;
@@ -178,14 +178,19 @@ export async function mountConversation(container: HTMLElement, { id, name, data
 
   const { root, fibers, use, dispose: undo } = freshContext();
   let seat: ReturnType<typeof createSeatSessions<unknown>> | null = null;
-  const models = access && createModels(access, (words) => seat?.note(words));
-  /** 它在用哪个模型：哪一家的会话，最新一页都带着；没说的是旧版本 */
-  const uses = store('');
+  /** 它在用哪个模型：哪一家的会话，最新一页都带着；没说的是旧版本。在这里换过、问过的，照那台答的 */
+  const uses = store(''), tells = (now?: Uses) => uses.set(now ? usesText(now) : '');
+  const models = access && createModels(access, (words) => seat?.note(words), () => {
+    const waits = seat!.asking('model');
+    let told = false;
+    // 要对的短码写在输入框上面，开着的菜单正好盖着它：光标回到输入框，菜单就收了
+    return { ...waits, confirm: (code) => { if (code !== null && !told) { told = true; focus(); } waits.confirm(code); } };
+  }, tells);
   const datasource: ConversationDataSource = {
     ...source,
     async readPage(ask, signal) {
       const at = Date.now(), page = await source.readPage(ask, signal), { model, effort } = page.now ?? {};
-      if (page.now) { uses.set(model ? usesText({ model, effort }) : ''); models?.hear({ model, effort }, at); }
+      if (page.now) { if (models) models.hear({ model, effort }, at); else tells(model ? { model, effort } : undefined); }
       return page;
     },
   };
@@ -455,7 +460,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
         if (onChoose) put('conversation.input.dock', { id: 'wm.choice', order: 9, inject: () => ({ choose: onChoose }) }, ChoiceLine);
         put('conversation.chat.node', { key: QUIET_ROW.kind }, () => null);
         put('conversation.chat.node', { key: LEFT_ROW.kind }, Left);
-        put('conversation.input.model.options', { id: 'wm.after', order: 0 }, ModelAfter);
+        if (models) put('conversation.input.model.options', { id: 'wm.after', order: 0, inject: () => ({ after: models.after }) }, ModelAfter);
       },
     });
     unmount = root.get('uiRenderer').mount(container) as () => void;

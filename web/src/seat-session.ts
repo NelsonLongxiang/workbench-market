@@ -30,8 +30,8 @@ export interface SessionPage { events: SessionEvent[]; next?: number; anew?: boo
 export interface Doing { state: string; why?: string; model?: string; effort?: string }
 /** 读哪一段、多少件、每段话要多长；after：只要这一件以后的，和 before 不一起用；said：只要两边说的话；skip：每段话从第几个字给起，和 before 一起用（只有「会话」页认） */
 export interface PageAsk { before?: number; after?: number; limit?: number; chars?: number; said?: boolean; skip?: number }
-/** unheard：那台不认他本人的话了，这句没发出去，再发就是代办；gone：照着发的那份草稿刚被收回、发过了，这句也没发出去；asleep：没叫醒它，从那台的 DSH 打开可能把整台拖停；answered：送到了，那台答的是这条命令现在办不了 */
-export type SessionProblem = { ok: false; text: string; unavailable: boolean; unheard?: true; gone?: true; asleep?: true; answered?: true };
+/** unheard：那台不认他本人的话了，这句没发出去，再发就是代办；gone：照着发的那份草稿刚被收回、发过了，这句也没发出去；asleep：没叫醒它，从那台的 DSH 打开可能把整台拖停；answered：送到了，那台答的是这条命令现在办不了；unsure：没收到准信，可能办了，也可能没有 */
+export type SessionProblem = { ok: false; text: string; unavailable: boolean; unheard?: true; gone?: true; asleep?: true; answered?: true; unsure?: true };
 /** decision：照这句办了，它不进会话；queued：打进了它的窗口，它在忙，话排在它自己那里；resumed：这一轮停了，它马上接着看前面排着的话；requestId：实际发给节点的请求编号 */
 export type SessionResult<T> = { ok: true; data: T; decision?: boolean; queued?: boolean; resumed?: boolean; requestId?: string } | SessionProblem;
 /** 发之前就写在输入框旁边的：节点太旧，或者还没给市场配「属主本人的话」那份委托 */

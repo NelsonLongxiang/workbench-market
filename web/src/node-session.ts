@@ -29,8 +29,8 @@ const REFUSED: Record<string, string> = {
   'owner-voice-required': '只有市场属主本人亲手点才能操作目标，这句没有送过去。',
   'owner-deputy-not-open': '代办不能操作窗口会话，这句没有送过去。',
 };
-/** 去窗口里办的几样：说一句，把排着的一句送进去（held），停下这一轮，答它弹着的题（session-open.ts） */
-const WAYS = { say: ['这句没有送过去。', '要说话，去它自己的窗口里说。'], held: ['还没送进去。', '要说话，去它自己的窗口里说。'], stop: ['没有停它。', '要停，去它自己的窗口里停。'], answer: ['没有答上。', '要答，去它自己的窗口里答。'] } as const;
+/** 去窗口里办的几样：说一句，把排着的一句送进去（held），停下这一轮，答它弹着的题（session-open.ts），换模型（session-model.ts） */
+const WAYS = { say: ['这句没有送过去。', '要说话，去它自己的窗口里说。'], held: ['还没送进去。', '要说话，去它自己的窗口里说。'], stop: ['没有停它。', '要停，去它自己的窗口里停。'], answer: ['没有答上。', '要答，去它自己的窗口里答。'], model: ['没有换。', '要换，去它自己的窗口里打 /model。'] } as const;
 /** 没动到别的电脑上的窗口，那台说的是为什么。除了最后一样，一个键都没按 */
 export const untouched = (why: unknown, way: keyof typeof WAYS = 'say'): string | undefined => {
   const [no, there] = WAYS[way];

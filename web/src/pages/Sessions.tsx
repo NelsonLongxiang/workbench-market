@@ -58,7 +58,7 @@ import { changeModel, readModels } from '../session-model';
 import { cleanRenameInput, RENAME_NAME_MAX, renameSession } from '../session-rename';
 import { aboutOf, lineOf, taskOn } from '../session-line';
 import { OPENERS } from '../session-open';
-import { addPhrase, answeredBy, AT_BOX, badgeOf, boxed, choosing, countText, elsewhere, far, filterRows, firstUp, fromWeb, goalLine, harnessCounts, harnessText, heldText, includesDsh, inPlace, inRound, isClosed, JUST_SAID, letAllGo, letGo, MORE_ROUNDS, moreRounds, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteAwake, noteStopped, offerText, outsideRows, parts, pauseFirst, PHRASES, phrasesFor, picks, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase, typedInto,
+import { addPhrase, answeredBy, AT_BOX, badgeOf, boxed, choosing, countText, elsewhere, far, filterRows, firstUp, fromWeb, goalLine, harnessCounts, harnessText, heldText, includesDsh, inPlace, inRound, isClosed, JUST_SAID, letAllGo, letGo, modelWay, MORE_ROUNDS, moreRounds, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteAwake, noteStopped, offerText, outsideRows, parts, pauseFirst, PHRASES, phrasesFor, picks, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase, typedInto,
   pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toggleHarness, toneOf, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, watchCanNudge, watchLine, watchRoundLine, withPin, withSeen, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type SessionSift, type SessionWatch, type TaskSaid } from '../sessions-view';
 import { letAskGo } from '../todo-send';
 import { seekingText, type Todo } from '../todo-view';
@@ -546,11 +546,12 @@ function Conversation({ row, me, aiming, onAim, host, renewed, onOpenHands, onHo
     const source = conversationDataSource(channel());
     const mounted = await dsh.mountConversation(container, {
       id: row.id, name: row.name, slow, shelf: unseenIn(me, row.key), standing: standing.current, desk, goals: book, onAim: () => aim.current({}), onTask: setTask, onChoice: (choice) => onChoice(latest.current, choice), onChoose: (words, was) => choose.current?.(words, was), files, onFile: (file) => onFile(latest.current, file), canRecall: latest.current.can.includes('recall'), cannotRecall: noRecallText(latest.current.cannot?.recall), onRecalled: () => (slow ? taken : acted).current(), images: latest.current.can.includes('image'),
-      // 能从这里换模型的，只有节点自己的 DSH 会话。没成的，多半是委托刚在那台上收回了：马上再读一遍，换回「开通换模型」的按钮
-      models: row.site ? {
+      // 没成的，多半是刚收回了、那边换不了了：马上再读一遍，那一处照现状摆
+      models: {
+        far: !row.site,
         read: async (signal) => { const r = await readModels(row.node, row.id, signal); if (!r.ok) onHostAgain(); return r; },
-        change: async (to, signal) => { const r = await changeModel(row.node, row.id, to, byHand(true), signal); if (!r.ok) onHostAgain(); return r; },
-      } : undefined,
+        change: async (to, signal, waits) => { const r = await changeModel(row.node, row.id, to, byHand(true), signal, waits); if (!r.ok) onHostAgain(); return r; },
+      },
       datasource: {
         ...source, whole: true,
         readPage: async (ask, signal) => {
@@ -610,11 +611,11 @@ function Conversation({ row, me, aiming, onAim, host, renewed, onOpenHands, onHo
   /** 只能看的，题目写在窗口最上面 */
   const choice = (says && row.choice) || null, choiceKey = JSON.stringify(choice);
   useEffect(() => { conversation?.setChoice(choice); }, [conversation, choiceKey]);
-  /** 「发出」旁边写着它用哪个模型的那一处：能换的由官方的菜单画，那台还没开通的放一个按钮，别家的只写着 */
-  const seat = !row.site ? 'there' : host?.hands === undefined ? 'none' : host.hands ? 'pick' : 'open';
+  /** 「发出」旁边写着它用哪个模型的那一处：能换的由官方的菜单画，换不了的写着为什么 */
+  const way = modelWay(row, host?.hands);
   useEffect(() => {
-    conversation?.setModel(seat === 'none' ? null : seat === 'pick' ? { pick: true } : seat === 'open' ? { open: () => openHands.current() } : { title: fromWeb(row) ? '现在还不能从这里换' : '要换，在它自己的窗口里换' });
-  }, [conversation, seat]);
+    conversation?.setModel(way === 'pick' ? { pick: true } : way === 'open' ? { open: () => openHands.current() } : way);
+  }, [conversation, JSON.stringify(way)]);
   useEffect(() => {
     onStop(conversation && (() => () => { void conversation.stop().finally(() => onHalting(false)); }));
     return () => onStop(null);

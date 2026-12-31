@@ -5,7 +5,7 @@
  * - 这份委托是谁配的，就只认谁：别的人就算也是市场属主，也不能用他的名义说话。
  * - A2A-NET 0.8.29 起的节点才给得出这份委托。更早的给不出，他的话在那里只能算代办，页面在发之前就写明。
  * - 别的电脑上开着的窗口（A2A-NET 0.8.32 起）也走这一份，还要报上是哪个浏览器：头一次，那台的屏幕上会问一次让不让它说话。
- * - 开会话、批它要做的一步（0.8.34 起，session-open.ts）也只认他本人，走的是同一份。
+ * - 开会话、批它要做的一步（0.8.34 起，session-open.ts）、给别的电脑上的窗口换模型（0.8.49 起，session-model.ts）也只认他本人，走的是同一份。
  * - 他点过「亲手办的几样」那一份的（owner-hands.ts），说话也走那一份；没点过的，还走这一份。
  * - 节点不认了（委托撤了、换回了旧版本）：这句不送，也不悄悄改成代办；之后当没配过，直到重新配对或者重启。
  *
@@ -52,6 +52,8 @@ export class OwnerVoiceService extends OwnDelegateService {
   protected notOwner(): UserFailure { return fail(403, 'owner_voice_required', '只有市场属主本人能这样说话'); }
   /** 亲手办的几样里也有说话 */
   protected override get wider(): OwnerHandsService { return this.ctx.get('ownerHands') as OwnerHandsService; }
+  /** 旧一点的那台，换模型不认这一份，答的是「不在范围里」：说话的那一份还好好的。当成不认，他在那台就说不了话了 */
+  protected override lost(done: UserFailure, path = ''): boolean { return super.lost(done, path) && !(path.startsWith('model') && done.code === 'owner-delegate-scope'); }
 
   /** 这个人从市场对这个节点说的话，算不算他本人说的；不是市场属主的不答 */
   async heard(node: PinnedPeer, principal: string): Promise<boolean | undefined> {

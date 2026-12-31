@@ -217,7 +217,7 @@ function dshGoal(id, row, asked, now) {
 let clicks;
 /** 会话这会儿在做什么，读一页时带上；清单上写的是一分钟报一次的，会晚一点。没单独写的照清单 */
 const lives = new Map();
-const doing = (id) => { const { state = 'idle', why, model, effort } = { ...(lives.get(id) ?? rowsOf('甲').find((s) => s.id === id)), ...uses.get(id) }; return { state, ...(why ? { why } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) }; };
+const doing = (id) => { const { state = 'idle', why, model, effort, writes } = { ...(lives.get(id) ?? rowsOf('甲').find((s) => s.id === id)), ...uses.get(id) }; return { state, ...(why ? { why } : {}), ...(model ? { model: writes ?? model } : {}), ...(effort ? { effort } : {}) }; };
 /** 换模型（0.8.30）：那台能用的几个，两家；哪个会话用着哪个，没有的是没选过；接下来几次换，那台怎么不成（[状态码, 代号]，lost 是换成了、答复丢在半路） */
 const MODELS = [
   { provider: 'workshop', id: 'pump-3', name: 'Pump 3', efforts: ['Low', 'High', 'Max'].map((name) => ({ id: name.toLowerCase(), name })), defaultEffort: 'high' },
@@ -226,6 +226,10 @@ const MODELS = [
 ];
 const uses = new Map(), chosen = new Map();
 let refusals = [], unlisted;
+/** 别的电脑上开着的 Claude Code 窗口能换的几种（0.8.49），清单上只写是哪一种；它在用的那个另写着是哪一版（uses 的 name），记录里写的是全的编号（uses 的 writes），刚换完还没答过的那一会儿只有名字。
+ *  touches：换了还动到什么（new 是那台以后新开的，open 是别的开着的窗口），空的就只换这一个 */
+const KINDS = ['Opus', 'Fable', 'Sonnet'].map((name) => ({ provider: 'claude-code', id: name.toLowerCase(), name, efforts: ['low', 'medium', 'high', 'max'].map((id) => ({ id, name: id })), defaultEffort: 'medium' }));
+let touches = [];
 /** 原地重置（0.8.30），规矩照真的节点：看一眼只说现在的样子，能的写会动到什么，不能的写为什么；开始只给一个编号，办到哪一步看 last，每看一次往下走一步：收起排着的话、清空记录写交接、放回去、办完。
  *  resets：哪个会话要特别答的——look 看到的改成什么；miss 没放回去的几样；fail 没办成，那台说的为什么（empty 是记录已经清空了）；shut 没收尾；cut 另存的只有开头；stay 停在哪一步 */
 const resets = new Map(), going = new Map(), lasts = new Map(), begun = new Map();
@@ -450,17 +454,22 @@ const answers = (name) => ({
     renamedIds.set(body.request_id, { key, told });
     return [200, told];
   },
-  // 看有哪些能换、换成哪一个：只认他亲手办的那一份
+  // 看有哪些能换、换成哪一个。自己的会话只认他亲手办的那一份；别的电脑上的窗口认他本人说话的那一份，那一行写着能换的才收，换的时候要写明是他、是哪个浏览器；这会儿弹着框的，说那个窗口动不了
   '/__dsh_a2a/user/session/model': ({ query, body, by }) => {
-    if (by !== 2 || !heeds) return [403, { ok: false, code: 'owner-delegate-scope', error: 'synthetic refusal' }];
-    const id = body?.id ?? query.id, was = uses.get(id);
-    if (!body) return [200, { ok: true, id, ...(was ? { current: was } : {}), models: unlisted ? [] : MODELS, ...(unlisted ? { unlisted } : {}) }];
+    const id = body?.id ?? query.id, far = !id.startsWith('session-'), row = far && rowsOf('甲').find((s) => s.id === id), { writes, ...seen } = uses.get(id) ?? {}, was = uses.has(id) ? seen : undefined, no = (status, code, more) => [status, { ok: false, code, error: 'the model was not changed', ...more }];
+    if (far && row?.cannot?.model === 'dialog') return no(409, 'window', { why: 'dialog' });
+    if (!heeds || (far ? ![1, 2].includes(by) || !row?.can?.includes('model') : by !== 2)) return no(403, 'owner-delegate-scope');
+    if (!body) return [200, { ok: true, id, ...(was ? { current: was } : {}), models: far ? KINDS : unlisted ? [] : MODELS, ...(far ? { touches } : unlisted ? { unlisted } : {}) }];
     made.push(body);
     if (chosen.has(body.request_id)) return [200, { ...chosen.get(body.request_id), replayed: true }];
-    const how = refusals.shift();
-    if (Array.isArray(how)) return [how[0], { ok: false, code: how[1], error: 'the model was not changed' }];
-    const current = { provider: body.provider, model: body.model, ...(body.effort ? { effort: body.effort } : {}) }, told = { ok: true, id, ...(was ? { was } : {}), current };
-    uses.set(id, current); chosen.set(body.request_id, told);
+    if (far && body.speaker?.kind !== 'owner') return no(403, 'owner-voice-required');
+    if (far && !/^[\w-]{32,64}$/.test(body.browser?.id ?? '')) return no(400, 'browser');
+    const shut = far ? barred(body.browser) : null, how = shut ? undefined : refusals.shift();
+    if (shut) return no(...shut);
+    if (Array.isArray(how)) return no(...how);
+    const name = far && `${KINDS.find((x) => x.id === body.model).name} 9.1`, current = { provider: body.provider, model: body.model, ...(far ? { name } : {}), ...(body.effort ? { effort: body.effort } : {}) };
+    const told = { ok: true, id, ...(was ? { was } : {}), current, ...(far && doing(id).state === 'working' ? { from: { model: 'next', effort: 'turn' } } : {}) };
+    uses.set(id, far ? { ...current, writes: name } : current); chosen.set(body.request_id, told);
     return how === 'lost' ? (res) => res.destroy() : [200, told];
   },
   // 原地重置：看和做在同一样权限里，只认他亲手办的那一份
@@ -587,7 +596,7 @@ Object.assign(nodes.甲, { version: '0.8.30', pairs: onAsk, front: itsPage }); n
  *  halts: [[状态码, 答复, 过几毫秒才答], …] 接下来几次停别的电脑上的一轮，那台怎么答, rest: 长话从中间接着读的那几次过几毫秒才答（down 是一次都读不成，0 是照常）,
  *  opening: 甲节点上能从网页开在哪（照 GET …/user/session/open 的写法，null 是那台还是旧版）, misses: 接下来几次开会话、批一步怎么不成, lag: 开好了、别的电脑上的目标变了、没送进去的话撤回了，过几毫秒清单才报出来,
  *  files: { 全路径: 怎么给 } 会话的文件，写成 null 的拿走；给过一次，甲节点自己的会话就都写着能看文件,
- *  asks: 甲节点给委托，是等他在那台自己的页面上点（true），还是一要就给, uses: [会话号, 用着哪个] 在它自己那边换过（空的是没选过）, refusals: 接下来几次换模型、重置那台怎么不成,
+ *  asks: 甲节点给委托，是等他在那台自己的页面上点（true），还是一要就给, uses: [会话号, 用着哪个] 在它自己那边换过（空的是没选过）, touches: 别的电脑上的窗口换模型还动到什么, refusals: 接下来几次换模型、重置那台怎么不成,
  *  reset: [会话号, 怎么答] 重置时要特别答的几样（看上面 resets，空的照常）, queue: [会话号, 几句] 排着没读的话, timers: [会话号, 几个] 挂着的定时, version: 甲节点换成哪一版, unlisted: [哪几家没应答] 能换的一个都列不出来（null 是都好）,
  *  agent: [第几个智能体, 工具, 参数] }，会话号写整个的也行；回向甲节点要过的委托（wanted）、节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪；跟着它往后看问没问过他的那几次，一次要一百件，不算）、智能体那一下的结果、收到过的开会话、批一步、换模型和重置（made）、甲节点被要过的文件（looked：是什么还是内容、路径、写在哪一条、用第几份委托） */
 let agents = [];
@@ -614,6 +623,7 @@ const ctl = createServer(async (req, res) => {
   asksHim = ask.asks ?? asksHim;
   if (ask.uses) { if (ask.uses[1]) uses.set(numbered(ask.uses[0]), ask.uses[1]); else uses.delete(numbered(ask.uses[0])); }
   if (ask.refusals) refusals = ask.refusals;
+  touches = ask.touches ?? touches;
   if (ask.reset) { if (ask.reset[1]) resets.set(numbered(ask.reset[0]), ask.reset[1]); else resets.delete(numbered(ask.reset[0])); }
   if (ask.timers) clocks.set(numbered(ask.timers[0]), ask.timers[1]);
   if (ask.version) nodes.甲.version = ask.version;

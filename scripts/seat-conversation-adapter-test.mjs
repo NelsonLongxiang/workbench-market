@@ -1694,7 +1694,7 @@ await test('要他去那台电脑上点「允许」：短码写出来，上一�
   for (const code of ['KQXD', 'WNRT']) {
     s.datasource.send = one(code);
     const going = say(s, '接着做'); await frame();
-    assert.equal(s.snap().confirm, code);
+    assert.deepEqual([s.snap().confirm, s.snap().confirmFor], [code, 'say']);
     s.seat.giveUp();
     assert.equal((await going).ok, false);
     assert.deepEqual([s.snap().confirm, s.snap().unsent, sentOf(s)], [null, '没有再等，字还在。', []]);
@@ -1703,6 +1703,15 @@ await test('要他去那台电脑上点「允许」：短码写出来，上一�
   s.datasource.send = one('ABCD');
   const going = say(s, '接着做'); await frame(); s.seat.dispose(); s.seat.giveUp(); await going;
   assert.equal(s.snap().confirm, 'ABCD', '窗口关了，不再改它');
+  await s.close();
+});
+await test('撤回、换模型也要他先去点「允许」的：写明等的是哪一样；换模型的不收上一句没发成的原因；两样一起在等，「不等了」都停，已经有了结果的不碰', async () => {
+  const s = await open(), now = () => [s.snap().confirm, s.snap().confirmFor, s.snap().unsent]; await s.seat.refresh();
+  s.datasource.send = async () => ({ ok: false, text: '节点没应答', unavailable: false }); await say(s, '接着做');
+  const done = s.seat.asking('model'), model = s.seat.asking('model'), back = s.seat.asking('recall'); s.seat.giveUp();
+  done.confirm('ABCD'); done.confirm(null); model.confirm('KQXD'); assert.deepEqual(now(), ['KQXD', 'model', '节点没应答']);
+  back.confirm('KQXD'); model.confirm(null); assert.deepEqual(now(), [null, 'model', '节点没应答']); model.confirm('KQXD'); back.confirm('WNRT'); assert.deepEqual(now(), ['WNRT', 'recall', null]);
+  s.seat.giveUp(); assert.deepEqual([done, model, back].map((one) => one.stop.aborted), [false, true, true]);
   await s.close();
 });
 await test('代办的没送成：不多读一遍', async () => {
