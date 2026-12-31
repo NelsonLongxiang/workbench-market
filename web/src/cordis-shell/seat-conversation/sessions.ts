@@ -57,7 +57,7 @@ export interface QueuedItem {
   readonly imagePreviews?: readonly SentImagePreview[];
   /** 会话空下来了，市场也没替他送，为什么（sessions-view.ts 的 keptText） */
   readonly kept?: string;
-  /** 上一回那个窗口没收，为什么（node-session.ts 的 untouched） */
+  /** 为什么还没进去：那台此刻说的（0.8.49 起，busy 是它在忙），没说的是上一回那个窗口怎么答的（node-session.ts 的 untouched） */
   readonly why?: string;
 }
 /** 撤回操作反馈：输入框已有字时附 restoreText / restoreFiles 供点「放回输入框」 */

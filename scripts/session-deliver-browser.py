@@ -106,7 +106,7 @@ def walk(p):
     check('它还在忙：照旧写排着，不去撤', says(pg) == [['排着', '撤回']] and told()[n:] == [], [says(pg), told()[n:]])
 
     # —— 窗口不收字 ——
-    ctl(windows=['draft']); report(pg, 'idle'); stuck = until(pg, lambda: says(pg) == [['那个窗口里有你打了一半没发的字，先去发掉或删掉。还没送进去。', '撤回']]); shape = [(what, x.get('mode')) for what, x in told()[n:]]
+    ctl(windows=['draft']); report(pg, 'idle'); stuck = until(pg, lambda: says(pg) == [['它的输入框里有没发出去的字，去那边发掉或者删掉，这一句自己会进去。', '撤回']]); shape = [(what, x.get('mode')) for what, x in told()[n:]]
     check('窗口里有他打了一半的命令：放回去排着，写明卡在哪、要他做什么；没有插在他的字后面', stuck and shape == [('recall', None), ('prompt', 'steer'), ('prompt', 'queue')] and lined(pg) == [FIVE], [says(pg), shape]); shot(pg, 'draft')
     T(pg, 'seat-conversation-recall').click(); back = until(pg, lambda: typed(pg) == FIVE and lined(pg) == [])
     check('撤得回来：原文回到输入框', back and notice(pg) == ['撤回了，原文已放回输入框。'], [typed(pg), lined(pg), notice(pg)])
@@ -137,7 +137,7 @@ def walk(p):
     for w, h in [(1366, 768), (1093, 614)]:
         ctx = browser(w=w, h=h); vp = tab(ctx); ctl(allow=True, live=[ID, {'state': 'working'}]); opened(vp); vp.add_style_tag(content='::-webkit-scrollbar { width: 15px; height: 15px }')   # Windows 上滚动条要占地方
         say(vp, '头一句：螺纹孔都标深度。'); halt(vp); say(vp, '第二句：剖面线的方向统一一下。', '第三句：改完的图发我看一眼。'); ctl(windows=['draft']); report(vp, 'idle')
-        want = [KEPT, ['正在送进去', '撤回'], ['那个窗口里有你打了一半没发的字，先去发掉或删掉。还没送进去。', '撤回']]
+        want = [KEPT, ['正在送进去', '撤回'], ['它的输入框里有没发出去的字，去那边发掉或者删掉，这一句自己会进去。', '撤回']]
         shown = until(vp, lambda: sorted(says(vp)) == sorted(want)); vp.wait_for_timeout(300); shot(vp, f'three-{w}')
         small, pale = vp.evaluate(SMALL, '[data-queue-dock]'), pale_in_both(vp, '[data-testid=session-window]')[:6]
         wide = vp.evaluate("() => [...document.querySelectorAll('.wm-main, .wm-ss-chat, [data-queue-dock]')].filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.className)")

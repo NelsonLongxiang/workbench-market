@@ -87,6 +87,8 @@ function older({ from, to, entries }: JsonObject, before = Infinity): JsonObject
 }
 
 /** 还在排队、还没被会话读到的几句：0.8.44 起用 said，0.8.42/0.8.43 用 request_id（同一个号）；两样都没有的是窗内手打或别人说的话（0.8.44 起带 from），照次序保留 */
+/** 排着的话为什么还没进去（0.8.49 起）：在干活、窗口里有条命令没发出去、弹着框、关了、那台停了代打、没放行 */
+const HELD_WHY = new Set<unknown>(['busy', 'draft', 'dialog', 'closed', 'off', 'access']);
 const SAID_ID = /^[A-Za-z0-9._:-]{1,64}$/, LOST_WHY = /^[a-z0-9_-]{1,40}$/i, QUEUED_BY = new Set<unknown>(['window', 'other']), FROM_KIND = /^[a-z0-9_-]{1,40}$/i;
 /** 非属主排着的话是谁发的：只收 kind 与 name，名字去掉控制字符并截到 80 字 */
 export function queuedFromOf(raw: unknown): JsonObject | undefined {
@@ -122,7 +124,7 @@ function queuedOf(raw: unknown, chars: number): JsonObject[] | undefined {
     }
     const at = typeof item.at === 'number' && Number.isFinite(item.at) && item.at > 0 ? item.at
       : typeof item.at === 'string' && Number.isFinite(Date.parse(item.at)) && Date.parse(item.at) > 0 ? Date.parse(item.at) : undefined;
-    const lost = typeof item.lost === 'string' && LOST_WHY.test(item.lost) ? item.lost : undefined;
+    const lost = typeof item.lost === 'string' && LOST_WHY.test(item.lost) ? item.lost : undefined, why = !lost && HELD_WHY.has(item.why) ? item.why as string : undefined;
     const by = QUEUED_BY.has(item.by) ? item.by as string : undefined;
     const from = said === undefined ? queuedFromOf(item.from) : undefined;
     const rawText = typeof item.text === 'string' && item.text.length > 0 ? item.text : undefined;
@@ -133,6 +135,7 @@ function queuedOf(raw: unknown, chars: number): JsonObject[] | undefined {
       ...(said !== undefined ? { said } : {}),
       ...(at !== undefined ? { at } : {}),
       ...(lost ? { lost } : {}),
+      ...(why ? { why } : {}),
       ...(text !== undefined ? { text } : {}),
       ...(cut ? { cut: true } : {}),
       ...(by ? { by } : {}),

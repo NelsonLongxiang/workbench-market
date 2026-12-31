@@ -84,10 +84,11 @@ await test('开始：哪一台、哪个会话、是他亲手点的；没有排�
   for (const queue of ['keep', 'drop']) { await go({ queue, look: [{ ...ABLE, last: last('done') }] }); assert.equal(posts()[0].queue, queue); }
   assert.deepEqual([...['words', 'log', 'back'].map(stepText), stepText()], ['正在收起排着的话', '正在清空记录、写交接', '正在放回模型、权限、目标和排着的话', '正在开始']);
 });
-await test('办完了要他知道的：原来停着的先歇着；记录太大、另存的那份只有开头；没放回去几样', async () => {
+await test('办完了要他知道的：原来停着的先歇着；记录太大、另存的那份只有开头，或者另存的核对过就删了，全文在哪；没放回去几样', async () => {
   const over = async (was, more) => (await go({ was: { ...ABLE, ...was }, look: [{ can: false, code: 'busy', last: last('done', more) }] })).end;
   assert.equal((await over({ stopped: true })).text, '重置好了。它先歇着，等你说下一句。');
   assert.equal((await over({}, { backup_cut: true })).text, '重置好了。记录太大，全文在那台重置插件自己的文件夹里。');
+  for (const more of [{}, { backup_cut: true }]) assert.equal((await over({}, { backup_deleted: true, ...more })).text, '重置好了。全文在那台重置插件自己的文件夹里。');
   const some = await over({}, { missing: [{ what: 'plan', was: 'on' }, { what: 'words', was: '合成：一句' }] });
   assert.deepEqual([some.state, some.text, clean(some), some.last.missing.length], ['done', '重置好了。有 2 样没放回去：', false, 2]);
 });

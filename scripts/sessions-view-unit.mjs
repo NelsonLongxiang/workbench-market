@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, alone, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, boxed, canReply, choosing, CLICK_IT, clockOf, compareHarness, countText, covered, deskPlace, draftText, elsewhere, filterRows, firstUp, forget, goalLine, goalNow, goalOpen, goOf, HARNESS_ORDER, harnessCounts, harnessText, heldText, includesDsh, inlineOnly, inPlace, inRound, keptText, lastSaid, letAllGo, letAsk, letGo, letNeed, longText, lookFirst, marksText, modelWay, MORE_ROUNDS, moreRounds, movedAt, muteText, needsOf, newMarks, nextRead, noStopText, noteAsleep, noteAwake, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, picks, placesOf, plain, putText, readsWhen, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toggleHarness, toneOf, unanswered, unread, unsent, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, WATCH_STALE, WATCH_STALE_MS, WATCH_WAITING, watchCanNudge, watchLine, watchRoundLine, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, alone, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, boxed, canReply, choosing, CLICK_IT, clockOf, compareHarness, countText, covered, deskPlace, draftText, elsewhere, filterRows, firstUp, forget, goalLine, goalNow, goalOpen, goOf, HARNESS_ORDER, harnessCounts, harnessText, heldText, includesDsh, inlineOnly, inPlace, inRound, keptText, lastSaid, letAllGo, letAsk, letGo, letNeed, longText, lookFirst, marksText, modelWay, MORE_ROUNDS, moreRounds, movedAt, muteText, needsOf, newMarks, nextRead, noStopText, noteAsleep, noteAwake, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, picks, placesOf, plain, putText, readsWhen, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, tellsHeld, toggleHarness, toneOf, unanswered, unread, unsent, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, WATCH_STALE, WATCH_STALE_MS, WATCH_WAITING, watchCanNudge, watchLine, watchRoundLine, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
 import { notWoken } from '../web/src/seat-session.ts';
@@ -1363,6 +1363,38 @@ test('他说的话没送进去、窗口就关了（或者那台停了代打）�
   // 首页上那一张点过去看；又关了一次的是另一件
   const r = at({ ...HELD, closed_at: ago(2) });
   assert.deepEqual([homeGo(r), needsOf(at({ ...HELD, closed_at: ago(1) }), NOW)[0].key === needsOf(r, NOW)[0].key], ['去看', false]);
+});
+/** 他说的话排着，它歇着，六分钟了还没进去；why 是那台说的卡在哪 */
+const stuckAt = (why, more = {}) => onList(farRow({ can: ['read', 'say', 'steer', 'queue', 'recall'], stuck: { since: NOW - 6 * MIN, why }, ...more }));
+test('他说的话排着、它歇着，好几分钟还没进去：算一件等他的，写明卡在哪、他去做什么。只是在忙的、不认得的不提', () => {
+  const since = NOW - 6 * MIN, told = (r) => needsOf(r, NOW).map((n) => [n.kind, n.ask.replace('你说的话还没送进去：', ''), n.rest, n.at, !!n.stops]);
+  assert.deepEqual(['draft', 'dialog', 'closed', 'off', 'access'].map((why) => told(stuckAt(why))), [
+    ['它的输入框里有没发出去的字', '去那边发掉或者删掉'], ['它的窗口弹着框或别的画面', '去那边点掉或者退出来'], ['它的窗口关了', '重新打开这个会话'],
+    ['那台停用了「替你打字」', '到那台上打开'], ['那台没给打字的权限', '到那台屏幕上点「允许」'],
+  ].map(([at, go]) => [['unsent', at, `${go}，话自己会进去。`, since, false]]));
+  const r = stuckAt('draft');
+  assert.deepEqual([needsOf(r, NOW)[0].ask, homeLine(r), partOf(r, look), sign(r), homeGo(r), top([r])], [...Array(2).fill('你说的话还没送进去：它的输入框里有没发出去的字'), 'waiting', '空着｜1 件等你定', '去看', '1 个在等你']);
+  assert.deepEqual(['busy', 'moon', 'constructor', '__proto__', undefined].map((why) => [told(stuckAt(why)), partOf(stuckAt(why), look)]), Array(5).fill([[], 'idle']));
+  // 同一次卡着，只算一件；进去了又卡住的是另一件
+  assert.deepEqual([needsOf(stuckAt('dialog'), NOW)[0].key === needsOf(r, NOW)[0].key, needsOf(stuckAt('draft', { stuck: { since: since + 1, why: 'draft' } }), NOW)[0].key === needsOf(r, NOW)[0].key], [true, false]);
+});
+test('话卡着，和别的几件怎么摆：停在一道题、一个框上的，要他点的就是那一件；窗口关了、那台停了代打的照原来的说；它没停的事各算各的', () => {
+  const kinds = (why, more) => needsOf(stuckAt(why, more), NOW).map((n) => n.kind), at = { state: 'stopped', why: 'dialog' }, keyed = { what: '用哪一版？', since: ago(1), key: 'k1', questions: [{ id: 'a', question: '用哪一版？', options: [{ label: '新的' }, { label: '旧的' }] }] };
+  assert.deepEqual([kinds('dialog', { ...at, waiting: [{ what: PICK }] }), kinds('dialog', { ...at, waiting: [keyed] }), kinds('dialog', at), kinds('dialog', { dialog_since: ago(1) })], [['asked'], ['choice'], ['dialog'], ['dialog']]);
+  assert.deepEqual([kinds('dialog', { waiting: [{ what: '留不留旧表？', since: ago(3) }] }), kinds('draft', { ...at, waiting: [{ what: PICK }] })], [['unsent', 'asked'], ['asked', 'unsent']]);
+  const HELD = { ...CLOSED, can: ['read', 'files', 'recall'] }, SHUT = '你说的话没送进去，它的窗口关了', OFF = '你说的话没送进去，那台停了「替你打字」';
+  assert.deepEqual([stuckAt('closed', HELD), stuckAt('off', { can: ['read', 'recall'], mute: 'off' })].map((r) => needsOf(r, NOW).map((n) => n.ask)), [[SHUT], [OFF]]);
+  // 那台八分钟没报过了：现在还卡不卡，说不准
+  assert.deepEqual(needsOf(stuckAt('draft', { machine: { id: 'm1', name: '机器一', seen_at: NOW - 8 * MIN } }), NOW), []);
+  // 窗口刚读到它又干起活来的，话正往里进；还歇着的照旧
+  const live = (state) => onList(withLive(stuckAt('draft'), { key: farRow().key, state, heard: NOW, at: NOW - 1_000 }));
+  assert.deepEqual([needsOf(live('working'), NOW).length, sign(live('working')), needsOf(live('idle'), NOW).length], [0, '在干活', 1]);
+});
+test('先打开哪个：话卡着的，要去那边弄，在这里办不了，排在能办的后面。排着的那几句自己写不写着为什么：在窗口里的、关了的写着，别的要另外说', () => {
+  const asks = session('here', { waiting: [{ what: '选哪家？', since: ago(9) }] }), rows = [stuckAt('draft'), ...listOf(asks)];
+  assert.deepEqual([first(rows, SEEN).id, first(rows.slice(0, 1), SEEN).id], ['here', 'claude-code:1']);
+  const pi = stuckAt('closed', { harness: 'pi-web' }), shut = onList(farRow({ ...CLOSED, can: ['read', 'recall'] }));
+  assert.deepEqual([stuckAt('draft'), shut, pi, onList(farRow())].map(tellsHeld), [true, true, false, false]);
 });
 test('窗口刚读到它关掉了：马上写没开着，说话的地方也收起来，不等那台再报；读到它又开着了，照窗口的。从网页上开的不变', () => {
   const live = (more) => ({ key: farRow().key, state: 'idle', heard: NOW, at: NOW - 1_000, ...more }), gone = live({ state: 'stopped', why: 'exited' }), ALLOWED = ['read', 'files', 'rename', 'say', 'steer', 'queue', 'goal'];

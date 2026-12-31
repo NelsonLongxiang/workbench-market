@@ -147,7 +147,8 @@ export class SessionDeliverService extends Service {
       .all(principal, node, session) as unknown as Says[]).map((row) => [row.request_id, row]));
     const marked = queued.map((x) => {
       const row = x.mine === true && !x.lost ? rows.get(String(x.said)) : undefined, why = row && keptWhy(row, mark, now);
-      return { ...x, ...(why ? { kept: why } : {}), ...(row?.carry_why ? { why: row.carry_why } : {}) };
+      // 卡在哪，那台此刻说了的照它的；没说的，是上一回去打的时候那个窗口怎么答的
+      return { ...x, ...(why ? { kept: why } : {}), ...(!x.why && row?.carry_why ? { why: row.carry_why } : {}) };
     });
     const more = [...rows.values()].flatMap((row): JsonObject[] => {
       if (!row.carry || there.has(row.request_id)) return [];
@@ -229,6 +230,8 @@ export class SessionDeliverService extends Service {
       if (after.some((e) => wordsOf(e).text.startsWith(INTERRUPTED))) { this.stopped(principal, node, session); this.rest(said, back); return kept('stopped'); }
       // 他在那个窗口里亲手又打过一遍的（从市场送过去的，记录里写着是谁说的）
       const twice = after.some((e) => !e.speaker && same(e, row.text));
+      // 那台自己去看过那个窗口，说得出卡在哪（0.8.49 起）：撤出来也打不进去，放回去还得重新排、重新数它等了多久。留在它那里，那边好了它自己会打
+      if (item?.why && item.why !== 'busy' && !twice) { this.rest(said, back); return kept('refused', { no: item.why }); }
       // 那台此刻收不收字。不收的、问不到的，撤出来就放不回去：留在它自己的队里，收字了它也会打
       const takes = await this.sessions.says(() => this.sessions.permit(principal), node, session);
       if (takes !== 'yes') { this.rest(said, back); return kept(takes === 'mute' ? 'mute' : 'silent'); }

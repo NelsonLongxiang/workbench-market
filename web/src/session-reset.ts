@@ -16,8 +16,8 @@ const LOOK_MS = 50_000;
 export type Step = 'words' | 'log' | 'back' | 'done' | 'failed';
 /** 没放回去的一样，原来是什么。cut：后面还有，没给全 */
 export interface Missing { what: 'model' | 'permission' | 'plan' | 'goal' | 'words'; was: string; cut?: true }
-/** 那台记着的最近一次重置。backup：另存的是哪一份，记录清空了才换；backup_cut：太大，那一份只有开头；shut：没收尾，它现在收不到话 */
-export interface Last { operation: string; step: Step; at?: number; ended_at?: number; backup?: string; backup_cut?: true; missing: readonly Missing[]; shut?: true; said?: string }
+/** 那台记着的最近一次重置。backup：另存的是哪一份，记录清空了才换；backup_cut：太大，那一份只有开头；backup_deleted：那台核对过，把另存的那个会话删掉了，全文在它的重置插件自己的文件夹里（A2A-NET 0.8.49 起）；shut：没收尾，它现在收不到话 */
+export interface Last { operation: string; step: Step; at?: number; ended_at?: number; backup?: string; backup_cut?: true; backup_deleted?: true; missing: readonly Missing[]; shut?: true; said?: string }
 /** 能重置，会动到什么。turns：一共几轮，null 是记录太大没数；keeps、messages：交接里最多留最近几轮、一共几句 */
 export interface Able {
   can: true; turns?: number | null; messages?: number; keeps?: number; queued: number; schedules: number; last?: Last;
@@ -109,10 +109,10 @@ const toldOf = (said = ''): string => (/^it did not go through, and the log was 
 export const wentHow = ({ step, said }: Last): string => (step === 'done' ? '办完了。' : `没办成。${toldOf(said)}`);
 /** 记录清空了没有，看另存的那一份换没换；没看到点之前是什么样的，说不准 */
 function endOf(last: Last, was?: Able): Ended {
-  const { step, backup, backup_cut, missing, shut, said } = last, emptied = was && backup !== was.last?.backup, done = step === 'done';
+  const { step, backup, backup_cut, backup_deleted, missing, shut, said } = last, emptied = was && backup !== was.last?.backup, done = step === 'done';
   const twice = !done && !shut && emptied === false && !!said && was?.last?.said === said;
   const how = shut ? '重置没收尾，现在说什么它都收不到。点右上角「在 DSH 打开」，在它的重置插件里收尾。'
-    : done ? `重置好了。${backup_cut ? '记录太大，全文在那台重置插件自己的文件夹里。' : ''}${was?.stopped ? '它先歇着，等你说下一句。' : ''}`
+    : done ? `重置好了。${backup_deleted ? '全文在那台重置插件自己的文件夹里。' : backup_cut ? '记录太大，全文在那台重置插件自己的文件夹里。' : ''}${was?.stopped ? '它先歇着，等你说下一句。' : ''}`
       : emptied ? '记录清空了，可是那台没能重新载入它。' : emptied === false ? '没重置成，记录还是原来的样子。' : '没重置成。';
   return { state: done ? 'done' : 'failed', last, ...(twice ? { twice } : {}), text: how + toldOf(said) + (twice ? '和上一次卡在同一处。急的话点「在 DSH 打开」，在那边重置。' : '') + (missing.length ? `有 ${missing.length} 样没放回去：` : '') };
 }

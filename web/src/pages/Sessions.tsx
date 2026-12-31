@@ -58,7 +58,7 @@ import { changeModel, readModels } from '../session-model';
 import { cleanRenameInput, RENAME_NAME_MAX, renameSession } from '../session-rename';
 import { aboutOf, lineOf, taskOn } from '../session-line';
 import { OPENERS } from '../session-open';
-import { addPhrase, answeredBy, AT_BOX, badgeOf, boxed, choosing, countText, elsewhere, far, filterRows, firstUp, fromWeb, goalLine, harnessCounts, harnessText, heldText, includesDsh, inPlace, inRound, isClosed, JUST_SAID, letAllGo, letGo, modelWay, MORE_ROUNDS, moreRounds, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteAwake, noteStopped, offerText, outsideRows, parts, pauseFirst, PHRASES, phrasesFor, picks, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase, typedInto,
+import { addPhrase, answeredBy, AT_BOX, badgeOf, boxed, choosing, countText, elsewhere, far, filterRows, firstUp, fromWeb, goalLine, harnessCounts, harnessText, heldText, includesDsh, inPlace, inRound, isClosed, JUST_SAID, letAllGo, letGo, modelWay, MORE_ROUNDS, moreRounds, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteAwake, noteStopped, offerText, outsideRows, parts, pauseFirst, PHRASES, phrasesFor, picks, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase, tellsHeld, typedInto,
   pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toggleHarness, toneOf, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, watchCanNudge, watchLine, watchRoundLine, withPin, withSeen, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type SessionSift, type SessionWatch, type TaskSaid } from '../sessions-view';
 import { letAskGo } from '../todo-send';
 import { seekingText, type Todo } from '../todo-view';
@@ -418,7 +418,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
   /** 在这里办不了的，写明去哪办：回不了它的，去那边答；它窗口里的框，在这里回得了它也只能去那边点 */
   const go = (does: '答' | '点') => (row.url ? `点右上角「去它自己的界面」，在那边${does}。` : `到 ${row.place} 上，找叫「${row.name}」的 ${harnessText(row.harness)} 窗口，在里面${does}。${does}完，这一条自己消失。`), there = elsewhere(row) ? go('答') : undefined;
   /** 在输入框那里就办得了的：选项摆在它上面，拟好的话放在它里面，没送进去的话排在那里，刚问的那句在对话末尾。只有这一件的，最上面不再摆一遍 */
-  const below = ({ kind, past, choose }: Need) => (kind === 'choice' ? says && !choose : kind === 'draft' || kind === 'left' || (kind === 'unsent' && opens) || (kind === 'asks' && !past)), placed = laid.current;
+  const below = ({ kind, past, choose }: Need) => (kind === 'choice' ? says && !choose : kind === 'draft' || kind === 'left' || (kind === 'unsent' && opens && tellsHeld(row)) || (kind === 'asks' && !past)), placed = laid.current;
   /** 摆出来的不挪位置，后来的接在后面。刚停下来、不答就动不了的例外，摆到最前：窗口矮，接在后面就看不见了；鼠标、光标正在这几张卡上的照旧接在后面，手上正要点的不会跳走 */
   const first = cards.current?.matches(':hover, :focus-within') ? [] : needs.flatMap(({ key, stops }) => (stops && !placed.includes(key) ? [key] : [])), strip = inPlace([...first, ...placed], needs.length > 1 || !needs.every(below) ? needs : []);
   laid.current = strip.map(({ key }) => key);
@@ -434,7 +434,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
     if (need.choose && acts.host?.voice) return <QuestionCard key={key} row={row} need={need} lead={i === 0} inside again={acts.onTaken} />;
     if (need.choose) return <Asked key={key} need={need} data-testid="session-waiting">{there ?? '点右上角「在 DSH 打开」，在那边答。'}</Asked>;
     if (kind === 'choice') return <Asked key={key} need={{ ...need, options: [] }} data-testid="session-choice">{says ? '选项在下面，输入框上面：点一个就写进去。' : choice!.questions.map((q) => q.options.map((o) => nameOf(o).name).join(' / ')).join('；')}</Asked>;
-    if (kind === 'unsent') return <Asked key={key} need={need} data-testid="session-waiting">{opens ? '就在下面排着，能撤回。' : `在这里打不开它，撤不了。${heldText(row)}`}</Asked>;
+    if (kind === 'unsent') return <Asked key={key} need={need} data-testid="session-waiting">{rest ? `${rest}${opens && row.can.includes('recall') ? '不想说了，在下面撤回。' : ''}` : opens ? '就在下面排着，能撤回。' : `在这里打不开它，撤不了。${heldText(row)}`}</Asked>;
     if (kind === 'dialog') return <Asked key={key} need={{ ...need, ask: need.alone! }} data-testid="session-waiting">{go('点')}</Asked>;
     return <Asked key={key} need={need} data-testid="session-waiting">{kind === 'draft' ? '拟好的话放在下面的输入框里，看过再点「发出」。' : there ?? rest}</Asked>;
   };
@@ -603,7 +603,7 @@ function Conversation({ row, me, aiming, onAim, host, renewed, onOpenHands, onHo
   useEffect(() => { conversation?.setSendMode(mode); }, [conversation, mode]);
   const onState = useCallback((on: () => void) => conversation?.state.subscribe(on) ?? (() => {}), [conversation]);
   /** 它空下来了，还有他说的话没进去：马上去送。送过一句的和他刚说完一样，窗口马上再读，接着勤读一会儿 */
-  const unsent = useSyncExternalStore(onState, () => { const s = conversation?.state.getSnapshot(); return !!s?.sends && s.queuedItems.some((x) => x.mine && !x.lost && !x.kept); });
+  const unsent = useSyncExternalStore(onState, () => { const s = conversation?.state.getSnapshot(); return !!s?.sends && s.queuedItems.some((x) => x.mine && !x.lost && !x.kept && (!x.why || x.why === 'busy')); });
   useEffect(() => { if (unsent) hurry(row.node, row.id); }, [unsent, row.node, row.id]);
   useEffect(() => onSent((node, id) => { if (node === row.node && id === row.id) { saidAt.current = Date.now(); readAt.current = 0; } }), [row.node, row.id]);
   /** 那台把他从这里说的话当他本人说的（true），还是当代办的（false）；还没读到是 null。别的电脑上的窗口只认他本人说的 */

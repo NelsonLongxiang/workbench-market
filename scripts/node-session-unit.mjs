@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
-import { decideDraft, deliverHeld, getChoice, getHeld, getSaid, getTail, getThose, pickAnswer, sessionChannel } from '../web/src/node-session.ts';
+import { decideDraft, deliverHeld, getChoice, getHeld, getSaid, getTail, getThose, pickAnswer, sessionChannel, untouched } from '../web/src/node-session.ts';
 import { noStopText } from '../web/src/sessions-view.ts';
 
 let passed = 0, failed = 0;
@@ -372,6 +372,12 @@ await test('他点了「还要」：写明是他亲手点的；要他在那台�
   assert.deepEqual([w.codes[0], w.codes.at(-1), sent.length, same(ids())], ['KQXD', null, 3, true]);
   start(ASKS); const v = waits(), going = again(v); await later(3_000); v.quit(); assert.equal((await done(going)).text, '没有再等，这句还排着。');
   start(no(409, 'owner_voice_refused', { error: '这台现在不认你本人的话。' })); assert.deepEqual([(await done(again(waits()))).ok, (await done(again(waits()))).text.includes('不认你本人的话')], [false, true]);
+});
+await test('排着的一句为什么没进去：他弄得好的五样写卡在哪、去做什么、弄好了自己会进去；说一句新的没送成，还照原来的说；不认得的不编', () => {
+  assert.deepEqual(['draft', 'dialog', 'closed', 'off', 'access'].map((why) => untouched(why, 'held')), [
+    '它的输入框里有没发出去的字，去那边发掉或者删掉，这一句自己会进去。', '它的窗口弹着框或别的画面，去那边点掉或者退出来，这一句自己会进去。', '它的窗口关了，重新打开这个会话，这一句自己会进去。',
+    '那台停用了「替你打字」，到那台上打开，这一句自己会进去。', '那台没给打字的权限，到那台屏幕上点「允许」，这一句自己会进去。']);
+  assert.deepEqual([untouched('draft'), untouched('exited', 'held'), untouched('moon', 'held'), untouched('busy', 'held')], ['那个窗口里有你打了一半没发的字，先去发掉或删掉。这句没有送过去。', '它没开着，还没送进去。', undefined, undefined]);
 });
 
 mock.timers.reset();

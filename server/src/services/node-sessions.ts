@@ -135,6 +135,12 @@ const OWNER_SAY_KEEP_MS = 7 * 86_400_000;
 const OWNER_SAY_OLD_HOST_TEXT_MS = 60 * 60 * 1000;
 /** 别的电脑上的窗口，为什么不能代他打字：那台没开、不在能代打的窗口里、会话已经结束、那台 Mac 的「终端」这会儿不收字（0.8.37 起）、窗口里弹着一道题或者一个框（0.8.41 起） */
 const MUTE = ['off', 'window', 'exited', 'access', 'dialog'];
+/** 他的话排着，它没在干活，好几分钟还没进去，卡在哪（0.8.49 起）：窗口里有条命令没发出去、弹着框、关了、那台停了代打、没放行 */
+const STUCK = ['draft', 'dialog', 'closed', 'off', 'access'];
+const stuckOf = (v: unknown): JsonObject | undefined => {
+  const since = object(v) ? instant(v.since) : undefined, why = object(v) ? STUCK.find((x) => x === v.why) : undefined;
+  return since && why ? { since, why } : undefined;
+};
 
 /** 节点给的一行收成页面要的样子。认不出编号的、归档了的不要。tells：那台说得出目标走到哪，没写就是没有目标（null） */
 function rowOf(raw: unknown, tells = false, withStats = false): JsonObject | null {
@@ -176,6 +182,7 @@ function rowOf(raw: unknown, tells = false, withStats = false): JsonObject | nul
     ...(raw.why === 'limit' && instant(raw.until) ? { until: instant(raw.until) } : {}),
     // 它的窗口里弹着一个让不让做的框，十分钟没人点：几时弹出来的（0.8.48 起）。它自己可能还在干活
     ...(!own && instant(raw.dialogSince) ? { dialog_since: instant(raw.dialogSince) } : {}),
+    ...(!own && stuckOf(raw.stuck) ? { stuck: stuckOf(raw.stuck) } : {}),
     // 它的窗口几时关的（0.8.48 起）：那台看着它关的才有
     ...(raw.mute === 'exited' && instant(raw.closedAt) ? { closed_at: instant(raw.closedAt) } : {}),
     // 上一轮是怎么断的，只给代号；宿主的原话节点也不给
