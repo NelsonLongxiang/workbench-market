@@ -123,6 +123,9 @@ globalThis.fetch = async (input, init) => {
     // 只要手上那一件以后的（0.8.32 起）
     const after = url.searchParams.get('after');
     if (after) return json({ ok: true, id: session, format: 'events', events: events.filter((e) => e.seq > Number(after)), now: { state: 'working', since: 1_790_000_060_000 } });
+    // 接着读一段长的（0.8.29 起）：每段话从第几个字起，连同全长一起给
+    const skip = Number(url.searchParams.get('skip'));
+    if (skip) return json({ ok: true, id: session, format: 'events', events: [{ ...events[1], data: { message: { role: 'assistant', content: [{ ...text('replay synthetic answer'.slice(skip)), skip, total: 23 }] } } }] });
     return json({ ok: true, id: session, format: 'events', events: all ? events : events.slice(0, 2), next: 10 });
   }
   if (url.pathname === '/__dsh_a2a/user/session/stop' && method === 'POST' && body.id === session) {

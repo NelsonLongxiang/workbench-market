@@ -552,7 +552,7 @@ function Conversation({ row, me, aiming, onAim, host, renewed, onOpenHands, onHo
         change: async (to, signal) => { const r = await changeModel(row.node, row.id, to, byHand(true), signal); if (!r.ok) onHostAgain(); return r; },
       } : undefined,
       datasource: {
-        ...source,
+        ...source, whole: true,
         readPage: async (ask, signal) => {
           const listed = latest.current, page = await source.readPage(ask, signal);
           if (ask.before !== undefined || ask.said || page.problem || signal.aborted) return page;

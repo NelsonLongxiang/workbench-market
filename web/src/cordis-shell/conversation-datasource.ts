@@ -13,6 +13,8 @@ export type ConversationPage = SessionPage & { problem?: { text: string; unavail
 export interface Waits { readonly confirm: (code: string | null) => void; readonly stop: AbortSignal }
 
 export interface ConversationDataSource {
+  /** 两边说的话都要是全文：一页里没给全的，按段接着读（whole-words.ts）。只有「会话」页有，席位会话照旧只看开头 */
+  readonly whole?: true;
   /** 不给 before 就是最新的一页 */
   readonly readPage: (ask: PageAsk, signal: AbortSignal) => Promise<ConversationPage>;
   /** 插话或排队。hand：他本人亲手发的才带；requestId：本次发话编号（便于与节点 queued 对账）；images：已传到节点的图号 */

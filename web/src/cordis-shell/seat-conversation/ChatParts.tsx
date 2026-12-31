@@ -13,15 +13,27 @@ import { goalOwn, type GoalSaid } from '../../session-goal.ts';
 import { formatImageSize, SESSION_IMAGE_MAX_COUNT } from '../../session-images.ts';
 import { untouched } from '../../node-session.ts';
 import { keptText, longText, lostMessageText, plain, queuedFromLabel, type GoalNow } from '../../sessions-view.ts';
+import { restText } from '../../whole-words.ts';
 import { answerText } from './answer-text.ts';
 import type { Desk } from './drafts.ts';
 import { UNTIMED, type LeftRow } from './events.ts';
 import { AFTER } from './models.ts';
-import type { Observable, SeatSnapshot } from './sessions.ts';
+import type { CutText, Observable, SeatSnapshot } from './sessions.ts';
 
 /** 一句话上面写是谁说的；节点写的来历原文，悬停能看到 */
 export function Who({ matched }: { matched: { readonly who: string; readonly origin?: string } }) {
   return <strong className="wm-chat-who" title={matched.origin} data-testid="seat-conversation-who">{matched.who}</strong>;
+}
+
+/** 画着的几段话里没给全的（键是画出来的字），和点了「再试一次」。只有「会话」页有 */
+export const CutContext = createContext<{ readonly cuts: Observable<ReadonlyMap<string, CutText>>; readonly readOn: (seqs: readonly number[]) => void } | undefined>(undefined);
+const NO_CUTS = { getSnapshot: () => undefined, subscribe: () => () => {} };
+/** 一段话底下：后面还有多少字、正在读，或者没读到、再试一次。给全了的没有这一行 */
+function RestLine({ text }: { text: string }) {
+  const from = useContext(CutContext), { subscribe, getSnapshot } = from?.cuts ?? NO_CUTS, cut = useSyncExternalStore(subscribe, () => getSnapshot()?.get(text));
+  if (!cut) return null;
+  return <p role="status" className="wm-chat-rest" data-missed={cut.missed || undefined} data-testid="seat-conversation-rest">{restText(cut)}
+    {cut.missed && <button type="button" className="wm-chat-more" onClick={() => from!.readOn(cut.seqs)}>再试一次</button>}</p>;
 }
 
 /** 人和别的智能体发来的话，照原样写。长的先收起来，免得一段定时提醒占满一屏。interactive：排队那一条里的预览不是，给不了按钮 */
@@ -31,6 +43,7 @@ export function LongText({ node, interactive }: { node: { readonly data: { reado
   if (!interactive || !longText(text)) return <UserTextRun text={text} />;
   return <>
     <span className={open ? undefined : 'wm-chat-clamp'}><UserTextRun text={text} /></span>
+    {open && <RestLine text={node.data.text} />}
     <button type="button" className="wm-chat-more" aria-expanded={open} data-testid="seat-conversation-more" onClick={() => setOpen(!open)}>{open ? '收起' : '展开'}</button>
   </>;
 }
@@ -154,12 +167,13 @@ export const FoundText = (props: ComponentProps<typeof MarkdownText>) => <Answer
 /** 「会话」页的正文：它写在里面的「当前任务」，最新那份摆在窗口最上面（components/TaskLines.tsx），这里收成一行，点开是当时写的。它想的（compact）不收 */
 export const TaskAnswer = memo(function TaskAnswer({ text, ...rest }: ComponentProps<typeof MarkdownText>) {
   const found = useMemo(() => (rest.variant === 'compact' ? null : taskIn(text)), [rest.variant, text]);
-  if (!found) return <AnswerText {...rest} text={text} />;
+  if (!found) return <><AnswerText {...rest} text={text} />{rest.variant !== 'compact' && <RestLine text={text} />}</>;
   const { task: { parts, offer }, rest: words } = found;
   return <>
     <details className="wm-chat-task" data-testid="seat-conversation-task"><summary>写了当前任务</summary>
       {[...parts, ...(offer ? [['建议改成', offer] as const] : [])].map(([name, what]) => <p key={name}>{name}：{plain(what)}</p>)}</details>
     {words && <AnswerText {...rest} text={words} />}
+    <RestLine text={text} />
   </>;
 });
 

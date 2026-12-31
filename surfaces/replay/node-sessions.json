@@ -315,6 +315,23 @@
           }
         },
         {
+          "id": "read-bad-skip",
+          "route": "GET /api/node-sessions/messages",
+          "class": "invalid",
+          "what": "接着读要说清是哪一件，光有 skip：400",
+          "request": {
+            "method": "GET",
+            "path": "/api/node-sessions/messages?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&skip=17",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "62", "etag": "W/\"3e-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "skip 要和 before 一起给", "code": "skip_invalid" }
+          }
+        },
+        {
           "id": "read-said",
           "route": "GET /api/node-sessions/messages",
           "class": "normal",
@@ -385,6 +402,23 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "192", "etag": "W/\"c0-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": { "ok": true, "events": [{ "type": "tool/result", "seq": 30, "time": 1790000061000, "call": "call-1", "content": [{ "type": "text", "text": "replay synthetic output" }] }], "now": { "state": "working" }, "voice": false }
+          }
+        },
+        {
+          "id": "read-rest",
+          "route": "GET /api/node-sessions/messages",
+          "class": "normal",
+          "what": "接着读一段长的：从第几个字起，连同全长",
+          "request": {
+            "method": "GET",
+            "path": "/api/node-sessions/messages?node=peer_f6d0&session=session-11223344-0000-0000-0000-aabbccddeeff&before=21&limit=1&skip=17",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "150", "etag": "W/\"96-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "events": [{ "type": "assistant/message", "seq": 20, "time": 1790000060000, "content": [{ "type": "text", "text": "answer", "total": 23 }] }], "voice": false }
           }
         },
         {
