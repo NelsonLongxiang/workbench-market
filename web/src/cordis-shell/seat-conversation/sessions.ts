@@ -15,8 +15,9 @@ import { goalAsked, goalIn, goalSaid, type GoalSaid } from '../../session-goal.t
 import { noImages } from '../../session-images.ts';
 import { answered, goalOpen, putText, saidIn, SOON, taskOf, unanswered, wordsIn, type GoalNow, type Plan, type TaskSaid } from '../../sessions-view.ts';
 import type { Shelf, Unseen } from '../../unseen.ts';
+import { partial, wholeReader, type Rest } from '../../whole-words.ts';
 import type { ConversationDataSource, ConversationPage, Waits } from '../conversation-datasource.ts';
-import { drawFrom, endOf, eventDrawer, LEFT, opened, openFrom, SeatEventSource, SEQ_SPAN, type End, type SentImagePreview } from './events.ts';
+import { cutTexts, drawFrom, endOf, eventDrawer, LEFT, opened, openFrom, SeatEventSource, SEQ_SPAN, type End, type SentImagePreview } from './events.ts';
 
 export interface StagedDraftImage {
   readonly file: File;
@@ -66,6 +67,8 @@ export interface RecallNotice {
   readonly restoreText?: string;
   readonly restoreFiles?: readonly File[];
 }
+/** 画着的一段话没给全：还差多少，是哪几条（开头一模一样的几条，写着的是同一份） */
+export interface CutText extends Rest { readonly seqs: readonly number[] }
 export type SeatResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: SeatFailure };
 
 /** 上游 `SessionSnapshot` 的字段 */
@@ -150,8 +153,10 @@ const nextFrame = (run: () => void): void => { if (typeof requestAnimationFrame 
 
 /** 头一页、往前翻、接不上时重读，一次要这么多件；平常重读只看最后几件 */
 const PAGE = 100, RECENT = 20;
-/** 线路慢的那台：头一页少要一点，先看得到。每段话只有开头的，随后把最后几句取全 */
-const FIRST: PageAsk = { limit: 40, chars: 2000 }, FILL = 3;
+/** 线路慢的那台：头一页少要一点，先看得到。每段话只有开头的，随后接着读全（whole-words.ts） */
+const FIRST: PageAsk = { limit: 40, chars: 2000 };
+/** 读全了的换上来，整张要重画一遍。不在眼前的不急着画，攒这么久一起画 */
+const GATHER = 1_500;
 /** 刚打开先画末尾这么多件、这么多轮 */
 const FEW = 20, ROUNDS = 3;
 /** 画着的超过 MOST 件，又没人在看前面的，末尾留 KEEP 件就够，更早的收起来；为了从一轮的开头画起，最多留到 WHOLE 件 */
@@ -212,6 +217,8 @@ export function createSeatSessions<Scope>(options: {
   shelf?: Shelf;
   /** 停在最新一句上、好一会儿没人碰过的时候，说得出哪一件离眼前够远，从它起往前收起来看不出来；这会儿不该收的回 null。不给就都画着 */
   above?: () => ((e: SessionEvent) => boolean) | null;
+  /** 眼前露着的是哪几件；就要整张重画了，他正看着的那一句留在原来的高度 */
+  eyes?: { readonly near: () => ReadonlySet<number>; readonly steady: () => void };
   /** 上游要看的投影里市场给得出的几样（现在只有 modelSelection）；别的都是没有 */
   faces?: Readonly<Record<string, Observable<unknown>>>;
   /** 这一行能不能撤回排着的话，及做不到的原因 */
@@ -258,7 +265,7 @@ export function createSeatSessions<Scope>(options: {
   const drop = () => { for (const said of [...waiting.values()]) if (said.missed) waiting.delete(said.id); };
   /** 几时歇下来的（这个浏览器的钟）；没歇着是 0 */
   let restedAt = 0, looking = false;
-  let drawEvents = eventDrawer(sessionId);
+  let drawEvents = eventDrawer(sessionId, datasource.whole);
   /** 每次重读加一：在它之前发出、之后才回来的重读一律丢掉 */
   let generation = 0;
   /** 整窗换掉一次加一：换之前去要的更早一页，回来了也不接 */
@@ -353,8 +360,43 @@ export function createSeatSessions<Scope>(options: {
     if (task?.seq !== wrote?.seq || task?.offer !== wrote?.offer) options.onTask?.(wrote = task);
     const choice = options.onChoice && choiceIn(held);
     if (choice !== undefined && (chose === undefined || choice?.seq !== chose?.seq || choice?.over !== chose?.over)) options.onChoice?.(chose = choice);
+    tellCuts();
     eventSource.show(entries, older());
   };
+  /** 几段话没给全，键是画出来的字 */
+  const cuts = store<ReadonlyMap<string, CutText>>(new Map());
+  const tellCuts = () => {
+    if (!reader || disposed) return;
+    const was = cuts.getSnapshot(), now = new Map<string, CutText>();
+    for (const e of held) if (partial(e)) for (const [text, left] of cutTexts(e)) {
+      const { seqs = [], missed = true } = now.get(text) ?? {}, cut = { seqs: [...seqs, e.seq], left, missed: missed && reader.rest(e).missed };
+      now.set(text, same(cut, was.get(text)) ? was.get(text)! : cut);
+    }
+    if (now.size !== was.size || [...now].some(([text, cut]) => was.get(text) !== cut)) cuts.set(now);
+  };
+  /** 换上来的还没画：几时一起画 */
+  let gathering: ReturnType<typeof setTimeout> | undefined;
+  const redraw = () => {
+    clearTimeout(gathering); gathering = undefined;
+    if (disposed) return;
+    options.eyes?.steady();
+    draw();
+  };
+  /** 先读眼前露着的，再从最近的往上读，收起来还没画的自然在最后 */
+  const reader = datasource.whole && wholeReader({
+    read: (ask) => datasource.readPage(ask, abort.signal),
+    order() {
+      const cut = held.filter(partial).reverse(), near = cut.length ? options.eyes?.near() : undefined;
+      return near ? [...cut.filter((e) => near.has(e.seq)), ...cut.filter((e) => !near.has(e.seq))] : cut;
+    },
+    put(e) {
+      held = held.map((x) => (x.seq === e.seq ? e : x));
+      if (e.seq < since) return;
+      if (options.eyes?.near().has(e.seq)) redraw(); else gathering ??= setTimeout(redraw, GATHER);
+    },
+    told: tellCuts,
+    quiet() { if (gathering) redraw(); },
+  });
   /** 开着的窗口里它一直在干活，画着的越积越多：没人在看前面的，就先收起来，往上翻再画出来 */
   const shed = () => {
     if (held.length - tucked() <= MOST || ready || snapshot.getSnapshot().loadingOlder) return;
@@ -376,7 +418,7 @@ export function createSeatSessions<Scope>(options: {
       if (gone) said.after = -1;
       said.known = gone || covers(said.after);
     }
-    drawEvents = eventDrawer(sessionId);
+    drawEvents = eventDrawer(sessionId, datasource.whole);
   };
   /** 这一件以后的，手上都有 */
   const covers = (after: number) => next === undefined || after >= (held[0]?.seq ?? Infinity);
@@ -585,13 +627,14 @@ export function createSeatSessions<Scope>(options: {
       patch({ loadingOlder: false, historyLoadStatus: 'idle', historyWasPartial: older(), long: true });
     } else held = [...held, ...fresh];
     if (!fresh || fresh.length) freshAt = Date.now();
-    // 节点明确报回 queued 时，按节点为准同步本地排队集合（支持换电脑打开与已送出/已撤回同步）
+    // 节点明确报回 queued 时，按节点为准同步本地排队集合（支持换电脑打开与已送出/已撤回同步）。这一回没报的（没有排着的就不写、换了旧程序），上一回那份不作数了，照自己记的来
+    serverQueued = page.queued ?? null;
     if (page.queued !== undefined) {
-      serverQueued = page.queued;
-      const liveIds = new Set(page.queued.map((q) => q.said).filter((id): id is string => typeof id === 'string' && id !== ''));
+      const liveIds = new Set(page.queued.map((q) => q.said).filter((id): id is string => typeof id === 'string' && id !== '')), seen = new Set(sentAs.values());
       let changed = false;
       for (const q of page.queued) {
-        if (q.said && q.mine && typeof q.text === 'string' && q.text !== '' && !waiting.has(q.said)) {
+        // 对话里已经看到了的，不再当成没看到的记回去
+        if (q.said && q.mine && typeof q.text === 'string' && q.text !== '' && !waiting.has(q.said) && !seen.has(q.said)) {
           waiting.set(q.said, { id: q.said, placement: 'queued', time: q.at ?? Date.now(), text: q.text, after: held.at(-1)?.seq ?? -1, known: true });
           changed = true;
         }
@@ -614,17 +657,7 @@ export function createSeatSessions<Scope>(options: {
     const none = !held.length && next === undefined;
     // 重读成功＝人已经能核对上一次到底发没发出去，那句提示收掉
     patch({ openState: 'open', openError: null, readError: null, voice, ...(quiet ? {} : { unsent: null }), hasMore: older(), blank: none && !standing, empty: none && !!standing && !waiting.size && !buildQueuedItems().length });
-    if (!fresh && options.slow) void fill();
-  }
-
-  /** 头一页每段话只有开头的，把最后几句取全：它在问人的那一句多半在结尾。取齐了一起换上，换一件就要整张重画一遍。
-   *  只换手上还在的那几件：等的工夫里换过记录，迟到的就没有地方放 */
-  async function fill(): Promise<void> {
-    const cut = held.filter((e) => e.type !== 'tool/result' && e.content.some((b) => b.type === 'text' && b.cut)).slice(-FILL);
-    const full = new Map((await Promise.all(cut.map(({ seq }) => datasource.readPage({ before: seq + 1, limit: 1 }, abort.signal)))).flatMap(({ events }) => events.map((e) => [e.seq, e] as const)));
-    if (disposed || !cut.some((e) => full.has(e.seq))) return;
-    held = held.map((e) => (cut.includes(e) && full.get(e.seq)) || e);
-    draw();
+    reader?.go();
   }
 
   /** defer：消息列表要自己挑时候接，读回来先放着，等它调 consumeOlder。手上收起来的先画，不用去问节点 */
@@ -659,6 +692,7 @@ export function createSeatSessions<Scope>(options: {
     ready = null;
     draw();
     patch({ historyLoadStatus: 'idle', hasMore: older() });
+    reader?.go();
     return true;
   }
 
@@ -989,6 +1023,10 @@ export function createSeatSessions<Scope>(options: {
       if (disposed) return;
       if (snapshot.getSnapshot().canImages !== can) patch({ canImages: can });
     },
+    /** 画着的几段话里没给全的 */
+    cuts: cuts as Observable<ReadonlyMap<string, CutText>>,
+    /** 没读到的那几段，他点了「再试一次」 */
+    readOn(seqs: readonly number[]): void { if (reader && !disposed) for (const seq of seqs) reader.again(seq); },
     /** 不等他去那台电脑上点「允许」了：那句不送，字留着 */
     giveUp: (): void => giveUp?.(),
     /** 没收下的那几句他拿回去了 */
@@ -1031,6 +1069,8 @@ export function createSeatSessions<Scope>(options: {
       if (disposed) return;
       disposed = true;
       abort.abort();
+      if (reader) reader.stop();
+      clearTimeout(gathering);
       for (const url of createdUrls.splice(0)) {
         try { URL.revokeObjectURL(url); } catch { /* ignore */ }
       }

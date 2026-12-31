@@ -16,8 +16,8 @@ export type RecallResult =
   | { ok: true; recalled: true; replayed?: boolean }
   | { ok: true; recalled: false; why: 'read' | 'gone' }
   | { ok: false; text: string; unavailable: boolean; unsure?: true; noRecall?: true; why?: string; code?: string };
-/** 一件事里的一块：说的话、它想的（text）、一次调用（id、name、arguments）；别的（图、文件）只写是哪一种。cut：太长，只给了开头 */
-export interface SessionBlock { type: string; text?: string; id?: string; name?: string; arguments?: string; cut?: boolean }
+/** 一件事里的一块：说的话、它想的（text）、一次调用（id、name、arguments）；别的（图、文件）只写是哪一种。cut：太长，只给了开头；total：一共多长（只给属主的「会话」页） */
+export interface SessionBlock { type: string; text?: string; id?: string; name?: string; arguments?: string; cut?: boolean; total?: number }
 /** 会话里的一件事（server/src/services/session-page.ts）。seq 是它在记录里的位置：越往后越大，不会变，不连着。from：这句话节点记的是哪种来历；speaker：节点写明了的是谁说的；call：是哪次调用的结果；
  *  steps：只要两边说的话时，这句后面又调了几个工具（只给属主）；files：它用「交付」交出来的文件，路径照它写的原样（只给属主的「会话」页） */
 export interface SessionEvent {
@@ -28,8 +28,8 @@ export interface SessionEvent {
 export interface SessionPage { events: SessionEvent[]; next?: number; anew?: boolean; now?: Doing; voice?: boolean; queued?: QueuedMessage[] }
 /** model、effort：在用哪个模型、想到哪一档，照那边的写法；旧版本不说 */
 export interface Doing { state: string; why?: string; model?: string; effort?: string }
-/** 读哪一段、多少件、每段话要多长；after：只要这一件以后的，和 before 不一起用；said：只要两边说的话 */
-export interface PageAsk { before?: number; after?: number; limit?: number; chars?: number; said?: boolean }
+/** 读哪一段、多少件、每段话要多长；after：只要这一件以后的，和 before 不一起用；said：只要两边说的话；skip：每段话从第几个字给起，和 before 一起用（只有「会话」页认） */
+export interface PageAsk { before?: number; after?: number; limit?: number; chars?: number; said?: boolean; skip?: number }
 /** unheard：那台不认他本人的话了，这句没发出去，再发就是代办；gone：照着发的那份草稿刚被收回、发过了，这句也没发出去；asleep：没叫醒它，从那台的 DSH 打开可能把整台拖停；answered：送到了，那台答的是这条命令现在办不了 */
 export type SessionProblem = { ok: false; text: string; unavailable: boolean; unheard?: true; gone?: true; asleep?: true; answered?: true };
 /** decision：照这句办了，它不进会话；queued：打进了它的窗口，它在忙，话排在它自己那里；resumed：这一轮停了，它马上接着看前面排着的话；requestId：实际发给节点的请求编号 */
@@ -131,11 +131,12 @@ function problem(status: number, body: Record<string, unknown> | null, writing =
 export const newerIn = ({ events, next, anew }: SessionPage, after: number | undefined): readonly SessionEvent[] | null =>
   (after !== undefined && !anew && next === undefined && events.every((e) => e.seq > after) ? events : null);
 /** 读一页的查询参数 */
-export function pageQuery(target: Record<string, string>, { before, after, limit = 20, chars = 4000, said }: PageAsk): URLSearchParams {
+export function pageQuery(target: Record<string, string>, { before, after, limit = 20, chars = 4000, said, skip }: PageAsk): URLSearchParams {
   const query = new URLSearchParams({ ...target, limit: String(limit), chars: String(chars) });
   if (before !== undefined) query.set('before', String(before));
   if (after !== undefined) query.set('after', String(after));
   if (said) query.set('steps', 'none');
+  if (skip !== undefined) query.set('skip', String(skip));
   return query;
 }
 /** 读到的一页。每件事的样子服务端逐项核过；这里只认得出是不是这种页（刚上线时，开着的旧页面会读到新写法，反过来也有） */

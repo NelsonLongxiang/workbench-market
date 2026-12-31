@@ -8,7 +8,7 @@
 import type { UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { fail, object, type JsonObject } from './node-delegate.ts';
 
-/** after：手上最新的是哪一件，只要它之后的；不和 before 一起用。skip：每段文字从第几个字给起，给的时候写明一共多长（total） */
+/** after：手上最新的是哪一件，只要它之后的；不和 before 一起用。skip：每段文字从第几个字给起 */
 export interface PageAsked { readonly before?: number; readonly after?: number; readonly limit?: number; readonly chars?: number; readonly skip?: number }
 
 /** 位置最大到这里：页面把一件事拆成几样画，每样再占一个编号，拆完还得是准确的整数 */
@@ -35,23 +35,23 @@ function speakerOf(raw: unknown): JsonObject | undefined {
   return { kind, name, ...(via === undefined || via === null ? {} : { via: (object(via) && label(via.name, 64)) || '' }) };
 }
 
-/** 文字、它想的、一次调用照写，最多要了多长就多长；图、文件这些只留是哪一种 */
-function blockOf(raw: unknown, chars: number, skip?: number): JsonObject | null {
+/** 文字、它想的、一次调用照写，最多要了多长就多长；图、文件这些只留是哪一种。sized：没给全的写明一共多长（total） */
+function blockOf(raw: unknown, chars: number, sized: boolean): JsonObject | null {
   const type = object(raw) ? label(raw.type, 40) : null;
   if (!object(raw) || !type) return null;
   const words = type === 'text' || type === 'reasoning' ? raw.text : type === 'tool-call' ? raw.arguments : '';
   if (typeof words !== 'string') return null;
-  const text = words.slice(0, chars), cut = { ...(raw.cut === true || words.length > chars ? { cut: true } : {}), ...(skip !== undefined && place(raw.total) ? { total: raw.total } : {}) };
+  const text = words.slice(0, chars), cut = { ...(raw.cut === true || words.length > chars ? { cut: true } : {}), ...(sized && place(raw.total) ? { total: raw.total } : {}) };
   if (type === 'text' || type === 'reasoning') return { type, text, ...cut };
   if (type !== 'tool-call') return { type };
   const id = label(raw.id, 300), name = label(raw.name, 200);
   return id && name ? { type, id, name, arguments: text, ...cut } : null;
 }
 
-function eventOf(raw: JsonObject, chars: number, skip?: number): JsonObject | null {
+function eventOf(raw: JsonObject, chars: number, sized: boolean): JsonObject | null {
   const data = object(raw.data) ? raw.data : {}, message = object(data.message) ? data.message : {};
   const content = raw.type === 'user/message' ? data.content : message.content;
-  const blocks = Array.isArray(content) && content.length <= MAX_BLOCKS ? content.map((block) => blockOf(block, chars, skip)) : [null];
+  const blocks = Array.isArray(content) && content.length <= MAX_BLOCKS ? content.map((block) => blockOf(block, chars, sized)) : [null];
   const call = raw.type === 'tool/result' ? label(message.toolCallId, 300) : undefined;
   if (call === null || blocks.includes(null)) return null;
   const source = raw.type === 'user/message' && object(data.source) ? data.source : {}, from = label(source.kind, 64), speaker = speakerOf(source.speaker);
@@ -144,7 +144,7 @@ function queuedOf(raw: unknown, chars: number): JsonObject[] | undefined {
 
 /** said：只要两边说的话。节点该照办，多给了也不交出去：看得到席位会话的不止属主。
  *  steps：节点只给说的话时，会写上每一句后面又调了几个工具；这个数、它此刻在不在干活、还在排着的几句，也只给属主。
- *  files：它交出来的文件也给，只给属主本人的会话页 */
+ *  files：它交出来的文件也给，没给全的字写明一共多长，只给属主本人的会话页 */
 export function sessionPage(answer: JsonObject, { before, chars = 500, skip }: PageAsked, { said = false, steps = false, files = false } = {}): UserResult<JsonObject> {
   const refused = fail(502, 'seat_session_node_response', '节点返回了无效会话页');
   const old = 'entries' in answer, page = old ? older(answer, before) : answer;
@@ -161,7 +161,7 @@ export function sessionPage(answer: JsonObject, { before, chars = 500, skip }: P
     }
     // 往后的节点多给出来的种类，这里还不认识：跳过它，不因为它打不开整个会话
     if (!TYPES.has(raw.type)) continue;
-    const event = eventOf(raw, chars, skip);
+    const event = eventOf(raw, chars, files || skip !== undefined);
     if (!event) return refused;
     if (said) {
       if (event.type === 'tool/result') continue;

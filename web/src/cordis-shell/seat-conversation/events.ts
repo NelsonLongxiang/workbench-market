@@ -9,6 +9,7 @@
  */
 import type { SessionBlock, SessionEvent } from '../../seat-session.ts';
 import { answered, saidIn, spoken, unanswered, wordsIn } from '../../sessions-view.ts';
+import { leftOf } from '../../whole-words.ts';
 
 export interface SeatSessionEvent {
   readonly type: string;
@@ -168,10 +169,17 @@ function toolCall({ id = '', name = '', arguments: args = '', cut }: SessionBloc
 /** 图、文件这些节点只说有一个，写成字 */
 const THINGS: Readonly<Record<string, string>> = { image: '图', file: '文件' };
 const thing = (type: string) => `（${THINGS[type] ?? type}）`;
-const short = (b: SessionBlock) => (b.text ?? '') + (b.cut ? '…' : '');
-const inputText = (e: SessionEvent) => [wordsIn(e), ...e.content.flatMap((b) => (b.type === 'text' ? [] : [thing(b.type)]))].filter(Boolean).join('\n') + (e.content.some((b) => b.cut) ? '…' : '');
+/** 没给全的末尾写「…」。会接着读全的（whole），两边说的话不写：底下另有一行写着还差多少（ChatParts.tsx 的 RestLine） */
+const short = (b: SessionBlock, whole = false) => (b.text ?? '') + (b.cut && !(whole && b.type === 'text') ? '…' : '');
+/** apart：另外画的那一种（图），不写成字 */
+const inputText = (e: SessionEvent, whole = false, apart?: string) => [wordsIn(e), ...e.content.flatMap((b) => (b.type === 'text' || b.type === apart ? [] : [thing(b.type)]))].filter(Boolean).join('\n') + (!whole && e.content.some((b) => b.cut) ? '…' : '');
+/** 人说的一句：照谁说的画。没人在说话的（系统塞的提示）是 null */
+const inputSaid = (e: SessionEvent, whole: boolean) => spoken(inputText(e, whole, 'image'), e.from, e.speaker);
+/** 会接着读全的，这一条里没给全的几段：画出来的字，和各差几个字 */
+export const cutTexts = (e: SessionEvent): (readonly [text: string, left: number | undefined])[] => (e.type === 'assistant/message'
+  ? e.content.flatMap((b) => (b.type === 'text' && b.cut ? [[b.text ?? '', leftOf({ ...e, content: [b] })] as const] : [])) : [[inputSaid(e, true)?.text ?? '', leftOf(e)]]);
 
-const answerBlock = (b: SessionBlock) => (b.type === 'text' || b.type === 'reasoning' ? { type: b.type, text: short(b) }
+const answerBlock = (b: SessionBlock, whole: boolean) => (b.type === 'text' || b.type === 'reasoning' ? { type: b.type, text: short(b, whole) }
   : b.type === 'tool-call' ? { type: b.type, ...toolCall(b) } : { type: 'text', text: thing(b.type) });
 /** 只有开头的结果分成两段写：命令成没成，卡片是看最后一行的退出码定的，没有那一行会当成成了；分成两段它就不下这个结论 */
 const resultBlocks = (b: SessionBlock) => (b.type === 'text' ? [b.text ?? '', ...(b.cut ? ['（太长，这里只有开头）'] : [])] : [thing(b.type)]).map((text) => ({ type: 'text', text }));
@@ -204,8 +212,8 @@ export function seqOfRow(key: string, sessionId: string): number | undefined {
   return Number.isSafeInteger(seq) ? seq : undefined;
 }
 
-/** 把手上的事件画成对话组件要的。没有变的那几件，每次给的是同一个对象：谁多出来了，比一比就知道 */
-export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], known: Known) => readonly SeatEventEntry[] {
+/** 把手上的事件画成对话组件要的。没有变的那几件，每次给的是同一个对象：谁多出来了，比一比就知道。whole：没给全的话会接着读全 */
+export function eventDrawer(sessionId: string, whole = false): (held: readonly SessionEvent[], known: Known) => readonly SeatEventEntry[] {
   /** 这件事的几样，和后面跟着的「这一步、这一轮完了」，分开记：完没完晚一点才知道，那时已经画着的不用重画 */
   const drawn = new WeakMap<SessionEvent, { how: string; entries: SeatEventEntry[] }>(), closed = new WeakMap<SessionEvent, { how: string; entries: SeatEventEntry[] }>();
   const kept = (at: typeof drawn, e: SessionEvent, given: object, make: () => SeatEventEntry[]) => {
@@ -232,7 +240,7 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
     // 一步不先说开始，往后接的时候消息列表认不出它在哪一步，那句答话就不画；几时开始的不知道，不给
     if (steps) put(1, 'step/start', { turn, step }, { time: undefined });
     if (e.type === 'assistant/message') {
-      const content = e.content.map(answerBlock).filter((_, i) => e.content[i].type !== 'tool-call' || calls.includes(i));
+      const content = e.content.map((b) => answerBlock(b, whole)).filter((_, i) => e.content[i].type !== 'tool-call' || calls.includes(i));
       // 上游按来源分段，要有后两样；市场不知道是哪个模型
       if (content.length) put(2, 'assistant/message', { turn, step, message: { id, role: 'assistant', content, source: { kind: 'model', provider: '', model: '' } }, stream: [] }, append);
       calls.forEach((i, n) => { const { id: callId, ...call } = toolCall(e.content[i]); put(3 + n, 'tool/call', { callId, ...call, turn, step }); });
@@ -244,8 +252,7 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
     } else {
       const imageBlocks = e.content.filter((b) => b.type === 'image');
       if (imageBlocks.length > 0) {
-        const text = [wordsIn(e), ...e.content.flatMap((b) => (b.type === 'text' || b.type === 'image' ? [] : [thing(b.type)]))].filter(Boolean).join('\n') + (e.content.some((b) => b.cut) ? '…' : '');
-        const said = spoken(text, e.from, e.speaker);
+        const text = inputText(e, false, 'image'), said = inputSaid(e, whole);
         const source = said ? { kind: 'user', who: said.who, origin: said.origin, rpcId } : { kind: noteLabel(text) };
         const textOut = said?.text ?? text;
         const images = imageBlocks.map((_, idx) => {
@@ -262,7 +269,7 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
         put(2, 'user/message', { id, role: 'user', content: [...(textOut ? [{ type: 'text', text: textOut }] : []), ...images], source, turn, ...(opens ? { step } : {}) }, append);
         if (said) put(3, QUIET, { turn });
       } else {
-        const text = inputText(e), said = spoken(text, e.from, e.speaker);
+        const text = inputText(e), said = inputSaid(e, whole);
         // 没人在说话的（系统塞的提示）不写来历：消息列表折成一行，点开看原文
         const source = said ? { kind: 'user', who: said.who, origin: said.origin, rpcId } : { kind: noteLabel(text) };
         put(2, 'user/message', { id, role: 'user', content: [{ type: 'text', text: said?.text ?? text }], source, turn, ...(opens ? { step } : {}) }, append);
@@ -283,7 +290,7 @@ export function eventDrawer(sessionId: string): (held: readonly SessionEvent[], 
       for (const e of from < 0 ? events : events.slice(0, from)) { drawn.delete(e); closed.delete(e); }
       if (from < 0) return [];
       if (idle) return kept(drawn, events[0], { notes: events.length }, () => [entry(events[0], 2, 'user/message',
-        { id: idOf(events[0]), role: 'user', content: [{ type: 'text', text: events.map(inputText).join('\n\n') }], source: { kind: events.map((e) => noteLabel(inputText(e))).find(Boolean) ?? (events.length > 1 ? `${events.length} 条` : '') } }, append)]);
+        { id: idOf(events[0]), role: 'user', content: [{ type: 'text', text: events.map((x) => inputText(x)).join('\n\n') }], source: { kind: events.map((e) => noteLabel(inputText(e))).find(Boolean) ?? (events.length > 1 ? `${events.length} 条` : '') } }, append)]);
       const last = events.at(-1)!, opening = events.findIndex((e) => !isInput(e)), turn = FIRST_TURN + n - zero;
       const kind = ends.get(last.seq) ?? (rest || n < turns.length - 1 ? endOf(last) : undefined);
       const time = events.reduce<number | undefined>((t, e) => e.time ?? t, undefined);

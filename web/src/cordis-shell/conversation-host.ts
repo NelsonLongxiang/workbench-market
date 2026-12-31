@@ -19,7 +19,7 @@ import { createSeatConversationDataSource, type ConversationDataSource } from '.
 import { constant, freshContext, given, plugin, putIcons, wording } from './dsh-plugins.ts';
 import { loadDshUiRenderer } from './dsh-ui-renderer-loader.ts';
 import './dsh-theme.css';
-import { AnswerText, copyPath, DraftLine, FILE_OFF_HINT, FileNoticeContext, FileNoticeToast, FileOpenContext, FoundText, ImageDraftTray, ImagePickButton, Left, LongText, ModelAfter, ModelLine, QueueLine, SayLine, TaskAnswer, Untimed, UserMessageImages, Who, type FileNotice, type FileWritten, type ModelSeat } from './seat-conversation/ChatParts.tsx';
+import { AnswerText, copyPath, CutContext, DraftLine, FILE_OFF_HINT, FileNoticeContext, FileNoticeToast, FileOpenContext, FoundText, ImageDraftTray, ImagePickButton, Left, LongText, ModelAfter, ModelLine, QueueLine, SayLine, TaskAnswer, Untimed, UserMessageImages, Who, type FileNotice, type FileWritten, type ModelSeat } from './seat-conversation/ChatParts.tsx';
 import { ChoiceLine, type Choose } from './seat-conversation/ChoiceCard.tsx';
 import type { Desk } from './seat-conversation/drafts.ts';
 import { fromHere, LEFT_ROW, QUIET_ROW, seqOfRow } from './seat-conversation/events.ts';
@@ -326,6 +326,17 @@ export async function mountConversation(container: HTMLElement, { id, name, data
       .filter((row) => row.getClientRects().length && row.getBoundingClientRect().top < far).map(rowId));
     return (e: SessionEvent) => gone.has(e.content.find((b) => b.type === 'tool-call')?.id ?? `${id}:${e.seq}`);
   };
+  /** 眼前露着的是哪几件；整张要重画了，没跟着最新一句的，正看着的那一句留在原来的高度 */
+  const eyes = {
+    near() {
+      const { top = 0, bottom = 0 } = container.querySelector('[data-conversation-scroll]')?.getBoundingClientRect() ?? {};
+      return new Set([...container.querySelectorAll<HTMLElement>('[data-chat-node-key]')].flatMap((row) => {
+        const at = row.getBoundingClientRect(), seq = at.height > 0 && at.bottom > top && at.top < bottom ? seqOfRow(row.dataset.chatNodeKey ?? '', id) : undefined;
+        return seq === undefined ? [] : [seq];
+      }));
+    },
+    steady() { if (!container.querySelector('[data-chat-following-tail]')) still.hold(true); },
+  };
   if (desk) for (const type of ['pointerdown', 'keydown', 'focusout']) container.addEventListener(type, (e) => {
     if ((e.target as Element).closest('[data-composer-input]')) typing = type !== 'focusout';
   }, { capture: true, signal: listening.signal });
@@ -348,7 +359,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
       apply(ctx: any) {
         for (const [name, value] of Object.entries(standIns(enter, openFile, models, stageImage))) ctx.provide(name, value);
         seat = createSeatSessions<unknown>({
-          sessionId: id, datasource, scope: ctx, sendMode, confirmStop, plan, goals, onTask, onChoice, slow, shelf, above,
+          sessionId: id, datasource, scope: ctx, sendMode, confirmStop, plan, goals, onTask, onChoice, slow, shelf, above, eyes,
           faces: models && { modelSelection: models.face }, canRecall, cannotRecall, onRecalled,
           canImages: !!imagesAllowed,
           resolveDraftImage: (receiptId) => stagedDrafts.get(receiptId),
@@ -391,6 +402,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
           keyedHooks: { workspaceAccess: () => constant(undefined) },
         });
         /** 只声明 `main`，把对话面板放进去；写着的文件点得开点不开，下面每一段正文和工具步骤都问它 */
+        const cuts = { cuts: seat!.cuts, readOn: seat!.readOn };
         const Frame = ({ renderSlot }: { renderSlot: (name: string, p: object, o: { entryKey: string }) => React.ReactNode }) => {
           const can = React.useSyncExternalStore(canFiles.subscribe, canFiles.getSnapshot);
           const notice = React.useSyncExternalStore(fileNotice.subscribe, fileNotice.getSnapshot);
@@ -412,11 +424,11 @@ export async function mountConversation(container: HTMLElement, { id, name, data
             obs.observe(rootEl, { childList: true, subtree: true });
             return () => obs.disconnect();
           }, [can]);
-          return React.createElement(FileOpenContext.Provider, { value: can ? tell : undefined },
+          return React.createElement(CutContext.Provider, { value: cuts }, React.createElement(FileOpenContext.Provider, { value: can ? tell : undefined },
             React.createElement(FileNoticeContext.Provider, { value: showFileNotice },
               React.createElement('div', { ref: frameRef, 'data-testid': 'seat-conversation-frame', 'data-files-off': can ? undefined : '1' },
                 renderSlot('main', {}, { entryKey: 'conversation' }),
-                React.createElement(FileNoticeToast, { notice, onClose: clearFileNotice }))));
+                React.createElement(FileNoticeToast, { notice, onClose: clearFileNotice })))));
         };
         ctx.slots.register({ name: 'root', children: { main: { kind: 'keyed', scope: 'root' } } }, Frame);
         /** 上游留好的插口；同一个口登记了两份，priority 小的那份画出来 */
@@ -512,7 +524,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     setFiles: (can) => { canFiles.set(can && !!onFile); if (can && onFile) clearFileNotice(); },
     setRecall: (can, cannot) => seat!.setRecall(can, cannot),
     setImages: (can) => { canImages.set(can); seat!.setImages(can); },
-    hold: still.hold,
+    hold: () => still.hold(),
     setUnsent: (why) => seat!.fail(why),
     state: seat!.binding.session,
     copy: writeClipboard,

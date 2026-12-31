@@ -73,7 +73,7 @@ const shown = (seq, role, text) => ({ type: role + '/message', seq, content: [{ 
 const inner = '合成-只有属主能看的过程';
 const everything = [
   spoke(0, 'user', line),
-  { type: 'assistant/message', seq: 1, data: { message: { role: 'assistant', content: [{ type: 'reasoning', text: inner }, { type: 'text', text: '我去读一下' }, { type: 'tool-call', id: 'call-1', name: 'read', arguments: JSON.stringify({ path: inner }) }] } } },
+  { type: 'assistant/message', seq: 1, data: { message: { role: 'assistant', content: [{ type: 'reasoning', text: inner }, { type: 'text', text: '我去读一下', cut: true, total: 9000 }, { type: 'tool-call', id: 'call-1', name: 'read', arguments: JSON.stringify({ path: inner }) }] } } },
   { type: 'tool/result', seq: 2, data: { message: { role: 'tool', toolCallId: 'call-1', content: [{ type: 'text', text: inner }] } } },
   { type: 'assistant/message', seq: 3, data: { message: { role: 'assistant', content: [{ type: 'tool-call', id: 'call-2', name: 'bash', arguments: JSON.stringify({ command: inner }) }] } } },
   { type: 'tool/result', seq: 4, data: { message: { role: 'tool', toolCallId: 'call-2', isError: true, content: [{ type: 'text', text: inner }] } } },
@@ -446,7 +446,7 @@ try {
         for (const viewer of [SESSIONS.alpha, SESSIONS.beta]) {
           const got = await read(viewer, {});
           assert.equal(got.status, 200);
-          assert.deepEqual(got.json, { ok: true, events: [shown(0, 'user', line), shown(1, 'assistant', '我去读一下'), shown(6, 'assistant', '读完了')] });
+          assert.deepEqual(got.json, { ok: true, events: [shown(0, 'user', line), { ...shown(1, 'assistant', ''), content: [{ type: 'text', text: '我去读一下', cut: true }] }, shown(6, 'assistant', '读完了')] }, '一共多长只写给属主的会话页');
           assert(!JSON.stringify(got.json).includes(inner));
           assert(!JSON.stringify(got.json).includes('steps'));
         }

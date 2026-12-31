@@ -36,7 +36,7 @@ const PAGE = { next: 700, events: [
 const SHOWN = { ok: true, voice: false, next: 700, events: [
   { type: 'user/message', seq: 700, time: 1_790_000_000_000, from: 'user', content: [words(twoLines(asked)), { type: 'image' }] },
   { type: 'assistant/message', seq: 1500, time: 1_790_000_001_000, content: [{ type: 'reasoning', text: '合成想法' }, words(said), { type: 'tool-call', id: 'call-1', name: 'bash', arguments: '{"command":"ls"}' }] },
-  { type: 'tool/result', seq: 4_000_000_000, call: 'call-1', failed: true, content: [words('长'.repeat(30), { cut: true })] },
+  { type: 'tool/result', seq: 4_000_000_000, call: 'call-1', failed: true, content: [words('长'.repeat(30), { cut: true, total: 9000 })] },
 ] };
 
 /** 真的节点怎么从一段话中间给起（A2A-NET 0.8.34 的 cutBlock）：从第 skip 个字起给 chars 个，写明一共多长，后面还有的写 cut */
@@ -902,6 +902,32 @@ try {
     for (const bad of ['&after=x', '&after=-1', '&after=', '&after=1.5', '&after=' + 2 ** 43, '&after=5&before=9']) assert.equal((await read(bad)).status, 400, bad);
     assert.equal(heard(), before); one.page = PAGE;
     assert.equal((await srv.call('GET', at('peer_02', session, '&after=5'), owner)).json.events.length, 2, '旧版本的不认，照旧给整页');
+  });
+
+  await check('长话一段一段读全：从第几个字起照原样递给节点，给回那一段、一共多长、后面还有没有，拼起来一个字不差；单给它、写错的一个都不问那台；不是属主的一段都拿不到', async () => {
+    const text = '长'.repeat(3_999) + '🙂' + Array.from({ length: 1_200 }, (_, i) => `| ${i} | 合成读数 |`).join('\n'), it = (seq, ...content) => ({ type: 'assistant/message', seq, time: 1_790_000_001_000, data: { message: { role: 'assistant', content } } });
+    const read = (more, opts = owner) => srv.call('GET', at('peer_01', session, more), opts), seen = one.requests.length;
+    one.deep = [it(10, words('更早的')), it(20, { type: 'reasoning', text: '合成想法' }, words(text)), it(30, words('没写全', { cut: true, total: '很多' }), words('也没写全', { cut: true, total: -1 }))];
+    const [, { content: head }, { content: odd }] = (await read('&chars=4000')).json.events;
+    assert.deepEqual(head, [{ type: 'reasoning', text: '合成想法' }, words(text.slice(0, 4_000), { cut: true, total: text.length })], '头一页就写明一共多长');
+    assert.deepEqual(odd, [words('没写全', { cut: true }), words('也没写全', { cut: true })], '写得不像样的不照抄');
+    let whole = '';
+    for (let more = true; more;) {
+      const { status, json } = await read(`&before=21&limit=1&chars=4000&skip=${whole.length}`), [note, part, ...rest] = json.events[0].content;
+      assert.deepEqual([status, json.events.length, json.events[0].seq, rest, note.total, part.total, one.requests.at(-1).query.skip], [200, 1, 20, [], 4, text.length, String(whole.length)]);
+      whole += part.text; more = !!part.cut;
+    }
+    assert.ok(whole === text, '拼起来一个字不差');
+    assert.equal(one.requests.slice(seen).filter((r) => r.path.endsWith('/user/session')).length, 1 + Math.ceil(text.length / 4_000));
+    const before = heard();
+    for (const bad of ['&skip=4000', '&after=5&skip=4000', '&before=21&skip=x', '&before=21&skip=-1', '&before=21&skip=1.5', '&before=21&skip=' + 2 ** 43]) assert.equal((await read(bad)).status, 400, bad);
+    assert.equal((await read('&skip=4000')).json.code, 'skip_invalid');
+    for (const [status, opts] of [[401, {}], [401, { headers: { 'x-admin-token': ADMIN } }], [403, { viewer: SESSIONS.alpha }], [403, { viewer: SESSIONS.beta, headers: { 'x-admin-token': ADMIN } }]]) {
+      const r = await read('&before=21&limit=1&skip=4000', opts);
+      assert.deepEqual([r.status, r.text.includes('合成读数')], [status, false]);
+    }
+    assert.equal(heard(), before, '一个都没去问那台');
+    one.deep = undefined;
   });
 
   // —— 从网页上开会话、把关掉的接着用、批它动手前问的那一步、答它问的几题 ——

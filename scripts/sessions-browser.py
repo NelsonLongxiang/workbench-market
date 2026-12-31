@@ -882,7 +882,7 @@ def walk(p):
     pg = page(cfg['owner'], clock=True); mute, box, out = pg.get_by_test_id('session-mute'), pg.locator('[data-composer-input]'), pg.locator('[data-composer-card] [aria-label*=发送]:visible'); line, unsent, receipt = part('confirm'), part('send-error'), part('receipt'); took = []
     pg.on('request', lambda r: '/messages?' in r.url and '%3Ac4&' in r.url and 'limit=100' not in r.url and took.append(re.sub('.*%3Ac4&', '', r.url))); acts = []; pg.on('request', lambda r: r.method == 'POST' and r.url.endswith('/api/node-sessions/messages') and acts.append(json.loads(r.post_data)['action']))
     pg.goto(M + '/sessions?s=' + urllib.request.quote(FAR)); said(pg).first.wait_for(); whole = until(pg, lambda: END in said(pg).last.inner_text())
-    check('先要少一点，长的那几句随后取全，停在最后一句上', whole and at_end(pg) and took[0] == 'limit=40&chars=2000' and len(took) == 2 and re.fullmatch(r'limit=1&chars=4000&before=\d+', took[1]) is not None, [whole, at_end(pg), took, said(pg).last.inner_text()[-60:]])
+    check('先要少一点，长的那几句随后从断的地方接着取全，停在最后一句上', whole and at_end(pg) and took[0] == 'limit=40&chars=2000' and len(took) == 2 and re.fullmatch(r'limit=1&chars=4000&before=\d+&skip=2000', took[1]) is not None, [whole, at_end(pg), took, said(pg).last.inner_text()[-60:]])
     def listed_as(**more): ctl(ahead=pg.evaluate('Date.now()') - round(time.time() * 1000), row=['甲', FAR, more], heard=True); ctl(ahead=0); pg.clock.fast_forward(31_000); pg.wait_for_timeout(500)
     told = [mute.inner_text()]
     for why in ('window', 'exited', 'access', None):  # 窗口关掉了的，清单和对话两处一起变

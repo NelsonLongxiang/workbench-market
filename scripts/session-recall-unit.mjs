@@ -560,6 +560,25 @@ function restingWindow(rows, { deliver = [], send } = {}) {
   };
 }
 
+await test('那台这一回没报排着的：上一回那份不留着。看到了的收起来，还没看到的照自己记的列着；别人的、窗口里打的跟着没有了', async () => {
+  const user = (seq, text) => ({ type: 'user/message', seq, content: [{ type: 'text', text }] }), row = (said, text, more) => ({ said, text, at: 1_790_000_000_000, mine: true, ...more });
+  const first = [user(1, '开头')], one = [...first, user(2, '第 11 张先核。')], both = [...one, user(3, '第 12 张也核。')], held = [row('a', '第 11 张先核。'), row('b', '第 12 张也核。')];
+  for (const recalls of [true, false]) {
+    let page;
+    const svc = createSeatSessions({ sessionId: `gone-${recalls}`, scope: {}, canRecall: recalls, datasource: { readPage: async ({ after }) => ({ ...page, events: page.events.filter((e) => after === undefined || e.seq > after) }), send: async () => ({ ok: true, data: 'ok' }), stop: async () => ({ ok: true, data: 'ok' }) } });
+    svc.setStanding({ running: true, stopped: false, asked: Date.now(), typed: true });
+    // 市场自己画的那份，和没有撤回的旧程序交给上游画的那份，合起来就是他看到的
+    const list = async (next) => { page = next; await svc.refresh(true); await new Promise((r) => setTimeout(r, 25)); const { queuedItems, pendingSubmissions } = svc.binding.session.getSnapshot(); return [...queuedItems.map((x) => x.requestId ?? x.kind), ...pendingSubmissions.map((x) => x.requestId)]; };
+    assert.deepEqual(await list({ events: first, queued: [...held, { at: 1_790_000_000_500, by: 'other' }, { said: 'z', at: 1_790_000_000_600 }] }), ['a', 'b', 'other', 'z']);
+    assert.deepEqual(await list({ events: one }), ['b'], '还没看到的那一句不能跟着没了');
+    assert.deepEqual(await list({ events: both }), []);
+    // 市场正送着的那一眼添上去的，下一回没有了就是没有了
+    assert.deepEqual(await list({ events: both, queued: [row('a', '第 11 张先核。', { going: true })] }), ['a']);
+    assert.deepEqual(await list({ events: both }), []);
+    svc.dispose();
+  }
+});
+
 await test('窗口空着，没自动送的那几句：写着为什么；点「还要」只报编号、算他亲手点的；进去了就没有了，没进去的写接下来怎样；连点两下只送一次', async () => {
   const w = restingWindow([{ said: 'k-1', text: '孔距都照总图来', kept: 'old' }, { said: 'k-2', text: '改完列给我', kept: 'browser' }, { said: 'k-3', text: '再核一遍', why: 'draft' }],
     { deliver: [{ put: 'in' }, { put: 'kept', why: 'silent' }, { text: '没有再等，这句还排着。' }, { put: 'back' }] });

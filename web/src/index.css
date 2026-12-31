@@ -1574,6 +1574,10 @@ body .wm-dsh-conversation [data-chat-flow] [data-clock] { opacity: 1; gap: var(-
 .wm-dsh-conversation [data-context-injection-body] { max-height: 40vh; font: 400 var(--wm-font-size-caption) / var(--wm-line-height-caption) var(--wm-font-sans); }
 .wm-chat-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .wm-chat-more { display: block; min-width: 32px; min-height: 32px; margin: 0 calc(-1 * var(--wm-space-2)) calc(-1 * var(--wm-space-1)); padding: 0 var(--wm-space-2); border: 0; background: none; color: var(--wm-color-primary); cursor: pointer; font: inherit; font-size: var(--wm-font-size-body-sm); }
+/* 一段话没给全：后面还有多少字、正在读；没读到的，「再试一次」挨着写。有没有按钮都是这么高，换来换去底下不跳 */
+.wm-chat-rest { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--wm-space-2); min-height: 32px; margin: var(--wm-space-1) 0 0; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body-sm); }
+.wm-chat-rest[data-missed] { color: var(--wm-color-warning-text); }
+.wm-chat-rest > .wm-chat-more { margin: 0; }
 /* 表：官方把四列以上的照原宽摆，右边几列要移上去、横着滚才看得见。这里都压进这一栏，每列自己换行；实在放不下的，横滚条一直在。旁边打开的 md 也一样 */
 body :is(.wm-dsh-conversation [data-chat-flow], .wm-fp-host [data-document-markdown]) .md-table-wide { overflow-x: auto; width: auto; max-width: 100%; margin-left: 0; padding: 0; }
 body :is(.wm-dsh-conversation [data-chat-flow], .wm-fp-host [data-document-markdown]) .md-table-wide > table { width: 100%; max-width: none; }

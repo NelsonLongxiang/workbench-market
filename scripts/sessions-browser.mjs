@@ -150,16 +150,16 @@ const rowsOf = (name) => (name === '乙' ? LISTS.乙 : [...LISTS[name], ...(mac 
 /** 算有人在说话的来历；别的是宿主自己塞的提示 */
 const SPEAKS = new Set(['user', 'user-question-reply', 'a2a-owner-proxy', 'a2a-relay', 'peer', 'schedule']);
 /** 新版节点的一页：一件事一条，从末尾往前数；steps=none 只要两边说的话，每句写着下一句以前又调了几个工具。
- *  after 是只要这一件以后的：中间隔着一整页的、记录换过的，照旧给一整页 */
-function eventsPage(all, { limit, chars, before = Infinity, after, steps }) {
+ *  after 是只要这一件以后的：中间隔着一整页的、记录换过的，照旧给一整页。长的只给 chars 个字、写明一共多长（total）；skip 是从第几个字给起，每段都写 */
+function eventsPage(all, { limit, chars, before = Infinity, after, steps, skip }) {
   const spoke = (e) => e.type !== 'tool/result' && (!!words(e) || (e.type === 'user/message' && (e.data.content ?? []).some((b) => b.type === 'image'))) && SPEAKS.has(e.data.source?.kind ?? 'user');
-  const cut = (b) => { const k = b.arguments === undefined ? 'text' : 'arguments'; return b[k]?.length > chars ? { ...b, [k]: b[k].slice(0, chars), cut: true } : b; };
+  const from = Number(skip ?? 0), cut = (b) => { const k = b.arguments === undefined ? 'text' : 'arguments', n = b[k]?.length; return n === undefined || (skip === undefined && n <= chars) ? b : { ...b, [k]: b[k].slice(from, from + chars), ...(skip === undefined ? {} : { skip: from }), total: n, ...(from + chars < n ? { cut: true } : {}) }; };
   const upTo = all.filter((e) => e.seq < before && (steps !== 'none' || spoke(e))), page = upTo.slice(-limit);
   const did = (e) => all.filter((x) => x.seq >= e.seq && x.seq < (upTo[upTo.indexOf(e) + 1]?.seq ?? before)).flatMap((x) => x.data.message?.content ?? []).filter((b) => b.type === 'tool-call').length;
   const next = page.length < upTo.length ? page[0].seq : undefined, events = page.map((e) => {
     if (e.data.files) return e;
-    const from = e.data.message ?? e.data, content = from.content.filter((b) => steps !== 'none' || b.type === 'text' || b.type === 'image').map(cut);
-    return { ...e, ...(steps === 'none' && did(e) ? { steps: did(e) } : {}), data: e.data.message ? { message: { ...from, content } } : { ...from, content } };
+    const told = e.data.message ?? e.data, content = told.content.filter((b) => steps !== 'none' || b.type === 'text' || b.type === 'image').map(cut);
+    return { ...e, ...(steps === 'none' && did(e) ? { steps: did(e) } : {}), data: e.data.message ? { message: { ...told, content } } : { ...told, content } };
   });
   const whole = { format: 'events', ...(next === undefined ? {} : { next }), events }, at = events.findIndex((e) => e.seq === Number(after));
   if (after === undefined || (next ?? 0) > Number(after)) return whole;
@@ -173,6 +173,8 @@ function wordsPage(all, { limit, lines, before }) {
 /** 没应答的节点；读不到的会话；停在提问里、先排着的话；节点的钟比真的快多少（页面的钟往前拨时一起拨） */
 const down = new Set(), mute = new Set(), held = new Map(), late = new Map();
 let ahead = 0;
+/** 长话从中间接着读的那几次：过几毫秒才答；down 是一次都读不成 */
+let rest = 0;
 /** 甲节点还认不认他本人的话；哪几个会话有停着的目标；哪几个叫不醒、那台说的是为什么（空的是没说，旧版本都不说） */
 let heeds = true, pairVoice;
 const goals = new Set(), asleep = new Map();
@@ -521,8 +523,9 @@ const answers = (name) => ({
   },
   '/__dsh_a2a/user/sessions': () => (hear(), down.has(name) ? [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }]
     : [200, { ok: true, count: 0, truncated: false, sessions: rowsOf(name).filter((s) => !onlyChats || s.id.endsWith(chatId)), machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(machineStatsByNode[name] ? { machineStats: machineStatsByNode[name] } : {}), ...(name === '甲' && tells.size ? { outside: { total: unjoined.length, goals: unjoined } } : {}), ...(name === '甲' && clicks ? { clicks } : {}) }]),
-  '/__dsh_a2a/user/session': ({ query }) => {
-    if (down.has(name) || mute.has(query.id)) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
+  '/__dsh_a2a/user/session': async ({ query }) => {
+    if (query.skip !== undefined && rest > 0) await new Promise((yes) => { setTimeout(yes, rest); });
+    if (down.has(name) || mute.has(query.id) || (query.skip !== undefined && rest === 'down')) return [500, { ok: false, code: 'fixture-down', error: 'node is restarting' }];
     const row = rowsOf(name).find((s) => s.id === query.id);
     const list = held.get(query.id) ?? [];
     const legacy = legacyQueued.get(query.id);
@@ -581,7 +584,7 @@ Object.assign(nodes.甲, { version: '0.8.30', pairs: onAsk, front: itsPage }); n
 /** 浏览器脚本用的口子：{ down, up, mute: 会话号, unmute: 会话号, say: [会话号, 谁（it、they、back、gave）, 话、哪次调用或者交出来的文件, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
  *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）；目标的 objective 是它的原话，行上不写，问了才答, outside: [[会话号, 名字, 目标], …] 它没入网的, clicks: 甲节点上等他点「允许」的几条（null 是那台还说不出来）, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）, away: 列不列别的机器报上来、内容要现取的那个（写成几样的，照着改它那一行）,
  *  live: [会话号, 这会儿在做什么] 比清单新的（空的照清单）, heard: 办公室那台刚报过, allow: 那台弹出的框，他点了允许没有, windows: [接下来几句往窗口里打，那台怎么答] 不能打的原因、silent 没应答、lost 打进去了答复没回来、gone 排着的后来没了、click 那个窗口先扣着等人点收, hint: 空着的窗口框里摆不摆灰字建议（摆着的，排着送的话那台一直不打）,
- *  halts: [[状态码, 答复, 过几毫秒才答], …] 接下来几次停别的电脑上的一轮，那台怎么答,
+ *  halts: [[状态码, 答复, 过几毫秒才答], …] 接下来几次停别的电脑上的一轮，那台怎么答, rest: 长话从中间接着读的那几次过几毫秒才答（down 是一次都读不成，0 是照常）,
  *  opening: 甲节点上能从网页开在哪（照 GET …/user/session/open 的写法，null 是那台还是旧版）, misses: 接下来几次开会话、批一步怎么不成, lag: 开好了、别的电脑上的目标变了、没送进去的话撤回了，过几毫秒清单才报出来,
  *  files: { 全路径: 怎么给 } 会话的文件，写成 null 的拿走；给过一次，甲节点自己的会话就都写着能看文件,
  *  asks: 甲节点给委托，是等他在那台自己的页面上点（true），还是一要就给, uses: [会话号, 用着哪个] 在它自己那边换过（空的是没选过）, refusals: 接下来几次换模型、重置那台怎么不成,
@@ -594,6 +597,7 @@ const ctl = createServer(async (req, res) => {
   for await (const c of req) text += c;
   const ask = JSON.parse(text || '{}');
   ahead = ask.ahead ?? ahead;
+  rest = ask.rest ?? rest;
   if (ask.down) down.add(ask.down);
   if (ask.up) down.delete(ask.up);
   if (ask.mute) mute.add(numbered(ask.mute));
