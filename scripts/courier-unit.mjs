@@ -135,6 +135,7 @@ await test('整个页面只有一个在送：再起一个，前一个就停；�
   await pass(4 * SECOND);
   const b = door([row('c2', 'x')]), stopB = startCourier(b);
   await pass(4 * SECOND); assert.deepEqual([a.gave.length, b.gave.length, heard], [1, 1, ['peer_a c2']]);
+  await pass(15 * SECOND); assert.deepEqual([a.asked.length, a.gave.length], [1, 1], '前一个不再来问');
   stopA(); hurry('peer_a', 'c2'); b.rows = [row('c2', 'z')]; await pass(SECOND); assert.equal(b.gave.length, 2, '前一个的「停」不碍着后来的');
   off(); b.rows = [row('c2', 'w')]; hurry('peer_a', 'c2'); await pass(SECOND); assert.deepEqual([b.gave.length, heard.length], [3, 2]);
   stopB(); hurry('peer_a', 'c2'); await pass(MINUTE); assert.equal(b.gave.length, 3);

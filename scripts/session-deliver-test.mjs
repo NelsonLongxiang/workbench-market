@@ -110,7 +110,7 @@ try {
   const calls = (w, what) => node.requests.filter((r) => r.path === P + what && (r.body?.id ?? r.query.id) === w.id);
   /** 真去打过的：几次、用的几个编号 */
   const tries = (w) => { const sent = calls(w, '/prompt').filter((r) => r.body.mode === 'steer'); return [sent.length, new Set(sent.map((r) => r.body.request_id)).size]; };
-  const held = async (w, from = his) => (await from.go('GET', '/api/node-sessions/held')).json.held.find((x) => x.session === w.id)?.said;
+  const held = async (w, from = his) => (await from.go('GET', '/api/node-sessions/held')).json.held?.find((x) => x.session === w.id)?.said;
   const seen = async (w, from = his) => (await from.go('GET', `${URL_}?node=peer_01&session=${encodeURIComponent(w.id)}&steps=none`)).json.queued;
   const row = (said) => srv.db.prepare('SELECT * FROM session_owner_says WHERE request_id = ?').get(said);
   const set = (said, what) => { for (const [k, v] of Object.entries(what)) srv.db.prepare(`UPDATE session_owner_says SET ${k} = ? WHERE request_id = ?`).run(v, said); };
@@ -163,7 +163,7 @@ try {
     await speak(win(), '另一个浏览器先说过话', { from: other });
     assert.deepEqual([await held(w, other), await held(w, browser())], [undefined, undefined]);
     for (const from of [other, browser()]) { const got = await put(w, said, { from }); assert.deepEqual([got.put, got.why], ['kept', 'browser']); }
-    assert.deepEqual([(await seen(w, other))[0].kept, (await seen(w))[0].kept, calls(w, '/recall').length, w.typed], ['browser', undefined, 0, []]);
+    assert.deepEqual([(await seen(w, other))[0]?.kept, (await seen(w))[0]?.kept, calls(w, '/recall').length, w.typed], ['browser', undefined, 0, []]);
     assert.deepEqual([(await put(w, said, { from: other, own: true })).put, w.typed], ['in', [WORDS]]);
   });
 
@@ -222,7 +222,7 @@ try {
   await check('说过半天的不自动送，写明隔太久；他点了「还要」就送', async () => {
     const [w, said] = await waiting();
     set(said, { created_at: Date.now() - 13 * HOUR });
-    assert.deepEqual([await held(w), (await put(w, said)).why, (await seen(w))[0].kept, calls(w, '/recall').length], [undefined, 'old', 'old', 0]);
+    assert.deepEqual([await held(w), (await put(w, said)).why, (await seen(w))[0]?.kept, calls(w, '/recall').length], [undefined, 'old', 'old', 0]);
     assert.deepEqual([(await put(w, said, { own: true })).put, w.typed], ['in', [WORDS]]);
     const [v, next] = await waiting();
     set(next, { created_at: Date.now() - 11 * HOUR });
@@ -236,7 +236,7 @@ try {
     assert.deepEqual([(await put(w, said)).why, w.typed], ['recalled', []]);
     const [v, next] = await waiting({ script: { recall: ['silent'] } });
     assert.equal((await recall(v, next)).status, 504);
-    assert.deepEqual([await held(v), (await put(v, next)).why, (await seen(v))[0].kept, v.typed], [undefined, 'recalled', 'recalled', []]);
+    assert.deepEqual([await held(v), (await put(v, next)).why, (await seen(v))[0]?.kept, v.typed], [undefined, 'recalled', 'recalled', []]);
     assert.deepEqual([(await put(v, next, { own: true })).put, v.typed], ['in', [WORDS]], '反悔了，点「还要」照送');
   });
 
@@ -255,7 +255,7 @@ try {
   await check('他停过那一轮：在页面上停的、在窗口里打断的，那以前排着的都不自动送', async () => {
     const w = win({ now: { state: 'working' } }), said = await speak(w);
     assert.equal((await his.go('POST', URL_, { node: 'peer_01', session: w.id, action: 'stop', request_id: 'stop-1' })).status, 200);
-    assert.deepEqual([await held(w), (await put(w, said)).why, (await seen(w))[0].kept, w.typed], [undefined, 'stopped', 'stopped', []]);
+    assert.deepEqual([await held(w), (await put(w, said)).why, (await seen(w))[0]?.kept, w.typed], [undefined, 'stopped', 'stopped', []]);
     assert.deepEqual([(await put(w, said, { own: true })).put, w.typed], ['in', [WORDS]]);
     const [v, next] = await waiting();
     v.events.push(say('[Request interrupted by user]', { time: Date.now() + 5 }));
@@ -353,7 +353,7 @@ try {
   await check('带图的不自动送，点「还要」也不送：图撤回来就没了', async () => {
     const w = win({ now: { state: 'working' } }), said = await speak(w, '合成：看这张图', { images: ['a'.repeat(32)] });
     w.now = { state: 'idle' };
-    assert.deepEqual([await held(w), (await put(w, said)).why, (await put(w, said, { own: true })).why, (await seen(w))[0].kept, w.queue.length, w.typed], [undefined, 'images', 'images', 'images', 1, []]);
+    assert.deepEqual([await held(w), (await put(w, said)).why, (await put(w, said, { own: true })).why, (await seen(w))[0]?.kept, w.queue.length, w.typed], [undefined, 'images', 'images', 'images', 1, []]);
   });
 
   await check('DSH 自己的会话、Codex、Pi Web 的不归市场送', async () => {
@@ -392,6 +392,11 @@ try {
     u.queue.length = 0; set(gone, { created_at: Date.now() - 2 * 60_000 }); set(old, { created_at: Date.now() - 13 * HOUR });
     await speak(u, '当场打', { action: 'steer' }); await speak(t, '当场打', { action: 'steer' });
     assert.deepEqual([u.typed, t.typed], [['当场打'], ['当场打']]);
+    // 他点的是插话，那个窗口不收字：照实说，不替他改成排着
+    const [s, went] = await waiting({ script: { say: ['', refuse(409, 'window', { why: 'draft' })] } });
+    s.queue.length = 0; set(went, { created_at: Date.now() - 2 * 60_000 });
+    const r = await his.go('POST', URL_, { node: 'peer_01', session: s.id, action: 'steer', text: '当场打', request_id: 'say-' + randomUUID(), own: true });
+    assert.deepEqual([r.status, r.json.code, calls(s, '/prompt').map((x) => x.body.mode)], [409, 'window', ['queue', 'steer']]);
   });
 
   await check('那台不再认他本人的授权：说明白，不送', async () => {

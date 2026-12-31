@@ -33,12 +33,14 @@ def walk(p):
     b = p.chromium.launch(); outside = []; every = []
     def browser(who='owner', w=1366, h=768):
         """一个浏览器：第一次说话时市场给它一个编号，里面的几个标签页共用"""
-        ctx = b.new_context(viewport={'width': w, 'height': h}, locale='zh-CN', timezone_id='Asia/Shanghai')
+        ctx = b.new_context(viewport={'width': w, 'height': h}, locale='zh-CN', timezone_id='Asia/Shanghai'); ctx.clock.install()   # 钟是一个浏览器一只，几个标签页共用
         ctx.add_cookies([{'name': 'session_id', 'value': cfg[who], 'url': M}])
         ctx.route('**/*', lambda r: r.continue_() if r.request.url.startswith((M + '/', 'data:', 'blob:')) else (outside.append(r.request.url), r.abort()))
+        ctx.flying = set(); ctx.on('request', lambda r: '/api/node-sessions' in r.url and ctx.flying.add(r))
+        for over in ('requestfinished', 'requestfailed'): ctx.on(over, lambda r: ctx.flying.discard(r))
         return ctx
     def tab(ctx):
-        pg = ctx.new_page(); pg.clock.install(); pg.errors = []; pg.asked = []; every.append(pg); pg.on('pageerror', lambda e: pg.errors.append(str(e)))
+        pg = ctx.new_page(); pg.flying = ctx.flying; pg.errors = []; pg.asked = []; every.append(pg); pg.on('pageerror', lambda e: pg.errors.append(str(e)))
         pg.on('request', lambda r: pg.asked.append(r.url) if r.url.endswith('/api/node-sessions/held') else None); return pg
     T = lambda pg, name: pg.get_by_test_id(name)
     texts = lambda pg, name: [' '.join(t.split()) for t in T(pg, name).all_inner_texts()]
@@ -50,6 +52,8 @@ def walk(p):
     typed = lambda pg: pg.locator('[data-composer-input]').first.inner_text().strip()
     notice = lambda pg: texts(pg, 'seat-conversation-recall-status')
     talk = lambda pg: [' '.join(t.split()) for t in pg.locator('[data-chat-flow-kind=user]').all_inner_texts()]
+    # 对话里的几句，按先后；每一句前后还写着哪来的、几点
+    inside = lambda pg, *lines: [text for t in talk(pg) for text in lines if text in t]
     dock = lambda pg: ' '.join(pg.locator('[data-composer-seat]').first.inner_text().split())
     told = lambda: [(g['path'].rsplit('/', 1)[1], g['body']) for g in ctl()['got'] if g['body']['id'] == ID and g['path'].endswith(('/prompt', '/recall'))]
     went = lambda n=0: [x['text'] for what, x in told()[n:] if what == 'prompt' and x['mode'] == 'steer']   # 当场打进去的，按先后
@@ -58,6 +62,7 @@ def walk(p):
     def opened(pg): pg.goto(M + '/sessions?s=' + urllib.parse.quote(ID)); pg.locator('[data-chat-flow-kind=user], [data-chat-flow-kind=assistant-step]').first.wait_for()
     def report(pg, state='working', **more):
         """那台又报了一回：清单上这一行、窗口读到的它在做什么，一起变。页面的钟拨过半分钟"""
+        until(pg, lambda: not pg.flying); pg.wait_for_timeout(60)   # 读到一半就拨钟，那一回不会提前，要等满几秒
         at = pg.evaluate('Date.now()') + 31_000
         ctl(ahead=at - now(), live=[ID, {'state': state}], row=['甲', ID, {'machine': {'id': 'm-office', 'name': WHERE, 'seenAt': iso(at)}, 'mtimeMs': at - 2_000, 'state': state, 'why': None, 'mute': None, 'cannot': None, 'can': CAN, 'queued': None, **more}])
         pg.clock.fast_forward(31_000); pg.wait_for_timeout(300)
@@ -82,18 +87,18 @@ def walk(p):
     check('他在首页，它空下来了：先说的那一句自己进去，先撤回再当场打，原文一字不差；它在忙的时候一个请求都没有', first and quiet == [] and mid == [('recall', None, None), ('prompt', 'steer', ONE)], [quiet, mid])
     report(pg); report(pg, 'idle'); both = until(pg, lambda: went(n) == [ONE, TWO]); report(pg); report(pg, 'idle'); pg.wait_for_timeout(600)
     check('它做完这一句，后说的接着进去；都只进去一次', both and went(n) == [ONE, TWO], [(what, x.get('mode'), x.get('text')) for what, x in told()[n:]])
-    opened(pg); until(pg, lambda: len(talk(pg)) >= 2); check('回到会话页：两句都在对话里，上面不再列着', [t for t in talk(pg) if t in (ONE, TWO)] == [ONE, TWO] and lined(pg) == [], [talk(pg), lined(pg)])
+    opened(pg); until(pg, lambda: len(talk(pg)) >= 2); check('回到会话页：两句都在对话里，上面不再列着', inside(pg, ONE, TWO) == [ONE, TWO] and lined(pg) == [], [talk(pg), lined(pg)])
 
     # —— 开着那个会话看 ——
     THREE = '螺栓的规格也对一遍。'; say(pg, THREE); n = len(told()); ctl(recalls=['lost', 'lost']); report(pg, 'idle', queued=1)
     at_it = until(pg, lambda: says(pg) == [['正在送进去', '撤回']]); mark = texts(pg, 'session-row')
     check('开着那个会话：写正在送进去，不写排着，也不写它在忙；清单上写还有几句没进去', at_it and '排着' not in dock(pg) and '它在忙' not in dock(pg) and any('还有 1 句没进去' in t for t in mark) and went(n) == [], [says(pg), dock(pg), [t for t in mark if NAME in t]]); shot(pg, 'going')
-    report(pg, 'idle', queued=1); done = until(pg, lambda: went(n) == [THREE] and lined(pg) == [] and THREE in talk(pg)); asks = [x['request_id'] for what, x in told()[n:] if what == 'recall']
+    report(pg, 'idle', queued=1); done = until(pg, lambda: went(n) == [THREE] and lined(pg) == [] and inside(pg, THREE) == [THREE]); asks = [x['request_id'] for what, x in told()[n:] if what == 'recall']
     check('撤回没收到答复的，过一会儿用同一个编号再问，问到了才打；进去了窗口马上就有', done and len(asks) >= 3 and len(set(asks)) == 1, [asks, says(pg), talk(pg)])
 
     # —— 两个标签页都开着 ——
     FOUR = '标题栏的日期照今天的写。'; say(pg, FOUR); two = tab(his); two.goto(M + '/'); two.get_by_role('main').first.wait_for(); n = len(told())
-    report(pg, 'idle'); two.clock.fast_forward(31_000); in_ = until(pg, lambda: went(n) == [FOUR]); two.clock.fast_forward(31_000); pg.wait_for_timeout(800)
+    report(pg, 'idle'); in_ = until(pg, lambda: went(n) == [FOUR]); pg.clock.fast_forward(31_000); pg.wait_for_timeout(800)
     check('两个标签页都开着：两边都来问，那一句只进去一次', in_ and went(n) == [FOUR] and len(two.asked) >= 1, [went(n), len(two.asked)]); two.close()
 
     # —— 又忙起来了 ——
@@ -113,7 +118,7 @@ def walk(p):
     check('他停过那一轮：排着的两句都不自动送，写明为什么，摊开给两个按钮；不再请他「再说一句」', held and says(pg) == [KEPT, KEPT] and told()[n:] == [] and T(pg, 'seat-conversation-parked').count() == 0, [says(pg), told()[n:], texts(pg, 'seat-conversation-parked')]); shot(pg, 'stopped')
     T(pg, 'seat-conversation-queued-drop').first.click(); gone = until(pg, lambda: lined(pg) == [SEVEN]); aside = notice(pg), typed(pg)
     check('点「不要了」：那一句没有了，字不进输入框，点错了拿得回来', gone and aside == (['不送了。 放回输入框'], ''), [lined(pg), aside])
-    T(pg, 'seat-conversation-queued-again').click(); again = until(pg, lambda: went(n) == [SEVEN] and lined(pg) == [] and SEVEN in talk(pg))
+    T(pg, 'seat-conversation-queued-again').click(); again = until(pg, lambda: went(n) == [SEVEN] and lined(pg) == [] and inside(pg, SEVEN) == [SEVEN])
     check('点「还要」：当场就进去，只进去一次', again and went(n) == [SEVEN], [went(n), lined(pg), notice(pg)])
 
     # —— 换一个浏览器 ——

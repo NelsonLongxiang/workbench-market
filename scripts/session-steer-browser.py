@@ -52,7 +52,12 @@ def walk(p):
         ctx.route('**/*', lambda r: r.continue_() if r.request.url.startswith((M + '/', 'data:', 'blob:')) else (outside.append(r.request.url), r.abort()))
         pg = ctx.new_page(); pg.clock.install()
         pg.errors = []; pg.on('pageerror', lambda e: pg.errors.append(str(e)))
+        pg.flying = set(); pg.on('request', lambda r: '/api/node-sessions' in r.url and pg.flying.add(r))
+        for over in ('requestfinished', 'requestfailed'): pg.on(over, lambda r: pg.flying.discard(r))
         return pg
+    def settled(pg):
+        """在路上的都读完了，下一回的钟也定好了。读到一半就拨钟，那一回不会提前，要等满几秒"""
+        until(pg, lambda: not pg.flying); pg.wait_for_timeout(60)
     T = lambda pg, name: pg.get_by_test_id(name)
     row = lambda pg, name: T(pg, 'session-row').filter(has=pg.locator('b', has_text=name)).first
     box, out = lambda pg: pg.locator('[data-composer-input]').first, lambda pg: pg.locator('[data-composer-card] [aria-label*=发送]:visible')
@@ -66,7 +71,7 @@ def walk(p):
     picked = lambda pg: how(pg).locator('.ant-segmented-item-selected').inner_text()
     def report(pg, name, state='working', **more):
         """那台又报了一次，清单上这一行变成这样；窗口问到的也是。页面的钟拨过半分钟，清单就重读了"""
-        at = pg.evaluate('Date.now()') + 31_000; seen = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(at / 1000))
+        settled(pg); at = pg.evaluate('Date.now()') + 31_000; seen = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(at / 1000))
         ctl(ahead=at - round(time.time() * 1000), live=[ID[name], {'state': state, **({'why': more['why']} if more.get('why') else {})}], row=['甲', ID[name], {'machine': {'id': 'm-office', 'name': '合成办公室电脑', 'seenAt': seen}, 'mtimeMs': at - 2_000, 'state': state, **more}])
         pg.clock.fast_forward(31_000); pg.wait_for_timeout(400)
     def at(pg, name, **more):
@@ -141,7 +146,8 @@ def walk(p):
 
     # —— 窗口里弹着让不让做的框（0.8.48 起）：在这里点不了它，话照样说得了、先替他留着 ——
     ctl(say=[ID[MAC], 'it', '第 10 张核好了。']); report(pg, MAC, 'idle', **FREE); until(pg, lambda: lined(pg) == [])
-    pg.clock.fast_forward(15 * 60_000)   # 前面按过「停下这一轮」：在那以前弹的框，停的时候就一起过去了
+    # 前面按过「停下这一轮」：在那以前弹的框，停的时候就一起过去了。拨过去以后等清单读完这一遍（写着断了）再报新的，叠在一起的那一遍不会再读
+    settled(pg); pg.clock.fast_forward(15 * 60_000); until(pg, lambda: listed(pg, MAC)[0] == 'lost')
     popped(pg); shows = until(pg, lambda: asks_for(pg) == [[POPPED + ' 12 分钟前', GO]] and listed(pg, MAC)[0] == 'waiting')
     check('它后台的帮手弹了框、它自己还在干活：清单上归「等你」，签照写在干活，后面写全挂了多久，下面写去点了会怎样；窗口最上面写明去哪台、找哪个窗口', shows and listed(pg, MAC) == ['waiting', 'working', '在干活', '有个框等你点，已经 12 分钟', True, '1 件等你定' + CLICK] and sign(pg) == '在干活', [asks_for(pg), listed(pg, MAC), sign(pg)])
     check('框挂着时照样能说话，能挑先后；几时才送进去、怎么停下它，写在输入框上面，没有点了没用的「停下」', until(pg, lambda: no_stop(pg) == [AT_BOX] and how(pg).count() == 1) and halt(pg).count() == 0 and mute() == [], [no_stop(pg), how(pg).count(), halt(pg).count(), mute()])
