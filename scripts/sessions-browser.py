@@ -132,7 +132,7 @@ def walk(p):
     check('进来就打开了等他的、在这里回得了的那一个，不用先点', opened(pg, '点检排班'), pg.locator('.wm-ss-head h2').inner_text())
     check('它在等你定的事写在窗口最上面', '班次怎么排' in pg.get_by_test_id('session-waiting').inner_text())
     clocks = lambda pg: pg.evaluate("() => [...document.querySelectorAll('[data-chat-flow] [data-clock]')].map((e) => [e.innerText.trim(), getComputedStyle(e).opacity])")
-    check('每句话几点说的、复制，不用悬停就看得见；节点没给时间的不写', [bool(re.fullmatch(r'(\d+月\d+日 )?\d\d:\d\d', t)) for t, o in clocks(pg)] == [False, False, True] and [t for t, o in clocks(pg)][:2] == ['', ''] and all(o == '1' for t, o in clocks(pg)), clocks(pg))
+    check('每句话几点说的、复制，不用悬停就看得见；节点没给时间的不写', [bool(re.fullmatch(r'((\d+年)?\d+月\d+日 )?\d\d:\d\d', t)) for t, o in clocks(pg)] == [False, False, True] and [t for t, o in clocks(pg)][:2] == ['', ''] and all(o == '1' for t, o in clocks(pg)), clocks(pg))
     check('图标画得出来', pg.evaluate("() => { const u = [...document.querySelectorAll('.wm-ss-chat svg use')]; return u.length > 1 && u.every((e) => document.querySelector(e.getAttribute('href'))?.childElementCount) }"))
     check('说完了、在等你定的：写着这一轮已完成', turns(pg) == ['已完成', '已完成'], turns(pg))
     top = lambda pg: '，'.join(' '.join(t.split()) for t in pg.locator('[data-testid=sessions-many] > button').all_inner_texts())
@@ -616,12 +616,12 @@ def walk(p):
     REASON = "(name) => { const row = [...document.querySelectorAll('.wm-ss-scroll .wm-ss-row')].find((e) => e.querySelector('.wm-ss-name > b').innerText === name), q = row.querySelector('.wm-ss-quiet'), [a, s, m, r] = [q.querySelector('b') ?? q, q, row.querySelector('.wm-session-identity > :is(svg, img)'), row].map((e) => e.getBoundingClientRect()); return [a.right <= s.right + 0.5 && a.bottom <= s.bottom + 0.5, Math.round(q.parentElement.offsetHeight / 20), Math.round(m.top - r.top)] }"
     full, in_full = [], lambda name: full.append([pg.set_viewport_size({'width': w, 'height': h}) or pg.evaluate(REASON, name) for w, h in [(1093, 614), (1366, 768)]])
     for pickup in ({'times': 1, 'at': soon - 3_600_000, 'next': soon}, {'times': 3, 'at': soon - 3_600_000, 'over': True}):
-        was = state(); now(tells={43: broke('SERVER', goal={**goal_at('disarmed')['goal'], 'pickup': pickup})}); until(pg, lambda: state() != was); shows.append([re.sub(r'\d+月\d+日 ', '', ' '.join(state())), next(part for part in ('idle', 'stopped', 'waiting') if '轴承寿命试算' in in_part(pg, part))]); in_full('轴承寿命试算')
+        was = state(); now(tells={43: broke('SERVER', goal={**goal_at('disarmed')['goal'], 'pickup': pickup})}); until(pg, lambda: state() != was); shows.append([re.sub(r'(\d+年)?\d+月\d+日 ', '', ' '.join(state())), next(part for part in ('idle', 'stopped', 'waiting') if '轴承寿命试算' in in_part(pg, part))]); in_full('轴承寿命试算')
     check('那台会自己接着转的：写明几时接、第几次，不算停了；接了几次没成的，写明等他处理，回到「停了」', shows == [[f'等着接回 模型断了，{hm(soon)} 自动接回（第 2 次） 2/9 轮', 'idle'], ['停了 模型断了，自动接了 3 次没成，等你处理 2/9 轮', 'stopped']], shows)
     was = state(); now(tells={43: {'goal': {'state': 'active', 'rounds': 2, 'maxRounds': 9, 'pickup': {'times': 0, 'at': soon - 3_600_000, 'next': soon, 'why': 'rest'}}}}); until(pg, lambda: state() != was)
-    check('没事可做、自己歇一会儿的：写「歇着」、几点再看，不写在转、不写断过，不算停了', re.sub(r'\d+月\d+日 ', '', ' '.join(state())) == f'歇着 目标歇着，{hm(soon)} 再看 2/9 轮' and '轴承寿命试算' in in_part(pg, 'idle'), [state(), in_part(pg, 'idle')])
+    check('没事可做、自己歇一会儿的：写「歇着」、几点再看，不写在转、不写断过，不算停了', re.sub(r'(\d+年)?\d+月\d+日 ', '', ' '.join(state())) == f'歇着 目标歇着，{hm(soon)} 再看 2/9 轮' and '轴承寿命试算' in in_part(pg, 'idle'), [state(), in_part(pg, 'idle')])
     # 那台电脑跟着页面的钟刚报过：不然隔久了，写的是「断了」
-    renews = lambda ms=None: ctl(ahead=pg.evaluate('Date.now()') - round(time.time() * 1000), heard=True) and [ctl(ahead=0, row=[n, 'claude-code:c1', {'until': ms}]) for n in '甲乙'] and pg.clock.fast_forward(31_000); on_limit = lambda: re.sub(r'\d+月\d+日 ', '', ' '.join(quiet('合同模板校对')))
+    renews = lambda ms=None: ctl(ahead=pg.evaluate('Date.now()') - round(time.time() * 1000), heard=True) and [ctl(ahead=0, row=[n, 'claude-code:c1', {'until': ms}]) for n in '甲乙'] and pg.clock.fast_forward(31_000); on_limit = lambda: re.sub(r'(\d+年)?\d+月\d+日 ', '', ' '.join(quiet('合同模板校对')))
     renews(); bare = until(pg, lambda: on_limit() == '停了 额度用完'); ahead_of, behind = [pg.evaluate('Date.now()') + ms for ms in (1_800_000, -7_200_000)]
     renews(ahead_of); later = until(pg, lambda: '恢复' in on_limit()) and on_limit(); in_full('合同模板校对'); renews(behind); past = until(pg, lambda: '已经' in on_limit()) and on_limit(); renews()
     check('停在额度上的：那台说了几点恢复，清单上就接着写几点；过了点的写已经恢复；没说的照旧', bare and [later, past] == [f'停了 额度用完，{hm(ahead_of)} 恢复', f'停了 额度用完，{hm(behind)} 已经恢复'] and until(pg, lambda: on_limit() == '停了 额度用完'), [bare, later, past, on_limit()])

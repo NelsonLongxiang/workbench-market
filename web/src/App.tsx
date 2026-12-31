@@ -3,11 +3,12 @@ import React from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { pageKind, retiredExtensionPath, retiredRedirect } from './page-paths';
 import { watchStalls } from './page-stalls';
+import { watchRenewal } from './renew';
 import type { BuiltInRoutePluginId } from './cordis-shell/route-manifest';
 import { ShellHostProvider, useShellExtensionShown, useShellLayout, useShellRoutes } from './cordis-shell/ShellContext';
 import { shellSeed } from './cordis-shell/boot-browser';
 import DialogHost from './cordis-shell/DialogHost';
-import { entry, prepareModules, recoverPage } from './cordis-shell/page-resources';
+import { entry, holding, latestEntry, prepareModules, recoverPage } from './cordis-shell/page-resources';
 import type { LayoutPluginId } from './cordis-shell/layout-plan';
 import { extensionRouteOverlaps, framelessUseRoutes, shellRoutesAfterExtensions, shellRoutesBeforeExtensions } from './cordis-shell/route-plan';
 import PageBoundary from './components/PageBoundary';
@@ -283,6 +284,8 @@ export default function App() {
     if (build) toPage.current ??= watchStalls((report) => postPageStall(build, report));
     toPage.current?.(pageKind(location.pathname));
   }, [location.pathname]);
+  // 市场上了新版，这一页自己换过去：只在他不在用的时候（renew.ts）
+  React.useEffect(() => { const build = entry(document); if (build) return watchRenewal(build, latestEntry, holding); }, []);
   const admin = React.useSyncExternalStore(subscribeAdminToken, adminActive);
   // 身份世代：没登录了、换了人就加一。下面整棵按它做 key，各页的状态一起丢掉、按现在的人重读（session-watch.ts）
   const gen = React.useSyncExternalStore(subscribeSession, sessionGeneration);
