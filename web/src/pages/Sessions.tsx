@@ -58,7 +58,7 @@ import { changeModel, readModels } from '../session-model';
 import { cleanRenameInput, RENAME_NAME_MAX, renameSession } from '../session-rename';
 import { aboutOf, lineOf, taskOn } from '../session-line';
 import { OPENERS } from '../session-open';
-import { addPhrase, answeredBy, AT_BOX, badgeOf, boxed, choosing, countText, elsewhere, far, filterRows, firstUp, fromWeb, goalLine, harnessCounts, harnessText, heldText, includesDsh, inPlace, inRound, isClosed, JUST_SAID, letAllGo, letGo, modelWay, MORE_ROUNDS, moreRounds, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteAwake, noteStopped, offerText, outsideRows, parts, pauseFirst, PHRASES, phrasesFor, picks, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase, tellsHeld, typedInto,
+import { addPhrase, answeredBy, AT_BOX, badgeOf, barredBy, boxed, choosing, countText, elsewhere, far, filterRows, firstUp, fromWeb, goalLine, harnessCounts, harnessText, heldText, includesDsh, inPlace, inRound, isClosed, JUST_SAID, letAllGo, letGo, modelWay, MORE_ROUNDS, moreRounds, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteAwake, noteStopped, offerText, outsideRows, parts, pauseFirst, PHRASES, phrasesFor, picks, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase, tellsHeld, typedInto,
   pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toggleHarness, toneOf, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, watchCanNudge, watchLine, watchRoundLine, withPin, withSeen, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type SessionSift, type SessionWatch, type TaskSaid } from '../sessions-view';
 import { letAskGo } from '../todo-send';
 import { seekingText, type Todo } from '../todo-view';
@@ -603,7 +603,7 @@ function Conversation({ row, me, aiming, onAim, host, renewed, onOpenHands, onHo
   useEffect(() => { conversation?.setSendMode(mode); }, [conversation, mode]);
   const onState = useCallback((on: () => void) => conversation?.state.subscribe(on) ?? (() => {}), [conversation]);
   /** 它空下来了，还有他说的话没进去：马上去送。送过一句的和他刚说完一样，窗口马上再读，接着勤读一会儿 */
-  const unsent = useSyncExternalStore(onState, () => { const s = conversation?.state.getSnapshot(); return !!s?.sends && s.queuedItems.some((x) => x.mine && !x.lost && !x.kept && (!x.why || x.why === 'busy')); });
+  const unsent = useSyncExternalStore(onState, () => { const s = conversation?.state.getSnapshot(); return !!s?.sends && s.queuedItems.some((x) => x.mine && !x.lost && !x.kept && !barredBy(x)); });
   useEffect(() => { if (unsent) hurry(row.node, row.id); }, [unsent, row.node, row.id]);
   useEffect(() => onSent((node, id) => { if (node === row.node && id === row.id) { saidAt.current = Date.now(); readAt.current = 0; } }), [row.node, row.id]);
   /** 那台把他从这里说的话当他本人说的（true），还是当代办的（false）；还没读到是 null。别的电脑上的窗口只认他本人说的 */

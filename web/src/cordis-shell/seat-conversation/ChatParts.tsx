@@ -12,7 +12,7 @@ import { AS_PROXY } from '../../seat-session.ts';
 import { goalOwn, type GoalSaid } from '../../session-goal.ts';
 import { formatImageSize, SESSION_IMAGE_MAX_COUNT } from '../../session-images.ts';
 import { untouched } from '../../node-session.ts';
-import { keptText, longText, lostMessageText, plain, queuedFromLabel, type GoalNow } from '../../sessions-view.ts';
+import { barredBy, keptText, longText, lostMessageText, plain, queuedFromLabel, type GoalNow } from '../../sessions-view.ts';
 import { restText } from '../../whole-words.ts';
 import { answerText } from './answer-text.ts';
 import type { Desk } from './drafts.ts';
@@ -202,8 +202,7 @@ export function QueueLine({ useSession, recall, again, putDraft, clearRecall }: 
   const recallingId = useSession((s) => s.recallingId), againId = useSession((s) => s.againId), sends = useSession((s) => s.sends), busyAny = recallingId !== null || againId !== null;
   const notice = useSession((s) => s.recallNotice), shut = useSession((s) => s.shut);
   const [picked, setPicked] = useState<boolean | null>(null);
-  /** 那台只是说它在忙的，不算没进去 */
-  const barred = ({ why, lost, kept }: QueuedItem) => (sends && !lost && !kept && why !== 'busy' ? why : undefined), hasLost = items.some((x) => !!x.lost || (sends && !!x.kept) || !!barred(x));
+  const barred = (x: QueuedItem) => (sends ? barredBy(x) : undefined), hasLost = items.some((x) => !!x.lost || (sends && !!x.kept) || !!barred(x));
   /** 那台一次只试最前的一句，后面几句都在等它：卡在哪只写在它上面 */
   const front = items.find(barred);
   useEffect(() => { if (items.length <= 1) setPicked(null); }, [items.length]);

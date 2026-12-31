@@ -8,6 +8,7 @@
   · 改、停、恢复、不要了（能撤回）、轮数用完了重新数，每一样对那台说的是哪几条；停下、恢复不算答了它问的；
   · 脚本替他点不算；没办成的写明办到哪一步；点了就去看别的会话，照样办完；
   · 别的电脑上的窗口：说得出能立目标的才给，头一次等他在那台点「允许」，一次最多自己接 20 轮；
+  · 那台自己写着目标原话的（0.8.49 起）：一读就有，不往前翻、不问那台、不叫醒它；别处改了、换了一个，跟着换；
   · 两档桌面视口：按钮都在窗口里、点得中、看得清。GOAL_SHOT_DIR 写了就存图。"""
 import json, os, sys, time, traceback, urllib.request
 from playwright.sync_api import sync_playwright
@@ -49,11 +50,12 @@ THIS = '接着把手上这件事做完，做到全部完成为止。每轮先看
 MINE, NEXT = '把 20 台设备的领用记录都对一遍，出一张对照表', '把 20 台设备的领用记录都对一遍，出一张对照表，再写明谁去补签字'
 FAR, ELSE = '把七月的巡检记录逐条整理进台账，缺照片的列出来', '八月的也一起整理，先补没照片的'
 LONG = '把这个月的点检表都核完，出一张对照表：每台设备一行，写明缺哪几天、谁去补，补完再核一遍，直到一行都不缺。\n' * 7
+THREE, HUGE = [('把这一批点检表逐台核完，缺哪天写哪天。' * 500)[:n] for n in (3_000, 8_400)]
 whole = lambda words: f'{words}\n{STOPS}'
 at_goal = lambda state, rounds, most, **more: {'goal': {'state': state, 'rounds': rounds, 'maxRounds': most, **more}}
 prompts = lambda sid: [g for g in ctl()['got'] if g['path'].endswith('/prompt') and g['body']['id'] == sid]
-# 一台的清单、对它说一句的地址；光问一声目标写着什么的（打开写目标的那一块就问，不算说了什么）、别的
-LIST, SAY, bare = '**/api/node-sessions?node=*', '**/api/node-sessions/messages', lambda q: q.method == 'POST' and (q.post_data_json or {}).get('text') == '/goal'
+# 一台的清单、对它说一句、读一页的地址；光问一声目标写着什么的（打开写目标的那一块就问，不算说了什么）、别的
+LIST, SAY, READ, bare = '**/api/node-sessions?node=*', '**/api/node-sessions/messages', '**/api/node-sessions/messages?*', lambda q: q.method == 'POST' and (q.post_data_json or {}).get('text') == '/goal'
 spoken = lambda q: q.method == 'POST' and not bare(q)
 def since(sid, n): return [t for g in prompts(sid)[n:] if (t := g['body']['text']) != '/goal']
 
@@ -286,6 +288,25 @@ def walk(p):
     check('点「改」的时候，那台已经不认他本人的话了：写明目标没动，那一块收起，输入框上面写着从这里说的当成代办；又认了，再点开，做不下去的目标原话也问得到', shut == REFUSED and back == (True, 0) and full, [shut, back, words(pg) if editor(pg).count() else None])
     T(pg, 'goal-words').fill(NEXT); until(pg, lambda: toasts(pg) == ''); ctl(voice=False); T(pg, 'goal-set').click(); shut = closed(); back = again(); T(pg, 'seat-conversation-goal-edit').click(); until(pg, lambda: editor(pg).count() == 1)
     check('正写着，那台不认他本人的话了：一样写明、收起；又认了，不自己弹出来，再点开写的还在', shut == REFUSED and back == (True, 0) and words(pg) == NEXT, [shut, back, words(pg)])
+
+    # —— 那台自己写着目标的原话 ——
+    ctl(words=True, tells={1: at_goal('active', 3, 9, objective=whole(FAR)), 42: at_goal('stopped', 2, 9, why='paused', objective=whole(MINE)), 43: at_goal('stopped', 9, 9, why='complete', objective=whole(ELSE))}, row=['甲', 42, {'status': 'idle'}])
+    for i in range(45): ctl(say=[codex, 'it' if i % 2 else 'they', f'第 {i} 处看过了。'])
+    pg = page(); seek = []; pg.on('request', lambda q: seek.append(q.url) if 'chars=1000' in q.url and 'before=' in q.url else None); n = {k: len(prompts(nth(k))) for k in (1, 42, 43)}; asked = lambda: [g['body']['text'] for k in n for g in prompts(nth(k))[n[k]:]]
+    begin(pg, ROUND); runs = until(pg, lambda: line(pg) == '目标在转 3/9 轮' and aim(pg) == FAR); at(pg, CODEX); there = until(pg, lambda: line(pg).startswith('目标在转') and aim(pg) == NEXT)
+    check('头一次在这个浏览器里打开，那一条上就写着原话：记录里翻不到的 DSH 会话、立目标以后又说了很多的窗口都是；不往前翻，也不去问那台', runs and there and seek == [] and asked() == [], [runs, there, line(pg), aim(pg), seek, asked()])
+    at(pg, BEARING); write(pg); last = words(pg), picks(pg)[:1], '正在读' in editor(pg).inner_text(); T(pg, 'goal-close').click()
+    ctl(asleep=[[42, 'memory']]); at(pg, STORE); until(pg, lambda: aim(pg) == MINE); late, let_go = hold(pg, READ); T(pg, 'seat-conversation-goal-edit').click(); until(pg, lambda: late() == 1); now = words(pg), picks(pg)[:1], T(pg, 'goal-set').is_disabled(), '正在读' in editor(pg).inner_text(); let_go(); pg.wait_for_timeout(300)
+    check('点「改」、拿上次做完了的来改：第一眼就填好了；睡着的、那台叫不醒的也一样，不为看一眼目标去叫它', last == (ELSE, [('上次的目标', True)], False) and now == (MINE, [('现在的目标', True)], False, False) and words(pg) == MINE and asked() == [], [last, now, asked()])
+    T(pg, 'goal-close').click(); run = frozen(pg); ctl(asleep=[], tells={1: at_goal('active', 3, 9, objective=whole(FAR)), 42: at_goal('stopped', 2, 9, why='paused', objective=whole(NEXT))}); was = aim(pg); T(pg, 'seat-conversation-goal-edit').click(); fresh = until(pg, lambda: editor(pg).count() == 1 and words(pg) == NEXT); run(); T(pg, 'goal-close').click()
+    check('停着的会话隔很久才读一次，别处改过了：点「改」马上再读一遍，填的是现在的', was == MINE and fresh and until(pg, lambda: aim(pg) == NEXT) and asked() == [], [was, fresh, aim(pg), asked()])
+    at(pg, ROUND); until(pg, lambda: aim(pg) == FAR); late, let_go = hold(pg, READ); ctl(tells={1: at_goal('active', 1, 9, id='g-另立的', objective=whole(ELSE)), 42: at_goal('stopped', 2, 9, why='paused')}); turn(pg, lambda: line(pg) == '目标在转 1/9 轮'); none = aim(pg); let_go()
+    check('在别处换了一个目标，清单先说的：旧的那句不和新的轮数写在一起；读到了，写新的', none == '' and until(pg, lambda: aim(pg) == ELSE) and line(pg) == '目标在转 1/9 轮' and asked() == [], [none, aim(pg), line(pg), asked()])
+    T(pg, 'seat-conversation-goal-edit').click(); until(pg, lambda: editor(pg).count() == 1); T(pg, 'goal-words').fill(MINE); T(pg, 'goal-set').click(); new = until(pg, lambda: editor(pg).count() == 0 and aim(pg) == MINE); turn(pg, lambda: False, 3)
+    check('改好以后照旧马上写新的；那台说得出来的，这个浏览器里不另外留一份', new and aim(pg) == MINE and asked() == [f'/goal edit {whole(MINE)}'] and MINE not in (pg.evaluate("localStorage['wm.goals'] ?? ''")), [new, aim(pg), asked(), pg.evaluate("localStorage['wm.goals']")])
+    ctl(tells={1: at_goal('active', 1, 9, id='g-另立的', objective=THREE)}); turn(pg, lambda: aim(pg) == THREE); T(pg, 'seat-conversation-goal-edit').click(); until(pg, lambda: editor(pg).count() == 1); pg.keyboard.press('End'); pg.keyboard.type('，周五前交'); long = words(pg) == THREE + '，周五前交', len(asked()); T(pg, 'goal-words').fill(''); T(pg, 'goal-close').click()
+    ctl(tells={1: at_goal('active', 1, 9, id='g-另立的', objective=HUGE)}); turn(pg, lambda: aim(pg).endswith('…')); head_ = aim(pg); T(pg, 'seat-conversation-goal-edit').click(); full = until(pg, lambda: editor(pg).count() == 1 and words(pg) == HUGE); T(pg, 'goal-close').click()
+    check('在它自己那边立的很长的目标也能接着改；长得那台只给了开头的，先写开头，点「改」再问全', long == (True, 1) and head_ == HUGE[:8_000] + '…' and full and asked()[1:] == ['/goal'] and until(pg, lambda: aim(pg) == HUGE), [long, len(head_), full, len(words(pg)) if editor(pg).count() else 0, [x[:40] for x in asked()], len(aim(pg))])
     check('全程没有页面报错，没有往外面发请求', not any(x.errors for x in every) and not outside, [[x.errors for x in every], outside])
     b.close()
 

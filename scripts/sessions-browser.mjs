@@ -217,11 +217,19 @@ function dshGoal(id, row, asked, now) {
   aims.set(id, text ?? asked);
   return shown('Goal created', round({ id: `g-${now}`, rounds: 0, maxRounds: 256 }));
 }
+/** 读最新一页时，那台还写着它的目标（0.8.49 起，ctl 的 words）：停下的、做完了的也给，撤掉的没有，太长的只给开头。DSH 的编号和行上的是同一个；
+ *  窗口的原话从它自己的记录里读回来，每立一次、改一次换一个编号，行上不写编号 */
+let states = false;
+const theirAims = new Map();
+const stated = (id) => {
+  const { goal } = tells.get(id) ?? {}, now = goal ? { id: goal.id, objective: aims.get(id) ?? '算完 12 套' } : theirAims.get(id);
+  return now && { ...now, objective: now.objective.slice(0, 8_000), ...(now.objective.length > 8_000 ? { cut: true } : {}) };
+};
 /** 甲节点上等他点「允许」的几条；没给过的，那台还说不出来（旧版本） */
 let clicks;
 /** 会话这会儿在做什么，读一页时带上；清单上写的是一分钟报一次的，会晚一点。没单独写的照清单 */
 const lives = new Map();
-const doing = (id) => { const { state = 'idle', why, model, effort, writes } = { ...(lives.get(id) ?? rowsOf('甲').find((s) => s.id === id)), ...uses.get(id) }; return { state, ...(why ? { why } : {}), ...(model ? { model: writes ?? model } : {}), ...(effort ? { effort } : {}) }; };
+const doing = (id) => { const { state = 'idle', why, model, effort, writes } = { ...(lives.get(id) ?? rowsOf('甲').find((s) => s.id === id)), ...uses.get(id) }, goal = states && stated(id); return { state, ...(why ? { why } : {}), ...(model ? { model: writes ?? model } : {}), ...(effort ? { effort } : {}), ...(goal ? { goal } : {}) }; };
 /** 换模型（0.8.30）：那台能用的几个，两家；哪个会话用着哪个，没有的是没选过；接下来几次换，那台怎么不成（[状态码, 代号]，lost 是换成了、答复丢在半路） */
 const MODELS = [
   { provider: 'workshop', id: 'pump-3', name: 'Pump 3', efforts: ['Low', 'High', 'Max'].map((name) => ({ id: name.toLowerCase(), name })), defaultEffort: 'high' },
@@ -312,11 +320,12 @@ function typeInto(row, { id, text, images, mode, speaker, browser, request_id: a
     let result;
     if (asked === '') result = cur ? at(cur, open && cur.state === 'active' ? '目标在做' : '目标停着') : { kind: 'success', text: '没有目标' };
     else if (['pause', 'resume', 'clear'].includes(asked) && !cur) result = no('没有目标');
-    else if (asked === 'clear') { to(undefined, row.state); result = { kind: 'success', text: '目标撤掉了' }; }
+    else if (asked === 'clear') { to(undefined, row.state); theirAims.delete(id); result = { kind: 'success', text: '目标撤掉了' }; }
     else if (asked === 'pause') result = at(to({ ...cur, state: 'stopped', why: 'paused' }, 'idle'), '目标停着');
     else if (asked === 'resume') result = open ? at(to({ state: 'active', rounds: cur.rounds, maxRounds: cur.rounds >= cur.maxRounds ? cur.rounds + 20 : cur.maxRounds }, 'working'), '目标在做') : { ...at(cur, '目标做完了'), kind: 'error' };
     else if (edit === undefined ? open : !open) result = no(edit === undefined ? '已经有一个没做完的目标：先撤掉它，或者用 /goal edit 改' : '没有目标');
     else {
+      theirAims.set(id, { id: ask, objective: edit ?? asked });
       // 打进窗口的头一句：他写的，接着那台自己的说明。以后每一轮只说「接着做」，不再写目标是什么
       add(short(id), theyWithImages(`${edit ?? asked}\n\n这是一个常设目标：你每次停下来，A2A-NET 会替我接着说「接着做」，最多 20 轮，不用等我回话。全部做完时，回答的最后一行单独写「目标完成」；做不下去，或连着两轮没有新东西，最后一行单独写「目标停下：」加上缺什么。`, undefined, now, { kind: 'user', speaker }));
       result = at(to(edit === undefined ? { state: 'active', rounds: 1, maxRounds: 20 } : { state: 'active', rounds: cur.rounds + 1, maxRounds: cur.rounds + 20 }, 'working'), '目标在做');
@@ -595,7 +604,7 @@ const nodes = { 甲: fakeDshNode('jia', OFFERS, answers('甲')), 乙: fakeDshNod
 Object.assign(nodes.甲, { version: '0.8.30', pairs: onAsk, front: itsPage }); nodes.乙.version = '0.8.27';
 
 /** 浏览器脚本用的口子：{ down, up, mute: 会话号, unmute: 会话号, say: [会话号, 谁（it、they、back、gave）, 话、哪次调用或者交出来的文件, 接着的几样, 那次调用没成], work: [会话号, 刚做了几步], row: [节点, 会话号, 改什么], ahead: 节点的钟拨快几毫秒,
- *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）；目标的 objective 是它的原话，行上不写，问了才答, outside: [[会话号, 名字, 目标], …] 它没入网的, clicks: 甲节点上等他点「允许」的几条（null 是那台还说不出来）, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）, away: 列不列别的机器报上来、内容要现取的那个（写成几样的，照着改它那一行）,
+ *  asleep: [[会话号, 那台说的为什么], …] 叫不醒的就这几个, goal: 列不列那个有目标的会话, bench: 列不列放草稿用的那个, tells: { 会话号: 行上多写的 } 甲节点升到说得出目标走到哪的版本（空的就退回去）；目标的 objective 是它的原话，行上不写，问了才答, words: 再升到读最新一页就写着目标原话的版本, outside: [[会话号, 名字, 目标], …] 它没入网的, clicks: 甲节点上等他点「允许」的几条（null 是那台还说不出来）, voice: 甲节点认不认他本人的话（重新认要再配一次对）, mac: 只报状态的那台几毫秒以前报过（null 是没有这台）, away: 列不列别的机器报上来、内容要现取的那个（写成几样的，照着改它那一行）,
  *  live: [会话号, 这会儿在做什么] 比清单新的（空的照清单）, heard: 办公室那台刚报过, allow: 那台弹出的框，他点了允许没有, windows: [接下来几句往窗口里打，那台怎么答] 不能打的原因、silent 没应答、lost 打进去了答复没回来、gone 排着的后来没了、click 那个窗口先扣着等人点收, hint: 空着的窗口框里摆不摆灰字建议（摆着的，排着送的话那台一直不打）,
  *  halts: [[状态码, 答复, 过几毫秒才答], …] 接下来几次停别的电脑上的一轮，那台怎么答, rest: 长话从中间接着读的那几次过几毫秒才答（down 是一次都读不成，0 是照常）,
  *  opening: 甲节点上能从网页开在哪（照 GET …/user/session/open 的写法，null 是那台还是旧版）, misses: 接下来几次开会话、批一步怎么不成, lag: 开好了、别的电脑上的目标变了、没送进去的话撤回了，过几毫秒清单才报出来,
@@ -655,8 +664,10 @@ const ctl = createServer(async (req, res) => {
       if (objective) aims.set(id, objective);
       tells.set(id, goal ? { ...more, goal: { id: was.get(id)?.goal?.id ?? `g-${n}`, ...at } } : more);
     }
-    nodes.甲.version = tells.size ? '0.8.31' : '0.8.30'; unjoined = (ask.outside ?? []).map(([n, name, goal]) => ({ id: dsh(n), name, state: 'idle', goal }));
+    unjoined = (ask.outside ?? []).map(([n, name, goal]) => ({ id: dsh(n), name, state: 'idle', goal }));
   }
+  states = ask.words ?? states;
+  if (ask.tells || ask.words !== undefined) nodes.甲.version = states ? '0.8.49' : tells.size ? '0.8.31' : '0.8.30';
   if (ask.mac !== undefined) mac = ask.mac;
   if (ask.onlyChats !== undefined) onlyChats = ask.onlyChats;
   if (ask.chats !== undefined) {

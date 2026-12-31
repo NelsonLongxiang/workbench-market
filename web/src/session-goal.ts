@@ -16,6 +16,8 @@ export const goalOwn = (text: string): string => (text.endsWith(`\n${GOAL_STOPS}
 
 /** 送去的全文 */
 export const goalWhole = (words: string): string => `${words.trim()}\n${GOAL_STOPS}`;
+/** 改的那一句本来就更长的（在它自己那边立的），能写到市场一次送得了的长度：不然一个字都加不进去 */
+export const goalMost = (words: string): number => (words.length > GOAL_MOST ? 8_000 - `/goal edit \n${GOAL_STOPS}`.length : GOAL_MOST);
 /** 照他写的立、改，要对那台说哪几条，办成一条才说下一条。window：别的电脑上的窗口，改了就接着做；DSH 的停着改完还停着，要再恢复。
  *  DSH 的轮数用完了，改字加不了轮数：撤掉旧的，照新的从头数 */
 export function goalSteps(goal: Goal | null | undefined, words: string, window: boolean): readonly string[] {
@@ -40,8 +42,8 @@ export function canGoal(r: Row, seen: boolean, asleep: boolean): boolean {
   return r.goal === undefined ? !seen : !r.goal || r.goal.why === 'complete';
 }
 
-/** 记录里读到的目标：seq 是写在哪一件里；cut 是那台只给了开头 */
-export interface GoalSaid { readonly text: string; readonly seq: number; readonly cut?: true }
+/** 目标的原话：seq 是写在记录的哪一件里；cut 是那台只给了开头；told 是读最新一页时那台直接写着的，就是现在的，不用再去问 */
+export interface GoalSaid { readonly text: string; readonly seq: number; readonly cut?: true; readonly told?: true }
 /** 一个写成 JSON 的字符串，可能只有开头：认出来多少算多少 */
 function unquote(quoted: string): { text: string; whole: boolean } | undefined {
   for (const [text, whole] of [[quoted, true], [`${quoted.replace(/\\(?:u[\da-f]{0,3})?$/i, '')}"`, false]] as const) {

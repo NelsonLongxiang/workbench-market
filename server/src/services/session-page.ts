@@ -145,8 +145,17 @@ function queuedOf(raw: unknown, chars: number): JsonObject[] | undefined {
   return out;
 }
 
+/** 它的目标写着什么（0.8.49 起，只有最新一页有；停下的、做完了的也给，撤掉的没有）。cut：太长，那台只给了开头。
+ *  id 认是不是清单上的那一个；太长的不带：清单上的截短过，永远对不上 */
+const GOAL_MOST = 8000;
+function goalOf(raw: unknown): JsonObject | undefined {
+  if (!object(raw) || typeof raw.objective !== 'string' || !raw.objective.trim()) return undefined;
+  const id = label(raw.id, 101);
+  return { ...(id && id.length <= 100 ? { id } : {}), objective: raw.objective.slice(0, GOAL_MOST), ...(raw.cut === true || raw.objective.length > GOAL_MOST ? { cut: true } : {}) };
+}
+
 /** said：只要两边说的话。节点该照办，多给了也不交出去：看得到席位会话的不止属主。
- *  steps：节点只给说的话时，会写上每一句后面又调了几个工具；这个数、它此刻在不在干活、还在排着的几句，也只给属主。
+ *  steps：节点只给说的话时，会写上每一句后面又调了几个工具；这个数、它此刻在不在干活、目标写着什么、还在排着的几句，也只给属主。
  *  files：它交出来的文件也给，没给全的字写明一共多长，只给属主本人的会话页 */
 export function sessionPage(answer: JsonObject, { before, chars = 500, skip }: PageAsked, { said = false, steps = false, files = false } = {}): UserResult<JsonObject> {
   const refused = fail(502, 'seat_session_node_response', '节点返回了无效会话页');
@@ -177,8 +186,8 @@ export function sessionPage(answer: JsonObject, { before, chars = 500, skip }: P
   const first = (page.events[0] as JsonObject | undefined)?.seq as number | undefined, { next } = page;
   // 往前翻一定要越翻越早：不然页面会一直要同一页
   if (next !== undefined && (!place(next) || next > (first ?? (before ?? Infinity) - 1))) return refused;
-  // anew：手上那一件节点的记录里没有了，记录是重新开始的，手上的都不作数。now：读这一页的时候它在做什么、用的哪个模型、想多深（0.8.30 起，只有最新一页有，各家都写）
-  const doing = steps && object(answer.now) ? answer.now : {}, state = label(doing.state, 40), why = label(doing.why, 40), model = label(doing.model, 200), effort = label(doing.effort, 40);
+  // anew：手上那一件节点的记录里没有了，记录是重新开始的，手上的都不作数。now：读这一页的时候它在做什么、用的哪个模型、想多深（0.8.30 起，只有最新一页有，各家都写），目标写着什么
+  const doing = steps && object(answer.now) ? answer.now : {}, state = label(doing.state, 40), why = label(doing.why, 40), model = label(doing.model, 200), effort = label(doing.effort, 40), goal = goalOf(doing.goal);
   const queued = steps ? queuedOf(answer.queued, chars) : undefined;
-  return { ok: true, events, ...(next === undefined ? {} : { next }), ...(answer.anew === true ? { anew: true } : {}), ...(state ? { now: { state, ...(why ? { why } : {}), ...(model ? { model, ...(effort ? { effort } : {}) } : {}) } } : {}), ...(queued !== undefined ? { queued } : {}) };
+  return { ok: true, events, ...(next === undefined ? {} : { next }), ...(answer.anew === true ? { anew: true } : {}), ...(state ? { now: { state, ...(why ? { why } : {}), ...(model ? { model, ...(effort ? { effort } : {}) } : {}), ...(goal ? { goal } : {}) } } : {}), ...(queued !== undefined ? { queued } : {}) };
 }

@@ -246,9 +246,9 @@ await test('发的是智能体拟的那份：没收到答复，再送时草稿�
 });
 
 console.log('三、读，和首页上点的');
-await test('只要手上那一件以后的：写进地址；记录换过、读的时候它在做什么，都递出来', async () => {
-  start([200, { ok: true, events: [], anew: true, now: { state: 'working' }, voice: true }]);
-  assert.deepEqual(await sessionChannel('peer_a', fresh(WINDOW)).read({ after: 41, limit: 20 }, live()), { ok: true, data: { events: [], anew: true, now: { state: 'working' }, voice: true } });
+await test('只要手上那一件以后的：写进地址；记录换过、读的时候它在做什么、目标写着什么，都递出来', async () => {
+  const now = { state: 'working', goal: { id: 'g-1', objective: '算完十二套', cut: true } }; start([200, { ok: true, events: [], anew: true, now, voice: true }]);
+  assert.deepEqual(await sessionChannel('peer_a', fresh(WINDOW)).read({ after: 41, limit: 20 }, live()), { ok: true, data: { events: [], anew: true, now, voice: true } });
   assert.deepEqual([queries[0].get('after'), queries[0].get('before'), queries[0].get('limit')], ['41', null, '20']);
 });
 await test('看它停在哪：整页没有一件要他看的，再往前翻一页，只多翻这一页；翻到他看过的那一刻、有一件要他看的、到头了，都不翻；那一页没读到，先照这一页说', async () => {

@@ -950,6 +950,19 @@ try {
     one.deep = undefined;
   });
 
+  await check('目标写着什么：原话整句给，换行照旧；太长只有开头的写明 cut；编号太长的不带；写得不成样子的不要；没写它在做什么的那一页一样都不给', async () => {
+    const LINE = '合成目标：把三层货架都对一遍\n- 第一层\n- 第二层', now = async (goal, more = {}) => { one.page = { events: [], now: { state: 'idle', goal, ...more } }; return (await srv.call('GET', at('peer_01', session), owner)).json.now; };
+    assert.deepEqual(await now({ id: 'goal-1', objective: LINE, state: 'active', rounds: 2, note: '不该交出去' }), { state: 'idle', goal: { id: 'goal-1', objective: LINE } });
+    assert.deepEqual(await now({ id: 'goal-1', objective: LINE, cut: true }), { state: 'idle', goal: { id: 'goal-1', objective: LINE, cut: true } });
+    assert.deepEqual(await now({ objective: LINE, cut: 'yes' }), { state: 'idle', goal: { objective: LINE } });
+    assert.deepEqual(await now({ id: 7, objective: '字'.repeat(8001) }), { state: 'idle', goal: { objective: '字'.repeat(8000), cut: true } }, '那台多给了，也只收 8000 字，写明没收全');
+    assert.deepEqual(await now({ id: 'g'.repeat(100), objective: LINE }), { state: 'idle', goal: { id: 'g'.repeat(100), objective: LINE } });
+    assert.deepEqual(await now({ id: 'g'.repeat(101), objective: LINE }), { state: 'idle', goal: { objective: LINE } });
+    for (const bad of [undefined, null, LINE, [LINE], {}, { id: 'goal-1' }, { id: 'goal-1', objective: '' }, { objective: ' \n ' }, { objective: 7 }, { objective: [LINE] }]) assert.deepEqual(await now(bad), { state: 'idle' }, JSON.stringify(bad));
+    assert.equal(await now({ id: 'goal-1', objective: LINE }, { state: undefined }), undefined);
+    one.page = PAGE;
+  });
+
   // —— 从网页上开会话、把关掉的接着用、批它动手前问的那一步、答它问的几题 ——
   const OPEN = LIST + '/open', PERMITS = LIST + '/permits', DESK = 'a1b2c3d4e5f6', HOME = '0a1b2c3d4e5f', FOLDER = '/合成目录/不该进日志', CLOSED = 'claude-code:closed-1', OLDNAME = '合成旧话-不该进日志';
   const PLACES = {
@@ -1598,12 +1611,12 @@ try {
     for (const hidden of ['pick/1', 'questions', '拆掉', '合成说明', '周一']) assert(!got.text.includes(hidden), hidden);
     one.list = undefined;
   });
-  await check('会话交出来的文件、别的窗口把话当成谁说的，只给属主的页面：智能体读得到那一页，看不到文件的路径和说明；清单上也没有这一项', async () => {
-    one.page = { events: [PAGE.events[0], { type: 'deliverables/presented', seq: 1000, time: 1_790_000_000_500, data: { files: [{ path: '/合成/巡检/报告.md', description: '合成的一份报告' }] } }, PAGE.events[1]] };
+  await check('会话交出来的文件、目标写着什么、别的窗口把话当成谁说的，只给属主的页面：智能体读得到那一页，看不到文件的路径和说明、目标的原话；清单上也没有这一项', async () => {
+    one.page = { now: { state: 'idle', goal: { id: 'goal-1', objective: '合成目标：三层货架' } }, events: [PAGE.events[0], { type: 'deliverables/presented', seq: 1000, time: 1_790_000_000_500, data: { files: [{ path: '/合成/巡检/报告.md', description: '合成的一份报告' }] } }, PAGE.events[1]] };
     one.list = [{ id: 'claude-code:019b67d2-1071-70a6-b254-0123456789ab', name: '合成窗口', harness: 'claude-code', state: 'idle', machine: { id: 'm-1', name: '合成机器', seenAt: 1_790_000_000_000 }, can: ['read', 'say'], delivery: 'native', mtimeMs: ago(1) }];
     for (const steps of [false, true]) {
       const got = await nora('session_read', { node: 'peer_01', session, steps });
-      assert.deepEqual([got.status, got.json.messages.map((m) => m.seq), got.text.includes('报告'), got.text.includes('deliverables')], [200, [700, 1500], false, false], String(steps));
+      assert.deepEqual([got.status, got.json.messages.map((m) => m.seq), ...['报告', 'deliverables', '合成目标', 'goal-1'].map((w) => got.text.includes(w))], [200, [700, 1500], false, false, false, false], String(steps));
     }
     const listed = await nora('session_list', { node: 'peer_01' });
     assert.deepEqual([nodesOf(listed)[0].sessions.map((s) => [s.name, s.say]), listed.text.includes('as_peer'), listed.text.includes('native')], [[['合成窗口', false]], false, false]);

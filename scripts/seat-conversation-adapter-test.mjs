@@ -70,7 +70,8 @@ const spoken = ({ type, from, content }) => (type === 'user/message' ? ['user', 
 const cutTo = (b, chars, skip) => (b.text === undefined || (skip === undefined && b.text.length <= chars) ? b
   : { ...b, text: b.text.slice(skip ?? 0, (skip ?? 0) + chars), total: b.text.length, ...((skip ?? 0) + chars < b.text.length ? { cut: true } : {}) });
 /** 节点那一头：log 是这个会话的全部事件，一页至多给 size 件（真的节点也会比要的少给，一页有字数上限）；
- *  after 为真：认得「只要这一件以后的」（A2A-NET 0.8.32 起），接不上就给一整页，写明记录换过没有。不认的不理这一问，照旧给一整页 */
+ *  after 为真：认得「只要这一件以后的」（A2A-NET 0.8.32 起），接不上就给一整页，写明记录换过没有。不认的不理这一问，照旧给一整页。
+ *  now、queued：它此刻怎样、还排着哪几句，只写在最新一页上。unseen 的几件占着一页的件数，市场不画、服务端不交出来 */
 function fakeSource() {
   const calls = [], asks = [];
   const source = {
@@ -80,11 +81,11 @@ function fakeSource() {
       calls.push(['read', before]); asks.push(ask);
       if (source.gate) await source.gate;
       if (source.problem) return { events: [], problem: source.problem };
-      const seen = source.log.filter((e) => e.seq < (before ?? Infinity) && (!talk || spoken(e))), events = seen.slice(-Math.min(limit, source.size)).map((e) => ({ ...e, content: e.content.filter((b) => !talk || b.type === 'text').map((b) => cutTo(b, chars, skip)) }));
-      const voice = source.voice === undefined ? {} : { voice: source.voice }, page = { events, ...(seen.length > events.length ? { next: events[0].seq } : {}), ...voice };
+      const seen = source.log.filter((e) => e.seq < (before ?? Infinity) && (!talk || spoken(e))), raw = seen.slice(-Math.min(limit, source.size)), events = raw.filter((e) => !e.unseen).map((e) => ({ ...e, content: e.content.filter((b) => !talk || b.type === 'text').map((b) => cutTo(b, chars, skip)) }));
+      const { voice, now, queued } = source, more = { ...(voice === undefined ? {} : { voice }), ...(before === undefined && now ? { now } : {}), ...(before === undefined && queued ? { queued } : {}) };
+      const page = { events, ...(seen.length > raw.length ? { next: raw[0].seq } : {}), ...more };
       if (!source.after || after === undefined || (page.next ?? 0) > after) return page;
-      const at = events.findIndex((e) => e.seq === after);
-      return at < 0 ? { ...page, anew: true } : { events: events.slice(at + 1), ...voice };
+      return raw.some((e) => e.seq === after) ? { events: events.filter((e) => e.seq > after), ...more } : { ...page, anew: true };
     },
     send: async (text, mode, _signal, hand) => { calls.push(['send', mode, text, ...(hand?.own ? ['本人'] : [])]); return source.refuse?.(hand) ?? { ok: true, data: 'ok' }; },
     stop: async () => { calls.push(['stop']); return { ok: true, data: source.stopText ?? 'ok' }; },
@@ -177,6 +178,16 @@ await test('loadThrough 一直往前读到包含那个序号', async () => {
   await s.seat.binding.session.loadThrough(SEQ_SPAN);
   assert.deepEqual(s.texts(), want(0, 8));
   await s.close();
+});
+await test('最新一页里一件能看的都没有、往前翻了才看得到的，和打开时往前补了几段的：只写在最新一页上的照样认（还排着哪几句、目标写着什么、记录换过没有）', async () => {
+  const hidden = (seq) => ({ type: 'host/other', seq, content: [], unseen: true }), queued = [{ said: 'q1', at: T0, text: '先核三号仓', mine: true }], now = { state: 'running', goal: { objective: '算完十二套' } };
+  for (const [name, log] of [['一件能看的都没有', [said(0, '算一下'), answer(1, '好'), hidden(2), hidden(3)]], ['往前补了几段', [said(0, '算一下'), ...[1, 2, 3, 4, 5].map((seq) => answer(seq, `第 ${seq} 步`))]]]) {
+    const s = await open(); Object.assign(s.datasource, { log, now, queued }); s.seat.setAiming(true); await s.seat.refresh(); await frame();
+    assert.deepEqual([s.texts()[0], s.snap().queuedItems.map((x) => x.text), s.snap().aim?.text, s.snap().hasMore], ['user:算一下', ['先核三号仓'], '算完十二套', false], name); await s.close();
+  }
+  const dropped = [], s = await open({ goals: { best: () => undefined, keep() {}, drop: () => { dropped.push('记着的那句'); } } });
+  Object.assign(s.datasource, { log: [said(0, '算一下'), answer(1, '好'), said(2, '再算'), answer(3, '好')], after: true }); await s.seat.refresh(); assert.deepEqual(dropped, []);
+  s.datasource.log = [said(0, '从头算'), hidden(1), hidden(2)]; await s.seat.refresh(); assert.deepEqual([s.texts(), dropped], [['user:从头算'], ['记着的那句']], '记录换过了'); await s.close();
 });
 await test('没权限或席位没了：已经显示的内容清掉，状态是 error 并带原因', async () => {
   const s = await open();
@@ -2053,14 +2064,14 @@ await test('放着哪一份按会话记在浏览器里：读不懂的、不全�
 
 console.log('七、目标：原话从哪读，办成一条目标的命令以后写什么');
 /** 它自己另外去取的，都回来了 */
-/** 一个有目标的会话。list：清单上写的，晚一毫秒问的，算是以后问的；book：这个浏览器里记着的 */
+/** 一个有目标的会话。list：清单上写的，晚一毫秒问的，算是以后问的；book：这个浏览器里记着的；states：那台读页时自己写着的目标（0.8.49 起） */
 const ROUND = (seq, goal, n = 1) => said(seq, `<goal_round>\nObjective: ${JSON.stringify(goal)}\nRound: ${n}/9\n\nContinue.`, { from: 'goal', time: T0 + seq });
 const TURNS = { line: '目标在转 1/9 轮', act: 'pause', edit: true }, STOPS = { line: '目标按停了 1/9 轮', act: 'resume', edit: true };
-async function aiming({ slow = false, goal = TURNS, goalId, log, size = 9 } = {}) {
+async function aiming({ slow = false, goal = TURNS, goalId, log, size = 9, states } = {}) {
   const kept = new Map(), real = globalThis.localStorage;
   Object.defineProperty(globalThis, 'localStorage', { value: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, v); }, removeItem: (k) => { kept.delete(k); } }, configurable: true, writable: true });
   const book = goalBook('甲', 'peer_a seat-1'), s = await open({ slow, goals: book });
-  s.datasource.log = log ?? [said(0, '算一下', { time: T0 }), ROUND(1, '算完十二套'), answer(2, '算完五套', { time: T0 + 2 })]; s.datasource.size = size;
+  s.datasource.log = log ?? [said(0, '算一下', { time: T0 }), ROUND(1, '算完十二套'), answer(2, '算完五套', { time: T0 + 2 })]; s.datasource.size = size; s.datasource.now = states && { state: 'running', goal: states };
   const list = (now, more = {}) => s.seat.setStanding({ running: now?.act === 'pause', stopped: now?.act !== 'pause', at: T0 + 2, asked: Date.now() + 1, goal: now, ...more });
   list(goal, { asked: Date.now() - 1, goalId }); await s.seat.refresh();
   const say = (text, answer) => { s.datasource.send = async () => answer; return s.seat.binding.session.prompt([{ type: 'text', text }], 'steer'); };
@@ -2205,6 +2216,47 @@ await test('原地重置、记录整个换过：以前记着的那句目标不�
   const talk = (n, at) => Array.from({ length: n }, (_, i) => (i % 2 ? answer : said)(i, `第 ${i} 句`, { time: at + i })), long = await aiming({ log: talk(6, T0), size: 100 }); long.datasource.after = true;
   await long.say('/goal edit 算完十四套', OK('目标改好了。')); long.datasource.log = talk(40, T0); await long.seat.refresh(); assert.equal(long.aim(), '算完十四套');
   long.datasource.log = talk(12, T0 + 90); await long.seat.refresh(); assert.equal(long.aim(), undefined); await long.done();
+});
+
+/** 那台自己写着的：编号、原话 */
+const states = (id, objective, more) => ({ id, objective, ...more }), told = (s, ...now) => { s.datasource.now = { state: 'running', goal: states(...now) }; };
+await test('那台自己写着目标原话的：一读到就照它写，记录里的、这个浏览器里记着的都不算，也不往前翻；做完了的也备着，写目标的那一块一打开就有', async () => {
+  const talk = Array.from({ length: 150 }, (_, i) => (i % 2 ? answer : said)(i + 2, `第 ${i} 句`, { time: T0 + i + 2 }));
+  for (const slow of [false, true]) {
+    const s = await aiming({ slow, size: 100, log: [ROUND(0, '太早的一句'), ...talk], states: slow ? { objective: '算完十五套\n写成表' } : states('g-1', '算完十五套\n写成表') }); s.seat.aimIs('这里记着的一句'); await settled();
+    assert.deepEqual([s.snap().aim, s.datasource.asks.length], [{ text: '算完十五套\n写成表', seq: -1, told: true, ...(slow ? { id: undefined } : { id: 'g-1' }) }, 1]);
+    s.datasource.log = [...s.datasource.log, ROUND(200, '记录里新写的一句', 2)]; told(s, 'g-1', '算完十六套'); await s.seat.refresh(); assert.deepEqual([s.aim(), s.book.best(undefined)], ['算完十六套', undefined], '在别处改了，下一次读就跟上');
+    s.list(null); assert.deepEqual([s.snap().goal, s.aim()], [null, '算完十六套']); await s.done();
+  }
+  const s = await aiming({ states: states('g-1', '算完十二') }); assert.equal(s.aim(), '算完十二', '在别处改短了：记录里开头一样、更长的那句是旧的');
+  s.datasource.problem = { text: '一时连不上', unavailable: false }; await s.say('/goal pause', OK('目标按停了。')); assert.equal(s.aim(), '算完十二', '停一下，原话照旧写着，接下来那一页没读成也一样'); await s.done();
+});
+await test('点开写目标的那一块，照手上的先写，马上再读一遍：停着的会话隔很久才读，别处可能改过。收起来不读', async () => {
+  const s = await aiming({ goal: STOPS, states: states('g-1', '算完十二套') }); told(s, 'g-1', '算完十五套'); const reads = s.datasource.asks.length;
+  s.seat.setAiming(true); assert.equal(s.aim(), '算完十二套'); await settled(); assert.deepEqual([s.aim(), s.datasource.asks.length - reads], ['算完十五套', 1]);
+  s.seat.setAiming(false); await settled(); assert.equal(s.datasource.asks.length - reads, 1); await s.done();
+});
+await test('在别处换了一个目标：清单先说的，手上旧的那句不写，马上再读；那一页先说的，照它写，不等清单', async () => {
+  const s = await aiming({ goalId: 'g-1', states: states('g-1', '算完十二套') }), read = s.datasource.asks.length, off = { text: '一时连不上', unavailable: false }; assert.equal(s.aim(), '算完十二套');
+  s.list(TURNS, { goalId: 'g-1' }); s.list(TURNS); await settled(); assert.deepEqual([s.aim(), s.datasource.asks.length - read], ['算完十二套', 0], '同一个、没写编号的，不多读');
+  s.datasource.problem = off; s.list(TURNS, { goalId: 'g-2' }); assert.equal(s.aim(), undefined); await settled(); assert.deepEqual([s.aim(), s.datasource.asks.length - read], [undefined, 1], '没读成，也不写旧的');
+  s.datasource.problem = null; told(s, 'g-2', '算完十四套'); s.list(TURNS, { goalId: 'g-2' }); await settled(); assert.equal(s.aim(), '算完十四套');
+  told(s, 'g-3', '算完十六套'); s.list(TURNS, { goalId: 'g-2', asked: Date.now() - 5 }); await s.seat.refresh(); assert.equal(s.aim(), '算完十六套'); await s.done();
+});
+await test('在这里改、撤掉了的：手上那一页写的是改以前的，不再写；接下来那一页没读成，也照他改的写。清单还没跟上，编号对不上不算', async () => {
+  const s = await aiming({ goalId: 'g-1', states: states('g-1', '算完十二套') }), off = { text: '一时连不上', unavailable: false };
+  s.datasource.problem = off; await s.say('/goal edit 算完十四套', OK('目标改好了。')); assert.deepEqual([s.told(), s.aim()], [['目标改好了。', true], '算完十四套']);
+  s.datasource.problem = null; told(s, 'g-1', '算完十四套\n接一句'); await s.seat.refresh(); assert.deepEqual([s.aim(), s.book.best(undefined)], ['算完十四套\n接一句', undefined], '那台说得出来，这里就不另外记着');
+  told(s, 'g-2', '再立一个'); await s.seat.aimed('再立一个', '目标立上了。', TURNS); s.list(TURNS, { goalId: 'g-1', asked: Date.now() - 1_000 }); assert.equal(s.aim(), '再立一个');
+  delete s.datasource.now.goal; await s.seat.aimed(null, '目标撤掉了。', TURNS); s.list(null); s.seat.setAiming(true); assert.notEqual(s.aim(), '再立一个'); await s.done();
+});
+await test('太长、那台只给了开头的：先写开头；问来的全文对得上就用全文，后来又改了的不拿它盖', async () => {
+  const LONG = '把这个月的点检表都核完。'.repeat(900), HEAD = LONG.slice(0, 8_000), s = await aiming({ goalId: 'g-1', states: states('g-1', HEAD, { cut: true }) }), now = () => [s.aim(), s.snap().aim.cut];
+  assert.deepEqual(now(), [HEAD, true]); s.seat.aimIs(LONG); assert.deepEqual(now(), [LONG, undefined]); await s.seat.refresh(); assert.deepEqual(now(), [LONG, undefined]);
+  told(s, 'g-1', `改过：${HEAD.slice(3)}`, { cut: true }); await s.seat.refresh(); assert.deepEqual(now(), [`改过：${HEAD.slice(3)}`, true]); await s.done();
+});
+await test('不让看了：那台写着的目标原话一并收掉', async () => {
+  const s = await aiming({ states: states('g-1', '算完十二套') }); s.datasource.problem = { text: '当前看不到这个会话', unavailable: true }; await s.seat.refresh(); assert.equal(s.aim(), undefined); await s.done();
 });
 
 console.log(`\nseat-conversation-adapter-test: ${passed} 过 / ${failed} 败`);

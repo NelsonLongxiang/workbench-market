@@ -1,6 +1,6 @@
 /**
  * 写目标的那一块，点「一直做下去」「改」打开，摆在输入框的位置上：先替他填好一句，改一改，点一下就设上；后面固定接的那一句摆在框下面。
- * DSH 的有目标的，一打开就问那台一声现在的原话：记录里常常翻不到，别处也可能改过。
+ * 目标的原话，那台自己写着的（A2A-NET 0.8.49 起）就照它的；说不出来的 DSH 会话，一打开就问它一声：记录里常常翻不到，别处也可能改过。
  * 先填哪一句、要对那台说哪几条，判断在 web/src/session-goal.ts；写了一半的记在 web/src/goal-book.ts，收起来再打开还在。
  */
 import { useEffect, useRef, useState } from 'react';
@@ -9,7 +9,7 @@ import type { TextAreaRef } from 'antd/es/input/TextArea';
 import type { Waits } from '../cordis-shell/conversation-datasource';
 import type { GoalBook } from '../goal-book';
 import type { SessionResult } from '../seat-session';
-import { ASK_GOAL, GOAL_MOST, GOAL_STOPS, goalChoices, goalIn, goalOwn, goalSteps, goalTold, goalWhole, type GoalSaid } from '../session-goal';
+import { ASK_GOAL, GOAL_STOPS, goalChoices, goalIn, goalMost, goalOwn, goalSteps, goalTold, goalWhole, type GoalSaid } from '../session-goal';
 import { addPhrase, far, spent, type GoalNow, type Row, type TaskSaid } from '../sessions-view';
 import { doneWithUndo } from '../undo-message';
 import { Doing, useByHand } from './ByHand';
@@ -40,7 +40,7 @@ export default function GoalEditor({ row, now, aim, task, blank, from, book, say
   const mine = gone ? { ...row, goal: null } : row, goal = mine.goal, stands = goal && goal.why !== 'complete' ? goal : null, window = far(row);
   const whole = aim && !aim.cut ? aim.text : undefined, of = whole ?? '', choices = goalChoices(mine, { said: aim ?? undefined, task, blank });
   /** 从第一眼起就写着正在读，不先闪一下「没读到」 */
-  const [asking, setAsking] = useState(!!goal && !window);
+  const [asking, setAsking] = useState(!!goal && !window && (!aim?.told || !!aim.cut));
   useEffect(() => {
     if (asking) void look.run('look', async (hand, page, waits) => {
       const r = await say(ASK_GOAL, hand, waits), told = r.ok ? goalTold(r.data) : undefined;
@@ -91,7 +91,7 @@ export default function GoalEditor({ row, now, aim, task, blank, from, book, say
       {reading && <button type="button" className="wm-pick" disabled>{stands ? '现在的目标' : '上次的目标'}</button>}
       {choices.map((c) => <button key={c.key} type="button" className="wm-pick" aria-pressed={c.text === text.trim()} disabled={by.busy} onClick={() => write(addPhrase(text, c.text, choices.map((x) => x.text)))} data-testid={`goal-choice-${c.key}`}>{c.label}</button>)}
     </div>}
-    <Input.TextArea ref={field} value={text} disabled={by.busy} onChange={(e) => write(e.target.value)} maxLength={GOAL_MOST} autoSize={{ minRows: 2, maxRows: 6 }} allowClear aria-label="要的结果" placeholder="写一句要的结果，例如：把这个月的点检表都核完，出一张对照表" data-testid="goal-words" />
+    <Input.TextArea ref={field} value={text} disabled={by.busy} onChange={(e) => write(e.target.value)} maxLength={goalMost(goalOwn(of))} autoSize={{ minRows: 2, maxRows: 6 }} allowClear aria-label="要的结果" placeholder="写一句要的结果，例如：把这个月的点检表都核完，出一张对照表" data-testid="goal-words" />
     <p className="wm-ss-quiet" data-testid="goal-stops">后面固定接一句：{GOAL_STOPS}</p>
     <Doing by={by} at="set">正在跟它说…</Doing><Doing by={by} at="clear">正在撤…</Doing>
     <div className="wm-open-acts wm-ss-aim-acts">
