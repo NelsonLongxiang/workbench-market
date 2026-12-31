@@ -1173,7 +1173,7 @@ test('没自动送的那一句写为什么；他点了「还要」没当场进�
   assert.deepEqual(['in', 'twice', 'unsure'].map((put) => putText({ put })), [undefined, undefined, undefined]);
   assert.deepEqual([putText({ put: 'back', why: 'draft' }), putText({ put: 'kept', why: 'refused' }), putText({ put: 'kept', why: 'lost' }), putText({ put: 'kept' })], Array(4).fill(undefined), '那一句自己写着');
   assert.deepEqual([putText({ put: 'back' }), putText({ put: 'kept', why: 'working' }), putText({ put: 'gone' }), putText({ put: 'kept', why: 'silent' })], ['它又忙起来了，这一轮完了就送进去。', '它又忙起来了，这一轮完了就送进去。', '那台已经没有这一句了，到会话里看一眼。', '那台这会儿没应答，过一会儿再送。']);
-  for (const why of ['busy', 'behind', 'dialog', 'exited', 'limit', 'no-recall', 'words']) assert.match(putText({ put: 'kept', why }), /。$/, why);
+  for (const why of ['busy', 'behind', 'dialog', 'exited', 'limit', 'mute', 'no-recall', 'words']) assert.match(putText({ put: 'kept', why }), /。$/, why);
 });
 test('窗口刚读到它又动了：它自己停在上面的那个框收起；它帮手弹的、它一直在干活的，等那台再报。先打开哪个：在这里回得了的在前，只有框的垫底', () => {
   const live = (more) => ({ key: farRow().key, state: 'working', heard: NOW, at: NOW - 1_000, ...more }), after = (more, l) => { const r = onList(withLive(farRow(more), l)); return [r.dialog_since, needsOf(r, NOW).length, partOf(r, look)]; }, since = BOXED.dialog_since;

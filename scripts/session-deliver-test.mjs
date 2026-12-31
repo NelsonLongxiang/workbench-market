@@ -7,7 +7,7 @@
  * - 绑死会话、那一句的编号、他当时发话的那个浏览器，换一样都不送；请求里夹带的字不送，只送记着的原文；
  * - 一句只送成一次：两个页面同时来问、服务断在任何一步、没收到答复，都不会送第二遍；拿不准的停在那里，不再送；
  * - 隔了半天的、撤过的、停过那一轮的、带图的不自动送，他点了「还要」才送；在窗口里亲手又说过一遍的收掉；
- * - 又忙起来的放回去照旧排着；窗口不收字的放回去；都不成的还留着给他看，撤得回来；
+ * - 又忙起来的放回去照旧排着；窗口不收字的放回去；都不成的还留着给他看，撤得回来；那台整个不收字的不去撤；
  * - 没登录的、管理口令、命令行、同事、另一位属主、智能体、别的网站，一概 401／403，节点收不到请求；
  * - 账上写明是自动的，原话和浏览器编号不进账、不进日志。
  * 连带：空着的窗口，说的话当场打进去，页面还是旧的（写着 queue）也一样；前面还排着他的话，就排在后面。
@@ -21,7 +21,7 @@ import { ADMIN, LOCAL, nodeMarket } from './lib/node-market.mjs';
 import { startWithEnvironmentRetry } from './lib/self-probe-env.mjs';
 
 const P = '/__dsh_a2a/user/session', HOUR = 3_600_000, WORDS = '合成原话：把这一批点检表补齐';
-const windows = new Map();
+const windows = new Map(), lists = [];
 /** 一个开着的窗口，照 0.8.45 的样子答：排着的要等它的输入框里没有字，灰字也当有字；同一个编号只办一次，没按键的不算办过 */
 function win(more = {}) {
   const id = `${more.harness ?? 'claude-code'}:${randomUUID()}`;
@@ -36,8 +36,8 @@ const voiced = ({ body, by }) => (by !== 1 || body.speaker?.kind !== 'owner' ? r
 const say = (text, { time = Date.now(), speaker } = {}) => ({ type: 'user/message', time, data: { source: { kind: 'user', ...(speaker ? { speaker } : {}) }, content: [{ type: 'text', text }] } });
 
 const node = fakeDshNode('one', [['session.list', 'session.read', 'session.prompt', 'session.stop'], ['session.owner-voice']], {
-  [P + 's']: async () => [200, { ok: true, count: windows.size, truncated: false, machine: { id: 'node-one', name: '合成节点' }, sessions: [...windows.values()].map((w) => ({
-    id: w.id, name: '合成窗口', harness: w.id.split(':')[0], machine: { id: 'm-1', name: '合成办公室电脑', seenAt: new Date().toISOString() }, state: w.now.state, ...(w.now.why ? { why: w.now.why } : {}), can: w.can, queued: w.queue.filter((x) => !x.lost).length, mtimeMs: Date.now() })) }],
+  [P + 's']: async () => lists.shift() ?? [200, { ok: true, count: windows.size, truncated: false, machine: { id: 'node-one', name: '合成节点' }, sessions: [...windows.values()].filter((w) => !w.unlisted).map((w) => ({
+    id: w.id, name: '合成窗口', harness: w.id.split(':')[0], machine: { id: 'm-1', name: '合成办公室电脑', seenAt: new Date().toISOString() }, state: w.now.state, ...(w.now.why ? { why: w.now.why } : {}), ...(w.mute ? { mute: w.mute } : {}), can: w.can, queued: w.queue.filter((x) => !x.lost).length, mtimeMs: Date.now() })) }],
   [P]: async ({ query }) => {
     const w = windows.get(query.id), told = await turn(w, 'read');
     return told ?? [200, { ok: true, id: w.id, format: 'events', events: w.events.map((e, seq) => ({ ...e, seq })).slice(-Number(query.limit)), now: w.now, ...(w.old ? {} : { queued: w.queue.map(({ said, at, lost }) => ({ said, at, ...(lost ? { lost } : {}) })) }) }];
@@ -312,6 +312,18 @@ try {
     assert.deepEqual([await held(v), (await put(v, next)).why, calls(v, '/recall').length], [[next], 'refused', 1]);
     const r = await his.go('POST', URL_, { node: 'peer_01', session: v.id, action: 'recall', said: next, request_id: 'rc-kept', own: true });
     assert.deepEqual([r.json.recalled, calls(v, '/recall').length, await seen(v), (await put(v, next)).why], [true, 1, [], 'recalled']);
+  });
+
+  await check('那台停了「替你打字」、清单上没有它、清单问不到：不去撤，那一句还好好排在那台；他点「还要」也一样。又收字了照送', async () => {
+    const [w, said] = await waiting(), can = w.can, still = async (more) => [(await put(w, said, more)).why, calls(w, '/recall').length, w.queue.map((x) => x.said), (await seen(w)).map((x) => [x.said, x.going, x.why]), row(said).carry];
+    const untouched = (why) => [why, 0, [said], [[said, undefined, undefined]], null];
+    Object.assign(w, { can: ['read', 'files'], mute: 'off' });
+    assert.deepEqual([await still(), await still({ own: true })], [untouched('mute'), untouched('mute')]);
+    Object.assign(w, { can, mute: undefined, unlisted: true });
+    assert.deepEqual(await still(), untouched('silent'));
+    w.unlisted = false; lists.push(refuse(503, 'node-busy'));
+    assert.deepEqual(await still(), untouched('silent'));
+    assert.deepEqual([(await put(w, said)).put, w.typed], ['in', [WORDS]]);
   });
 
   await check('忙着、弹着框、窗口关了、额度用完、说不清：不撤也不送；那台没有这一句了：说送完了；那台说没送成的不碰', async () => {

@@ -9,6 +9,7 @@
  * - 一句只送成一次。每一步先记下再做：两个页面同时来问、服务重启、没收到答复，都不会送第二遍。拿不准送没送成的停在那里写明，不再送。
  * - 说过半天的、他撤过的、停过那一轮的、带图的、不是从这个浏览器说的，不自动送，写明为什么，由他点「还要」。他在那个窗口里自己又说过一遍的，收掉，不送。
  * - 又忙起来了的、窗口不收字的，放回去照旧排着，不插进手上这一轮。不收字的写明为什么（carry_why），过一会儿再试。
+ * - 那台整个不收字的（停了「替你打字」），撤出来就放不回去：不去撤，留在它自己的队里。
  *
  * 一句走到哪一步（carry）：taking 正在撤回；taken 撤回来了，手上只有这一份；sending 正在打进去或者放回去；in 进去了；back 放回去了（换了编号）；unsure 说不准；twice 他自己说过了。
  */
@@ -228,6 +229,9 @@ export class SessionDeliverService extends Service {
       if (after.some((e) => wordsOf(e).text.startsWith(INTERRUPTED))) { this.stopped(principal, node, session); this.rest(said, back); return kept('stopped'); }
       // 他在那个窗口里亲手又打过一遍的（从市场送过去的，记录里写着是谁说的）
       const twice = after.some((e) => !e.speaker && same(e, row.text));
+      // 那台此刻收不收字。不收的、问不到的，撤出来就放不回去：留在它自己的队里，收字了它也会打
+      const takes = await this.sessions.says(() => this.sessions.permit(principal), node, session);
+      if (takes !== 'yes') { this.rest(said, back); return kept(takes === 'mute' ? 'mute' : 'silent'); }
 
       let took = await this.sessions.take(principal, node, session, said, takeId(said), browser), asked = 1;
       if (!took.ok && unclear(took)) { asked++; took = await this.sessions.take(principal, node, session, said, takeId(said), browser); }
