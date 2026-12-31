@@ -45,10 +45,10 @@ export interface SessionWatch {
 }
 export interface SessionRow {
   id: string; name: string; harness: string; state: string;
-  /** 在这里能对它办的：翻看（read）、说一句（say）、停下这一轮（stop）、看它写的文件（files）、改名（rename）、撤回排着的话（recall）、立长期目标（goal）。别的电脑上的还写着，说的话能插进手上这一轮（steer）、能排到这一轮完（queue） */
+  /** 在这里能对它办的：翻看（read）、说一句（say）、停下这一轮（stop）、看它写的文件（files）、改名（rename）、撤回排着的话（recall）、立长期目标（goal）、换别的电脑上那个窗口的模型（model）。别的电脑上的还写着，说的话能插进手上这一轮（steer）、能排到这一轮完（queue） */
   can: readonly string[];
-  /** 插不了话（steer）、停不下来（stop）、撤不回（recall）的，为什么：那台给的代号 */
-  cannot?: { steer?: string; stop?: string; recall?: string };
+  /** 插不了话（steer）、停不下来（stop）、撤不回（recall）、换不了模型（model）的，为什么：那台给的代号 */
+  cannot?: { steer?: string; stop?: string; recall?: string; model?: string };
   /** 节点只按编号取正文，跨机器重号时只能展示摘要。 */
   ambiguous?: boolean;
   /** until：额度用完停下的（limit），几时恢复。那一家说了才有 */
@@ -427,6 +427,15 @@ const NO_RECALL = new Map([
 ]);
 /** 撤不了排着的话的原因；没写原因的老节点返回 undefined（只收起按钮，不多说） */
 export const noRecallText = (why: string | undefined): string | undefined => NO_RECALL.get(why ?? '');
+/** 别的电脑上的窗口，这会儿不能从这里换模型：为什么、去哪换。没写原因的，是那台还没升级 */
+const noModel = (why = 'older'): readonly string[] => (why === 'dialog' ? ['它的窗口里弹着一道题，或者一个要你点的框。先答了它，就能从这里换。']
+  : [why === 'older' ? '要等那台电脑升级，才能从这里换。' : '现在还不能从这里换。', '现在就要换：去它自己的窗口里打 /model，模型和思考等级都在那里选。']);
+/** 「发出」旁边，它在用哪个模型的那一处。pick：在这里就能换；open：那台还没开通，旁边放一个按钮；why：换不了，点开写着为什么、去哪换；title：只写着。null 是还不知道，先不摆。hands：节点自己的会话，那台开通了没有 */
+export type ModelWay = 'pick' | 'open' | { readonly why: readonly string[] } | { readonly title: string } | null;
+export const modelWay = (r: Row, hands: boolean | undefined): ModelWay => (r.site ? hands === undefined ? null : hands ? 'pick' : 'open'
+  : r.can.includes('model') ? 'pick'
+  : fromWeb(r) ? { title: '现在还不能从这里换' }
+  : r.harness === 'claude-code' ? { why: noModel(r.cannot?.model) } : { title: '要换，在它自己的窗口里换' });
 const LOST_WHY = new Map([
   ['busy', '等了一天，它一直没歇下来'],
   ['closed', '它的窗口关了，没再打开'],

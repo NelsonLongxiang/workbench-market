@@ -48,6 +48,13 @@ globalThis.fetch = async (input, init) => {
     if (method === 'GET') return json({ ok: true, id: session, current: { provider: 'workshop', model: 'pump-3', effort: 'low' }, models: [{ provider: 'workshop', id: 'pump-3', name: 'Pump 3', efforts, defaultEffort: 'high' }, { provider: 'elsewhere', id: 'rotor-9', name: 'Rotor 9', efforts: [] }] });
     if (body.speaker?.kind === 'owner') return json({ ok: true, id: session, was: { provider: 'workshop', model: 'pump-3', effort: 'low' }, current: { provider: body.provider, model: body.model, effort: body.effort } });
   }
+  // 别的电脑上开着的 Claude Code 窗口（0.8.49 起）：认他本人说话的、亲手办事的那两份，换的时候要写明是哪个浏览器。别的窗口照还没升级的那样答：说话的那一份管不着，亲手办事的那一份找不到它
+  if (url.pathname === '/__dsh_a2a/user/session/model' && his) {
+    const id = body.id ?? url.searchParams.get('id'), was = { provider: 'claude-code', model: 'opus', name: 'Opus 9.1', effort: 'medium' }, efforts = ['medium', 'high'].map((level) => ({ id: level, name: level }));
+    if (id !== typed) return given === voice ? json({ ok: false, code: 'owner-delegate-scope', error: 'outside this delegate' }, 403) : json({ ok: false, code: 'unknown-session', error: 'no such session here' }, 404);
+    if (method === 'GET') return json({ ok: true, id, current: was, models: ['opus', 'fable'].map((kind) => ({ provider: 'claude-code', id: kind, name: kind === 'opus' ? 'Opus' : 'Fable', efforts, defaultEffort: 'medium' })), touches: [] });
+    if (body.speaker?.kind === 'owner' && /^[\w-]{32,64}$/.test(body.browser?.id ?? '') && body.browser.name) return json({ ok: true, id, was, current: { ...was, model: body.model, name: 'Fable 9.1' }, from: { model: 'next', effort: 'turn' }, request_id: body.request_id });
+  }
   // 原地重置（0.8.30 起）：看会动到什么、开始；有话排着的，要说清放回去还是撤掉才做。名片上不写版本，当旧的：挂着定时的它重置不了，所以一个定时都没有
   if (url.pathname === '/__dsh_a2a/user/session/reset' && given === hands && (body.id ?? url.searchParams.get('id')) === session) {
     const last = { operation: 'reset-synthetic-0', at: 1_790_000_000_000, step: 'done', endedAt: 1_790_000_020_000, backup: 'synthetic-0.jsonl', missing: [{ what: 'words', was: 'replay synthetic sentence', key: 'k-synthetic' }] };

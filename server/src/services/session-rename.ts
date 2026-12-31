@@ -10,10 +10,11 @@
 import { Service } from '@deepseek-ai/cordis';
 import type { UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { HttpError } from '../errors.ts';
-import { fail, PROMPT_TIMEOUT_MS, type Hand, type JsonObject } from './node-delegate.ts';
+import { fail, PROMPT_TIMEOUT_MS, type JsonObject } from './node-delegate.ts';
 import type { NodeSessionService } from './node-sessions.ts';
 import type { Browser, OwnerVoiceService } from './owner-voice.ts';
 
+const OLD = fail(409, 'session_rename_node_version', '那台的 A2A-NET 还没升级，还不能从这里改名');
 const clipName = (v: unknown, max: number): string => (typeof v === 'string' ? [...v.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').trim()].slice(0, max).join('') : '');
 
 /** 会话新名字最长这么多字（按 Unicode 码点计，和 A2A-NET 一致） */
@@ -34,22 +35,8 @@ export class SessionRenameService extends Service {
 
   private get sessions(): NodeSessionService { return this.ctx.get('nodeSessions') as NodeSessionService; }
 
-  /** 人、节点、他本人那份委托都过了才去办；办完再按现状核一遍，才把结果交出去 */
-  private async byHand(person: string, node: string, lost: string, run: (hand: Hand) => Promise<UserResult<JsonObject>>): Promise<UserResult<JsonObject>> {
-    const at = await this.sessions.reach(() => this.sessions.permit(person), node);
-    if ('ok' in at) return at;
-    const hand = await (this.ctx.get('ownerVoice') as OwnerVoiceService).hand(at.peer, at.actor, lost);
-    if (typeof hand !== 'function') return hand;
-    const done = await run(hand);
-    if (done.ok) return at.still() ?? done;
-    // 旧版节点没有这个地址，答的是没有代号的 404/405
-    return done.code === 'node-refused' && (done.status === 404 || done.status === 405)
-      ? fail(409, 'session_rename_node_version', '那台的 A2A-NET 还没升级，还不能从这里改名')
-      : done;
-  }
-
   async rename(person: string, node: string, session: string, name: string, requestId: string, browser?: Browser): Promise<UserResult<JsonObject>> {
-    const made = await this.byHand(person, node, '这台现在不认你本人的授权，没有改名。', async (hand) => {
+    const made = await (this.ctx.get('ownerVoice') as OwnerVoiceService).byHand(person, node, '这台现在不认你本人的授权，没有改名。', OLD, async (hand) => {
       const got = await hand('rename', { id: session, name, request_id: requestId, ...(browser ? { browser } : {}) }, PROMPT_TIMEOUT_MS);
       if (!got.ok) return got;
       const stored = clipName(got.name, 200);

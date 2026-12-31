@@ -4,7 +4,7 @@
  */
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
-import { IconGoalOutlineRegular, MarkdownDelegateProvider, MarkdownText, UserTextRun, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives';
+import { IconChevronDownOutlineRegular, IconGoalOutlineRegular, MarkdownDelegateProvider, MarkdownText, MenuSurface, UserTextRun, useDismissOnOutsidePointer, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives';
 import { taskIn } from '../../../../server/src/task-lines.ts';
 import { safeLink } from '../../bench-blocks/blocks-view.ts';
 import { fileIn, fullerIn } from '../../file-words.ts';
@@ -17,8 +17,7 @@ import { restText } from '../../whole-words.ts';
 import { answerText } from './answer-text.ts';
 import type { Desk } from './drafts.ts';
 import { UNTIMED, type LeftRow } from './events.ts';
-import { AFTER } from './models.ts';
-import type { CutText, Observable, SeatSnapshot } from './sessions.ts';
+import type { AskedFor, CutText, Observable, SeatSnapshot } from './sessions.ts';
 
 /** 一句话上面写是谁说的；节点写的来历原文，悬停能看到 */
 export function Who({ matched }: { matched: { readonly who: string; readonly origin?: string } }) {
@@ -298,13 +297,15 @@ function GoalStrip({ goal, aim, told, say, edit }: { goal: GoalNow; aim: GoalSai
 
 /** 刚立上，还不知道转到第几轮 */
 const SET: GoalNow = { line: '' };
+/** 等他点「允许」的那一行：第一次从这里做的是哪一样，点了以后怎样 */
+const ASKED: Record<AskedFor, readonly [string, string]> = { say: ['对它说话', '这句自动送进去'], recall: ['撤回它那里的话', '这句自动撤回来'], model: ['给它换模型', '模型自动换好'] };
 /** 输入框上面那一行：刚才那句的答复、停下以后还排着几句、没发成的原因、重读没成的原因（「请先刷新确认」这种话得留着），
  *  没收下的那几句，要他去那台电脑上点的「允许」，它没做完的目标，和这台把从这里说的话当成谁说的。say：替人说一句现成的，和他自己打的一样算；edit：他要改目标；giveUp：不等他点「允许」了；back：没收下的放回输入框 */
 export function SayLine({ useSession, say, edit, giveUp, back }: { useSession: UseSession; say: (text: string) => Promise<unknown>; edit?: () => void; giveUp: () => void; back: (words: string) => void }) {
   const receipt = useSession((s) => s.receipt), goalReceipt = useSession((s) => s.goalReceipt), parked = useSession((s) => s.parked);
   const unsent = useSession((s) => s.unsent);
   const missed = useSession((s) => s.missed);
-  const confirm = useSession((s) => s.confirm), empty = useSession((s) => s.empty);
+  const confirm = useSession((s) => s.confirm), [first, then] = ASKED[useSession((s) => s.confirmFor)], empty = useSession((s) => s.empty);
   const unread = useSession((s) => s.readError?.message);
   const long = useSession((s) => s.long);
   const voice = useSession((s) => s.voice), goal = useSession((s) => (s.voice === true ? s.goal : null)), aim = useSession((s) => s.aim);
@@ -316,7 +317,7 @@ export function SayLine({ useSession, say, edit, giveUp, back }: { useSession: U
     {unsent && <p role="alert" data-testid="seat-conversation-send-error">{unsent}</p>}
     {missed && <p role="alert" className="wm-chat-goal" data-testid="seat-conversation-missed"><span className="wm-chat-offer" title={missed}>没在它的记录里看到，可能没收下：{plain(missed)}</span>
       <button type="button" className="wm-chat-more" onClick={() => back(missed)}>放回输入框</button></p>}
-    {confirm !== null && <p role="status" className="wm-state wm-chat-goal wm-chat-confirm" data-tone="waiting" data-testid="seat-conversation-confirm"><span>第一次从这个浏览器对它说话，要你点一下：那台电脑上弹出了一个框，{confirm ? <>短码是 <b>{confirm}</b> 就点「允许」</> : '点「允许」'}，这句自动送进去</span>
+    {confirm !== null && <p role="status" className="wm-state wm-chat-goal wm-chat-confirm" data-tone="waiting" data-testid="seat-conversation-confirm"><span>第一次从这个浏览器{first}，要你点一下：那台电脑上弹出了一个框，{confirm ? <>短码是 <b>{confirm}</b> 就点「允许」</> : '点「允许」'}，{then}</span>
       <button type="button" className="wm-chat-more" onClick={giveUp}>不等了</button></p>}
     {/* 停下了，「手上这一轮完了就看到」就不对了 */}
     {parked > 0 ? <p role="status" data-testid="seat-conversation-parked">停下了。排着的 {parked} 句它还没看，你再说一句，它按先后接着看。</p>
@@ -343,19 +344,29 @@ export function DraftLine({ desk }: { desk: Desk }) {
   </div>;
 }
 
-/** 「发出」旁边，它在用哪个模型那一处怎么摆。pick：能在这里换，由官方的菜单画；open：还没开通，旁边放一个按钮，点了走它；title：只写着不能换的，悬停时写为什么 */
-export interface ModelSeat { readonly pick?: true; readonly open?: () => void; readonly title?: string }
+/** 「发出」旁边，它在用哪个模型那一处怎么摆。pick：能在这里换，由官方的菜单画；open：还没开通，旁边放一个按钮，点了走它；why：这会儿换不了，点开写着为什么、去哪换；title：只写着不能换的，悬停时写为什么 */
+export interface ModelSeat { readonly pick?: true; readonly open?: () => void; readonly why?: readonly string[]; readonly title?: string }
 /** 现在换不了的，写着它在用哪个 */
 export function ModelLine({ uses, seat }: { uses: Observable<string>; seat: Observable<ModelSeat | null> }) {
   const words = useSyncExternalStore(uses.subscribe, uses.getSnapshot), how = useSyncExternalStore(seat.subscribe, seat.getSnapshot);
+  if (how?.why) return <ModelWhy words={words} why={how.why} />;
   if (!how || !(words || how.open)) return null;
   return <span className="wm-chat-model" data-testid="seat-conversation-model">
     {words && <span title={[words, how.title].filter(Boolean).join('。')}>{words}</span>}
     {how.open && <button type="button" className="wm-chat-more" onClick={how.open}>开通换模型</button>}
   </span>;
 }
-/** 换模型的菜单打开时，写在两行选择下面：换了几时起算、还改了什么 */
-export const ModelAfter = () => <p className="wm-chat-after">换了{AFTER}</p>;
+/** 长得和能换的那颗一样，点开是一张小卡片，写着为什么换不了、去哪换 */
+function ModelWhy({ words, why }: { words: string; why: readonly string[] }) {
+  const root = useRef<HTMLSpanElement>(null), [open, setOpen] = useState(false);
+  useDismissOnOutsidePointer(root, open, setOpen);
+  return <span ref={root} className="wm-chat-model wm-chat-model-why" data-testid="seat-conversation-model">
+    <button type="button" className="wm-chat-model-pick" aria-expanded={open} title={words || undefined} onClick={() => setOpen(!open)}><span>{words || '模型'}</span><IconChevronDownOutlineRegular /></button>
+    {open && <MenuSurface role="note" className="wm-chat-model-card" data-testid="seat-conversation-model-why">{why.map((line) => <p key={line}>{line}</p>)}</MenuSurface>}
+  </span>;
+}
+/** 换模型的菜单打开时，写在两行选择下面：换了几时起算、还动到什么 */
+export const ModelAfter = ({ after }: { after: Observable<string> }) => <p className="wm-chat-after">{useSyncExternalStore(after.subscribe, after.getSnapshot)}</p>;
 
 /** 输入框左下角「选图」按钮：只在节点报了 can.image 时出现；不支图的会话不渲染 */
 export function ImagePickButton({ canImages, count, onPick }: {

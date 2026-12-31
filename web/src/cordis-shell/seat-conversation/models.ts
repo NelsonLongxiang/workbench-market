@@ -2,25 +2,27 @@
  * 官方「换模型」组件（ui-model-selection）要的三样：有哪些能换（modelCatalog）、换成哪一个（selectModel）、现在用的是哪个（投影 modelSelection）。
  * 菜单怎么画、点一下转圈、换好了收起来，都由它自己管。它开一个窗口问一次目录，以后自己记着；目录旧了，由这里说一声（llm/models-updated），它再来拿。
  */
-import { catalogOf, heardIn, nextOf, usesText, type ModelPick, type Models, type Uses } from '../../session-model.ts';
+import { afterText, catalogOf, changedText, heardIn, keptEffort, nextOf, type Changed, type ModelPick, type Models, type Uses } from '../../session-model.ts';
 import type { SessionResult } from '../../seat-session.ts';
+import type { Waits } from '../conversation-datasource.ts';
 import { store, type Observable, type SeatResult } from './sessions.ts';
 
-/** 一个会话的「看有哪些、换成哪一个」。只有能在这里换的会话才给 */
+/** 一个会话的「看有哪些、换成哪一个」。far：开在别的电脑自己的窗口里 */
 export interface ModelAccess {
   readonly read: (signal: AbortSignal) => Promise<SessionResult<Models>>;
-  readonly change: (to: ModelPick, signal: AbortSignal) => Promise<SessionResult<Uses>>;
+  readonly change: (to: ModelPick, signal: AbortSignal, waits?: Waits) => Promise<SessionResult<Changed>>;
+  readonly far?: boolean;
 }
 
 /** 组件把代号和话连起来写成一句：代号也用人看得懂的 */
 const no = (code: string, message: string) => ({ ok: false as const, error: { code, message } });
-/** 换了以后要让他知道的两件：几时起算、还改了什么 */
-export const AFTER = '从它下一次请求起生效，这台以后新开的会话也用它';
 
-/** note：在输入框上面写一句，留到下一次发 */
-export function createModels({ read, change }: ModelAccess, note: (words: string) => void) {
+/** note：在输入框上面写一句，留到下一次发；asking：头一次从这个浏览器去动那个窗口，等他在那台电脑上点「允许」；shown：现在用哪个有了新的说法：问来的、换完的、窗口又读到的；那台没说的不带 */
+export function createModels({ read, change, far = false }: ModelAccess, note: (words: string) => void, asking: () => Waits | undefined = () => undefined, shown: (now?: Uses) => void = () => {}) {
   const abort = new AbortController(), listening = new Set<() => void>();
   const face = store<ReturnType<typeof nextOf> | undefined>(undefined);
+  /** 菜单里写在两行选择下面的那一句 */
+  const after = store(afterText(far));
   let known: Models | undefined;
   /** 目录就用手上的，不去问：刚在这里换过 */
   let mine = false;
@@ -31,10 +33,11 @@ export function createModels({ read, change }: ModelAccess, note: (words: string
   /** 为它重新问过一次的那个：问了还对不上，不一直问 */
   let asked = '';
   const again = () => { for (const on of [...listening]) on(); };
-  const hold = (now: Models) => { known = now; face.set(nextOf(now.current)); return { ok: true as const, value: catalogOf(now) }; };
+  const hold = (now: Models) => { known = now; face.set(nextOf(now.current)); after.set(afterText(far, now.touches)); if (now.current) shown(now.current); return { ok: true as const, value: catalogOf(now) }; };
 
   return {
     face: face as Observable<unknown>,
+    after: after as Observable<string>,
     remote: {
       async modelCatalog() {
         const held = mine ? known : undefined;
@@ -46,19 +49,23 @@ export function createModels({ read, change }: ModelAccess, note: (words: string
         const { models, missed } = r.data;
         return models.length || !missed?.length ? hold(r.data) : no('没读到', `${missed.join('、')} 没应答。`);
       },
-      async selectModel({ provider, model, reasoningEffort: effort }: { provider: string; model: string; reasoningEffort?: string }): Promise<SeatResult<undefined>> {
+      async selectModel({ provider, model, reasoningEffort }: { provider: string; model: string; reasoningEffort?: string }): Promise<SeatResult<undefined>> {
+        // 组件只在点思考等级的时候带这一样
+        const effort = reasoningEffort ?? (known && keptEffort(known, { provider, model }));
         busy = true;
-        const made = await change({ provider, model, ...(effort ? { effort } : {}) }, abort.signal);
+        const made = await change({ provider, model, ...(effort ? { effort } : {}) }, abort.signal, far ? asking() : undefined);
         busy = false;
         if (!made.ok) {
-          note(`模型没有换：${made.text}`);
+          note(made.text);
           // 清单旧了、委托收回了、没收到答复的：再问一次，写着的和能换的都照现在的
           again();
-          return no('没有换', '原因写在输入框上面。');
+          // 说不准的也收起菜单，不让组件弹「操作失败」：换没换，输入框上面那一句写着
+          return made.unsure ? { ok: true, value: undefined } : no('没有换', '原因写在输入框上面。');
         }
-        changedAt = Date.now(); turn++;
-        hold({ models: known?.models ?? [], current: made.data });
-        note(`换好了，现在用 ${usesText(made.data, known!.models)}。${AFTER}。`);
+        changedAt = Date.now(); turn++; asked = '';
+        const { current } = made.data, was = made.data.was ?? known?.current;
+        hold({ models: [], ...known, current });
+        note(changedText({ ...made.data, was }, known!.models, far));
         mine = true;
         again();
         return { ok: true, value: undefined };
@@ -68,11 +75,16 @@ export function createModels({ read, change }: ModelAccess, note: (words: string
       if (name === 'llm/models-updated') listening.add(run);
       return () => { listening.delete(run); };
     },
-    /** 窗口又读了一页，那时它在用哪个；at：几时去读的。在它自己那边换过的，这里跟着改 */
+    /** 窗口又读了一页，那时它在用哪个；at：几时去读的。在它自己那边换过的，这里跟着改；在这里换之前就去读的，写的是换之前的，不算数 */
     hear({ model, effort }: { model?: string; effort?: string }, at: number): void {
-      if (!known || !model || busy || at <= changedAt) return;
-      const said: Uses = { model, ...(effort ? { effort } : {}) }, { current } = known, key = JSON.stringify(said);
-      if (current?.model === model && current.effort === said.effort) { asked = ''; return; }
+      if (busy || at <= changedAt) return;
+      if (!model) return shown();
+      const said: Uses = { model, ...(effort ? { effort } : {}) }, key = JSON.stringify(said);
+      shown(said);
+      // 目录还没拿到的，拿来的就是这时候的，不用为同一句再问。窗口里写的是全的编号（刚换完的那一小段是名字），和清单上的对不上，每换一次问一遍
+      if (!known) { asked = key; return; }
+      const { current } = known;
+      if (current && (current.model === model || current.name === model) && current.effort === said.effort) { asked = ''; return; }
       const to = heardIn(known, said);
       if (to) { hold({ ...known, current: to }); mine = true; again(); } else if (asked !== key) { asked = key; again(); }
     },

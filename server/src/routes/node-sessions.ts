@@ -189,13 +189,13 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
     return opening().answer(person, node, session, what, requestId, dsh ? undefined : browserOf(req, person));
   }));
 
-  /** 换模型、重置只有节点自己的 DSH 会话能办；别家的在它自己那里办 */
+  /** 重置只有节点自己的 DSH 会话能办 */
   const dshOf = (v: unknown): string => { const id = sessionOf(v); if (!SESSION_ID.test(id)) throw new HttpError(400, 'session 写法不对', { code: 'session_invalid' }); return id; };
-  app.get('/api/node-sessions/model', { action: 'node-session.model-look', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => models().look(person, nodeOf(req.query.node), dshOf(req.query.session))));
+  app.get('/api/node-sessions/model', { action: 'node-session.model-look', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => models().look(person, nodeOf(req.query.node), sessionOf(req.query.session))));
   app.post('/api/node-sessions/model', { action: 'node-session.model', kind: 'write', statusNotVerdict: JUDGED_HERE }, route((req, person) => {
-    const body = bodyOf(req), node = nodeOf(body.node), session = dshOf(body.session), requestId = requestOf(body.request_id), choice = modelChoice(body);
+    const body = bodyOf(req), node = nodeOf(body.node), session = sessionOf(body.session), requestId = requestOf(body.request_id), choice = modelChoice(body);
     byHand(req, body, '换模型');
-    return models().change(person, node, session, choice, requestId);
+    return models().change(person, node, session, choice, requestId, SESSION_ID.test(session) ? undefined : browserOf(req, person));
   }));
 
   app.get('/api/node-sessions/reset', { action: 'node-session.reset-look', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => resets().look(person, nodeOf(req.query.node), dshOf(req.query.session))));

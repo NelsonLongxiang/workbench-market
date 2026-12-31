@@ -120,9 +120,11 @@ const questionsOf = (v: unknown): JsonObject[] | undefined => {
 const ABILITIES = ['read', 'say', 'stop'];
 /** 那一行亲口写着才有的：看它写的文件、给会话改名、撤回排着的话。没写 can 的旧节点不算 */
 const TOLD = ['files', 'rename', 'recall'];
+/** 别的电脑上的，另有换模型（0.8.49 起）；节点自己的 DSH 会话，看的是他点没点过「亲手办的几样」那一份 */
+const TOLD_FAR = [...TOLD, 'model'];
 /** 说得了话的才有意义：能插进手上这一轮，能排到这一轮完了再读，能发图，能立长期目标（0.8.44 起，严格按节点报的 can，不按家名写死） */
 const WAYS = ['steer', 'queue', 'image', 'goal'];
-/** 插不了话、停不下来、撤不回的，各写着为什么。没见过的代号不给，页面就不写 */
+/** 插不了话、停不下来、撤不回、换不了模型的，各写着为什么。没见过的代号不给，页面就不写 */
 const cannotOf = (v: unknown, can: readonly string[], keys: readonly string[] = ['steer', 'stop', 'recall']): JsonObject | undefined => {
   const told = object(v) ? keys.flatMap((what) => (CANNOT.includes(v[what] as string) && !can.includes(what) ? [[what, v[what]]] : [])) : [];
   return told.length ? Object.fromEntries(told) : undefined;
@@ -150,14 +152,14 @@ function rowOf(raw: unknown, tells = false, withStats = false): JsonObject | nul
   const allowed = chat && !acceptsIndexedText(raw, raw.id, machine) ? ['read'] : ABILITIES;
   const says = Array.isArray(raw.can) ? raw.can : undefined;
   const id = raw.id;
-  const does = allowed.filter((what) => says?.includes(what) ?? own), can = [...does, ...[...TOLD, ...(does.includes('say') ? WAYS : [])].filter((what) => says?.includes(what) && (what !== 'goal' || own || acceptsWindowGoal(raw, id, machine)))];
+  const does = allowed.filter((what) => says?.includes(what) ?? own), can = [...does, ...[...(own ? TOLD : TOLD_FAR), ...(does.includes('say') ? WAYS : [])].filter((what) => says?.includes(what) && (what !== 'goal' || own || acceptsWindowGoal(raw, id, machine)))];
   // Windows 上开着的 Claude Code 窗口，话是从会话之间的管道送进去的，它当成别的会话说的。Codex、Pi Web 也写 native，那两家算他本人说的
   const asPeer = raw.delivery === 'native' && raw.id.startsWith('claude-code:') && can.includes('say');
   // 打得开的，清单上只要最后一句的开头，它写在最前面的「当前任务」四行不算；打不开的，页面上就靠这一句。
   // 别的机器报上来的（写着几时报过）也整段给：内容要从那台现取，线路可能很慢，页面照这一句看它是不是在等人
   const last = object(raw.said) ? raw.said.text : undefined, opens = can.includes('read');
   const said = clip(opens && !chat && typeof last === 'string' ? besidesTask(last) : last, opens && !chat && !machine?.seen_at ? 300 : 2000);
-  const cannot = cannotOf(raw.cannot, can, own ? ['recall'] : ['steer', 'stop', 'recall']);
+  const cannot = cannotOf(raw.cannot, can, own ? ['recall'] : ['steer', 'stop', 'recall', 'model']);
   const memory = sessionMemoryOf(raw.memory);
   const goal = goalOf(raw.goal);
   return {

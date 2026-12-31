@@ -10,6 +10,7 @@ import { noteBlocked, outboundOff } from '../outbound-gate.ts';
 import { putVaultCredential, vaultCredential, vaultCredentialFields, vaultAvailable } from '../vault-api.ts';
 import { keyFingerprint, type A2aPeerService, type PeerRow, type SeenCard } from './a2a-peers.ts';
 import type { GrantService } from './grant.ts';
+import type { NodeSessionService } from './node-sessions.ts';
 import type { NodeBinding } from './team.ts';
 
 const PAIR_PATH = '/__dsh_a2a/owner-delegates/pair';
@@ -304,8 +305,8 @@ export abstract class OwnDelegateService extends NodeDelegateService {
   protected abstract notOwner(): UserFailure;
   /** 他后来点过的、里面也有这一样的那一份：有它就用它 */
   protected get wider(): OwnDelegateService | undefined { return undefined; }
-  /** 那台这样回，是不是不认这份委托了。只是不让这一个浏览器来的不算 */
-  protected lost({ status, code }: UserFailure): boolean { return (status === 401 || status === 403) && code !== 'browser-refused'; }
+  /** 那台这样回，是不是不认这份委托了。只是不让这一个浏览器来的不算；顺带问的（path 以 / 开头，不是对着会话的）没让看也不算：旧一点的那台不认得那个地址，答的也是 403 */
+  protected lost({ status, code }: UserFailure, path = ''): boolean { return (status === 401 || status === 403) && code !== 'browser-refused' && !path.startsWith('/'); }
   protected isOwner(principal: string): boolean { return (this.ctx.get('grants') as GrantService).isOwner(principal); }
   protected override credentialFields(by: string): Record<string, string> { return { ...super.credentialFields(by), by }; }
 
@@ -341,8 +342,19 @@ export abstract class OwnDelegateService extends NodeDelegateService {
       if (!this.isOwner(who.principal)) return this.notOwner();
       if (!this.current(node)) return this.nodeChanged();
       const done = await this.ask(node, mine.secret, path, body && { ...body, speaker }, timeoutMs);
-      // 顺带问的（/ 开头，不是对着会话的）没让看，不当成这份委托没了：旧一点的那台不认得那个地址，答的也是 403
-      return done.ok || path.startsWith('/') || !this.lost(done) ? done : mine.refuse();
+      return done.ok || !this.lost(done, path) ? done : mine.refuse();
     };
+  }
+
+  /** 在一个节点上办一件：人、节点、这份委托都过了才去办；办完再按现状核一遍，才把内容交出去。gone：没有这一份、收回了怎么说；old：那台旧得还不能这样办，回哪一句；version：那台名片上写着的版本 */
+  async byHand(person: string, node: string, gone: string, old: UserFailure, run: (hand: Hand, version?: string) => Promise<UserResult<JsonObject>>): Promise<UserResult<JsonObject>> {
+    const sessions = this.ctx.get('nodeSessions') as NodeSessionService, at = await sessions.reach(() => sessions.permit(person), node);
+    if ('ok' in at) return at;
+    const hand = await this.hand(at.peer, at.actor, gone);
+    if (typeof hand !== 'function') return hand;
+    const done = await run(hand, at.card.version);
+    if (done.ok) return at.still() ?? done;
+    // 旧版没有这个地址，答的是没有代号的 404；有这个地址、还不许拿这一份来办的，答的是不在范围里
+    return done.code === 'owner-delegate-scope' || (done.code === 'node-refused' && (done.status === 404 || done.status === 405)) ? old : done;
   }
 }

@@ -51,7 +51,8 @@ def walk(p):
     rows = lambda pg: drawer(pg).locator('.wm-kt-drawer-item')
     row = lambda pg, i: rows(pg).filter(has=pg.get_by_test_id(f'kt-entry-edit-btn-{i}'))
     title, toasts = lambda pg: drawer(pg).locator('.ant-drawer-title').inner_text(), lambda pg: ' '.join(pg.locator('.ant-message-notice').all_inner_texts())
-    options = lambda pg: pg.locator('.ant-select-dropdown:visible .ant-select-item-option')
+    # 下拉冒出来时先整个露一下，再缩成 0，才放大：露着就去念，机器慢一点念到的是空的。等它落定（那几个动画的类都摘了）才算
+    options = lambda pg: pg.locator('.ant-select-dropdown:visible:not([class*=ant-slide-]) .ant-select-item-option')
     linked = lambda pg: drawer(pg).locator('.wm-kt-linked')
     def calm(pg): pg.wait_for_timeout(150); until(pg, lambda: pg.evaluate(CALM), 3000)
     def at(pg, i):

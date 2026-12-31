@@ -1286,16 +1286,50 @@
           }
         },
         {
-          "id": "model-look-elsewhere",
+          "id": "model-look-bad",
           "route": "GET /api/node-sessions/model",
           "class": "invalid",
-          "what": "别的电脑上的会话，从这里换不了：400",
-          "request": { "method": "GET", "path": "/api/node-sessions/model?node=peer_f6d0&session=claude-code%3Asynthetic-1", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "what": "会话号写法不对：400",
+          "request": { "method": "GET", "path": "/api/node-sessions/model?node=peer_f6d0&session=synthetic", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
           "response": {
             "status": 400,
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "57", "etag": "W/\"39-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": { "error": "session 写法不对", "code": "session_invalid" }
+          }
+        },
+        {
+          "id": "model-look-elsewhere",
+          "route": "GET /api/node-sessions/model",
+          "class": "invalid",
+          "what": "别的电脑上的窗口，那台还没升级：写明还不能从这里换，不算收回了",
+          "request": { "method": "GET", "path": "/api/node-sessions/model?node=peer_f6d0&session=claude-code%3Asynthetic-2", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "132", "etag": "W/\"84-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 409, "code": "session_model_node_version", "error": "那台的 A2A-NET 还没升级，还不能从这里换模型" }
+          }
+        },
+        {
+          "id": "model-look-window",
+          "route": "GET /api/node-sessions/model",
+          "class": "normal",
+          "what": "别的电脑上的窗口：它在用哪个（写着是哪一版）、能换成哪几个、换了还动到什么；放行的几家不管这里",
+          "request": { "method": "GET", "path": "/api/node-sessions/model?node=peer_f6d0&session=claude-code%3Asynthetic-1", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "425", "etag": "W/\"1a9-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "current": { "provider": "claude-code", "model": "opus", "name": "Opus 9.1", "effort": "medium" },
+              "models": [
+                { "provider": "claude-code", "id": "opus", "name": "Opus", "efforts": [{ "id": "medium", "name": "medium" }, { "id": "high", "name": "high" }], "defaultEffort": "medium" },
+                { "provider": "claude-code", "id": "fable", "name": "Fable", "efforts": [{ "id": "medium", "name": "medium" }, { "id": "high", "name": "high" }], "defaultEffort": "medium" }
+              ],
+              "touches": []
+            }
           }
         },
         {
@@ -1536,6 +1570,92 @@
             "type": "application/json; charset=utf-8",
             "headers": { "cache-control": "private, no-store", "content-length": "140", "etag": "W/\"8c-<指纹>\"", "x-powered-by": "Express" },
             "body": { "ok": true, "current": { "provider": "workshop", "model": "pump-3", "effort": "high" }, "was": { "provider": "workshop", "model": "pump-3", "effort": "low" } }
+          }
+        },
+        {
+          "id": "model-window-staff",
+          "route": "POST /api/node-sessions/model",
+          "class": "unauthorized",
+          "what": "普通员工换别的电脑上的窗口：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/model",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001", "content-type": "application/json" },
+            "json": { "node": "peer_f6d0", "session": "claude-code:synthetic-1", "provider": "claude-code", "model": "fable", "effort": "medium", "request_id": "replay-model-window", "own": true }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "model-window-not-by-hand",
+          "route": "POST /api/node-sessions/model",
+          "class": "unauthorized",
+          "what": "别的电脑上的窗口，没标成本人亲手点的：403，不换",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/model",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "claude-code:synthetic-1", "provider": "claude-code", "model": "fable", "effort": "medium", "request_id": "replay-model-window" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "95", "etag": "W/\"5f-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "换模型只认市场属主本人在页面上亲手点", "code": "owner_voice_by_hand" }
+          }
+        },
+        {
+          "id": "model-window-no-page",
+          "route": "POST /api/node-sessions/model",
+          "class": "unauthorized",
+          "what": "别的电脑上的窗口，不是从市场页面来的：403，不换",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/model",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "node": "peer_f6d0", "session": "claude-code:synthetic-1", "provider": "claude-code", "model": "fable", "effort": "medium", "request_id": "replay-model-window", "own": true }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "86", "etag": "W/\"56-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "本人的话只能从市场页面上发", "code": "owner_voice_page_required" }
+          }
+        },
+        {
+          "id": "model-window",
+          "route": "POST /api/node-sessions/model",
+          "class": "normal",
+          "what": "换别的电脑上的窗口：报上是哪个浏览器；写着换之前、换之后是哪个，它在忙的几时起用",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] } },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/model",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "claude-code:synthetic-1", "provider": "claude-code", "model": "fable", "effort": "medium", "request_id": "replay-model-window", "own": true }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "225",
+              "etag": "W/\"e1-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": {
+              "ok": true,
+              "current": { "provider": "claude-code", "model": "fable", "name": "Fable 9.1", "effort": "medium" },
+              "was": { "provider": "claude-code", "model": "opus", "name": "Opus 9.1", "effort": "medium" },
+              "from": { "model": "next", "effort": "turn" }
+            }
           }
         },
         {

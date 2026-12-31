@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, alone, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, boxed, canReply, choosing, CLICK_IT, clockOf, compareHarness, countText, covered, deskPlace, draftText, elsewhere, filterRows, firstUp, forget, goalLine, goalNow, goalOpen, goOf, HARNESS_ORDER, harnessCounts, harnessText, heldText, includesDsh, inlineOnly, inPlace, inRound, keptText, lastSaid, letAllGo, letAsk, letGo, letNeed, longText, lookFirst, marksText, MORE_ROUNDS, moreRounds, movedAt, muteText, needsOf, newMarks, nextRead, noStopText, noteAsleep, noteAwake, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, picks, placesOf, plain, putText, readsWhen, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toggleHarness, toneOf, unanswered, unread, unsent, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, WATCH_STALE, WATCH_STALE_MS, WATCH_WAITING, watchCanNudge, watchLine, watchRoundLine, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, alone, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, boxed, canReply, choosing, CLICK_IT, clockOf, compareHarness, countText, covered, deskPlace, draftText, elsewhere, filterRows, firstUp, forget, goalLine, goalNow, goalOpen, goOf, HARNESS_ORDER, harnessCounts, harnessText, heldText, includesDsh, inlineOnly, inPlace, inRound, keptText, lastSaid, letAllGo, letAsk, letGo, letNeed, longText, lookFirst, marksText, modelWay, MORE_ROUNDS, moreRounds, movedAt, muteText, needsOf, newMarks, nextRead, noStopText, noteAsleep, noteAwake, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, picks, placesOf, plain, putText, readsWhen, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toggleHarness, toneOf, unanswered, unread, unsent, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, WATCH_STALE, WATCH_STALE_MS, WATCH_WAITING, watchCanNudge, watchLine, watchRoundLine, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
 import { notWoken } from '../web/src/seat-session.ts';
@@ -1586,6 +1586,25 @@ test('同一份清单再读一遍，每一行写的都一样、每一样都是�
   assert.deepEqual(first, second);
   assert.deepEqual([...new Set(first.flatMap((line) => Object.values(line).map((v) => typeof v)))].sort(), ['boolean', 'number', 'string', 'undefined']);
   assert.deepEqual(first.map((x) => [x.name, x.part, x.sign, x.watched, x.count]), [['会话a', 'working', '在干活', true, ''], ['会话b', 'waiting', '空着', false, '2 件等你定'], ['会话c', 'idle', '空着', false, ''], ['会话d', 'stopped', '停了', false, '']]);
+});
+
+console.log('它在用哪个模型的那一处');
+test('那台说能换的，在这里就换；节点自己的会话看那台开通了没有，还不知道的先不摆', () => {
+  const own = listOf(session('dsh:1'))[0], there = listOf(session('claude-code:1', { harness: 'claude-code', machine: { id: 'm1', name: '合成办公室电脑' }, can: [...ALL, 'model'] }))[0];
+  assert.deepEqual([modelWay(own, undefined), modelWay(own, true), modelWay(own, false)], [null, 'pick', 'open']);
+  assert.deepEqual([modelWay(there, undefined), modelWay(there, false)], ['pick', 'pick'], '别的电脑上的窗口不看「开通换模型」');
+});
+test('别的电脑上的 Claude Code 窗口还换不了的，点开写着为什么、现在要换去哪；旧版没写原因的，就是那台还没升级', () => {
+  const why = (cannot) => modelWay(listOf(session('claude-code:1', { harness: 'claude-code', machine: { id: 'm1', name: '合成办公室电脑' }, ...(cannot ? { cannot: { model: cannot } } : {}) }))[0], true).why;
+  const THERE = '现在就要换：去它自己的窗口里打 /model，模型和思考等级都在那里选。', OLD = ['要等那台电脑升级，才能从这里换。', THERE];
+  assert.deepEqual([why(), why('older')], [OLD, OLD]);
+  assert.deepEqual([why('ambiguous'), why('something-new')], Array(2).fill(['现在还不能从这里换。', THERE]));
+  assert.deepEqual(why('dialog'), ['它的窗口里弹着一道题，或者一个要你点的框。先答了它，就能从这里换。'], '弹着框的时候那边也打不进 /model，不叫人去打');
+});
+test('别家的、从网页上开的：只写着在用哪个，不给点了没用的按钮', () => {
+  const of = (harness, more) => modelWay(listOf(session(`${harness}:1`, { harness, machine: { id: 'm1', name: '合成办公室电脑' }, ...more }))[0], true);
+  assert.deepEqual([of('codex'), of('antigravity', { cannot: { model: 'no-entry' } }), of('pi-web')], Array(3).fill({ title: '要换，在它自己的窗口里换' }));
+  assert.deepEqual([of('claude-code', { asks_first: true }), of('antigravity', { asks_first: false })], Array(2).fill({ title: '现在还不能从这里换' }));
 });
 
 console.log(`\nsessions-view-unit: ${passed} 过 / ${failed} 败`);
