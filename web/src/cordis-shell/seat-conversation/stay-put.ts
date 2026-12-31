@@ -41,7 +41,7 @@ export function stayPut(container: HTMLElement, clicked: () => Element | null): 
     const box = scroller(), mark = still();
     if (!box || !mark) return release();
     // 按住的时候就有一截在顶上外头的（over），照旧露那么多；他点的那一处要挪到看得全。窗口矮了、原来那个高度已经在外头的，挪到边上看得见的地方
-    const edge = box.getBoundingClientRect(), want = mark.over < 0 ? edge.top + mark.over : mark.top < edge.top ? edge.top + 8 : Math.max(edge.top, Math.min(mark.top, edge.bottom - 48));
+    const edge = box.getBoundingClientRect(), want = mark.over < 0 ? edge.top + mark.over : mark.top < edge.top ? edge.top + 8 : Math.min(mark.top, edge.bottom - 48);
     box.scrollTop += mark.el.getBoundingClientRect().top - want;
   };
   for (const type of HIS) container.addEventListener(type, release, { capture: true, passive: true });
@@ -51,10 +51,9 @@ export function stayPut(container: HTMLElement, clicked: () => Element | null): 
       if (held && held.at === at && still()) { held.left = LASTS; return; }
       release();
       if (!box) return;
-      const edge = box.getBoundingClientRect(), shows = (el: Element) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.bottom > edge.top && r.top < edge.bottom; }, headed = (el: Element) => shows(el) && el.getBoundingClientRect().top >= edge.top;
+      const edge = box.getBoundingClientRect(), shows = (el: Element) => { const r = el.getBoundingClientRect(); return r.bottom > edge.top && r.top < edge.bottom; }, headed = (el: Element) => shows(el) && el.getBoundingClientRect().top >= edge.top;
       const rows = [...box.querySelectorAll('[data-chat-node-key]')].filter(shows), row = rows.find((r) => r.getBoundingClientRect().bottom > edge.top + edge.height / 3) ?? rows.at(-1);
-      const seen = [...(at?.isConnected && box.contains(at) && shows(at) ? [at] : []), ...(row ? [...(headed(row) ? [] : [...row.querySelectorAll(PIECES)].filter(headed).slice(0, 3)), row] : [])];
-      if (!seen.length) return;
+      const seen = [...(at && box.contains(at) && shows(at) ? [at] : []), ...(row ? [...(headed(row) ? [] : [...row.querySelectorAll(PIECES)].filter(headed).slice(0, 3)), row] : [])];
       held = { at, marks: seen.map((el) => { const { top } = el.getBoundingClientRect(); return { el, top, over: el === at && !asIs ? 0 : top - edge.top }; }), left: LASTS };
       // 从这一处一层层往上盯到滚动的那一格：装着正文的那几层，哪一层长高了、变宽了都知道
       watch = new ResizeObserver(settle);
