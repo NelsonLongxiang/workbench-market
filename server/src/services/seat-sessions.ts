@@ -27,10 +27,10 @@ const TRIGGER_FALLBACK = new Set(['busy', 'no-idle-signal', 'mode', 'request-id-
  */
 export const ASK_FIRST_LINE = '【工作台市场·本人对自己的助理】你是我的助理。要动手改任何东西（写数据、改文件、发消息、提交、派单）之前，先在这里说清要做什么、会改哪些，等我回「同意」再做；只是查看或回答的，不用问。';
 
-/** said：只要两边说的话，中间做了什么不要；steps：每句后面又做了几步也写上，files：它交出来的文件也给，都只给属主 */
-export type SessionOperation = { kind: 'read'; page: PageAsked; said?: boolean; steps?: boolean; files?: boolean }
-  /** own：属主本人在页面上亲手发的（owner-voice.ts）；没有就是代办；images：已上传到该节点的图号 */
-  | { kind: 'steer' | 'queue'; text: string; requestId: string; own?: OwnWords; images?: readonly string[] }
+/** said：只要两边说的话，中间做了什么不要；steps：每句后面又做了几步也写上，files：它交出来的文件也给，都只给属主；browser：给他看的那一页才写，是从哪个浏览器来看的（还没有编号的写 null）：排着的话是不是从这里说的、市场手上正送着的几句，都照它添上 */
+export type SessionOperation = { kind: 'read'; page: PageAsked; said?: boolean; steps?: boolean; files?: boolean; browser?: string | null }
+  /** own：属主本人在页面上亲手发的（owner-voice.ts）；没有就是代办；images：已上传到该节点的图号；placed：市场替他送排着的那一句，先后和打不打都已经看好了，照写的送 */
+  | { kind: 'steer' | 'queue'; text: string; requestId: string; own?: OwnWords; images?: readonly string[]; placed?: true }
   | { kind: 'stop'; requestId: string };
 type SdkClient = ReturnType<typeof createUserClient>;
 export type SessionClient = Pick<SdkClient, 'read' | 'stop'> & { prompt: Prompt };

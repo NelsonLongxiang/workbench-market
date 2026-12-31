@@ -11,7 +11,8 @@ import { fileIn, fullerIn } from '../../file-words.ts';
 import { AS_PROXY } from '../../seat-session.ts';
 import { goalOwn, type GoalSaid } from '../../session-goal.ts';
 import { formatImageSize, SESSION_IMAGE_MAX_COUNT } from '../../session-images.ts';
-import { longText, lostMessageText, plain, queuedFromLabel, type GoalNow } from '../../sessions-view.ts';
+import { untouched } from '../../node-session.ts';
+import { keptText, longText, lostMessageText, plain, queuedFromLabel, type GoalNow } from '../../sessions-view.ts';
 import { answerText } from './answer-text.ts';
 import type { Desk } from './drafts.ts';
 import { UNTIMED, type LeftRow } from './events.ts';
@@ -173,36 +174,39 @@ export function Left({ node: { data }, useSession }: { node: { readonly data: Le
 }
 
 /** 输入框上方排队区：画还在排着（或没送进去）的几句，带「撤回」/「放回输入框」/「不要了」；2 句以上默认折叠可展开，出现没送进去的自动展开，他点过「收起」「展开」的照他点的。
+ *  窗口空着、由市场替他送的（sends）不写「排着」：写正在送；没自动送的（kept）写为什么，由他点「还要」；那个窗口没收的写为什么、要他做什么。
  *  没有输入框的窗口（shut）：到这里来就是看这几句的，也先展开；每句只有一个按钮，收走的同时原文留进草稿；下面写着几时才送 */
-export function QueueLine({ useSession, recall, putDraft, clearRecall }: {
+export function QueueLine({ useSession, recall, again, putDraft, clearRecall }: {
   useSession: UseSession;
   recall: (said: string) => Promise<void>;
+  again: (said: string) => Promise<void>;
   putDraft: (text: string, files?: readonly File[]) => void;
   clearRecall: () => void;
 }) {
   const items = useSession((s) => s.queuedItems);
   const canRecall = useSession((s) => s.canRecall);
   const cannotRecall = useSession((s) => s.cannotRecall);
-  const recallingId = useSession((s) => s.recallingId);
+  const recallingId = useSession((s) => s.recallingId), againId = useSession((s) => s.againId), sends = useSession((s) => s.sends), busyAny = recallingId !== null || againId !== null;
   const notice = useSession((s) => s.recallNotice), shut = useSession((s) => s.shut);
   const [picked, setPicked] = useState<boolean | null>(null);
-  const hasLost = items.some((x) => !!x.lost);
+  const hasLost = items.some((x) => !!x.lost || (sends && !!(x.kept || x.why)));
   useEffect(() => { if (items.length <= 1) setPicked(null); }, [items.length]);
   if (!items.length && !notice) return null;
-  const expanded = recallingId !== null || (picked ?? (hasLost || !!shut));
+  const expanded = busyAny || (picked ?? (hasLost || !!shut));
   const listVisible = items.length === 1 || expanded;
   const hasNormal = items.some((x) => !x.lost);
   return <div className="wm-chat-queue-wrap">
     {items.length > 0 && <div className="wm-chat-queue" data-queue-dock="" data-wm-queue="">
-      {items.length > 1 && <button type="button" className="wm-chat-queue-toggle" aria-expanded={expanded} disabled={recallingId !== null}
+      {items.length > 1 && <button type="button" className="wm-chat-queue-toggle" aria-expanded={expanded} disabled={busyAny}
         onClick={() => setPicked(!expanded)} data-testid="seat-conversation-queue-toggle">
-        <span>排着 {items.length} 句</span>
+        <span>{sends ? `还有 ${items.length} 句没进去` : `排着 ${items.length} 句`}</span>
         <span className="wm-chat-queue-chevron" aria-hidden>{expanded ? '收起' : '展开'}</span>
       </button>}
       <ul className="wm-chat-queue-list" hidden={!listVisible}>
         {listVisible && items.map((item) => {
-          const busyThis = item.requestId !== undefined && recallingId === item.requestId, busyAny = recallingId !== null;
-          const lost = item.lost ? lostMessageText(item.lost) : null;
+          const busyThis = item.requestId !== undefined && recallingId === item.requestId;
+          const lost = item.lost ? lostMessageText(item.lost) : null, kept = sends && !lost ? item.kept : undefined;
+          const no = lost ? lost.label : kept ? keptText(kept) : sends && item.why ? untouched(item.why, 'held') ?? '那个窗口没收，过一会儿再送' : '';
           const who = item.from ? queuedFromLabel(item.from) : '';
           const body = item.text ? (item.cut ? `${item.text}…` : item.text) : '';
           const imgCount = item.imagePreviews?.length ?? 0;
@@ -210,7 +214,7 @@ export function QueueLine({ useSession, recall, putDraft, clearRecall }: {
           const label = who
             ? (body ? `${who}：${body}` : who)
             : (body ? (imgNote ? `${imgNote} ${body}` : body) : imgNote || (item.kind === 'other' ? '别人说的一句' : item.kind === 'window' ? '在它窗口里打的一句' : '原话没留下'));
-          return <li key={item.key} className={lost ? 'wm-chat-queue-row is-lost' : 'wm-chat-queue-row'} data-testid="seat-conversation-queued-item" data-said={item.requestId ?? undefined} data-lost={item.lost ?? undefined}>
+          return <li key={item.key} className={no ? 'wm-chat-queue-row is-lost' : 'wm-chat-queue-row'} data-testid="seat-conversation-queued-item" data-said={item.requestId ?? undefined} data-lost={item.lost ?? undefined} data-kept={kept}>
             <div className="wm-chat-queue-text" title={label}>
               {imgCount > 0 && <span className="wm-chat-queue-imgs" data-testid="seat-conversation-queued-images">
                 {item.imagePreviews!.map((p, idx) => <img key={`${p.url}:${idx}`} src={p.url} alt={p.name ?? '排队中的图片'} className="wm-chat-queue-thumb" />)}
@@ -218,12 +222,15 @@ export function QueueLine({ useSession, recall, putDraft, clearRecall }: {
               {who ? <><span className="wm-chat-queue-from">{who}{body ? '：' : ''}</span>{body}</> : (body || imgNote || label)}
             </div>
             <div className="wm-chat-queue-meta">
-              <span className={lost ? 'wm-chat-queue-status is-lost' : 'wm-chat-queue-status'} data-unsure={lost?.unsure ? '1' : undefined} role="status">
-                {lost ? lost.label : item.serverBacked ? '排着' : '已加入队列'}
+              <span className={no ? 'wm-chat-queue-status is-lost' : 'wm-chat-queue-status'} data-unsure={lost?.unsure ? '1' : undefined} role="status">
+                {no || (sends ? (item.mine ? '正在送进去' : '那台还没送进去') : item.serverBacked ? '排着' : '已加入队列')}
               </span>
               {lost ? <span className="wm-chat-queue-acts">
                 {item.text && item.mine && !shut && <button type="button" className="wm-chat-more" data-testid="seat-conversation-lost-put" disabled={busyAny} onClick={() => putDraft(item.text)}>放回输入框</button>}
                 {canRecall && item.serverBacked && item.mine && item.requestId && <button type="button" className="wm-chat-more" data-testid="seat-conversation-lost-drop" disabled={busyAny} onClick={() => { void recall(item.requestId!); }}>{busyThis ? '处理中…' : shut ? '收起' : '不要了'}</button>}
+              </span> : kept && kept !== 'images' ? <span className="wm-chat-queue-acts">
+                <button type="button" className="wm-chat-more" data-testid="seat-conversation-queued-again" disabled={busyAny} onClick={() => { void again(item.requestId!); }}>{againId === item.requestId ? '正在送…' : '还要'}</button>
+                <button type="button" className="wm-chat-more" data-testid="seat-conversation-queued-drop" disabled={busyAny} onClick={() => { void recall(item.requestId!); }}>{busyThis ? '处理中…' : '不要了'}</button>
               </span> : canRecall && item.serverBacked && item.mine && item.requestId ? <span className="wm-chat-queue-acts">
                 <button type="button" className="wm-chat-more wm-chat-recall-btn" data-testid="seat-conversation-recall" disabled={busyAny} onClick={() => { void recall(item.requestId!); }}>{busyThis ? '撤回中…' : '撤回'}</button>
               </span> : null}

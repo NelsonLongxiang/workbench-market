@@ -13,7 +13,9 @@ import { extensionRouteOverlaps, framelessUseRoutes, shellRoutesAfterExtensions,
 import PageBoundary from './components/PageBoundary';
 import Shell from './components/Shell';
 import { KeyOutlined } from '@ant-design/icons';
-import { api, postPageStall } from './api';
+import { api, getAuthMe, postPageStall } from './api';
+import { startCourier } from './courier';
+import { deliverHeld, getHeld } from './node-session';
 import MarketHome from './pages/market/Market';
 import AcceptHandoff from './pages/AcceptHandoff';
 import { adminActive, adminTokenPresent, adminLogin, checkAdminToken, getAdminToken, refreshAdminIdentity, setAdminToken, subscribeAdminToken } from './admin-token';
@@ -285,6 +287,12 @@ export default function App() {
   // 身份世代：没登录了、换了人就加一。下面整棵按它做 key，各页的状态一起丢掉、按现在的人重读（session-watch.ts）
   const gen = React.useSyncExternalStore(subscribeSession, sessionGeneration);
   React.useEffect(() => { void refreshAdminIdentity(); }, [gen]);
+  // 他排着的话，会话空下来了替他送进去（courier.ts）。开着哪一页都送；换了人、退出了就停
+  React.useEffect(() => {
+    let stop: (() => void) | undefined, live = true;
+    void getAuthMe().then((m) => { if (live && m?.roles?.some((r) => r.id === 'owner')) stop = startCourier({ held: getHeld, deliver: deliverHeld }); });
+    return () => { live = false; stop?.(); };
+  }, [gen]);
 
   if (surface === 'control' && marketOnly(location.pathname)) return <MarketOnlyRedirect />;
 

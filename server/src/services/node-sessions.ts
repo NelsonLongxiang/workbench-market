@@ -12,6 +12,7 @@
  * 别的电脑上开着的窗口（也是 0.8.32 起），那台肯代他打字的，can 里有 say；不肯的写着为什么（mute）。那里只认他本人亲手发的话。
  * 0.8.41 起，能插进手上这一轮的写着 steer，能排到这一轮完的写着 queue，能停下的写着 stop；插不了、停不了的写着为什么（cannot）。
  * 从网页上开的会话（0.8.34 起，session-open.ts）不在窗口里：行上写着文件夹、动手前问不问（asks_first），正问着的几步在 permits 里，别处没有地方答。
+ * 空着的窗口，说的话当场打进去，不当「排着」的送；先前排着的，会话空下来了由市场送（session-deliver.ts）。
  * 停下来让他选的（DSH 0.8.31 起，Claude Code 的窗口 0.8.38 起），waiting 的那一条带着编号和几题（key、questions），也在页面上答（session-open.ts）；没有这两样的，只能到它自己那里答。
  */
 import type { UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
@@ -20,6 +21,7 @@ import { CANNOT, fail, NodeDelegateService, nodeFailure, object, PROMPT_TIMEOUT_
 import { actOnSession, clientOptions, SEAT_SESSION_DELEGATE, SESSION_ID, sessionClient, type SessionClient, type SessionOperation } from './seat-sessions.ts';
 import { unnumberedQueuedOf } from './session-page.ts';
 import type { OwnerHandsService } from './owner-hands.ts';
+import { atRest, browserMark, typedIntoWindow, type SessionDeliverService } from './session-deliver.ts';
 import type { SessionFilesService } from './session-files.ts';
 import { goalByHand, isGoalCommand, type Browser, type OwnerVoiceService } from './owner-voice.ts';
 import type { OwnerDeputyService } from './owner-deputy.ts';
@@ -496,10 +498,10 @@ export class NodeSessionService extends NodeDelegateService {
     db.prepare("UPDATE session_owner_says SET text = '' WHERE recallable = 0 AND text != '' AND created_at < ?").run(now - OWNER_SAY_OLD_HOST_TEXT_MS);
   }
   /** 记下属主本人从市场发往会话的一句（仅本人页面发话；智能体与外部窗不入此表） */
-  private recordOwnerSay(requestId: string, principal: string, node: string, session: string, text: string, recallable: boolean, now = Date.now()): void {
+  private recordOwnerSay(requestId: string, principal: string, node: string, session: string, text: string, recallable: boolean, browser: Browser | undefined, images: number, now = Date.now()): void {
     this.sweepOwnerSays(now);
-    db.prepare('INSERT INTO session_owner_says (request_id, principal, node, session, text, recallable, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (request_id) DO NOTHING')
-      .run(requestId, principal, node, session, text, recallable ? 1 : 0, now);
+    db.prepare('INSERT INTO session_owner_says (request_id, principal, node, session, text, recallable, created_at, browser, images) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (request_id) DO NOTHING')
+      .run(requestId, principal, node, session, text, recallable ? 1 : 0, now, browser ? browserMark(browser.id) : null, images);
   }
   /** 保留归属核对所需的编号与主体，立即抹掉原文（插进当前轮、撤回成功或超过 5 分钟已不在排着时调用） */
   private clearOwnerSayText(requestId: string, principal: string): void {
@@ -512,17 +514,17 @@ export class NodeSessionService extends NodeDelegateService {
     db.prepare(`UPDATE session_owner_says SET recallable = 1 WHERE principal = ? AND node = ? AND session = ? AND recallable = 0 AND request_id IN (${placeholders})`)
       .run(principal, node, session, ...queuedIds);
   }
-  /** 读会话页发现某句已不在 queued（或老宿主无 queued）且发出超过 5 分钟，清除原文；仍排着和带 lost 的保留原文至多 7 天 */
+  /** 读会话页发现某句已不在 queued（或老宿主无 queued）且发出超过 5 分钟，清除原文；仍排着和带 lost 的、市场正在送的（carry）保留原文至多 7 天 */
   private pruneNonQueuedOwnerSayTexts(principal: string, node: string, session: string, queuedIds: readonly string[], now = Date.now()): void {
     this.sweepOwnerSays(now);
     const cutoff = now - 5 * 60 * 1000;
     if (queuedIds.length === 0) {
-      db.prepare("UPDATE session_owner_says SET text = '' WHERE principal = ? AND node = ? AND session = ? AND text != '' AND created_at < ?")
+      db.prepare("UPDATE session_owner_says SET text = '' WHERE principal = ? AND node = ? AND session = ? AND text != '' AND carry IS NULL AND created_at < ?")
         .run(principal, node, session, cutoff);
       return;
     }
     const placeholders = queuedIds.map(() => '?').join(', ');
-    db.prepare(`UPDATE session_owner_says SET text = '' WHERE principal = ? AND node = ? AND session = ? AND text != '' AND created_at < ? AND request_id NOT IN (${placeholders})`)
+    db.prepare(`UPDATE session_owner_says SET text = '' WHERE principal = ? AND node = ? AND session = ? AND text != '' AND carry IS NULL AND created_at < ? AND request_id NOT IN (${placeholders})`)
       .run(principal, node, session, cutoff, ...queuedIds);
   }
   private forgetOwnerSay(requestId: string, principal: string): void {
@@ -612,6 +614,21 @@ export class NodeSessionService extends NodeDelegateService {
       const voice = this.ctx.get('ownerVoice') as OwnerVoiceService;
       const client = await voice.through(sessionClient(node.client(clientOptions(op))), own, node.peer, node.actor);
       if ('ok' in client) return client;
+      // 他停下这一轮：那以前排着的，不再自动送
+      if (op.kind === 'stop' && isHuman) this.deliveries.stopped(principal, peerId, session);
+      // 空着的窗口，说的话当场打进去，页面还是旧的也一样：当「排着」送的，那台要等它的输入框里没有字才打，可能一直进不去。
+      // 前面还排着他说过的，这一句就排在后面，先说的先进去。看不出它空着的，照他选的送
+      const mayType = typed && own?.browser && !typed.placed && !goalCmd && typedIntoWindow(session), ahead = mayType ? this.deliveries.ahead(principal, peerId, session, own.browser!.id) : [];
+      let mode = typed?.kind, straight = false;
+      if (mayType && (mode === 'queue' || ahead.length)) {
+        const glance: SessionOperation = { kind: 'read', said: true, steps: true, page: { limit: 1, chars: 1 } };
+        const page = await actOnSession(sessionClient(node.client(clientOptions(glance))), session, glance, node.secret, node.still);
+        if (page.ok && atRest(page.now)) {
+          const behind = ahead.some((x) => x.going || (page.queued as JsonObject[] | undefined)?.some((q) => q.said === x.said && !q.lost));
+          straight = mode === 'queue' && !behind;
+          mode = behind ? 'queue' : 'steer';
+        }
+      }
       const heard = op.kind === 'read' ? await voice.heard(node.peer, principal) : undefined, gone = node.still();
       if (gone) return gone;
       const trackOwn = isHuman && (op.kind === 'steer' || op.kind === 'queue') && !!own;
@@ -621,9 +638,12 @@ export class NodeSessionService extends NodeDelegateService {
         const noRecall = known === false || (known === undefined && versionBefore(node.card.version, RECALL));
         const recallable = known === true || (known === undefined && versionAtLeast(node.card.version, RECALL));
         // 手上已经知道那一行没有 recall 的，干脆不存原话，只记编号和本人；图片不落市场库
-        this.recordOwnerSay(op.requestId, principal, peerId, session, noRecall ? '' : op.text, recallable);
+        this.recordOwnerSay(op.requestId, principal, peerId, session, noRecall ? '' : op.text, recallable, own?.browser, images?.length ?? 0);
       }
-      const result = await (typed ? this.typeInto(client, session, typed.kind, typed.text, typed.requestId, node.secret, images) : actOnSession(client, session, op, node.secret, node.still));
+      const type = (mode: 'steer' | 'queue') => this.typeInto(client, session, mode, typed!.text, typed!.requestId, node.secret, images);
+      let result = await (typed ? type(mode!) : actOnSession(client, session, op, node.secret, node.still));
+      // 它的输入框里有他打了一半的字、弹着框：一个键都没按，照他选的排着
+      if (straight && !result.ok && result.code === 'window' && (result as { why?: unknown }).why !== 'unsent') result = node.still() ?? await type('queue');
       if (trackOwn && ((!result.ok && result.status >= 400 && result.status < 500) || (result.ok && result.delivered === 'command'))) {
         this.forgetOwnerSay(op.requestId, principal);
       } else if (trackOwn && result.ok && result.delivered === 'steered') {
@@ -661,10 +681,30 @@ export class NodeSessionService extends NodeDelegateService {
         } else if (!isRecallable && op.page?.before === undefined) {
           this.pruneNonQueuedOwnerSayTexts(principal, peerId, session, []);
         }
+        if (op.browser !== undefined && op.page.before === undefined && typedIntoWindow(session)) {
+          const queued = this.deliveries.onPage(principal, peerId, session, (result.queued ?? []) as JsonObject[], result.events as JsonObject[], op.browser ?? undefined);
+          if (queued.length || Array.isArray(result.queued)) result.queued = queued;
+        }
       }
       return result.ok && heard !== undefined ? { ...result, voice: heard } : result;
     };
     return this.audit(principal, peerId, op.kind, session, await run(), !!own);
+  }
+
+  private get deliveries(): SessionDeliverService { return this.ctx.get('sessionDeliver') as SessionDeliverService; }
+
+  /** 去那台把排着的一句拿回来，不动自己记的：拿到了没有，由叫它的人记 */
+  async take(principal: string, peerId: string, session: string, said: string, requestId: string, browser?: Browser): Promise<UserResult<JsonObject>> {
+    const at = await this.reach(() => this.permit(principal), peerId);
+    if ('ok' in at) return at;
+    const hand = await (this.ctx.get('ownerVoice') as OwnerVoiceService).hand(at.peer, at.actor, '这台现在不认你本人的授权，没有撤回。');
+    if (typeof hand !== 'function') return hand;
+    const got = await hand('recall', { id: session, said, request_id: requestId, ...(browser ? { browser } : {}) }, PROMPT_TIMEOUT_MS);
+    const gone = at.still();
+    if (gone) return gone;
+    if (!got.ok) return got.code === 'node-refused' && (got.status === 404 || got.status === 405) ? { ...fail(409, 'no-recall', '那台的 A2A-NET 还没升级，还不能撤回'), why: 'no-entry' } as UserFailure : got;
+    if (got.recalled === true) return { ok: true, recalled: true, ...(got.replayed === true ? { replayed: true } : {}) };
+    return got.recalled === false && (got.why === 'read' || got.why === 'gone') ? { ok: true, recalled: false, why: got.why } : fail(502, 'node_session_node_response', '节点没说清撤回结果');
   }
 
   /** 撤回排在后面的那一句：只能撤本人从市场发出的话；走已有 session.owner-voice 委托，不多要一次授权。每次尝试记留痕（谁、哪句、结果） */
@@ -678,28 +718,16 @@ export class NodeSessionService extends NodeDelegateService {
     const owned = this.findOwnerSay(said, principal, peerId, session);
     if (!owned) return finish('denied', fail(403, 'node_session_recall_not_yours', '只能撤回你本人从市场发出的消息'));
     if (!SESSION_ID.test(session) && !browser) return finish('denied', fail(403, 'owner_voice_by_hand', '别的电脑上开着的窗口只认市场属主本人亲手点：没有撤回。'));
-    const at = await this.reach(() => this.permit(principal), peerId);
-    if ('ok' in at) return finish(at.code, at);
-    const hand = await (this.ctx.get('ownerVoice') as OwnerVoiceService).hand(at.peer, at.actor, '这台现在不认你本人的授权，没有撤回。');
-    if (typeof hand !== 'function') return finish(hand.code, hand);
-    const got = await hand('recall', { id: session, said, request_id: requestId, ...(browser ? { browser } : {}) }, PROMPT_TIMEOUT_MS);
-    const gone = at.still();
-    if (gone) return finish(gone.code, gone);
-    if (!got.ok) {
-      if (got.code === 'node-refused' && (got.status === 404 || got.status === 405)) {
-        return finish('no-recall', { ...fail(409, 'no-recall', '那台的 A2A-NET 还没升级，还不能撤回'), why: 'no-entry' } as UserFailure);
-      }
-      const outcome = got.code === 'recall-unconfirmed' ? 'unconfirmed' : got.code === 'machine-silent' || got.code === 'node-unavailable' ? 'silent' : got.code;
-      return finish(outcome, got);
-    }
+    // 市场正替他送着的：撤到手上了的，在这里收掉；正在打进去的来不及了
+    const here = this.deliveries.recalling(principal, peerId, session, said);
+    if (here !== undefined) return here ? finish('recalled', { ok: true, id: session, said, recalled: true }) : finish('read', { ok: true, id: session, said, recalled: false, why: 'read' });
+    const got = await this.take(principal, peerId, session, said, requestId, browser);
+    if (!got.ok) return finish(got.code === 'recall-unconfirmed' ? 'unconfirmed' : got.code === 'machine-silent' || got.code === 'node-unavailable' ? 'silent' : got.code === 'node_session_node_response' ? 'error' : got.code, got);
     if (got.recalled === true) {
       db.prepare("UPDATE session_owner_says SET recalled_at = ?, text = '' WHERE request_id = ? AND principal = ?").run(Date.now(), said, principal);
-      return finish('recalled', { ok: true, id: session, said, recalled: true, ...(got.replayed === true ? { replayed: true } : {}) });
+      return finish('recalled', { ...got, id: session, said });
     }
-    if (got.recalled === false && (got.why === 'read' || got.why === 'gone')) {
-      this.clearOwnerSayText(said, principal);
-      return finish(got.why, { ok: true, id: session, said, recalled: false, why: got.why });
-    }
-    return finish('error', fail(502, 'node_session_node_response', '节点没说清撤回结果'));
+    this.clearOwnerSayText(said, principal);
+    return finish(String(got.why), { ...got, id: session, said });
   }
 }

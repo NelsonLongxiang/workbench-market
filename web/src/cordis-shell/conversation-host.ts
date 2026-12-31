@@ -432,6 +432,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
         put('conversation.input.dock', { id: 'wm.queue', order: 12, inject: () => ({
           recall: (said: string) => seat!.recall(said, read, (words: string) => { write(words); focus(); }, (restoredFiles) => intakeImages(restoredFiles)),
           putDraft,
+          again: (said: string) => seat!.again(said),
           clearRecall: () => seat!.clearRecallNotice(),
         }) }, QueueLine);
         put('conversation.input.left', { id: 'wm.image-pick', order: 1, inject: () => ({ canImages, count: draftImageCount, onPick: (picked: readonly File[]) => { void intakeImages(picked); } }) }, ImagePickButton);

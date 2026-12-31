@@ -19,13 +19,17 @@ const BRANDS: readonly (readonly [RegExp, string])[] = [[/\bEdg(?:A|iOS)?\//, 'E
 const SYSTEMS: readonly (readonly [RegExp, string])[] = [[/\bWindows\b/, 'Windows'], [/\b(?:iPhone|iPad)\b/, 'iOS'], [/\bAndroid\b/, 'Android'], [/\bMac OS X\b/, 'Mac'], [/\bLinux\b/, 'Linux']];
 const known = (list: typeof BRANDS, text: string): string[] => list.filter(([re]) => re.test(text)).slice(0, 1).map(([, name]) => name);
 
+const keptKey = (req: express.Request): string | undefined => String(req.headers.cookie ?? '').split(';').map((x) => x.trim()).filter((x) => x.startsWith(COOKIE + '=')).map((x) => x.slice(COOKIE.length + 1)).find((x) => /^[A-Za-z0-9_-]{43}$/.test(x));
+const idOf = (principal: string, key: string): string => createHash('sha256').update(`${principal}\n${key}`).digest('base64url');
+/** 已经有编号的浏览器是哪一个；没有的不给新的。清单、读页照它认「这句是不是从这里说的」 */
+export const knownBrowser = (req: express.Request, principal: string): string | undefined => { const key = keptKey(req); return key && idOf(principal, key); };
+
 /** 这个浏览器的编号和名字；还没有编号的现在给一个。只在核过是市场属主本人之后叫 */
 export function ownerBrowser(req: express.Request, res: express.Response, principal: string): { id: string; name: string } {
-  const kept = String(req.headers.cookie ?? '').split(';').map((x) => x.trim()).filter((x) => x.startsWith(COOKIE + '=')).map((x) => x.slice(COOKIE.length + 1)).find((x) => /^[A-Za-z0-9_-]{43}$/.test(x));
-  const key = kept ?? randomBytes(32).toString('base64url'), agent = String(req.headers['user-agent'] ?? '');
+  const key = keptKey(req) ?? randomBytes(32).toString('base64url'), agent = String(req.headers['user-agent'] ?? '');
   res.cookie(COOKIE, key, { httpOnly: true, sameSite: 'strict', path: PATH, secure: overHttps(req), maxAge: KEEP_MS });
   return {
-    id: createHash('sha256').update(`${principal}\n${key}`).digest('base64url'),
+    id: idOf(principal, key),
     name: [...(known(BRANDS, agent).length ? known(BRANDS, agent) : ['浏览器']), ...known(SYSTEMS, agent), clientIp(req)].filter(Boolean).join(' · ').slice(0, 80),
   };
 }

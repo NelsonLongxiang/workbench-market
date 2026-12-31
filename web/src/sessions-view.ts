@@ -328,11 +328,11 @@ export function goalNow(r: Row, asleep = false, now = Date.now()): GoalNow | nul
   const act = goal.state === 'active' ? 'pause' : !spent(goal) ? 'resume' : remote ? 'more' : undefined;
   return { line: goalOf(r, now) + (goal.why === 'blocked' ? '，先答它缺什么' : ''), ...(act ? { act } : {}), edit: true };
 }
-/** 窗口要知道的：它在不在干活、停没停、清单是几时的、它那里还排着几句、目标走到哪、是哪一个（goalId，做完了的也写）、说不了话却有几句没送进去的写几时才送（shut）。停在一道题上等他答的不算停；断了联系的不知道停没停，也不替它说「已停止」。asleep：从这里叫不醒它，命令也送不到 */
-export const standingOf = (r: Row, asleep = false): { running: boolean; stopped: boolean; rests: boolean; picks?: true; straight?: true; aborted?: true; at?: number; asked: number; goal?: GoalNow | null; goalId?: string; queued?: number; shut?: string } => {
+/** 窗口要知道的：它在不在干活、停没停、清单是几时的、它那里还排着几句、目标走到哪、是哪一个（goalId，做完了的也写）、说不了话却有几句没送进去的写几时才送（shut）、话是不是由那台替他打进窗口的（typed）、这会儿排着的由不由市场替他送（sends）。停在一道题上等他答的不算停；断了联系的不知道停没停，也不替它说「已停止」。asleep：从这里叫不醒它，命令也送不到 */
+export const standingOf = (r: Row, asleep = false): { running: boolean; stopped: boolean; rests: boolean; picks?: true; straight?: true; typed?: true; sends?: true; aborted?: true; at?: number; asked: number; goal?: GoalNow | null; goalId?: string; queued?: number; shut?: string } => {
   const goal = goalNow(r, asleep), shut = heldText(r), running = r.state === 'working' && !unheard(r);
   return {
-    running, ...(picks(r) && !running ? { picks: true } : {}), ...(straight(r) ? { straight: true } : {}), stopped: (r.state === 'idle' || r.state === 'stopped') && !needsOf(r).some((n) => n.stops), at: r.at, asked: r.asked,
+    running, ...(picks(r) && !running ? { picks: true } : {}), ...(straight(r) ? { straight: true } : {}), ...(typedInto(r) ? { typed: true } : {}), ...(sends(r) ? { sends: true } : {}), stopped: (r.state === 'idle' || r.state === 'stopped') && !needsOf(r).some((n) => n.stops), at: r.at, asked: r.asked,
     // 歇着：没停在弹窗上，那台队里也没有排着的话。对它说过的都该在记录里了
     rests: (r.state === 'idle' || (r.state === 'stopped' && r.why !== 'dialog')) && !unheard(r) && !r.queued, ...(r.queued ? { queued: r.queued } : {}),
     ...(reportedChat(r) && r.state === 'stopped' && ['interrupted', 'error', 'limit'].includes(r.why ?? '') ? { aborted: true } : {}),
@@ -368,6 +368,8 @@ export const picks = (r: Pick<Row, 'state' | 'can' | 'cannot'>): boolean => r.st
 const straight = (r: Row): boolean => typedInto(r) && !picks(r) && r.can.includes('steer');
 /** 在这里回不了它：不许说话的；停在它自己窗口的一道题上的，打字进不去，要去那个窗口里点 */
 export const elsewhere = (r: Row): boolean => !r.can.includes('say') || (inWindow(r) && ((r.why === 'dialog' && !boxed(r)) || !!r.waiting?.some((w) => !w.questions && offeredIn(w.what))));
+/** 这会儿排着的话由市场替他送（courier.ts）：窗口空着，和服务端认的一样。停在框上的、额度用完的、关了的，那台自己等 */
+export const sends = (r: Row): boolean => straight(r) && r.can.includes('recall') && (r.state === 'idle' || (r.state === 'stopped' && r.why === 'error'));
 type Waits = NonNullable<SessionRow['waiting']>[number];
 /** 这一件就是它此刻停在那里问的，不答它动不了。DSH 的会话停着，说的就是它问的那句；别的电脑上开着的窗口，说的是它自己记着的几件，写了选项的才是停在它窗口里的那一题。
  *  给了编号的几题，它停在弹窗上的才算：Codex 问了不等人，接着干别的 */
@@ -433,9 +435,32 @@ const LOST_WHY = new Map([
   ['off', '那台电脑停用了代打'],
   ['access', '那台电脑没给打字的权限'],
 ]);
+const KEPT = new Map([
+  ['old', '隔太久没送，还要不要'],
+  ['browser', '不是从这个浏览器说的，没自动送'],
+  ['stopped', '你停过那一轮，没自动送'],
+  ['recalled', '你点过撤回，没自动送'],
+  ['images', '带着图，没自动送。撤回来，再点一次发送'],
+]);
+/** 窗口空下来了，这一句市场没有替他送，为什么（server/src/services/session-deliver.ts 的 keptWhy） */
+export const keptText = (kept: string): string => KEPT.get(kept) ?? '没自动送，还要不要';
+const NOT_YET = new Map([
+  ['busy', '正在送进去。'],
+  ['working', '它又忙起来了，这一轮完了就送进去。'],
+  ['behind', '前面还有一句没进去，先送那一句。'],
+  ['silent', '那台这会儿没应答，过一会儿再送。'],
+  ['dialog', '它的窗口里弹着一道题或者一个框，先去那边点掉，再送进去。'],
+  ['exited', '它的窗口关了，重新打开这个会话再送。'],
+  ['limit', '它的额度用完了，恢复了再送进去。'],
+  ['no-recall', '那台撤不回这一句，由它自己等着送。'],
+  ['words', '原话没留下，要说就重新写。'],
+]);
+/** 他点了「还要」，没当场进去：接下来怎样。进去了的看会话；那一句自己写着为什么的，不再写一遍 */
+export const putText = ({ put, why = '' }: { readonly put: string; readonly why?: string }): string | undefined => (put === 'gone' ? '那台已经没有这一句了，到会话里看一眼。' : put === 'back' && !why ? NOT_YET.get('working') : put === 'kept' ? NOT_YET.get(why) : undefined);
 /** 没送进去（queued[].lost）的提示文案：unsure 不写「没送进去」改写「说不准」，不认识的值写「没送进去，原因不明」 */
 export function lostMessageText(lost: string): { label: string; unsure?: true } {
-  if (lost === 'unsure') return { label: '说不准：程序中途重启过，说不准送没送到，请到会话里看一眼', unsure: true };
+  if (lost === 'unsure') return { label: '说不准送没送到，先到会话里看一眼', unsure: true };
+  if (lost === 'twice') return { label: '你在它的窗口里又说过同一句，这句没有再送' };
   const reason = LOST_WHY.get(lost);
   return { label: reason ? `没送进去：${reason}` : '没送进去，原因不明' };
 }
