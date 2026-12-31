@@ -251,7 +251,7 @@ export default function Sessions() {
     {handsOf && <OpenHands {...handsOf} onClose={(done) => { setHandsOf(null); if (done && handsOf.what === 'reset' && row) openReset(row); }} />}
     {resets.map(({ row: was, n }) => {
       const r = still(listed.find(({ key }) => key === was.key) ?? was), gone = () => setResets((all) => all.filter((x) => x.row.key !== was.key));
-      return <ResetSession key={was.key} row={r} n={n} onGone={gone} onOpenHands={() => { gone(); openHands('reset'); }} onStopped={() => { stopped(r); again(r.node); }} onReset={() => { forget(r); again(r.node); setRenewed(({ n: times }) => ({ key: r.key, n: times + 1 })); }} onPut={(words) => pick(r, words)} />;
+      return <ResetSession key={was.key} row={r} n={n} there={r.site && <ToDsh row={r} asleep={stillAsleep(r, marks)} data-testid="reset-there">在 DSH 打开</ToDsh>} onGone={gone} onOpenHands={() => { gone(); openHands('reset'); }} onStopped={() => { stopped(r); again(r.node); }} onReset={() => { forget(r); again(r.node); setRenewed(({ n: times }) => ({ key: r.key, n: times + 1 })); }} onPut={(words) => pick(r, words)} />;
     })}
   </WmPage>;
 }

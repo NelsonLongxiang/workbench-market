@@ -6,7 +6,7 @@ import { LoadingOutlined } from '@ant-design/icons';
 import RelTime from './RelTime';
 import { pause, sessionChannel } from '../node-session';
 import { byHand } from '../seat-session';
-import { clean, factsOf, lookReset, partOf, runReset, stepText, underWay, watchReset, whyNot, type Ended, type Look, type Missing, type Step } from '../session-reset';
+import { clean, factsOf, lookReset, partOf, runReset, stepText, underWay, watchReset, wentHow, whyNot, type Ended, type Look, type Missing, type Step } from '../session-reset';
 import { needsOf, type Row } from '../sessions-view';
 
 type View = { at: 'looking'; text?: string } | { at: 'seen'; look: Look; note?: string } | { at: 'no'; text: string; open?: true } | { at: 'running'; step?: Step } | { at: 'ended'; end: Ended };
@@ -23,8 +23,8 @@ function Parts({ missing, onPut }: { missing: readonly Missing[]; onPut: (words:
   })}</ul>;
 }
 
-/** n：又点了一次「重置」，把收起来的小窗再摆出来；onGone：没有要看的了；onOpenHands：这台还没开通，或者收回了；onStopped：停下了它这一轮；onReset：记录动过了，窗口和清单马上再读一遍；onPut：放进它的输入框 */
-export default function ResetSession({ row, n, onGone, onOpenHands, onStopped, onReset, onPut }: { row: Row; n: number; onGone: () => void; onOpenHands: () => void; onStopped: () => void; onReset: () => void; onPut: (words: string) => void }) {
+/** n：又点了一次「重置」，把收起来的小窗再摆出来；onGone：没有要看的了；onOpenHands：这台还没开通，或者收回了；onStopped：停下了它这一轮；onReset：记录动过了，窗口和清单马上再读一遍；onPut：放进它的输入框；there：「在 DSH 打开」那个按钮，从这里重置不了的，到那边去 */
+export default function ResetSession({ row, n, there, onGone, onOpenHands, onStopped, onReset, onPut }: { row: Row; n: number; there?: ReactNode; onGone: () => void; onOpenHands: () => void; onStopped: () => void; onReset: () => void; onPut: (words: string) => void }) {
   const { message } = App.useApp(), { node, id } = row;
   const [view, setView] = useState<View>({ at: 'looking' }), [away, setAway] = useState(false), quit = useRef<AbortSignal>(undefined);
   const onStep = (step: Step) => setView({ at: 'running', step });
@@ -74,9 +74,9 @@ export default function ResetSession({ row, n, onGone, onOpenHands, onStopped, o
       case 'looking': return <><p role="status" className="wm-ss-quiet">{view.text ?? '正在看它能不能重置。它睡着的话，那台要把整份记录读一遍，大的要几十秒。'}</p><Skeleton active title={false} paragraph={{ rows: 3 }} /></>;
       case 'no': return card('broken', view.text, view.open ? <Button type="primary" onClick={onOpenHands} data-testid="reset-open-hands">开通重置会话</Button> : again);
       case 'running': return <p role="status" data-testid="reset-step"><LoadingOutlined /> {stepText(view.step)}。<span className="wm-ss-quiet">关掉这个小窗，那台也会接着办。</span></p>;
-      case 'ended': return <>{card(view.end.state === 'done' ? 'waiting' : 'broken', view.end.text, view.end.state === 'done' ? null : again)}<Parts missing={view.end.last?.missing ?? []} onPut={onPut} /></>;
+      case 'ended': return <>{card(view.end.state === 'done' ? 'waiting' : 'broken', view.end.text, view.end.state === 'done' ? null : <>{view.end.twice && there}{again}</>)}<Parts missing={view.end.last?.missing ?? []} onPut={onPut} /></>;
     }
-    if (!able) return card('waiting', whyNot(view.look as Extract<Look, { can: false }>, working), <>{working && row.can.includes('stop') && <Button onClick={() => void stop()} data-testid="reset-stop">停下这一轮</Button>}{again}</>);
+    if (!able) return card('waiting', whyNot(view.look as Extract<Look, { can: false }>, working), <>{seen?.can === false && seen.code === 'schedules' ? there : working && row.can.includes('stop') && <Button onClick={() => void stop()} data-testid="reset-stop">停下这一轮</Button>}{again}</>);
     const { queued, stopped, last } = able;
     return <>
       {view.note && card('broken', view.note)}
@@ -85,7 +85,7 @@ export default function ResetSession({ row, n, onGone, onOpenHands, onStopped, o
       {asks && card('waiting', '它问你的，还有没答的。先答了再重置：清空以后，这里就不再列了。')}
       {queued > 0 && card('waiting', `它还有 ${queued} 句排着没读。放回去还是撤掉，点下面的按钮定；工单里的话不会撤，照样放回去。`)}
       {!!last?.missing.length && <>{card('waiting', `上一次重置有 ${last.missing.length} 样没放回去。这次一重置，这里就不再列了：`)}<Parts missing={last.missing} onPut={onPut} /></>}
-      {last?.ended_at && <p className="wm-ss-quiet">上一次重置：<RelTime value={new Date(last.ended_at).toISOString()} />，{last.step === 'done' ? '办完了' : '没办成'}。</p>}
+      {last?.ended_at && <p className="wm-ss-quiet">上一次从这里重置：<RelTime value={new Date(last.ended_at).toISOString()} />，{wentHow(last)}</p>}
     </>;
   };
   return <Modal open={!away} title={`重置「${row.name}」`} width={600} onCancel={close} data-testid="reset-session" footer={<div className="wm-reset-foot">

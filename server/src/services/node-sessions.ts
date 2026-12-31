@@ -186,7 +186,7 @@ function rowOf(raw: unknown, tells = false, withStats = false): JsonObject | nul
 }
 
 /** 装的版本到没到：逐段比，它自己的试用版不算 */
-const reached = (version = '', want: readonly number[]): boolean => {
+export const reached = (version = '', want: readonly number[]): boolean => {
   const have = version.split('.').map(Number), n = want.findIndex((w, k) => have[k] !== w);
   return have.length === 3 && (n < 0 || have[n] > want[n]);
 };

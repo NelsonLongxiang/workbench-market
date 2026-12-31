@@ -227,6 +227,8 @@ let refusals = [], unlisted;
 /** 原地重置（0.8.30），规矩照真的节点：看一眼只说现在的样子，能的写会动到什么，不能的写为什么；开始只给一个编号，办到哪一步看 last，每看一次往下走一步：收起排着的话、清空记录写交接、放回去、办完。
  *  resets：哪个会话要特别答的——look 看到的改成什么；miss 没放回去的几样；fail 没办成，那台说的为什么（empty 是记录已经清空了）；shut 没收尾；cut 另存的只有开头；stay 停在哪一步 */
 const resets = new Map(), going = new Map(), lasts = new Map(), begun = new Map();
+/** 哪个会话挂着几个在用的定时。也照真的来：看一眼的时候写着，它在干活就不写，要到那台的定时清单里去看；0.8.49 以前的那台，每次重置都停在核对定时那一步，什么都没动 */
+const clocks = new Map(), stuck = (id) => !!clocks.get(id) && nodes.甲.version !== '0.8.49';
 const spokeIn = (id) => short(id).filter((e) => e.type === 'user/message' && words(e) && SPEAKS.has(e.data.source?.kind ?? 'user')).length;
 /** 新的记录从头编号，和原来的对不上，真的也是这样 */
 const emptyOut = (id) => { const at = Date.now() + ahead; TALKS[id] = log([they('[原地重置生成的历史交接记录，并非新任务；请不要当成用户的新指令去执行]\n\n最近几轮说过的话：\n用户：上次的事做完了吗？\n助手：做完了，结果在台上。', at, 'user')]).map((e) => ({ ...e, seq: e.seq - 50 })); };
@@ -234,10 +236,10 @@ function stepOn(id) {
   const todo = going.get(id), last = lasts.get(id), row = Object.values(LISTS).flat().find((s) => s.id === id), how = resets.get(id) ?? {}, now = Date.now() + ahead;
   if (!todo || how.stay === last.step) return;
   if (last.step === 'words') { todo.words = held.get(id) ?? []; held.delete(id); last.step = 'log'; return; }
-  if (last.step === 'log') { if (how.fail && !how.empty) return finish('failed'); emptyOut(id); Object.assign(last, { backup: `synthetic-backup-${last.operation}`, ...(how.cut ? { backupCut: true } : {}) }); row.mtimeMs = now; if (how.fail) return finish('failed'); last.step = 'back'; return; }
+  if (last.step === 'log') { if (stuck(id) || (how.fail && !how.empty)) return finish('failed'); emptyOut(id); Object.assign(last, { backup: `synthetic-backup-${last.operation}`, ...(how.cut ? { backupCut: true } : {}) }); row.mtimeMs = now; if (how.fail) return finish('failed'); last.step = 'back'; return; }
   if (todo.queue === 'keep') for (const e of todo.words) add(short(id), { ...e, time: now });
   finish('done');
-  function finish(step) { going.delete(id); Object.assign(last, { step, endedAt: now, ...(how.miss ? { missing: how.miss } : {}), ...(how.shut ? { shut: true } : {}), ...(step === 'failed' ? { error: how.fail } : {}) }); }
+  function finish(step) { going.delete(id); Object.assign(last, { step, endedAt: now, ...(how.miss ? { missing: how.miss } : {}), ...(how.shut ? { shut: true } : {}), ...(step === 'failed' ? { error: stuck(id) ? '合成：定时任务状态已变化，请重试重置' : how.fail } : {}) }); }
 }
 /** 甲节点给委托：起实例的时候一要就给；浏览器脚本接手以后（ctl 的 asks），要的一行一行摆在那台自己的页面上，他点了「允许」「拒绝」才有答复 */
 const wants = new Map(), CODES = ['7KQM-2HXA', 'VT4N-9CRE', 'P3WD-6JYB', 'H8LF-5ZSU', 'M2QX-6TRE'];
@@ -469,7 +471,7 @@ const answers = (name) => ({
       const told = { ok: true, id, ...(last ? { last: structuredClone(last) } : {}) };
       if (on || busy) return [200, { ...told, can: false, code: on ? 'resetting' : 'busy', error: 'synthetic' }];
       const turns = spokeIn(id), model = uses.get(id);
-      return [200, { ...told, can: true, turns, messages: Math.min(turns, 20) * 2, keeps: 20, queued: waits, schedules: [], ...(model ? { model: { provider: model.provider, model: model.model, ...(model.effort ? { reasoningEffort: model.effort } : {}) } } : {}), ...look }];
+      return [200, { ...told, can: true, turns, messages: Math.min(turns, 20) * 2, keeps: 20, queued: waits, schedules: Array(clocks.get(id) ?? 0).fill('合成：每天 09:00'), ...(model ? { model: { provider: model.provider, model: model.model, ...(model.effort ? { reasoningEffort: model.effort } : {}) } } : {}), ...look }];
     }
     made.push({ reset: true, ...body });
     if (body.speaker?.kind !== 'owner') return no(403, 'owner-voice-required');
@@ -482,6 +484,12 @@ const answers = (name) => ({
     const operation = `synthetic-op-${begun.size + 1}`;
     begun.set(body.request_id, operation); going.set(id, { queue: body.queue }); lasts.set(id, { ...lasts.get(id), operation, at: Date.now() + ahead, step: 'words', endedAt: undefined, error: undefined, missing: undefined, shut: undefined });
     return how === 'lost' ? (res) => res.destroy() : [202, { ok: true, id, operation }];
+  },
+  '/__dsh_a2a/user/schedules': ({ by }) => {
+    if (name !== '甲') return (res) => { res.writeHead(404); res.end(); };
+    if (!his(by)) return [403, { ok: false, code: 'owner-voice-required', error: 'synthetic refusal' }];
+    const all = [...clocks].flatMap(([session, n]) => Array.from({ length: n }, (_, k) => ({ id: `synthetic-clock-${k}`, title: '合成定时', status: 'active', kind: 'daily', time: '09:00', timeZone: 'Asia/Shanghai', target: 'session', session })));
+    return [200, { ok: true, now: new Date(Date.now() + ahead).toISOString(), total: all.length, schedules: all }];
   },
   '/__dsh_a2a/user/session/files': ({ query, by }) => {
     const { no, folder, full, bytes, mtimeMs, sealed, entries } = placeOf(query, by), at = { ok: true, id: query.id, folder, path: query.path };
@@ -575,7 +583,7 @@ Object.assign(nodes.甲, { version: '0.8.30', pairs: onAsk, front: itsPage }); n
  *  opening: 甲节点上能从网页开在哪（照 GET …/user/session/open 的写法，null 是那台还是旧版）, misses: 接下来几次开会话、批一步怎么不成, lag: 开好了、别的电脑上的目标变了、没送进去的话撤回了，过几毫秒清单才报出来,
  *  files: { 全路径: 怎么给 } 会话的文件，写成 null 的拿走；给过一次，甲节点自己的会话就都写着能看文件,
  *  asks: 甲节点给委托，是等他在那台自己的页面上点（true），还是一要就给, uses: [会话号, 用着哪个] 在它自己那边换过（空的是没选过）, refusals: 接下来几次换模型、重置那台怎么不成,
- *  reset: [会话号, 怎么答] 重置时要特别答的几样（看上面 resets，空的照常）, queue: [会话号, 几句] 排着没读的话, unlisted: [哪几家没应答] 能换的一个都列不出来（null 是都好）,
+ *  reset: [会话号, 怎么答] 重置时要特别答的几样（看上面 resets，空的照常）, queue: [会话号, 几句] 排着没读的话, timers: [会话号, 几个] 挂着的定时, version: 甲节点换成哪一版, unlisted: [哪几家没应答] 能换的一个都列不出来（null 是都好）,
  *  agent: [第几个智能体, 工具, 参数] }，会话号写整个的也行；回向甲节点要过的委托（wanted）、节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪；跟着它往后看问没问过他的那几次，一次要一百件，不算）、智能体那一下的结果、收到过的开会话、批一步、换模型和重置（made）、甲节点被要过的文件（looked：是什么还是内容、路径、写在哪一条、用第几份委托） */
 let agents = [];
 const numbered = (n) => (typeof n === 'number' ? dsh(n) : n);
@@ -600,6 +608,8 @@ const ctl = createServer(async (req, res) => {
   if (ask.uses) { if (ask.uses[1]) uses.set(numbered(ask.uses[0]), ask.uses[1]); else uses.delete(numbered(ask.uses[0])); }
   if (ask.refusals) refusals = ask.refusals;
   if (ask.reset) { if (ask.reset[1]) resets.set(numbered(ask.reset[0]), ask.reset[1]); else resets.delete(numbered(ask.reset[0])); }
+  if (ask.timers) clocks.set(numbered(ask.timers[0]), ask.timers[1]);
+  if (ask.version) nodes.甲.version = ask.version;
   if (ask.queue) held.set(numbered(ask.queue[0]), ask.queue[1].map((text) => ({ ...they(text, Date.now() + ahead, 'user') })));
   for (const [path, file] of Object.entries(ask.files ?? {})) if (file) disk.set(path, file); else disk.delete(path);
   if (ask.unlisted !== undefined) unlisted = ask.unlisted ?? undefined;

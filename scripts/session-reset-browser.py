@@ -4,6 +4,7 @@
   · 没开通的先开通，点完「允许」回来，重置的小窗自己打开；看一眼、点「先不重置」，那台一下都没动；
   · 会动到什么写成三行；办的时候写着到哪一步；办完说一声，窗口里马上是新的记录，打了一半的字还在；排着的话放回去还是撤掉，各有一个按钮；
   · 在干活的先停下再重置；现在不能重置的写为什么、怎么办，叫不醒的不引他去打开它；
+  · 挂着定时、那台又旧的：先说重置不了、要等那台升级，在干活的也不叫他停；那台升级了自己放开。两次卡在同一处的，给他另一条路；
   · 答复丢在半路的不会重置两遍；收起小窗、换一个会话也照样办完；没放回去的几样摆出来，能再说一遍的放进输入框；没办成的写明记录动没动；
   · 清空以后就看不到的（等他答的几件、上一次没放回去的）先说；重置以后它再问的，照样看得到；
   · 那台收回了，又回到开通；别家的没有这个按钮；那台版本旧的写明要升级；两档桌面视口都点得中、看得清。"""
@@ -110,6 +111,27 @@ def walk(p):
     ctl(reset=[41, {'look': {'can': False, 'code': 'not-live', 'why': 'loading'}}]); look(pg); was = body(pg); ctl(reset=[41, None]); pg.get_by_test_id('reset-again').click(); now = until(pg, lambda: dialog(pg).locator('.wm-reset-facts').count() == 1)
     check('过一会儿再看一次，能了就摆出会动到什么', '它正在醒过来，过半分钟再看。' in was and now, [was, dialog(pg).all_inner_texts()]); shut(pg)
 
+    # —— 挂着定时、那台又旧的；两次卡在同一处 ——
+    HELD = lambda n: f'它挂着 {n} 个定时，那台现在的版本还重置不了这样的会话，要等那台升级。急的话点「在 DSH 打开」，在那边重置。'
+    there, keys = lambda pg: pg.get_by_test_id('reset-there'), lambda pg: [x.inner_text() for x in dialog(pg).locator('.wm-reset-note button, .wm-reset-note a').all()]
+    ctl(timers=[41, 2]); n = len(sent()); look(pg, NIGHT); card, off, ways, to = body(pg), foot(pg), keys(pg), there(pg).get_attribute('href') if there(pg).count() else ''; shut(pg)
+    check('挂着定时、那台又旧的：写明有几个、要等那台升级，「重置」点不了；旁边就是「在 DSH 打开」，去的是那台的这个会话', card == HELD(2) + '\n' + '\n'.join(ways) and ways == ['在 DSH 打开', '再看一次'] and off == [('先不重置', True), ('重置', False)] and to.startswith(JIA) and nth(41) in to, [card, off, ways, to])
+    ctl(asleep=[[41, 'memory']]); box(pg).click(); pg.keyboard.type('合成：在吗'); pg.locator('[data-composer-card] [aria-label*=发送]:visible').click(); until(pg, lambda: pg.get_by_test_id('seat-conversation-send-error').count() == 1); look(pg); there(pg).click()
+    ask = pg.locator('.ant-popconfirm:not(.ant-popover-hidden)'); ask.wait_for(); pg.wait_for_timeout(300); words = ask.inner_text(); ask.get_by_role('button', name='先不打开').click(); shut(pg); ctl(asleep=[]); box(pg).click(); pg.keyboard.press('Meta+A' if sys.platform == 'darwin' else 'Control+A'); pg.keyboard.press('Backspace')
+    check('刚才从这里没叫醒它的：从小窗去 DSH 打开，也先问一句', '现在打开，可能把整台拖停' in words and '还是打开' in words, words)
+    at(pg, ROUND); ctl(timers=[1, 1], row=['甲', 1, {'status': 'running'}]); works = turn(pg, lambda: pg.get_by_test_id('session-stop').count() == 1, 40); m = len(ctl()['got']); look(pg); card, ways = body(pg), keys(pg); shut(pg); halts = [x['path'].split('/')[-1] for x in ctl()['got'][m:]]; ctl(row=['甲', 1, {'status': 'idle'}])
+    check('它正在干活、又挂着定时的：先说重置不了，不叫他停下这一轮', works and card.startswith(HELD(1)) and ways == ['在 DSH 打开', '再看一次'] and halts == [], [works, card, ways, halts])
+    ctl(timers=[42, 0]); look(pg, STORE); could = foot(pg)[-1]; ctl(timers=[42, 1]); go(pg).click(); until(pg, lambda: '个定时' in body(pg)); card = body(pg), foot(pg)[-1]; shut(pg)
+    check('点下去之前刚挂上定时的：没有往那台送，写明为什么', could == ('重置', True) and card[0].startswith(HELD(1)) and card[1] == ('重置', False) and sent(n) == [], [could, card, sent(n)])
+    ctl(version='0.8.49', timers=[1, 0]); look(pg); keep = facts(pg).get('照旧', ''); go(pg).click(); done = turn(pg, lambda: '重置好了。' in toasts(pg)); ctl(version='0.8.30', timers=[42, 0])
+    check('那台升级了，自己放开：写着定时照旧，点了就办成', '、1 个定时' in keep and done and len(sent(n)) == 1, [keep, toasts(pg), sent(n)])
+    ctl(timers=[41, 0], reset=[41, {'fail': '合成的一处没对上，请重试重置'}]); look(pg, NIGHT); tries = []
+    for again in (False, True):
+        if again: pg.get_by_test_id('reset-again').click(); until(pg, lambda: go(pg).count() == 1 and go(pg).is_enabled()); tries.append([body(pg).split('\n')[-1].split('，', 1)[i] for i in (0, 1)])
+        go(pg).click(); turn(pg, lambda: '没重置成' in body(pg)); tries.append((body(pg).split('\n')[0], keys(pg)))
+    shut(pg, '知道了'); ctl(reset=[41, None])
+    check('那台说的「请重试」不照搬；再点之前看得到上一次卡在哪；第二次还卡在同一处的，写明，给他另一条路', tries == [('没重置成，记录还是原来的样子。那台说：合成的一处没对上。', ['再看一次']), [tries[1][0], '没办成。那台说：合成的一处没对上。'], ('没重置成，记录还是原来的样子。那台说：合成的一处没对上。和上一次卡在同一处。急的话点「在 DSH 打开」，在那边重置。', ['在 DSH 打开', '再看一次'])] and tries[1][0].startswith('上一次从这里重置：'), tries)
+
     # —— 答复丢在半路；收起小窗、换一个会话；两个一起 ——
     quiet(pg); ctl(refusals=['lost']); look(pg, NIGHT); n = len(sent()); go(pg).click(); done = turn(pg, lambda: '重置好了。' in toasts(pg), 20); lost = sent(n)
     check('开始了、答复丢在半路：拿同一个编号再问，不会重置两遍', done and len(lost) >= 2 and len({x['request_id'] for x in lost}) == 1, [toasts(pg), lost])
@@ -126,7 +148,7 @@ def walk(p):
     n = len(ctl()['got']); parts(pg).first.get_by_role('button').click(); pg.wait_for_timeout(300); put = box(pg).inner_text(), parts(pg).first.get_by_role('button').is_disabled(), parts(pg).first.inner_text().split('\n')[-1], len(ctl()['got']) - n; shut(pg, '知道了')
     check('点「放进输入框」：那句原样放进它的输入框，没有替他发出去；按钮写着放好了', put == ('合成：明早先看三号泵', True, '放好了', 0), put)
     look(pg); card = body(pg)
-    check('上一次没放回去、还没补的：再重置以前先说，也还能放进输入框', '上一次重置有 3 样没放回去。这次一重置，这里就不再列了：' in card and parts(pg).count() == 3 and '上一次重置：' in card and '，办完了。' in card, card); shut(pg); ctl(reset=[42, None])
+    check('上一次没放回去、还没补的：再重置以前先说，也还能放进输入框', '上一次重置有 3 样没放回去。这次一重置，这里就不再列了：' in card and parts(pg).count() == 3 and '上一次从这里重置：' in card and '，办完了。' in card, card); shut(pg); ctl(reset=[42, None])
 
     # —— 没办成 ——
     ends = []; at(pg, STORE); ctl(say=[42, 'it', '合成：上周的也补好了。']); turn(pg, lambda: '上周的也补好了' in talk(pg), 40)
@@ -175,7 +197,9 @@ def walk(p):
         small, pale, fits, wide = pg.evaluate(SMALL, '.ant-modal'), pale_in_both(pg, '.ant-modal'), dialog(pg).locator('.ant-modal-content').evaluate(IN), pg.evaluate(WIDE); left, right = [dialog(pg).locator('.ant-modal-footer button').nth(i).bounding_box() for i in (0, 2)]; apart = right['x'] - left['x'] - left['width']
         check(f'{w}×{h}：标题栏上的「重置」和小窗里每一样都点得中，整个看得见，不横着滚，浅色深色都看得清；「先不重置」和「重置」不挨着', bar[0] == small == [] and bar[1] == pale == [] and bar[2] and bar[3] and fits and wide and apart > 40, [bar, small[:5], pale[:5], fits, wide, apart])
         go(pg).click(); turn(pg, lambda: parts(pg).count() == 3 and step(pg).count() == 0); pg.wait_for_timeout(400); until(pg, lambda: pg.evaluate(CALM)); small, pale, fits, wide = pg.evaluate(SMALL, '.ant-modal'), pale_in_both(pg, '.ant-modal'), dialog(pg).locator('.ant-modal-content').evaluate(IN), pg.evaluate(WIDE)
-        check(f'{w}×{h}：办完了、有几样没放回去的那一屏也一样；没有脚本错误', small == [] and pale == [] and fits and wide and not pg.errors and outside == [], [small[:5], pale[:5], fits, wide, pg.errors, outside]); pg.context.close()
+        check(f'{w}×{h}：办完了、有几样没放回去的那一屏也一样；没有脚本错误', small == [] and pale == [] and fits and wide and not pg.errors and outside == [], [small[:5], pale[:5], fits, wide, pg.errors, outside])
+        shut(pg, '知道了'); ctl(timers=[42, 12]); look(pg); pg.wait_for_timeout(400); until(pg, lambda: pg.evaluate(CALM)); small, pale, fits, wide = pg.evaluate(SMALL, '.ant-modal'), pale_in_both(pg, '.ant-modal'), dialog(pg).locator('.ant-modal-content').evaluate(IN), pg.evaluate(WIDE); card = body(pg); ctl(timers=[42, 0])
+        check(f'{w}×{h}：挂着定时、要等那台升级的那一屏也一样', card.startswith(HELD(12)) and small == [] and pale == [] and fits and wide, [card, small[:5], pale[:5], fits, wide]); pg.context.close()
     ctl(queue=[42, []], reset=[42, None])
 
     pg = page(cfg['owner']); pg.goto(M + '/sessions'); pg.get_by_test_id('session-row').first.wait_for(); one = node(pg); pg.context.close()

@@ -21,13 +21,13 @@ export class OwnerHandsService extends OwnDelegateService {
 
   protected notOwner(): UserFailure { return fail(403, 'owner_hands_required', '只有市场属主本人能这样办'); }
 
-  /** 在一个节点上办一件：人、节点、这份委托都过了才去办；办完再按现状核一遍，才把内容交出去。gone：没有这一份、收回了怎么说；old：那台旧得没有这个地址，回哪一句 */
-  async byHand(person: string, node: string, gone: string, old: UserFailure, run: (hand: Hand) => Promise<UserResult<JsonObject>>): Promise<UserResult<JsonObject>> {
+  /** 在一个节点上办一件：人、节点、这份委托都过了才去办；办完再按现状核一遍，才把内容交出去。gone：没有这一份、收回了怎么说；old：那台旧得没有这个地址，回哪一句；version：那台名片上写着的版本 */
+  async byHand(person: string, node: string, gone: string, old: UserFailure, run: (hand: Hand, version?: string) => Promise<UserResult<JsonObject>>): Promise<UserResult<JsonObject>> {
     const sessions = this.ctx.get('nodeSessions') as NodeSessionService, at = await sessions.reach(() => sessions.permit(person), node);
     if ('ok' in at) return at;
     const hand = await this.hand(at.peer, at.actor, gone);
     if (typeof hand !== 'function') return hand;
-    const done = await run(hand);
+    const done = await run(hand, at.card.version);
     if (done.ok) return at.still() ?? done;
     // 旧版没有这个地址，答的是没有代号的 404
     return done.code === 'node-refused' && (done.status === 404 || done.status === 405) ? old : done;

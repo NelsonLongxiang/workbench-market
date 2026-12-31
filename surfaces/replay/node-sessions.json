@@ -1428,7 +1428,7 @@
               "messages": 340,
               "keeps": 8,
               "queued": 2,
-              "schedules": 1,
+              "schedules": 0,
               "goal": { "objective": "replay synthetic goal", "phase": "active" },
               "model": { "provider": "workshop", "model": "pump-3", "effort": "high" },
               "permission": "synthetic",

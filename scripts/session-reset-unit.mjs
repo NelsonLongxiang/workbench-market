@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
-import { clean, factsOf, lookReset, partOf, runReset, stepText, underWay, watchReset, whyNot } from '../web/src/session-reset.ts';
+import { clean, factsOf, lookReset, partOf, runReset, stepText, underWay, watchReset, wentHow, whyNot } from '../web/src/session-reset.ts';
 
 let passed = 0, failed = 0;
 async function test(name, fn) {
@@ -64,6 +64,8 @@ await test('现在不能重置的，写为什么、怎么办：在干活的先�
   assert.equal(say('unfinished', { said: 'an earlier reset is not over' }), '上一次重置还没收尾。点右上角「在 DSH 打开」，在它的重置插件里收尾，再回来。');
   assert.equal(say('no-reset-plugin', { said: 'x' }), '那台没装重置会话用的插件，或者版本对不上。');
   assert.equal(say('not-resettable', { said: "what the session may do is none of the host's named permissions (synthetic-one): choose one of them for it first" }), '它现在的权限（synthetic-one）不在那台列着的几种里，重置以后放不回去。先到那台的 DSH 里给它选一种，再来重置。');
+  assert.equal(say('schedules', { said: '它挂着 2 个定时，合成的原因' }, true), '它挂着 2 个定时，合成的原因。急的话点「在 DSH 打开」，在那边重置。', '在干活的也先说这一样，不叫他停');
+  assert.deepEqual([say(undefined, { said: '合成插件正在卸载，请稍后重试' }), say(undefined, { said: '请稍后再试' })], ['那台说现在重置不了：合成插件正在卸载', '那台说现在重置不了。'], '再试有没有用由页面说，那台写的不照搬');
   assert.deepEqual([say('not-resettable', { said: '合成的原因' }), say('not-resettable', {}), say(undefined, {}), say('constructor', {})], ['那台说现在重置不了：合成的原因', '那台说现在重置不了。', '那台说现在重置不了。', '那台说现在重置不了。']);
 });
 await test('会动到什么写成三行：有几轮、留几轮几句、哪几样照旧；没给的不写，记录太大没数的写明', () => {
@@ -85,7 +87,7 @@ await test('开始：哪一台、哪个会话、是他亲手点的；没有排�
 await test('办完了要他知道的：原来停着的先歇着；记录太大、另存的那份只有开头；没放回去几样', async () => {
   const over = async (was, more) => (await go({ was: { ...ABLE, ...was }, look: [{ can: false, code: 'busy', last: last('done', more) }] })).end;
   assert.equal((await over({ stopped: true })).text, '重置好了。它先歇着，等你说下一句。');
-  assert.equal((await over({}, { backup_cut: true })).text, '重置好了。记录太大，另存的那份只有开头一段，全文在那台重置插件自己的文件夹里。');
+  assert.equal((await over({}, { backup_cut: true })).text, '重置好了。记录太大，全文在那台重置插件自己的文件夹里。');
   const some = await over({}, { missing: [{ what: 'plan', was: 'on' }, { what: 'words', was: '合成：一句' }] });
   assert.deepEqual([some.state, some.text, clean(some), some.last.missing.length], ['done', '重置好了。有 2 样没放回去：', false, 2]);
 });
@@ -97,6 +99,19 @@ await test('没办成的，写明记录现在是什么样：另存的那份没�
   assert.equal((await over({ backup: 'b-1', said: 'it did not go through, and the log was put back as it was (operation 7 of the reset plugin)', missing: [{ what: 'words', was: '合成' }] })).text, '没重置成，记录还是原来的样子。有 1 样没放回去：', '说过的不再说一遍');
   assert.equal((await over({ shut: true, said: 'the host stopped before it was over: missing is what hung on the session then' })).text, '重置没收尾，现在说什么它都收不到。点右上角「在 DSH 打开」，在它的重置插件里收尾。那台中途停过，没办完。');
   assert.equal(clean(await (async () => (await go({ look: [{ ...ABLE, last: last('done', { shut: true }) }] })).end)()), false, '没收尾的不能只说一声');
+});
+await test('那台说的「请重试」不照搬；和上一次卡在同一处的，写明再点多半还是这样，给他另一条路；换了一处的、上一次办成了的、记录动过的、没收尾的都不这样写', async () => {
+  const from = (step, said) => ({ ...ABLE, last: { operation: 'op-1', step, backup: 'b-1', missing: [], ...(said ? { said } : {}) } }), SAID = '合成的定时变过了，请重试重置';
+  const over = async (was, more) => { const { text, twice } = (await go({ was, look: [{ ...ABLE, last: last('failed', { backup: 'b-1', said: SAID, ...more }) }] })).end; return [text, twice]; };
+  const ONCE = '没重置成，记录还是原来的样子。那台说：合成的定时变过了。';
+  assert.deepEqual(await over(from('done')), [ONCE, undefined]); assert.deepEqual(await over(from('failed', '合成的另一处')), [ONCE, undefined]);
+  assert.deepEqual(await over(from('failed', SAID)), [`${ONCE}和上一次卡在同一处。急的话点「在 DSH 打开」，在那边重置。`, true]);
+  assert.deepEqual(await over(from('failed', SAID), { missing: [{ what: 'plan', was: 'on' }] }), [`${ONCE}和上一次卡在同一处。急的话点「在 DSH 打开」，在那边重置。有 1 样没放回去：`, true]);
+  assert.deepEqual(await over(from('failed', SAID), { backup: 'b-2' }), ['记录清空了，可是那台没能重新载入它。那台说：合成的定时变过了。', undefined]);
+  assert.equal((await over(from('failed', SAID), { shut: true }))[1], undefined); assert.equal((await over(from('failed'), { said: undefined }))[1], undefined, '都没说为什么的，不知道是不是同一处');
+  assert.equal((await over(from('done'), { said: '合成甲，请稍后再试一次；合成乙。' }))[0], '没重置成，记录还是原来的样子。那台说：合成甲；合成乙。'); assert.equal((await over(from('done'), { said: '请重试' }))[0], '没重置成，记录还是原来的样子。');
+  assert.deepEqual([last('done'), last('done', { said: SAID }), last('failed'), last('failed', { said: SAID })].map(wentHow), ['办完了。', '办完了。', '没办成。', '没办成。那台说：合成的定时变过了。'], '再点之前也看得到上一次卡在哪');
+  start({ look: [{ ...ABLE, last: last('failed', { said: SAID }) }] }); assert.equal((await run(watchReset('peer_a', '1', 'op-2', undefined, live(), () => {}))).twice, undefined, '没看到点之前什么样的，说不准');
 });
 await test('没开始的写为什么：刚又忙起来、又有话排进来、叫不醒、已经在重置、没开通', async () => {
   const text = async (how) => { const { end } = await go({ look: [ABLE], begin: [how] }); assert.equal(end.state, 'refused'); assert.equal(got.length, 1, '不用再去看'); return end.text; };
