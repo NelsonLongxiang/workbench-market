@@ -41,6 +41,11 @@ export const homeChoices = (domains: Domains): Choice[] =>
     value: d.id, label: `第 ${d.depth} 层 · ${d.name}${d.locked ? '（锁着）' : ''}`, ...(d.locked ? { disabled: true } : {}),
   }));
 
+/** 能迁进新枝的：同一根枝的排在一起，锁着的看得到、选不了 */
+export const takeChoices = (domains: Domains): Choice[] => domains.flatMap((d) => d.knowledge.map((k) => ({
+  value: k.id, label: `#${k.id} ${k.term} · ${d.name}${k.locked || d.locked ? '（锁着）' : ''}`, ...(k.locked || d.locked ? { disabled: true } : {}),
+})));
+
 /** 能指到哪几条：名字最像的在前；自己不列。current 是现在算数的才列（选「被哪一条取代」时用），原来选着的那条一直留着 */
 export function entryChoices(entry: KnowledgeEntry, domains: Domains, kept: readonly number[], current = false): Choice[] {
   const names = new Map(domains.map((d) => [d.id, d.name]));

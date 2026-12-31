@@ -20,9 +20,10 @@ import { createBench, getBench } from './bench-registry.ts';
 import { depthFormula, milestoneOf, realRingsFormula, type DepthFormula, type MilestoneProgress, type RealRingsFormula } from '../knowledge-tree-math.ts';
 import { looksLikeSecret } from '../knowledge-tree-guard.ts';
 import {
-  MAX_ALIASES, MAX_SEE_ALSO, aliasesBeside, linkDiff, linkView, nameTaken, packList, readIds, readLinks, readTexts, successorOf, supersedeLoop,
+  MAX_ALIASES, MAX_SEE_ALSO, aliasesBeside, clash, linkDiff, linkView, nameTaken, packList, readIds, readLinks, readTexts, successorOf, supersedeLoop,
   type EntryLinks, type LinkView,
 } from '../knowledge-tree-links.ts';
+import { amountText, nearest, prepare, type AmountChange, type DiffPiece, type Known } from '../knowledge-tree-diff.ts';
 
 export const KNOWLEDGE_TREE_BENCH = 'knowledge-tree';
 /** 非管理员本人撤回后的自助撤销窗口：5 分钟 */
@@ -145,14 +146,23 @@ export interface KnowledgeRevisionView extends KnowledgeRevision {
   after_domain_name: string;
 }
 
-export type ProposalStatus = 'pending' | 'approved' | 'rejected';
+export type ProposalStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn';
+
+/** 新枝首批词条里的一条。没有 knowledge_id 的是新写的；有的是树上已有的那条，长枝时整条挪过去（编号和改动记录都留着），
+ *  内容一直以树上的为准：term 只是提请那一刻的名字，version 是那一刻的版本 */
+export interface InitialEntry {
+  term: string;
+  definition: string;
+  knowledge_id?: number;
+  version?: number;
+}
 
 export interface BranchProposal {
   id: number;
   parent_id: number;
   name: string;
   meta_domain_id: string;
-  initial_knowledge: { term: string; definition: string }[];
+  initial_knowledge: InitialEntry[];
   why: string;
   request_id: string;
   status: ProposalStatus;
@@ -166,7 +176,30 @@ export interface BranchProposal {
   created_domain_id: number;
 }
 
-export interface EnrichedBranchProposal extends BranchProposal {
+/** 树上和新写的这条相近的一条：不是同一个名字，就是解释大半一样 */
+export interface NearEntry {
+  knowledge_id: number;
+  domain_id: number;
+  domain_name: string;
+  term: string;
+  definition: string;
+  /** 解释一字不差 */
+  same: boolean;
+  /** 逐字对的结果；只是名字一样、说的不是一回事时没有 */
+  pieces: DiffPiece[] | null;
+  /** 数量不一样的几处 */
+  amounts: AmountChange[];
+}
+
+/** 读出来的首批一条。要迁入的，名字和解释是树上现在的，写明在哪根枝、第几版、为什么迁不进来 */
+export interface ShownInitialEntry extends InitialEntry {
+  from?: { domain_id: number; domain_name: string; version: number; /** 提请之后又改过 */ changed: boolean };
+  problem?: string;
+  near?: NearEntry;
+}
+
+export interface EnrichedBranchProposal extends Omit<BranchProposal, 'initial_knowledge'> {
+  initial_knowledge: ShownInitialEntry[];
   parent_path: string[];
   meta_domain_name: string;
   depth: number;
@@ -394,6 +427,7 @@ const DATASETS: readonly DatasetInput[] = [
       { name: 'decided_at', type: 'integer', label: '审批时间' },
       { name: 'reject_reason', type: 'text', label: '不同意原因' },
       { name: 'created_domain_id', type: 'integer', label: '已长出领域编号' },
+      { name: 'real_status', type: 'text', label: '实际状态（旧版认不得的才写）' },
     ],
   },
   {
@@ -622,6 +656,124 @@ function refuseTaken(
   });
 }
 
+const PROPOSAL_STATUS: Record<ProposalStatus, string> = { pending: '待审', approved: '已长出', rejected: '没同意', withdrawn: '已撤回' };
+const TAKEN_BACK = '提请人已经把这份申请撤回了';
+
+/** 首批内容存在一格里，一格最多一万字 */
+const INITIAL_JSON_LIMIT = 10_000;
+
+const proposalRequestId = (p: BranchProposal): string => p.request_id || `proposal-${p.id}`;
+
+/** 这根枝是不是这份申请长出来的（同意到一半断开的，也认得出） */
+const grownFrom = (p: BranchProposal, d: DomainNode): boolean =>
+  d.parent_id === p.parent_id && d.name.toLowerCase() === p.name.toLowerCase() && d.created_by === p.proposed_by && d.request_id === proposalRequestId(p);
+
+/** 点同意的人看到的是哪几版：{"12": 3}。没给是空的，写错了回 null */
+function readSeen(v: unknown): Map<number, number> | null {
+  if (v === undefined || v === null) return new Map();
+  if (typeof v !== 'object' || Array.isArray(v)) return null;
+  const pairs = Object.entries(v).map(([id, ver]) => [Number(id), ver] as const);
+  return pairs.every(([id, ver]) => Number.isSafeInteger(id) && id > 0 && typeof ver === 'number' && Number.isSafeInteger(ver) && ver > 0) ? new Map(pairs as [number, number][]) : null;
+}
+
+/** 首批里要迁入的几条此刻动不动得了：还在树上、它和它所在的枝都没锁、还是看过的那一版。
+ *  here 是这根枝自己（上次长到一半断开的），已经挪过来的不再核；seen 是点同意的人看到的版本，没给就按提请那一刻的 */
+function takeIn(
+  items: readonly InitialEntry[], domains: readonly DomainNode[], knowledge: readonly KnowledgeEntry[],
+  opts: { here?: number; seen?: ReadonlyMap<number, number> } = {},
+): { ok: true; list: KnowledgeEntry[] } | { ok: false; refusal: KnowledgeTreeRefusal } {
+  const bad = (refusal: KnowledgeTreeRefusal) => ({ ok: false as const, refusal });
+  const list: KnowledgeEntry[] = [];
+  for (const it of items) {
+    if (!it.knowledge_id) continue;
+    const field = { field: 'initial_knowledge' };
+    const k = knowledge.find((x) => x.id === it.knowledge_id);
+    if (!k) return bad(refuse(404, 'entry_not_found', `要迁入的词条 #${it.knowledge_id}${it.term ? `「${it.term}」` : ''}不存在或已撤回`, field));
+    if (opts.here && k.domain_id === opts.here) continue;
+    if (k.locked) return bad(refuse(409, 'entry_locked', `要迁入的词条 #${k.id}「${k.term}」已锁定，不能挪`, field));
+    const from = domains.find((d) => d.id === k.domain_id);
+    if (from?.locked) return bad(refuse(409, 'domain_locked', `要迁入的词条 #${k.id}「${k.term}」在「${from.name}」里，那根枝已锁定，词条不能挪走`, field));
+    const seen = opts.seen?.get(k.id) ?? it.version;
+    if (seen && seen !== k.version) {
+      return bad(refuse(409, 'version_conflict', `要迁入的词条 #${k.id}「${k.term}」又改过了（第 ${seen} 版变成第 ${k.version} 版）。打开这份申请，看过现在的内容再点同意`, {
+        field: 'version',
+        current: { knowledge_id: k.id, domain_id: k.domain_id, term: k.term, definition: k.definition, version: k.version, locked: k.locked, updated_by_name: k.updated_by_name, updated_at: k.updated_at },
+      }));
+    }
+    list.push(k);
+  }
+  return { ok: true, list };
+}
+
+/** 首批词条放进同一根枝，彼此撞不撞名：迁入的按它现在的名词和别名算 */
+function refuseClash(items: readonly InitialEntry[], knowledge: readonly KnowledgeEntry[]): KnowledgeTreeRefusal | null {
+  const named = items.map((it) => {
+    const k = it.knowledge_id ? knowledge.find((x) => x.id === it.knowledge_id) : undefined;
+    return { term: k?.term ?? it.term, aliases: k?.aliases ?? [] };
+  });
+  const hit = clash(named);
+  if (!hit) return null;
+  const which = (i: number): string => (items[i].knowledge_id ? `#${items[i].knowledge_id}「${named[i].term}」` : `第 ${i + 1} 条「${named[i].term}」`);
+  return refuse(409, 'term_duplicate', `首批里${which(hit.first)}和${which(hit.second)}都叫「${hit.name}」，同一根枝里一个说法只归一条：留一条，或先改名`, { field: 'initial_knowledge' });
+}
+
+/** 首批的一条怎么告诉提的那个会话：要迁入的写编号、现在的名字和在哪根枝，迁不进来的写明为什么 */
+const toldInitial = (it: ShownInitialEntry): Record<string, unknown> => (it.knowledge_id
+  ? {
+      knowledge_id: it.knowledge_id, term: it.term,
+      ...(it.from ? { domain_id: it.from.domain_id, domain_name: it.from.domain_name, version: it.from.version, ...(it.from.changed ? { version_when_proposed: it.version } : {}) } : {}),
+      ...(it.problem ? { note: it.problem } : {}),
+    }
+  : { term: it.term, definition: it.definition });
+
+/** 长一根枝分几步写库。测试拿它在某一步之后断开，核下次接着长得完 */
+type BranchStep = 'domain' | 'knowledge' | 'move' | 'growth';
+
+/** 提请的应答里提醒：新写的有和树上已有的很像，写明是哪条、数量差在哪、怎么改成迁过来 */
+function similarNote(items: readonly ShownInitialEntry[]): Record<string, unknown> {
+  const hits = items.flatMap((it) => (it.near ? [{ term: it.term, near: it.near, amounts: it.near.amounts.map(amountText) }] : []));
+  if (!hits.length) return {};
+  const say = (h: (typeof hits)[number]): string =>
+    `「${h.term}」像 #${h.near.knowledge_id}「${h.near.term}」${h.near.same ? '（解释一字不差）' : h.amounts.length ? `（数量不一样：${h.amounts.join('、')}）` : ''}`;
+  return {
+    similar: hits.map((h) => ({ term: h.term, knowledge_id: h.near.knowledge_id, similar_term: h.near.term, domain_id: h.near.domain_id, same: h.near.same, amounts: h.amounts })),
+    note: `树上已有相近的：${hits.slice(0, 5).map(say).join('；')}${hits.length > 5 ? ` 等 ${hits.length} 条` : ''}。先核一遍数字。说的是同一条，就撤回这份（只传 proposal_id 和 withdraw: true），把那条改成只写 knowledge_id 再提，长枝时迁过来，不会新旧并存`,
+  };
+}
+
+type TreeIndex = ReturnType<typeof buildReachableKnowledgeTreeIndex>;
+
+/** 新写的拿来和哪些比：还在树上、没被取代的（被取代的以取代它的那条为准） */
+function comparable(idx: TreeIndex): Known<KnowledgeEntry>[] {
+  const byId = new Map(idx.reachableKnowledge.map((k) => [k.id, k]));
+  return prepare(idx.reachableKnowledge.filter((k) => !successorOf(k, byId, (id) => byId.has(id))));
+}
+
+/** 首批读出来给人看的样子。idx 里只有还在树上的；near 是拿来比的词条，没给就不比 */
+function showInitial(p: BranchProposal, idx: TreeIndex, near: readonly Known<KnowledgeEntry>[] = []): ShownInitialEntry[] {
+  const pending = p.status === 'pending';
+  const byId = new Map(p.initial_knowledge.some((it) => it.knowledge_id) ? idx.reachableKnowledge.map((k) => [k.id, k]) : []);
+  const homeOf = (k: KnowledgeEntry): DomainNode => idx.reachableById.get(k.domain_id)!.domain;
+  const fresh = p.initial_knowledge.filter((it) => !it.knowledge_id);
+  const found = pending ? nearest(fresh, near) : [];
+  return p.initial_knowledge.map((it) => {
+    if (!it.knowledge_id) {
+      const hit = found[fresh.indexOf(it)];
+      if (!hit) return it;
+      const { entry: e, same, pieces, amounts } = hit;
+      return { ...it, near: { knowledge_id: e.id, domain_id: e.domain_id, domain_name: homeOf(e).name, term: e.term, definition: e.definition, same, pieces, amounts } };
+    }
+    const k = byId.get(it.knowledge_id);
+    if (!k) return pending ? { ...it, problem: '已经撤回，迁不进来' } : it;
+    const home = homeOf(k);
+    return {
+      ...it, term: k.term, definition: k.definition,
+      from: { domain_id: home.id, domain_name: home.name, version: k.version, changed: pending && k.version !== it.version },
+      ...(pending && (k.locked || home.locked) ? { problem: k.locked ? '已经锁定，迁不进来' : `「${home.name}」锁着，迁不出来` } : {}),
+    };
+  });
+}
+
 function isBenchLimitError(e: unknown): boolean {
   if (!e || typeof e !== 'object') return false;
   const code = (e as { code?: unknown }).code;
@@ -738,16 +890,20 @@ function revisionRow(r: Omit<KnowledgeRevision, 'id'>): Record<string, unknown> 
 }
 
 function asProposal(r: Record<string, unknown>): BranchProposal {
-  let items: { term: string; definition: string }[] = [];
+  let items: InitialEntry[] = [];
   try {
     const parsed = JSON.parse(String(r.initial_knowledge_json ?? '[]'));
     if (Array.isArray(parsed)) {
       items = parsed
-        .filter((x): x is { term: string; definition: string } => Boolean(x && typeof x === 'object' && typeof (x as { term?: unknown }).term === 'string'))
-        .map((x) => ({ term: String(x.term), definition: String(x.definition ?? '') }));
+        .filter((x): x is InitialEntry => Boolean(x && typeof x === 'object' && typeof (x as { term?: unknown }).term === 'string'))
+        .map((x) => ({
+          term: String(x.term), definition: String(x.definition ?? ''),
+          ...(Number.isSafeInteger(x.knowledge_id) ? { knowledge_id: Number(x.knowledge_id), version: Number(x.version ?? 0) } : {}),
+        }));
     }
   } catch { /* 坏 JSON 当空 */ }
-  const st = r.status === 'approved' || r.status === 'rejected' ? r.status : 'pending';
+  const held = r.real_status === 'withdrawn' || r.real_status === 'pending' ? r.real_status : '';
+  const st = held || (r.status === 'approved' || r.status === 'rejected' ? r.status : 'pending');
   return {
     id: Number(r.id ?? 0),
     parent_id: Number(r.parent_id ?? 0),
@@ -763,7 +919,7 @@ function asProposal(r: Record<string, unknown>): BranchProposal {
     decided_by: r.decided_by ? String(r.decided_by) : '',
     decided_by_name: r.decided_by_name ? String(r.decided_by_name) : '',
     decided_at: r.decided_at ? Number(r.decided_at) : 0,
-    reject_reason: r.reject_reason ? String(r.reject_reason) : '',
+    reject_reason: r.reject_reason && st !== 'pending' ? String(r.reject_reason) : '',
     created_domain_id: r.created_domain_id ? Number(r.created_domain_id) : 0,
   };
 }
@@ -893,7 +1049,10 @@ function freshEntryRow(k: Omit<KnowledgeEntry, 'id'>): Record<string, unknown> {
   return row;
 }
 
+/** 旧版认不得的两种：提请人自己撤回的、要迁入已有词条还在待审的。旧版见了会当成待审，点同意就长出一条解释空着的重名词条；
+ *  所以库里的状态都记成「没同意」（旧版不再动它），真正的状态另记一列 */
 function proposalRow(p: BranchProposal): Record<string, unknown> {
+  const held = p.status === 'withdrawn' || (p.status === 'pending' && p.initial_knowledge.some((k) => k.knowledge_id)) ? p.status : '';
   return {
     id: p.id,
     parent_id: p.parent_id,
@@ -902,15 +1061,16 @@ function proposalRow(p: BranchProposal): Record<string, unknown> {
     initial_knowledge_json: JSON.stringify(p.initial_knowledge),
     why: p.why,
     request_id: p.request_id,
-    status: p.status,
+    status: held ? 'rejected' : p.status,
     proposed_by: p.proposed_by,
     proposed_by_name: p.proposed_by_name,
     proposed_at: p.proposed_at,
     decided_by: p.decided_by,
     decided_by_name: p.decided_by_name,
     decided_at: p.decided_at,
-    reject_reason: p.reject_reason,
+    reject_reason: held === 'pending' ? '要迁入已有的词条，这一版还不会；还在等审，不用重提' : p.reject_reason,
     created_domain_id: p.created_domain_id,
+    real_status: held,
   };
 }
 
@@ -1400,16 +1560,19 @@ export class KnowledgeTreeService extends Service {
     };
   }
 
+  /** near：待审的，新写的几条各和这些比，带上最相近的那条和逐字对的结果（看详情、点同意之前才用得着，整棵树一起读时不带） */
   private enrichProposal(
     p: BranchProposal,
     metaMap: Map<string, MetaDomain>,
-    idx: ReturnType<typeof buildReachableKnowledgeTreeIndex>,
+    idx: TreeIndex,
+    near?: readonly Known<KnowledgeEntry>[],
   ): EnrichedBranchProposal {
     const parentNode = p.parent_id > 0 ? idx.reachableById.get(p.parent_id) : null;
     const parentPath = p.parent_id > 0 ? idx.pathOf(p.parent_id, 64) : [];
     const meta = metaMap.get(p.meta_domain_id);
     return {
       ...p,
+      initial_knowledge: showInitial(p, idx, near),
       parent_path: parentPath,
       meta_domain_name: meta?.name ?? p.meta_domain_id,
       depth: parentNode ? parentNode.depth + 1 : 1,
@@ -1500,7 +1663,7 @@ export class KnowledgeTreeService extends Service {
     input: { parent_id?: unknown; name?: unknown; meta_domain_id?: unknown; initial_knowledge?: unknown; request_id?: unknown },
     actor: KnowledgeTreeActor,
     now = Date.now(),
-    internalOpts?: { failAfter?: 'domain' | 'knowledge' | 'growth'; approval?: { proposedBy: KnowledgeTreeActor; approvedBy: KnowledgeTreeActor } },
+    internalOpts?: { failAfter?: BranchStep },
   ): Promise<{ ok: true; domain: DomainNode; knowledge: KnowledgeEntry[]; growth_event: GrowthEvent | null; state: KnowledgeTreeState; real_rings_added: number } | KnowledgeTreeRefusal> {
     const validated = this.validateBranchInput(input);
     if (!validated.ok) return validated.refusal;
@@ -1508,7 +1671,7 @@ export class KnowledgeTreeService extends Service {
   }
 
   private validateBranchInput(input: { parent_id?: unknown; name?: unknown; meta_domain_id?: unknown; initial_knowledge?: unknown; request_id?: unknown }):
-    | { ok: true; value: { parentId: number; name: string; metaDomainId: string; requestId: string; parsedItems: { term: string; definition: string }[] } }
+    | { ok: true; value: { parentId: number; name: string; metaDomainId: string; requestId: string; parsedItems: InitialEntry[] } }
     | { ok: false; refusal: KnowledgeTreeRefusal } {
     const parentId = typeof input.parent_id === 'number' && Number.isInteger(input.parent_id) && input.parent_id >= 0 ? input.parent_id : -1;
     if (parentId < 0) return { ok: false, refusal: refuse(400, 'parent_invalid', '父领域编号须为非负整数（0 表示从元领域根分叉）', { field: 'parent_id' }) };
@@ -1522,11 +1685,21 @@ export class KnowledgeTreeService extends Service {
     if (!reqIdCheck.ok) return reqIdCheck;
 
     const rawItems = Array.isArray(input.initial_knowledge) ? input.initial_knowledge : [];
-    const parsedItems: { term: string; definition: string }[] = [];
+    const parsedItems: InitialEntry[] = [];
     for (let i = 0; i < rawItems.length; i++) {
       const item = rawItems[i];
       if (!item || typeof item !== 'object') continue;
       const o = item as Record<string, unknown>;
+      if (o.knowledge_id !== undefined) {
+        const field = { field: `initial_knowledge[${i}].knowledge_id` }, id = o.knowledge_id;
+        if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) return { ok: false, refusal: refuse(400, 'entry_id_invalid', `第 ${i + 1} 条的 knowledge_id 须为正整数`, field) };
+        if (o.term !== undefined || o.definition !== undefined) {
+          return { ok: false, refusal: refuse(400, 'invalid_args', `第 ${i + 1} 条写了 knowledge_id，就是把已有的 #${id} 迁过来，内容以树上的为准，不要再写 term、definition；要改内容，先改那条再提`, field) };
+        }
+        if (parsedItems.some((x) => x.knowledge_id === id)) return { ok: false, refusal: refuse(400, 'entry_repeated', `词条 #${id} 在首批里写了两次`, field) };
+        parsedItems.push({ term: '', definition: '', knowledge_id: id });
+        continue;
+      }
       const t = checkText(o.term, `initial_knowledge[${i}].term`, `第 ${i + 1} 条知识的名词`, TEXT_LIMITS.term, { required: true });
       if (!t.ok) return t;
       const tSec = checkNoSecret(t.value, `initial_knowledge[${i}].term`, `第 ${i + 1} 条知识的名词`);
@@ -1537,7 +1710,7 @@ export class KnowledgeTreeService extends Service {
       if (dSec) return { ok: false, refusal: dSec };
       parsedItems.push({ term: t.value, definition: d.value });
     }
-    if (parsedItems.length === 0) return { ok: false, refusal: refuse(400, 'knowledge_required', '创建新分叉时至少需填写 1 条有效知识（名词 + 解释）', { field: 'initial_knowledge' }) };
+    if (parsedItems.length === 0) return { ok: false, refusal: refuse(400, 'knowledge_required', '创建新分叉时至少需填写 1 条有效知识（名词 + 解释，或已有词条的 knowledge_id）', { field: 'initial_knowledge' }) };
     if (parsedItems.length > 50) return { ok: false, refusal: refuse(400, 'knowledge_too_many', '单次分叉最多同时附带 50 条知识', { field: 'initial_knowledge' }) };
     return {
       ok: true,
@@ -1552,10 +1725,10 @@ export class KnowledgeTreeService extends Service {
   }
 
   private async createBranchInSerial(
-    v: { parentId: number; name: string; metaDomainId: string; requestId: string; parsedItems: { term: string; definition: string }[] },
+    v: { parentId: number; name: string; metaDomainId: string; requestId: string; parsedItems: InitialEntry[] },
     actor: KnowledgeTreeActor,
     now: number,
-    internalOpts?: { failAfter?: 'domain' | 'knowledge' | 'growth'; approval?: { proposedBy: KnowledgeTreeActor; approvedBy: KnowledgeTreeActor } },
+    internalOpts?: { failAfter?: BranchStep; approval?: { proposedBy: KnowledgeTreeActor; approvedBy: KnowledgeTreeActor; proposalId: number; seen?: ReadonlyMap<number, number> } },
   ): Promise<{ ok: true; domain: DomainNode; knowledge: KnowledgeEntry[]; growth_event: GrowthEvent | null; state: KnowledgeTreeState; real_rings_added: number } | KnowledgeTreeRefusal> {
     const { parentId, name, metaDomainId, requestId, parsedItems } = v;
     const proposedBy = internalOpts?.approval?.proposedBy;
@@ -1596,6 +1769,12 @@ export class KnowledgeTreeService extends Service {
           return refuse(409, 'domain_duplicate', `同父节点下已存在同名分叉领域「${name}」`, { field: 'name' });
         }
       }
+
+      // 要迁入的几条先全部核过再动手：有一条动不了，枝也不长
+      const arriving = takeIn(parsedItems, activeDomains, activeKnowledge, { here: domain?.id, seen: internalOpts?.approval?.seen });
+      if (!arriving.ok) return arriving.refusal;
+      const clashing = arriving.list.length ? refuseClash(parsedItems, activeKnowledge) : null;
+      if (clashing) return clashing;
 
       if (!domain) {
         isBreaker = newDepth > currentMaxDepth;
@@ -1662,7 +1841,7 @@ export class KnowledgeTreeService extends Service {
       // 第 2 步：补齐尚不存在的初始词条（续写时跳过已写入的同名词条）
       const already = activeKnowledge.filter((k) => k.domain_id === domain.id);
       const alreadyTerms = new Set(already.map((k) => k.term.toLowerCase()));
-      const toInsert = parsedItems.filter((it) => !alreadyTerms.has(it.term.toLowerCase()));
+      const toInsert = parsedItems.filter((it) => !it.knowledge_id && !alreadyTerms.has(it.term.toLowerCase()));
       let knowledge: KnowledgeEntry[] = [...already];
       if (toInsert.length > 0) {
         const fresh = toInsert.map((it) => freshEntry({ domain_id: domain.id, term: it.term, definition: it.definition }, actor, now));
@@ -1674,6 +1853,7 @@ export class KnowledgeTreeService extends Service {
         fresh.forEach((k, idx) => knowledge.push({ ...k, id: knowRes.ids?.[idx] ?? 0 }));
       }
       if (internalOpts?.failAfter === 'knowledge') throw new Error('SIMULATED_CRASH_AFTER_KNOWLEDGE');
+      if (arriving.list.length > 0) knowledge.push(...await this.moveInto(s, domain, arriving.list, actor, now, { ...internalOpts, resuming }));
 
       // 第 3 步：若发生破层（或续写补漏），记录年轮跃迁
       let growthEvent: GrowthEvent | null = null;
@@ -1729,6 +1909,26 @@ export class KnowledgeTreeService extends Service {
       if (isBenchLimitError(e)) return refuse(507, 'storage_full', '知识树台库已满了，无法继续写入');
       throw e;
     }
+  }
+
+  /** 把已有的几条整批挪进刚长出来的枝：编号不变，各记一行从哪挪来的。上次写了留底就断开的，接着长时不再记第二行 */
+  private async moveInto(
+    s: BenchStore, home: DomainNode, list: readonly KnowledgeEntry[], actor: KnowledgeTreeActor, now: number,
+    opts: { failAfter?: BranchStep; approval?: { proposalId: number }; resuming: boolean },
+  ): Promise<KnowledgeEntry[]> {
+    const why = `随新枝「${home.name}」迁入${opts.approval ? `（提请 #${opts.approval.proposalId}）` : ''}`;
+    const written = opts.resuming ? (await this.allRevisions(s)).filter((r) => r.target_kind === 'knowledge' && r.before_domain_id > 0 && r.after_domain_id === home.id) : [];
+    const rows = list.filter((k) => !written.some((r) => r.target_id === k.id && r.from_version === k.version)).map((k) => revisionRow({
+      target_kind: 'knowledge', target_id: k.id, domain_id: home.id, from_version: k.version, to_version: k.version + 1,
+      before_term: k.term, before_definition: k.definition, after_term: k.term, after_definition: k.definition,
+      why, actor_by: actor.by, actor_name: actor.name, created_at: now, request_id: '', reverted_from_revision_id: 0,
+      ...TEXT_ONLY, before_domain_id: k.domain_id, after_domain_id: home.id,
+    }));
+    if (rows.length) await s.append('knowledge_revisions', rows, { actor: actor.by, at: now, idemKey: idem('ktree-rev-move-in'), note: `${rows.length} 条词条迁入领域 #${home.id}` });
+    if (opts.failAfter === 'move') throw new Error('SIMULATED_CRASH_AFTER_MOVE');
+    const moved = list.map((k) => ({ ...k, domain_id: home.id, version: k.version + 1, updated_by: actor.by, updated_by_name: actor.name, updated_at: now }));
+    await s.upsert('knowledge_entries', moved.map(knowledgeRow), { actor: actor.by, at: now, idemKey: idem('ktree-move-in'), note: `${list.length} 条词条迁入领域「${home.name}」` });
+    return moved;
   }
 
   /** 全团队共养：向已有领域补充知识名词解释（含锁检查、口令拦截、重名返回已有条目、幂等与频控） */
@@ -2787,35 +2987,28 @@ export class KnowledgeTreeService extends Service {
         const dupPending = proposals.find((p) => p.status === 'pending' && p.parent_id === parentId && p.name.toLowerCase() === name.toLowerCase());
         if (dupPending) return refuse(409, 'proposal_duplicate', `同父节点下已有待审的同名分叉「${name}」（申请 #${dupPending.id}）`, { field: 'name' });
 
-        const propBody = {
-          parent_id: parentId,
-          name,
-          meta_domain_id: boundMeta.id,
-          initial_knowledge_json: JSON.stringify(parsedItems),
-          why: whyCheck.value,
-          request_id: requestId,
-          status: 'pending' as ProposalStatus,
-          proposed_by: actor.by,
-          proposed_by_name: actor.name,
-          proposed_at: now,
-          decided_by: '',
-          decided_by_name: '',
-          decided_at: 0,
-          reject_reason: '',
-          created_domain_id: 0,
-        };
-        const res = await s.append('branch_proposals', [propBody], {
-          actor: actor.by,
-          at: now,
-          idemKey: idem('ktree-propose'),
-          note: `提交待审分叉「${name}」`,
+        // 要迁入的：现在就动不了的，提了也长不出来，当场说；动得了的记下名字和版本，长枝那一刻再核一遍
+        const { activeKnowledge } = this.computeActiveState(domains, knowledge);
+        const arriving = takeIn(parsedItems, activeDomains, activeKnowledge);
+        if (!arriving.ok) return arriving.refusal;
+        const clashing = refuseClash(parsedItems, activeKnowledge);
+        if (clashing) return clashing;
+        const coming = new Map(arriving.list.map((k) => [k.id, k]));
+        const initial = parsedItems.map((it): InitialEntry => {
+          const k = it.knowledge_id ? coming.get(it.knowledge_id) : undefined;
+          return k ? { term: k.term, definition: '', knowledge_id: k.id, version: k.version } : it;
         });
-        const prop: BranchProposal = {
-          id: res.ids?.[0] ?? 0,
+        const initialJson = JSON.stringify(initial);
+        if (initialJson.length > INITIAL_JSON_LIMIT) {
+          return refuse(400, 'initial_too_long', `首批内容一共 ${initialJson.length} 个字，一次最多 ${INITIAL_JSON_LIMIT} 个字：先提最要紧的几条，枝长出来以后再补写`, { field: 'initial_knowledge', max_length: INITIAL_JSON_LIMIT });
+        }
+
+        const fresh: BranchProposal = {
+          id: 0,
           parent_id: parentId,
           name,
           meta_domain_id: boundMeta.id,
-          initial_knowledge: parsedItems,
+          initial_knowledge: initial,
           why: whyCheck.value,
           request_id: requestId,
           status: 'pending',
@@ -2828,9 +3021,17 @@ export class KnowledgeTreeService extends Service {
           reject_reason: '',
           created_domain_id: 0,
         };
+        const { id: _none, ...row } = proposalRow(fresh);
+        const res = await s.append('branch_proposals', [row], {
+          actor: actor.by,
+          at: now,
+          idemKey: idem('ktree-propose'),
+          note: `提交待审分叉「${name}」`,
+        });
+        const prop: BranchProposal = { ...fresh, id: res.ids?.[0] ?? 0 };
         const metaMap = new Map(meta.map((m) => [m.id, m]));
         const idx = this.buildReachableIndex(meta, domains, knowledge);
-        const enriched = this.enrichProposal(prop, metaMap, idx);
+        const enriched = this.enrichProposal(prop, metaMap, idx, comparable(idx));
         const out = { ok: true as const, proposal: enriched };
         if (requestId || opts?.enforceRateLimit) {
           await this.recordWriteOp(s, actor.by, requestId || idem('ktree-op'), 'propose_branch', digest, 'proposal', prop.id, {}, now);
@@ -2853,10 +3054,11 @@ export class KnowledgeTreeService extends Service {
     ]);
     const metaMap = new Map(meta.map((m) => [m.id, m]));
     const idx = this.buildReachableIndex(meta, domains, knowledge);
+    const near = proposals.some((p) => p.status === 'pending') ? comparable(idx) : [];
     return proposals
       .filter((p) => status === 'all' || p.status === 'pending')
       .sort((a, b) => b.id - a.id)
-      .map((p) => this.enrichProposal(p, metaMap, idx));
+      .map((p) => this.enrichProposal(p, metaMap, idx, near));
   }
 
   async getProposal(proposalId: number): Promise<{ ok: true; proposal: EnrichedBranchProposal } | KnowledgeTreeRefusal> {
@@ -2872,7 +3074,7 @@ export class KnowledgeTreeService extends Service {
     if (!hit) return refuse(404, 'proposal_not_found', `待审分叉 #${proposalId} 不存在`, { field: 'proposal_id' });
     const metaMap = new Map(meta.map((m) => [m.id, m]));
     const idx = this.buildReachableIndex(meta, domains, knowledge);
-    return { ok: true as const, proposal: this.enrichProposal(hit, metaMap, idx) };
+    return { ok: true as const, proposal: this.enrichProposal(hit, metaMap, idx, comparable(idx)) };
   }
 
   /** 管理员同意待审分叉：重核父领域存在/没锁/没同名，复用 createBranch 长出来；若中途断开已长出本申请的枝，再点同意自动续完并补标已同意，不长第二根 */
@@ -2881,7 +3083,7 @@ export class KnowledgeTreeService extends Service {
     actor: KnowledgeTreeActor,
     isAdmin: boolean,
     now = Date.now(),
-    internalOpts?: { failAfter?: 'domain' | 'knowledge' | 'growth' },
+    opts?: { failAfter?: BranchStep; versions?: unknown },
   ): Promise<{
     ok: true;
     proposal: BranchProposal;
@@ -2893,6 +3095,8 @@ export class KnowledgeTreeService extends Service {
   } | KnowledgeTreeRefusal> {
     if (!isAdmin) return refuse(403, 'approve_admin_only', '只有管理员可以审批分叉申请');
     if (!Number.isInteger(proposalId) || proposalId <= 0) return refuse(400, 'proposal_id_invalid', '分叉申请编号须为正整数', { field: 'proposal_id' });
+    const seen = readSeen(opts?.versions);
+    if (!seen) return refuse(400, 'versions_invalid', 'versions 填看到的各条版本，如 {"12": 3}（词条编号: 版本号）', { field: 'versions' });
 
     return this.serial(async () => {
       const s = await this.store();
@@ -2900,7 +3104,7 @@ export class KnowledgeTreeService extends Service {
       const prop = proposals.find((p) => p.id === proposalId);
       if (!prop) return refuse(404, 'proposal_not_found', `待审分叉 #${proposalId} 不存在`);
       if (prop.status !== 'pending') {
-        return refuse(409, 'proposal_already_decided', prop.status === 'approved' ? `该分叉申请已经同意长出（领域 #${prop.created_domain_id}），不会重复长出` : '该分叉申请已经处理过了');
+        return refuse(409, 'proposal_already_decided', prop.status === 'approved' ? `该分叉申请已经同意长出（领域 #${prop.created_domain_id}），不会重复长出` : prop.status === 'withdrawn' ? TAKEN_BACK : '该分叉申请已经处理过了');
       }
 
       // 重新核一遍：父领域还在、没锁、元领域有效、没同名（若是本申请自己长到一半断开的，允许断点续写并补标已同意）
@@ -2914,14 +3118,9 @@ export class KnowledgeTreeService extends Service {
         if (!parent) return refuse(409, 'parent_not_found', `父领域 #${prop.parent_id} 已不存在或已撤回，无法同意`);
         if (parent.locked) return refuse(409, 'domain_locked', `父领域「${parent.name}」已锁定，无法在其下长出分叉`);
       }
-      const propReqId = prop.request_id || `proposal-${prop.id}`;
+      const propReqId = proposalRequestId(prop);
       const existingSibling = activeDomains.find((d) => d.parent_id === prop.parent_id && d.name.toLowerCase() === prop.name.toLowerCase());
-      const isOwnHalfGrown = Boolean(
-        existingSibling
-        && existingSibling.created_by === prop.proposed_by
-        && existingSibling.request_id === propReqId,
-      );
-      if (existingSibling && !isOwnHalfGrown) {
+      if (existingSibling && !grownFrom(prop, existingSibling)) {
         return refuse(409, 'domain_duplicate', `同父节点下已存在同名领域「${prop.name}」，无法重复长出`);
       }
 
@@ -2936,7 +3135,7 @@ export class KnowledgeTreeService extends Service {
         },
         proposerActor,
         now,
-        { failAfter: internalOpts?.failAfter, approval: { proposedBy: proposerActor, approvedBy: actor } },
+        { failAfter: opts?.failAfter, approval: { proposedBy: proposerActor, approvedBy: actor, proposalId: prop.id, seen } },
       );
       if (!created.ok) return created;
 
@@ -2976,7 +3175,7 @@ export class KnowledgeTreeService extends Service {
       const proposals = await this.allProposals(s);
       const prop = proposals.find((p) => p.id === proposalId);
       if (!prop) return refuse(404, 'proposal_not_found', `待审分叉 #${proposalId} 不存在`);
-      if (prop.status !== 'pending') return refuse(409, 'proposal_already_decided', '该分叉申请已经处理过了');
+      if (prop.status !== 'pending') return refuse(409, 'proposal_already_decided', prop.status === 'withdrawn' ? TAKEN_BACK : '该分叉申请已经处理过了');
 
       const decided: BranchProposal = {
         ...prop,
@@ -2993,6 +3192,32 @@ export class KnowledgeTreeService extends Service {
         note: `不同意待审分叉 #${prop.id}「${prop.name}」`,
       });
       return { ok: true as const, proposal: decided };
+    });
+  }
+
+  /** 提请人撤回自己还没定的那份：不长枝，待审的名额也空出来，不算进每小时的写入次数（提的那一次已经算过）。再来一次照样回「已撤回」 */
+  async withdrawProposal(
+    proposalId: number,
+    actor: KnowledgeTreeActor,
+    now = Date.now(),
+  ): Promise<{ ok: true; proposal: BranchProposal; replayed?: boolean } | KnowledgeTreeRefusal> {
+    if (!Number.isInteger(proposalId) || proposalId <= 0) return refuse(400, 'proposal_id_invalid', '分叉申请编号须为正整数', { field: 'proposal_id' });
+    return this.serial(async () => {
+      const s = await this.store();
+      const prop = (await this.allProposals(s)).find((p) => p.id === proposalId);
+      if (!prop) return refuse(404, 'proposal_not_found', `待审分叉 #${proposalId} 不存在`, { field: 'proposal_id' });
+      if (prop.proposed_by !== actor.by) return refuse(403, 'proposal_not_yours', '只能撤回自己提的分叉申请；别人提的由管理员处理', { field: 'proposal_id' });
+      if (prop.status === 'withdrawn') return { ok: true as const, proposal: prop, replayed: true };
+      if (prop.status !== 'pending') {
+        return refuse(409, 'proposal_already_decided', prop.status === 'approved' ? `这份申请已经同意长出（领域 #${prop.created_domain_id}），撤不回了` : '这份申请管理员已经没同意，不用再撤', { field: 'proposal_id' });
+      }
+      // 同意点下去、长到一半断开的，状态还是待审，枝已经在树上了：等管理员再点一次长完
+      if ((await this.allDomains(s)).some((d) => d.status !== 'withdrawn' && grownFrom(prop, d))) {
+        return refuse(409, 'proposal_half_grown', '管理员已经点了同意，枝长到一半，等再点一次同意长完，撤不回了', { field: 'proposal_id' });
+      }
+      const gone: BranchProposal = { ...prop, status: 'withdrawn', decided_by: actor.by, decided_by_name: actor.name, decided_at: now, reject_reason: '提请人自己撤回' };
+      await s.upsert('branch_proposals', [proposalRow(gone)], { actor: actor.by, at: now, idemKey: idem('ktree-withdraw-prop'), note: `提请人撤回待审分叉 #${prop.id}「${prop.name}」` });
+      return { ok: true as const, proposal: gone };
     });
   }
 
@@ -3130,6 +3355,15 @@ export class KnowledgeTreeService extends Service {
     actor: KnowledgeTreeActor,
     now = Date.now(),
   ): Promise<{ ok: true; result: Record<string, unknown> } | KnowledgeTreeRefusal> {
+    if (args.withdraw !== undefined) {
+      const pid = typeof args.proposal_id === 'number' ? args.proposal_id : 0;
+      if (args.withdraw !== true || !pid) return refuse(400, 'invalid_args', '撤回自己提的：只填 proposal_id 和 withdraw: true', { field: pid ? 'withdraw' : 'proposal_id' });
+      const extra = Object.keys(args).filter((k) => k !== 'proposal_id' && k !== 'withdraw' && args[k] !== undefined);
+      if (extra.length) return refuse(400, 'invalid_args', `撤回自己提的：只填 proposal_id 和 withdraw: true，不要带 ${extra.join('、')}；要改内容，撤回以后重新提一份`, { field: extra[0] });
+      const out = await this.withdrawProposal(pid, actor, now);
+      if (!out.ok) return out;
+      return { ok: true, result: { proposal_id: out.proposal.id, status: 'withdrawn', status_text: PROPOSAL_STATUS.withdrawn, name: out.proposal.name, ...(out.replayed ? { replayed: true } : {}) } };
+    }
     if (args.proposal_id !== undefined) {
       const pid = typeof args.proposal_id === 'number' && Number.isInteger(args.proposal_id) && args.proposal_id > 0 ? args.proposal_id : 0;
       if (!pid) return refuse(400, 'proposal_id_invalid', 'proposal_id 须为正整数', { field: 'proposal_id' });
@@ -3141,7 +3375,7 @@ export class KnowledgeTreeService extends Service {
         result: {
           proposal_id: p.id,
           status: p.status,
-          status_text: p.status === 'pending' ? '待审' : p.status === 'approved' ? '已长出' : '没同意',
+          status_text: PROPOSAL_STATUS[p.status],
           name: p.name,
           parent_id: p.parent_id,
           parent_path: p.parent_path,
@@ -3152,7 +3386,10 @@ export class KnowledgeTreeService extends Service {
           proposed_at: p.proposed_at,
           ...(p.created_domain_id ? { domain_id: p.created_domain_id } : {}),
           ...(p.decided_by_name ? { decided_by_name: p.decided_by_name, decided_at: p.decided_at } : {}),
-          ...(p.reject_reason ? { reject_reason: p.reject_reason } : {}),
+          ...(p.reject_reason && p.status !== 'withdrawn' ? { reject_reason: p.reject_reason } : {}),
+          initial_count: p.initial_knowledge.length,
+          // 内容只给提的那个会话：一格最多一万字，一次放得下
+          ...(p.proposed_by === actor.by ? { initial_knowledge: p.initial_knowledge.map(toldInitial) } : {}),
         },
       };
     }
@@ -3177,7 +3414,7 @@ export class KnowledgeTreeService extends Service {
       result: {
         proposal_id: p.id,
         status: p.status,
-        status_text: '待审',
+        status_text: PROPOSAL_STATUS[p.status],
         name: p.name,
         parent_id: p.parent_id,
         parent_path: p.parent_path,
@@ -3186,6 +3423,7 @@ export class KnowledgeTreeService extends Service {
         proposed_by_name: p.proposed_by_name,
         proposed_at: p.proposed_at,
         ...(out.replayed ? { replayed: true } : {}),
+        ...similarNote(p.initial_knowledge),
       },
     };
   }

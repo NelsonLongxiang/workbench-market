@@ -24,13 +24,15 @@ import ReasonPick from '../../components/ReasonPick';
 import { TermAssetLinks } from '../market/AssetLinks';
 import { buildAgentGuidePrompt, copyTextWithFallback } from './agent-guide';
 import {
-  currentFirst, entriesById, entryChoices, entryName, entryPatch, homeChoices, leaning, revisionNotes, savedText, standing, undoText, undoneText, wroteText,
+  currentFirst, entriesById, entryChoices, entryName, entryPatch, homeChoices, leaning, revisionNotes, savedText, standing, takeChoices, undoText, undoneText, wroteText,
   type EntryForm,
 } from './entry-links';
 import {
   fmtBig, knowledgeTreeApi,
   type BranchPreview, type DomainTreeNode, type EnrichedBranchProposal, type GrowthEvent, type KnowledgeEntry, type KnowledgeRevision, type KnowledgeRingsResponse, type KnowledgeTreeResponse, type KnowledgeTreeStateResponse, type MetaDomain,
 } from '../../knowledge-tree-api';
+import { ProposalEntries } from './ProposalEntries';
+import { firstBatch, seenVersions } from './proposal-view';
 import TreeCanvas, { type TreeLayoutMode } from './TreeCanvas';
 import FrontTreeCanvas from './FrontTreeCanvas';
 import RingsCanvas from './RingsCanvas';
@@ -130,6 +132,7 @@ export default function KnowledgeTree() {
   const [branchSubmitting, setBranchSubmitting] = useState(false);
   const [branchForm] = Form.useForm();
   const watchedBranchMetaId = Form.useWatch('meta_domain_id', branchForm) as string | undefined;
+  const branchMoved = (Form.useWatch('moved', branchForm) as number[] | undefined) ?? [];
   const metaTouchedRef = useRef(false);
   const previewSeqRef = useRef(0);
 
@@ -175,6 +178,9 @@ export default function KnowledgeTree() {
   const [proposalModalOpen, setProposalModalOpen] = useState(false);
   const [activeProposal, setActiveProposal] = useState<EnrichedBranchProposal | null>(null);
   const [proposalBusy, setProposalBusy] = useState(false);
+  // 逐字对的结果要到详情里取：没到之前「同意」先不让点；没取到的记下是哪一份，写明了照旧能审
+  const [proposalReading, setProposalReading] = useState(false);
+  const [proposalUnread, setProposalUnread] = useState(0);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
 
@@ -350,6 +356,7 @@ export default function KnowledgeTree() {
     branchForm.setFieldsValue({
       parent_id: parentId,
       meta_domain_id: defaultMetaForParent(parentId),
+      moved: [],
       initial_knowledge: [{ term: '', definition: '' }],
       why: '',
     });
@@ -364,23 +371,36 @@ export default function KnowledgeTree() {
     void fetchBranchPreview(nextParentId);
   };
 
+  /** 点了才冒出来的一格，窗里的内容长时在底下：露出来 */
+  const intoView = useCallback((el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' }), []);
+  const treeRef = useRef(tree);
+  treeRef.current = tree;
+  // 关掉了、又点开另一份：先前那次读回来的不算
+  const proposalTurn = useRef(0);
   const openProposalModal = useCallback(async (proposalId: number) => {
-    const localHit = (tree?.proposals ?? []).find((p) => p.id === proposalId);
+    const turn = ++proposalTurn.current;
+    const localHit = (treeRef.current?.proposals ?? []).find((p) => p.id === proposalId);
     setRejectOpen(false);
     setRejectReason('');
+    setProposalUnread(0);
     if (localHit) {
       setActiveProposal(localHit);
       setProposalModalOpen(true);
-      return;
     }
+    setProposalReading(true);
     try {
       const res = await knowledgeTreeApi.getProposal(proposalId);
+      if (turn !== proposalTurn.current) return;
       setActiveProposal(res.proposal);
       setProposalModalOpen(true);
     } catch (e) {
-      void message.error((e as Error).message || '读取分叉申请失败');
+      if (turn !== proposalTurn.current) return;
+      if (localHit) setProposalUnread(proposalId);
+      else void message.error((e as Error).message || '读取分叉申请失败');
+    } finally {
+      if (turn === proposalTurn.current) setProposalReading(false);
     }
-  }, [tree, message]);
+  }, [message]);
 
   const queryProposalId = searchParams.get('proposal');
   useEffect(() => {
@@ -392,6 +412,8 @@ export default function KnowledgeTree() {
   }, [queryProposalId, loading, openProposalModal]);
 
   const closeProposalModal = () => {
+    proposalTurn.current++;
+    setProposalReading(false);
     setProposalModalOpen(false);
     setRejectOpen(false);
     setRejectReason('');
@@ -406,7 +428,7 @@ export default function KnowledgeTree() {
     try {
       const prevRings = state?.real_rings.rings_total ?? '23';
       setProposalBusy(true);
-      const res = await knowledgeTreeApi.approveProposal(proposal.id);
+      const res = await knowledgeTreeApi.approveProposal(proposal.id, seenVersions(proposal.initial_knowledge));
       closeProposalModal();
       await loadAll();
       attentionChanged();
@@ -420,6 +442,8 @@ export default function KnowledgeTree() {
     } catch (e) {
       void message.error((e as Error).message || '同意分叉失败');
       await loadAll();
+      // 有一条又改过、锁了、撤回了：窗里换成现在的样子，看过再定
+      await openProposalModal(proposal.id);
     } finally {
       setProposalBusy(false);
     }
@@ -428,7 +452,7 @@ export default function KnowledgeTree() {
   const handleRejectProposal = async (proposal: EnrichedBranchProposal) => {
     const trimmed = rejectReason.trim();
     if (!trimmed) {
-      void message.warning('请写一句不同意的原因');
+      void message.warning('点一个不同意的原因，或写一句');
       return;
     }
     try {
@@ -442,6 +466,21 @@ export default function KnowledgeTree() {
       void message.error((e as Error).message || '退回分叉失败');
     } finally {
       setProposalBusy(false);
+    }
+  };
+
+  const handleWithdrawProposal = async (proposal: EnrichedBranchProposal) => {
+    try {
+      setProposalBusy(true);
+      await knowledgeTreeApi.withdrawProposal(proposal.id);
+      closeProposalModal();
+      void message.success(`已撤回申请「${proposal.name}」，管理员不用再看了`);
+    } catch (e) {
+      void message.error((e as Error).message || '撤回申请失败');
+    } finally {
+      setProposalBusy(false);
+      await loadAll();
+      attentionChanged();
     }
   };
 
@@ -575,20 +614,26 @@ export default function KnowledgeTree() {
           parent_id: chosenParentId,
           name: vals.name,
           meta_domain_id: vals.meta_domain_id,
-          initial_knowledge: vals.initial_knowledge,
+          initial_knowledge: firstBatch(vals.initial_knowledge, vals.moved),
           why: vals.why,
         });
         setBranchModalOpen(false);
         await loadAll();
         attentionChanged();
-        void message.success(`已提交分叉「${res.proposal.name}」，待管理员确认后长出`);
+        const alike = res.proposal.initial_knowledge.filter((k) => k.near).length;
+        if (alike) {
+          // 当场给提的人看逐字对照：抄错的、已经有的，趁还没批就撤回重提
+          void message.warning(`已提交「${res.proposal.name}」。有 ${alike} 条和树上已有的很像，核一遍；不对就撤回重提`);
+          setActiveProposal(res.proposal);
+          setProposalModalOpen(true);
+        } else void message.success(`已提交分叉「${res.proposal.name}」，待管理员确认后长出`);
         return;
       }
       const res = await knowledgeTreeApi.createBranch({
         parent_id: chosenParentId,
         name: vals.name,
         meta_domain_id: vals.meta_domain_id,
-        initial_knowledge: vals.initial_knowledge,
+        initial_knowledge: firstBatch(vals.initial_knowledge, vals.moved),
       });
       setBranchModalOpen(false);
       await loadAll();
@@ -711,7 +756,7 @@ export default function KnowledgeTree() {
   const confirmWithdrawDomain = (domain: DomainTreeNode) => {
     modal.confirm({
       title: `撤回领域「${domain.name}」？`,
-      content: '撤回后别人看不到，5 分钟内可点提示条上的「撤销」恢复，超时后管理员仍可恢复。若它是唯一最深层节点，年轮将随层数退回。',
+      content: `${domain.knowledge.length ? `枝上的 ${domain.knowledge.length} 条词条跟着一起撤下，搜不到；要留的先挪到别的枝。` : ''}撤回后别人看不到，5 分钟内可点提示条上的「撤销」恢复，超时后管理员仍可恢复。若它是唯一最深层节点，年轮将随层数退回。`,
       okText: '确认撤回',
       okButtonProps: { danger: true },
       cancelText: '取消',
@@ -782,6 +827,14 @@ export default function KnowledgeTree() {
   const canDirectBranch = state?.can.direct_branch ?? canManageMeta;
   const canLock = state?.can.lock ?? canManageMeta;
   const canApproveProposals = state?.can.approve_proposals ?? canManageMeta;
+  const withdrawMine = activeProposal && activeProposal.status === 'pending' && activeProposal.proposed_by === state?.actor_by ? (
+    <Popconfirm
+      title="撤回这份申请？" description="管理员不用再看。还想长这根枝，要重新提一份。"
+      okText="撤回" cancelText="先留着" onConfirm={() => handleWithdrawProposal(activeProposal)}
+    >
+      <Button disabled={proposalBusy} data-testid="kt-proposal-withdraw">撤回申请</Button>
+    </Popconfirm>
+  ) : null;
   const actorBy = state?.actor_by ?? '';
   const pendingProposals = useMemo(
     () => (tree?.proposals ?? []).filter((p) => p.status === 'pending'),
@@ -1672,11 +1725,15 @@ export default function KnowledgeTree() {
               </div>
             )}
 
+            <Form.Item name="moved" label="把已有的词条迁进来（可不选；编号和改动记录都留着）">
+              <Select<number[]> mode="multiple" optionFilterProp="label" placeholder="从树上选" maxTagTextLength={24} options={takeChoices(tree?.domains ?? [])} data-testid="kt-branch-moved" />
+            </Form.Item>
+
             <Form.List name="initial_knowledge">
               {(fields, { add, remove }) => (
                 <div>
                   <Space className="wm-kt-space-between wm-mb-2">
-                    <Typography.Text strong>初始知识（名词解释，至少 1 条）</Typography.Text>
+                    <Typography.Text strong>{branchMoved.length ? '新写的（名词解释，可以空着）' : '初始知识（名词解释，至少 1 条）'}</Typography.Text>
                     <Button size="small" type="dashed" icon={<PlusOutlined />} onClick={() => add({ term: '', definition: '' })}>
                       再加一条
                     </Button>
@@ -1688,10 +1745,10 @@ export default function KnowledgeTree() {
                           <Typography.Text type="secondary">知识 #{idx + 1}</Typography.Text>
                           {fields.length > 1 && <Button size="small" type="link" danger onClick={() => remove(field.name)}>移除</Button>}
                         </Space>
-                        <Form.Item {...field} name={[field.name, 'term']} rules={[{ required: true, message: '请输入名词' }]} className="wm-kt-form-item-tight">
+                        <Form.Item {...field} name={[field.name, 'term']} rules={[{ required: !branchMoved.length, message: '请输入名词' }]} className="wm-kt-form-item-tight">
                           <Input placeholder="名词（最多 120 字）" maxLength={120} showCount />
                         </Form.Item>
-                        <Form.Item {...field} name={[field.name, 'definition']} rules={[{ required: true, message: '请输入名词解释' }]} className="wm-kt-form-item-last">
+                        <Form.Item {...field} name={[field.name, 'definition']} rules={[{ required: !branchMoved.length, message: '请输入名词解释' }]} className="wm-kt-form-item-last">
                           <Input.TextArea rows={2} placeholder="名词解释（最多 4000 字）" maxLength={4000} showCount />
                         </Form.Item>
                       </Space>
@@ -1701,8 +1758,8 @@ export default function KnowledgeTree() {
               )}
             </Form.List>
             {!canDirectBranch && (
-              <Form.Item name="why" label="为什么需要新建这根分叉（最多 200 字，管理员审批时查看）" rules={[{ required: true, message: '请写一句原因' }]}>
-                <Input placeholder="例如：把跨境履约单独拆成一枝，沉淀签收与清关词条" maxLength={200} showCount />
+              <Form.Item name="why" rules={[{ required: true, message: '点一个原因，或写一句' }]}>
+                <ReasonPick options={REASONS.grow} label="为什么要长这根枝（管理员审的时候看）" max={200} testId="kt-branch-why" onChange={() => undefined} />
               </Form.Item>
             )}
           </Form>
@@ -1712,12 +1769,13 @@ export default function KnowledgeTree() {
       {/* 待审分叉审批弹窗 */}
       <Modal
         open={proposalModalOpen && Boolean(activeProposal)}
-        title={activeProposal ? `待审分叉 · 「${activeProposal.name}」` : '待审分叉'}
-        width={580}
+        title={activeProposal ? `${activeProposal.status === 'pending' ? '待审分叉' : '分叉申请'} · 「${activeProposal.name}」` : '待审分叉'}
+        width={680}
         onCancel={closeProposalModal}
         footer={activeProposal && activeProposal.status === 'pending' && canApproveProposals ? (
           <Space>
             <Button onClick={closeProposalModal} disabled={proposalBusy}>关闭</Button>
+            {withdrawMine}
             {rejectOpen ? (
               <Button
                 danger
@@ -1739,7 +1797,7 @@ export default function KnowledgeTree() {
             )}
             <Button
               type="primary"
-              loading={proposalBusy}
+              loading={proposalBusy || proposalReading}
               data-testid="kt-proposal-approve"
               onClick={() => void handleApproveProposal(activeProposal)}
             >
@@ -1747,7 +1805,7 @@ export default function KnowledgeTree() {
             </Button>
           </Space>
         ) : (
-          <Button onClick={closeProposalModal}>关闭</Button>
+          <Space><Button onClick={closeProposalModal}>关闭</Button>{withdrawMine}</Space>
         )}
       >
         {activeProposal && (
@@ -1759,33 +1817,19 @@ export default function KnowledgeTree() {
                 ? '待管理员确认：批准后会重新核对父领域还在、未锁且无同名，再正式长出到知识树并计入年轮。'
                 : activeProposal.status === 'approved'
                   ? `已于 ${activeProposal.decided_by_name || '管理员'} 同意并长出`
-                  : `未同意：${activeProposal.reject_reason || '无说明'}`}
+                  : activeProposal.status === 'withdrawn'
+                    ? '提请人自己撤回了，不用再审'
+                    : `未同意：${activeProposal.reject_reason || '无说明'}`}
             />
+            {proposalUnread === activeProposal.id && <Alert type="warning" showIcon message="没读到和树上词条的逐字对照，关掉再打开一次就会重读。" />}
             <div><Typography.Text type="secondary">提议人：</Typography.Text><Typography.Text strong>{activeProposal.proposed_by_name}</Typography.Text></div>
             <div><Typography.Text type="secondary">长在路径：</Typography.Text><Typography.Text strong>{(Array.isArray(activeProposal.parent_path) ? activeProposal.parent_path.join(' → ') : activeProposal.parent_path) || '元领域（系统根）'} → {activeProposal.name}</Typography.Text></div>
             <div><Typography.Text type="secondary">绑定元领域：</Typography.Text><Tag>{activeProposal.meta_domain_name || activeProposal.meta_domain_id}</Tag></div>
             <div><Typography.Text type="secondary">为什么：</Typography.Text><Typography.Text>{activeProposal.why}</Typography.Text></div>
             <Divider className="wm-kt-divider" />
-            <Typography.Text strong>首批名词解释（{activeProposal.initial_knowledge.length} 条）</Typography.Text>
-            <List
-              size="small"
-              dataSource={activeProposal.initial_knowledge}
-              renderItem={(k) => (
-                <List.Item className="wm-kt-list-flush">
-                  <List.Item.Meta title={k.term} description={k.definition} />
-                </List.Item>
-              )}
-            />
+            <ProposalEntries proposal={activeProposal} />
             {rejectOpen && activeProposal.status === 'pending' && canApproveProposals && (
-              <Input.TextArea
-                rows={2}
-                maxLength={500}
-                showCount
-                placeholder="请写一句不同意的原因（必填，提议方可见）"
-                data-testid="kt-proposal-reject-reason"
-                value={rejectReason}
-                onChange={(e) => setRejectReason(e.target.value)}
-              />
+              <div ref={intoView}><ReasonPick options={REASONS.branch} label="为什么不同意（提的人看得到，照着改）" disabled={proposalBusy} onChange={setRejectReason} testId="kt-proposal-reject-reason" /></div>
             )}
           </Space>
         )}
@@ -1828,7 +1872,7 @@ export default function KnowledgeTree() {
             </Col>
           </Row>
           <Form.Item name="why" rules={[{ required: true, message: '点一个原因，或写一句' }]}>
-            <ReasonPick key={editEntryTarget?.id ?? 0} options={REASONS.entry} label="为什么改（会留底）" max={200} testId="kt-edit-why" onChange={() => undefined} />
+            <ReasonPick options={REASONS.entry} label="为什么改（会留底）" max={200} testId="kt-edit-why" onChange={() => undefined} />
           </Form.Item>
           <details className="wm-kt-edit-more" open={editMore}>
             <summary data-testid="kt-edit-more" onClick={(e) => { e.preventDefault(); setEditMore((v) => !v); }}>别名和另见（可不填）</summary>

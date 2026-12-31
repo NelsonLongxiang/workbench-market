@@ -5,7 +5,7 @@
  *   · 复用网页同一套 KnowledgeTreeService 与统一判定：
  *       - 读（knowledge_tree_search / knowledge_tree_get / 查 proposal_id）：knowledge-tree.read
  *       - 写（knowledge_tree_write）：knowledge-tree.knowledge-write
- *       - 提分叉（knowledge_tree_propose_branch 提交）：knowledge-tree.branch-create
+ *       - 提分叉、撤回自己提的（knowledge_tree_propose_branch 提交、带 withdraw）：knowledge-tree.branch-create
  *   · 无会话按 anonymous 走判定（拒）；绑定责任人的会话按该主体走判定（停用/无权拒）；
  *     管理员签发的未绑人有效会话按已登记本机工具身份过判定，且每次调用核对会话未吊销。
  *   · 写的人记会话登记的名字「某某（智能体）」，绝不对外暴露内部会话编号。
@@ -23,7 +23,7 @@ const ALLOWED_KEYS: Record<string, ReadonlySet<string>> = {
   knowledge_tree_search: new Set(['query', 'limit', 'cursor']),
   knowledge_tree_get: new Set(['domain_id', 'knowledge_id', 'cursor']),
   knowledge_tree_write: new Set(['domain_id', 'knowledge_id', 'version', 'term', 'definition', 'superseded_by', 'see_also', 'aliases', 'name', 'why', 'request_id']),
-  knowledge_tree_propose_branch: new Set(['proposal_id', 'parent_id', 'name', 'meta_domain_id', 'initial_knowledge', 'why', 'request_id']),
+  knowledge_tree_propose_branch: new Set(['proposal_id', 'withdraw', 'parent_id', 'name', 'meta_domain_id', 'initial_knowledge', 'why', 'request_id']),
 };
 
 function resolveKnowledgeTreeMcpActor(sess: { id: number; name: string } | null): { judged: JudgedActor; display: KnowledgeTreeActor | null } {
@@ -85,7 +85,7 @@ export async function callKnowledgeTreeTool(
     throw new HttpError(400, `${toolName} 不认识这些参数：${extra.map((k) => k.slice(0, 40)).join('、')}`, { code: 'knowledge_tree_args_unknown' });
   }
 
-  const isProposalQuery = toolName === 'knowledge_tree_propose_branch' && args.proposal_id !== undefined && args.name === undefined;
+  const isProposalQuery = toolName === 'knowledge_tree_propose_branch' && args.proposal_id !== undefined && args.name === undefined && args.withdraw === undefined;
   const display = toolName === 'knowledge_tree_write'
     ? assertKnowledgeTreeAction(sess, 'knowledge-tree.knowledge-write', 'write')
     : toolName === 'knowledge_tree_propose_branch' && !isProposalQuery

@@ -13,6 +13,7 @@
     "GET /api/knowledge-tree/proposals/:id",
     "POST /api/knowledge-tree/proposals/:id/approve",
     "POST /api/knowledge-tree/proposals/:id/reject",
+    "POST /api/knowledge-tree/proposals/:id/withdraw",
     "POST /api/knowledge-tree/knowledge",
     "PATCH /api/knowledge-tree/knowledge/:id",
     "PATCH /api/knowledge-tree/domains/:id",
@@ -370,8 +371,8 @@
           "response": {
             "status": 400,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "143", "etag": "W/\"8f-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "error": "knowledge_required", "message": "创建新分叉时至少需填写 1 条有效知识（名词 + 解释）", "field": "initial_knowledge" }
+            "headers": { "cache-control": "private, no-store", "content-length": "177", "etag": "W/\"b1-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "knowledge_required", "message": "创建新分叉时至少需填写 1 条有效知识（名词 + 解释，或已有词条的 knowledge_id）", "field": "initial_knowledge" }
           }
         },
         {
@@ -1145,6 +1146,108 @@
                 "decided_by_name": "管理员",
                 "decided_at": 1893456000000,
                 "reject_reason": "与已有领域重叠，请补充到现有领域",
+                "created_domain_id": 0
+              }
+            }
+          }
+        },
+        {
+          "id": "proposals-withdraw-unauth",
+          "route": "POST /api/knowledge-tree/proposals/:id/withdraw",
+          "class": "unauthorized",
+          "what": "匿名撤回分叉申请：401",
+          "request": { "method": "POST", "path": "/api/knowledge-tree/proposals/1/withdraw", "headers": { "x-forwarded-for": "192.0.2.64" }, "json": {} },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "72", "etag": "W/\"48-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required", "message": "请先登录后再访问知识树" }
+          }
+        },
+        {
+          "id": "proposals-withdraw-invalid",
+          "route": "POST /api/knowledge-tree/proposals/:id/withdraw",
+          "class": "invalid",
+          "what": "撤回已经同意长出的申请：409",
+          "request": { "method": "POST", "path": "/api/knowledge-tree/proposals/1/withdraw", "headers": { "x-forwarded-for": "192.0.2.64", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "131", "etag": "W/\"83-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "proposal_already_decided", "message": "这份申请已经同意长出（领域 #2），撤不回了", "field": "proposal_id" }
+          }
+        },
+        {
+          "id": "proposals-create-move",
+          "route": "POST /api/knowledge-tree/proposals",
+          "class": "normal",
+          "what": "成员提交待审分叉 #3，首批把已有的词条迁进来（待撤回）：201",
+          "vary": { "proposal.proposed_at": 60000 },
+          "request": {
+            "method": "POST",
+            "path": "/api/knowledge-tree/proposals",
+            "headers": { "x-forwarded-for": "192.0.2.64", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "parent_id": 0, "name": "回放待审分叉三", "meta_domain_id": "meta-ontology", "initial_knowledge": [{ "knowledge_id": 3 }], "why": "回放测试迁入与撤回", "request_id": "replay-prop-3" }
+          },
+          "response": {
+            "status": 201,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "652", "etag": "W/\"28c-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "proposal": {
+                "id": 3,
+                "parent_id": 0,
+                "name": "回放待审分叉三",
+                "meta_domain_id": "meta-ontology",
+                "initial_knowledge": [{ "term": "待审词一", "definition": "待管理员审批后长出。", "knowledge_id": 3, "version": 1, "from": { "domain_id": 2, "domain_name": "回放待审分叉一", "version": 1, "changed": false } }],
+                "why": "回放测试迁入与撤回",
+                "request_id": "replay-prop-3",
+                "status": "pending",
+                "proposed_by": "user:alpha",
+                "proposed_by_name": "Synthetic alpha",
+                "proposed_at": 1893456000000,
+                "decided_by": "",
+                "decided_by_name": "",
+                "decided_at": 0,
+                "reject_reason": "",
+                "created_domain_id": 0,
+                "parent_path": [],
+                "meta_domain_name": "概念与本体",
+                "depth": 1
+              }
+            }
+          }
+        },
+        {
+          "id": "proposals-withdraw-member",
+          "route": "POST /api/knowledge-tree/proposals/:id/withdraw",
+          "class": "normal",
+          "what": "提请人撤回待审分叉 #3：200",
+          "vary": { "proposal.proposed_at": 60000, "proposal.decided_at": 60000 },
+          "request": { "method": "POST", "path": "/api/knowledge-tree/proposals/3/withdraw", "headers": { "x-forwarded-for": "192.0.2.64", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": {} },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "529", "etag": "W/\"211-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "proposal": {
+                "id": 3,
+                "parent_id": 0,
+                "name": "回放待审分叉三",
+                "meta_domain_id": "meta-ontology",
+                "initial_knowledge": [{ "term": "待审词一", "definition": "", "knowledge_id": 3, "version": 1 }],
+                "why": "回放测试迁入与撤回",
+                "request_id": "replay-prop-3",
+                "status": "withdrawn",
+                "proposed_by": "user:alpha",
+                "proposed_by_name": "Synthetic alpha",
+                "proposed_at": 1893456000000,
+                "decided_by": "user:alpha",
+                "decided_by_name": "Synthetic alpha",
+                "decided_at": 1893456000000,
+                "reject_reason": "提请人自己撤回",
                 "created_domain_id": 0
               }
             }

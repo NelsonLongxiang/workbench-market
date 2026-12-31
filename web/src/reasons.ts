@@ -25,6 +25,9 @@ export const REASONS = {
   undo: ['写错了数据', '写错了地方', '重复写了一遍'],
   /** 知识树：改一条词条、把它挪到别的枝、标成被取代 */
   entry: ['放错枝了', '重复了', '说得更清楚些', '口径变了', '写错了'],
+  /** 提请长一根新枝、不同意长 */
+  grow: ['收拢散落的词条', '现有的枝都放不下', '原来那枝太杂了'],
+  branch: ['和已有的重复了', '数字没核对', '该挂在别的枝下', '解释没写清'],
   /** 报告的三种立场 */
   agree: ['和我掌握的一致', '依据清楚'],
   dispute: ['数字和来源对不上', '口径不对', '缺依据'],
@@ -37,6 +40,7 @@ export function reasonsFor(source: string, answer: string, key = 'reason'): read
   if (source === 'work-items' && answer === 'return') return REASONS.rework;
   if (source === 'change-requests' && answer === 'reject') return REASONS.change;
   if (source === 'a2a-peers' && answer === 'disable') return REASONS.peer;
+  if (source === 'knowledge-tree-proposals' && answer === 'reject') return REASONS.branch;
   return answer === 'reject' && (key === 'reason' || key === 'note') ? REASONS.deny : [];
 }
 

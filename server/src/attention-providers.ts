@@ -645,7 +645,8 @@ export function installAttentionProviders(attention: AttentionService, deps: Att
             parent_path: p.parent_path,
             meta_domain_id: p.meta_domain_id,
             meta_domain_name: p.meta_domain_name,
-            initial_knowledge: p.initial_knowledge,
+            // 新写的写明和树上哪条相近、数量差在哪，点同意之前就看得到；逐字对的全文在知识树的审核窗里
+            initial_knowledge: p.initial_knowledge.map(({ near, ...k }) => ({ ...k, ...(near ? { near: { knowledge_id: near.knowledge_id, term: near.term, same: near.same, amounts: near.amounts, ...(near.pieces ? {} : { pieces: null }) } } : {}) })),
             why: p.why,
             proposed_by_name: p.proposed_by_name,
             proposed_at: p.proposed_at,

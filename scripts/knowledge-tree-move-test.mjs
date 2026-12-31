@@ -13,18 +13,12 @@
  *   node scripts/knowledge-tree-move-test.mjs
  */
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { spawn } from './owned-script-fixture.mjs';
-import { freePort } from './lib/free-port.mjs';
-import { SESSIONS } from './identity-fake-provider.mjs';
+import { alone, checks, openKnowledgeTree } from './lib/knowledge-tree-instance.mjs';
 
-const ROOT = process.cwd();
-const OUT = join(ROOT, 'tmp', `knowledge-tree-move-test-${process.pid}`);
-const PRELOAD = join(ROOT, 'scripts', 'identity-fake-preload.mjs');
-const ADMIN_TOKEN = 'kt-move-test-admin-token-0123456789abcdef';
+const OUT = join(process.cwd(), 'tmp', `knowledge-tree-move-test-${process.pid}`);
 
 // ── 四、升级：先照旧版的列把库建好、放进旧数据，再让现在的服务打开它 ──
 if (process.argv.includes('--upgrade')) {
@@ -95,57 +89,10 @@ if (process.argv.includes('--upgrade')) {
   process.exit(0);
 }
 
-let pass = 0, fail = 0;
-const ok = (name, cond, detail) => {
-  if (cond) { pass++; console.log(`  ✓ ${name}`); return; }
-  fail++;
-  console.error(`  ✗ ${name}${detail === undefined ? '' : `：${(typeof detail === 'string' ? detail : JSON.stringify(detail)).slice(0, 420)}`}`);
-};
-
-/** 一节里中途抛错也记成一条不过，别的节照跑，末尾的计数照样打得出来 */
-async function section(title, run) {
-  console.log(title);
-  try { await run(); } catch (e) { ok(`${title}：这一节没跑完`, false, e?.stack ?? String(e)); }
-}
-
-async function startServer(dataDir) {
-  mkdirSync(join(dataDir, 'home'), { recursive: true });
-  const port = await freePort();
-  const base = `http://127.0.0.1:${port}`;
-  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', PRELOAD, join(ROOT, 'server', 'src', 'index.ts')], {
-    cwd: ROOT,
-    env: {
-      ...process.env, NODE_ENV: 'test', PORT: String(port), HOST: '127.0.0.1', WM_CONTROL_PORT: '0', DATA_DIR: dataDir, HOME: join(dataDir, 'home'),
-      ADMIN_TOKEN, WM_LOGIN_GATE: 'off', MCP_GATEWAY: 'on', REDIS_URL: '', IDENTITY_SEAM_ROOT: ROOT,
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let log = '';
-  child.stdout?.on('data', (d) => { log += String(d); });
-  child.stderr?.on('data', (d) => { log += String(d); });
-  let up = false;
-  for (const end = Date.now() + 40_000; !up && Date.now() < end && child.exitCode === null;) {
-    try { up = (await fetch(`${base}/api/health`)).ok; } catch { /* 还没起来 */ }
-    if (!up) await new Promise((r) => setTimeout(r, 150));
-  }
-  assert.equal(up, true, `隔离实例没起来：${log.slice(-600)}`);
-  return { base, stop: async () => { child.kill('SIGTERM'); await new Promise((r) => { if (child.exitCode !== null) r(); else child.once('exit', r); }); } };
-}
-
-const srv = await startServer(join(OUT, 'main'));
+const { ok, section, finish } = checks('knowledge-tree-move-test');
+const kt = await openKnowledgeTree(join(OUT, 'main'));
 try {
-  const api = async (method, path, body, headers = {}) => {
-    const r = await fetch(`${srv.base}${path}`, { method, headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
-    const raw = await r.text();
-    let json = null;
-    try { json = JSON.parse(raw); } catch { /* 不是 JSON */ }
-    return { status: r.status, raw, json, code: json?.code ?? json?.error };
-  };
-  const K = '/api/knowledge-tree';
-  const admin = (method, path, body) => api(method, K + path, body, { 'x-admin-token': ADMIN_TOKEN });
-  const member = (method, path, body) => api(method, K + path, body, { 'x-forwarded-for': '192.0.2.88', 'sec-fetch-site': 'same-origin', cookie: `session_id=${SESSIONS.alpha}` });
-  const session = async (name, display) => (await api('POST', '/api/mcp/sessions', { name, display_name: display }, { 'x-admin-token': ADMIN_TOKEN })).json;
-  const tool = (token, name, args) => api('POST', `/api/mcp-rest/tools/${name}`, args, token ? { authorization: `Bearer ${token}` } : {});
+  const { admin, member, session, tool, branch, lock, revisions } = kt;
   let seq = 0;
   const writer = (token) => (args) => tool(token, 'knowledge_tree_write', { why: '整理词条', request_id: `move-${++seq}`, ...args });
   const bot = await session('kt-move-bot', '小整理');
@@ -153,13 +100,6 @@ try {
   const readEntry = async (id) => (await tool(bot.token, 'knowledge_tree_get', { knowledge_id: id })).json;
   const readBranch = async (id) => (await tool(bot.token, 'knowledge_tree_get', { domain_id: id })).json;
   const search = async (query) => (await tool(bot.token, 'knowledge_tree_search', { query })).json;
-  const revisions = async (id) => (await member('GET', `/revisions?kind=knowledge&target_id=${id}`)).json.revisions;
-  const branch = async (name, items) => {
-    const r = await admin('POST', '/branches', { parent_id: 0, name, meta_domain_id: 'meta-evidence', initial_knowledge: items.map(([term, definition]) => ({ term, definition })) });
-    assert.equal(r.status, 201, r.raw);
-    return { id: r.json.domain.id, ids: r.json.knowledge.map((k) => k.id) };
-  };
-  const lock = (kind, id, locked) => admin('POST', `/${kind}/${id}/lock`, { locked });
 
   await section('一、挪枝', async () => {
     const A = await branch('投放方法', [['归因窗口', '点击之后多少天内的转化算在它头上。'], ['出价上限', '一次点击最多肯付多少。'], ['人群包', '投放时圈定的一批人。']]);
@@ -224,30 +164,12 @@ try {
     ok('去处撤回了、不存在，词条自己已随枝撤回：都拒；编号写得不对也拒', bads.every((r) => r.status === 404) && bads[0].code === 'domain_not_found' && bads[2].code === 'entry_not_found' && shapes.every((r) => r.status === 400 && r.code === 'domain_id_invalid'), [...bads, ...shapes].map((r) => r.raw));
     const viewer = await session('kt-move-viewer', '只能看的');
     const dead = await session('kt-move-dead', '要吊销的');
-    await api('DELETE', `/api/mcp/sessions/${dead.id}`, undefined, { 'x-admin-token': ADMIN_TOKEN });
-    {
-      // 绑一个停用不了写、只有「看」的人：直接在库里建人和授予（没有对外接口能一步做到）
-      await api('POST', '/api/roles/guest/copy', { id: 'kt-move-ro', name: '合成·只看知识树' }, { 'x-admin-token': ADMIN_TOKEN });
-      await api('PUT', '/api/roles/kt-move-ro', { permissions: [{ actions: ['knowledge-tree.read'] }] }, { 'x-admin-token': ADMIN_TOKEN });
-      await api('POST', '/api/roles/kt-move-ro/approve', {}, { 'x-admin-token': ADMIN_TOKEN });
-      const db = new DatabaseSync(join(OUT, 'main', 'workbench-market.db'), { timeout: 5000 });
-      const now = Date.now(), pid = 'user:kt-move-ro';
-      db.prepare("INSERT INTO principals (id, id_key, kind, display_name, status, owner) VALUES (?, ?, 'person', '只看的人', 'active', '')").run(pid, pid);
-      const grant = (role, source, end) => {
-        const g = db.prepare("INSERT INTO grants (principal_id, role, scope, expires_at, reason, status, created_by, created_at, updated_at, source) VALUES (?, ?, '*', NULL, 'test', 'draft', 'admin', ?, ?, ?) RETURNING id").get(pid, role, now, now, source);
-        db.prepare("UPDATE grants SET status = 'pending', updated_at = ? WHERE id = ?").run(now, g.id);
-        db.prepare("UPDATE grants SET status = 'active', approved_by = 'admin', updated_at = ? WHERE id = ?").run(now, g.id);
-        if (end) db.prepare("UPDATE grants SET status = 'revoked', updated_at = ? WHERE id = ?").run(now, g.id);
-      };
-      grant('member', 'migration', true);
-      grant('kt-move-ro', 'manual', false);
-      db.prepare('UPDATE mcp_sessions SET is_system = 0, responsible_principal = ? WHERE id = ?').run(pid, viewer.id);
-      db.close();
-    }
+    await kt.revoke(dead.id);
+    await kt.onlyReads(viewer.id);
     const canRead = await tool(viewer.token, 'knowledge_tree_get', { knowledge_id: crowd });
     const denied = [await writer(viewer.token)({ knowledge_id: crowd, version: 1, domain_id: L.id }), await writer(viewer.token)({ knowledge_id: crowd, version: 1, superseded_by: win })];
-    const noone = [await writer('')({ knowledge_id: crowd, version: 1, domain_id: L.id }), await writer(dead.token)({ knowledge_id: crowd, version: 1, domain_id: L.id }), await api('PATCH', `${K}/knowledge/${crowd}`, { version: 1, domain_id: L.id, why: '挪' }, { 'x-forwarded-for': '192.0.2.88' })];
-    const cross = await api('PATCH', `${K}/knowledge/${crowd}`, { version: 1, domain_id: L.id, why: '挪' }, { origin: 'https://elsewhere.example', 'sec-fetch-site': 'cross-site', cookie: `session_id=${SESSIONS.alpha}` });
+    const noone = [await writer('')({ knowledge_id: crowd, version: 1, domain_id: L.id }), await writer(dead.token)({ knowledge_id: crowd, version: 1, domain_id: L.id }), await kt.anonymous('PATCH', `/knowledge/${crowd}`, { version: 1, domain_id: L.id, why: '挪' })];
+    const cross = await kt.crossSite('PATCH', `/knowledge/${crowd}`, { version: 1, domain_id: L.id, why: '挪' });
     ok('只能看的 403（读得到那条、挪不了也标不了），没登录和已吊销的 401，跨站的 403', canRead.status === 200 && canRead.json.id === crowd && denied.every((r) => r.status === 403) && noone.every((r) => r.status === 401) && cross.status === 403,
       [canRead.status, denied.map((r) => r.status), noone.map((r) => r.status), cross.status]);
     const still = await readEntry(crowd);
@@ -416,19 +338,11 @@ try {
     ok('改回旧名：名词和别名不会同时留着同一个说法，留底写着别名少了一个', nameBack.status === 200 && nameBack.json.aliases.join() === '旧代号甲' && nb.before_links.aliases.length === 2 && nb.after_links.aliases.length === 1, [nameBack.raw, nb]);
   });
 } finally {
-  await srv.stop();
+  await kt.stop();
 }
 
 await section('四、升级', async () => {
-  const dir = join(OUT, 'upgrade');
-  mkdirSync(dir, { recursive: true });
-  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', fileURLToPath(import.meta.url), '--upgrade'], {
-    cwd: ROOT, env: { ...process.env, NODE_ENV: 'test', PORT: String(await freePort()), DATA_DIR: dir, HOME: dir }, stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let out = '';
-  child.stdout?.on('data', (d) => { out += String(d); });
-  child.stderr?.on('data', (d) => { out += String(d); });
-  const rc = await new Promise((r) => child.once('exit', r));
+  const { rc, out } = await alone(fileURLToPath(import.meta.url), '--upgrade', join(OUT, 'upgrade'));
   ok('旧库没有这几列：读得出、改得动、挪得动；没用到新参数的请求，摘要和升级前逐字一样', rc === 0 && out.includes('UPGRADE_OK'), `rc=${rc} ${out.slice(-700)}`);
 });
 
@@ -474,5 +388,4 @@ await section('五、页面上怎么排、怎么说', async () => {
 });
 
 rmSync(OUT, { recursive: true, force: true });
-console.log(`\nknowledge-tree-move-test: ${pass} 过 / ${fail} 败`);
-process.exit(fail ? 1 : 0);
+process.exit(finish());

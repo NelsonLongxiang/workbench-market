@@ -425,6 +425,41 @@
   margin-bottom: 10px;
 }
 
+/* 审新枝：和树上相近的那条逐字对 */
+.wm-kt-near {
+  margin-bottom: 5px;
+  color: var(--wm-color-text);
+}
+
+.wm-kt-near[data-loud] {
+  color: var(--wm-color-warning-text);
+}
+
+.wm-kt-marked,
+.ant-list .wm-kt-marked {
+  margin-bottom: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--wm-color-text-secondary);
+}
+
+.wm-kt-marked del {
+  color: var(--wm-color-danger-text);
+}
+
+.wm-kt-marked ins {
+  color: var(--wm-color-success-text);
+  text-decoration: none;
+  background: var(--wm-color-success-bg);
+}
+
+.wm-kt-marked .wm-kt-amount {
+  padding: 0 3px;
+  border: 1px solid currentcolor;
+  border-radius: 4px;
+  font-weight: 600;
+}
+
 .wm-kt-confirm {
   max-width: 320px;
 }

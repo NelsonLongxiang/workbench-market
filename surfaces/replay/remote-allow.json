@@ -20,7 +20,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "2510", "etag": "W/\"9ce-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "2541", "etag": "W/\"9ed-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "added": [],
               "removed": [],
@@ -60,7 +60,7 @@
                 "/^\\/api\\/bench-views(\\/[a-z0-9][a-z0-9-]{0,63}(\\/[a-z0-9_/-]{1,160})?)?$/",
                 "/^\\/api\\/knowledge\\/remember$/",
                 "/^\\/api\\/knowledge\\/project-depts$/",
-                "/^\\/api\\/knowledge-tree\\/(branches|proposals|knowledge|(domains|knowledge)\\/[1-9]\\d{0,15}(\\/(withdraw|restore))?)$/",
+                "/^\\/api\\/knowledge-tree\\/(branches|proposals(\\/[1-9]\\d{0,15}\\/withdraw)?|knowledge|(domains|knowledge)\\/[1-9]\\d{0,15}(\\/(withdraw|restore))?)$/",
                 "/^\\/api\\/areas\\/[a-z][a-z0-9-]{0,47}\\/specs(\\/activate)?$/",
                 "/^\\/api\\/areas\\/[a-z][a-z0-9-]{0,47}\\/(access-limits\\/[1-9][0-9]{0,11}|access-requests\\/[1-9][0-9]{0,11}\\/(approve|reject))$/",
                 "/^\\/api\\/mcp\\/responsibilities\\/[1-9][0-9]{0,11}\\/confirm$/",
@@ -80,7 +80,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "2510", "etag": "W/\"9ce-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "2541", "etag": "W/\"9ed-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "added": [],
               "removed": [],
@@ -120,7 +120,7 @@
                 "/^\\/api\\/bench-views(\\/[a-z0-9][a-z0-9-]{0,63}(\\/[a-z0-9_/-]{1,160})?)?$/",
                 "/^\\/api\\/knowledge\\/remember$/",
                 "/^\\/api\\/knowledge\\/project-depts$/",
-                "/^\\/api\\/knowledge-tree\\/(branches|proposals|knowledge|(domains|knowledge)\\/[1-9]\\d{0,15}(\\/(withdraw|restore))?)$/",
+                "/^\\/api\\/knowledge-tree\\/(branches|proposals(\\/[1-9]\\d{0,15}\\/withdraw)?|knowledge|(domains|knowledge)\\/[1-9]\\d{0,15}(\\/(withdraw|restore))?)$/",
                 "/^\\/api\\/areas\\/[a-z][a-z0-9-]{0,47}\\/specs(\\/activate)?$/",
                 "/^\\/api\\/areas\\/[a-z][a-z0-9-]{0,47}\\/(access-limits\\/[1-9][0-9]{0,11}|access-requests\\/[1-9][0-9]{0,11}\\/(approve|reject))$/",
                 "/^\\/api\\/mcp\\/responsibilities\\/[1-9][0-9]{0,11}\\/confirm$/",
@@ -208,7 +208,7 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "content-length": "2510", "etag": "W/\"9ce-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "headers": { "content-length": "2541", "etag": "W/\"9ed-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
             "body": {
               "added": [],
               "removed": [],
@@ -248,7 +248,7 @@
                 "/^\\/api\\/bench-views(\\/[a-z0-9][a-z0-9-]{0,63}(\\/[a-z0-9_/-]{1,160})?)?$/",
                 "/^\\/api\\/knowledge\\/remember$/",
                 "/^\\/api\\/knowledge\\/project-depts$/",
-                "/^\\/api\\/knowledge-tree\\/(branches|proposals|knowledge|(domains|knowledge)\\/[1-9]\\d{0,15}(\\/(withdraw|restore))?)$/",
+                "/^\\/api\\/knowledge-tree\\/(branches|proposals(\\/[1-9]\\d{0,15}\\/withdraw)?|knowledge|(domains|knowledge)\\/[1-9]\\d{0,15}(\\/(withdraw|restore))?)$/",
                 "/^\\/api\\/areas\\/[a-z][a-z0-9-]{0,47}\\/specs(\\/activate)?$/",
                 "/^\\/api\\/areas\\/[a-z][a-z0-9-]{0,47}\\/(access-limits\\/[1-9][0-9]{0,11}|access-requests\\/[1-9][0-9]{0,11}\\/(approve|reject))$/",
                 "/^\\/api\\/mcp\\/responsibilities\\/[1-9][0-9]{0,11}\\/confirm$/",

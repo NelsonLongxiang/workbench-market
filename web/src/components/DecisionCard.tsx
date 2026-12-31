@@ -254,6 +254,7 @@ export default function DecisionCard({ item, admin, onDone, more = true, lead = 
     </div>}
     {kpc && <div className="wm-decision-lines" data-testid="decision-kt-proposal">
       {kpc.lines.map((l, i) => <Typography.Text key={i} type="secondary">{l}</Typography.Text>)}
+      {kpc.warns.map((l, i) => <Typography.Text key={`w${i}`} type="warning">{l}</Typography.Text>)}
       <Link to={kpc.link} className="wm-tap" data-testid="decision-kt-proposal-link">在知识树中查看 →</Link>
     </div>}
     {cc && <div className="wm-decision-lines" data-testid="decision-change">

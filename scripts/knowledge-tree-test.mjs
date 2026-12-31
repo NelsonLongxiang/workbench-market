@@ -277,6 +277,14 @@ async function runHttpAuthSuite() {
     });
     assert.equal(metaByMember.status, 403);
 
+    // 有权时提的一份，留到只剩「看」以后再撤
+    const propLeft = await reqJson(base, '/api/knowledge-tree/proposals', {
+      method: 'POST',
+      headers: alphaCookie,
+      body: { parent_id: 0, name: '收权之前提的', meta_domain_id: 'meta-ontology', initial_knowledge: [{ term: '留着', definition: '等收权以后再撤。' }], why: '验证收权后撤不了' },
+    });
+    assert.equal(propLeft.status, 201);
+
     // 收回 user:alpha 授予后，写与读接口立即 403
     const grantsList = await reqJson(base, '/api/grants?principal=user%3Aalpha', { headers: adminHdr });
     const activeGrants = (grantsList.json.grants ?? grantsList.json.items ?? []).filter((g) => g.status === 'active');
@@ -294,7 +302,7 @@ async function runHttpAuthSuite() {
     assert.equal((await reqJson(base, '/api/knowledge-tree/knowledge', { method: 'POST', headers: alphaCookie, body: { domain_id: domainId, term: '被拒词条', definition: '应 403' } })).status, 403);
     assert.equal((await reqJson(base, '/api/knowledge-tree/state', { headers: alphaCookie })).status, 403);
 
-    // 只授只读角色（仅 knowledge-tree.read）：可读 200，新建分叉 / 写词条 / 撤回领域 / 撤回词条均须 403
+    // 只授只读角色（仅 knowledge-tree.read）：可读 200，新建分叉 / 写词条 / 撤回领域 / 撤回词条 / 撤回自己提的分叉申请均须 403
     const localAdminHdr = { 'x-admin-token': ADMIN_TOKEN };
     const cpRole = await reqJson(base, '/api/roles/guest/copy', { method: 'POST', headers: localAdminHdr, body: { id: 'ktree-reader', name: '合成·知识树只读' } });
     assert.ok(cpRole.status === 200 || cpRole.status === 201, `复制只读角色失败: ${cpRole.status} ${JSON.stringify(cpRole.json)}`);
@@ -337,6 +345,10 @@ async function runHttpAuthSuite() {
     const roWithdrawKnow = await reqJson(base, `/api/knowledge-tree/knowledge/${entryId}/withdraw`, { method: 'POST', headers: alphaCookie, body: {} });
     assert.equal(roWithdrawKnow.status, 403);
     assert.equal(roWithdrawKnow.json.error, 'knowledge_tree_forbidden');
+
+    const roWithdrawProp = await reqJson(base, `/api/knowledge-tree/proposals/${propLeft.json.proposal.id}/withdraw`, { method: 'POST', headers: alphaCookie, body: {} });
+    assert.equal(roWithdrawProp.status, 403, '只剩「看」的，自己提的也撤不了');
+    assert.equal(roWithdrawProp.json.error, 'knowledge_tree_forbidden');
 
     const metaByAdmin = await reqJson(base, '/api/knowledge-tree/meta', {
       method: 'PUT',
