@@ -6,6 +6,7 @@ import { actionResult, call, notWoken, ownProblem, pageOf, pageQuery, requestId,
 import { noImages, uploadSessionImage, type UploadedSessionImage } from './session-images.ts';
 import type { MachineHistoryPoint, MachineStat } from './machine-panel-view.ts';
 import type { SessionChannel, Waits } from './cordis-shell/conversation-datasource.ts';
+import { goalAsked } from './session-goal.ts';
 import { noRecallText, noStopText, tailOf, wordsIn, type NodeList, type NodeRow, type SessionRow, type SessionWatch, type Tail } from './sessions-view.ts';
 import type { Placed } from './todo-view.ts';
 import { indexedReport } from '../../server/src/session-sources.ts';
@@ -69,10 +70,12 @@ export function denied(body: Record<string, unknown> | null): SessionProblem | n
   if (/^owner-delegate/.test(code)) return said('市场在这个节点上的委托失效了，要管理员重新配对。', true);
   return null;
 }
-/** unavailable：不许看了、会话没了，已经显示的也要清掉。doing：办的是哪一样，说一句，还是停下这一轮；不写就是在看 */
-function problem(status: number, body: Record<string, unknown> | null, doing?: 'say' | 'stop'): SessionProblem {
-  const code = codeOf(body), no = denied(body), stop = doing === 'stop', unsure = stop ? `没收到那台的答复，不知道停了没有。${AGAIN}` : UNSURE;
-  if (no) return no;
+/** unavailable：不许看了、会话没了，已经显示的也要清掉。doing：办的是哪一样，说一句，停下这一轮，一条目标的命令，还是光问一声目标写着什么（ask）；不写就是在看 */
+function problem(status: number, body: Record<string, unknown> | null, doing?: 'say' | 'stop' | 'goal' | 'ask'): SessionProblem {
+  const code = codeOf(body), no = denied(body), stop = doing === 'stop';
+  const unsure = stop ? `没收到那台的答复，不知道停了没有。${AGAIN}` : doing === 'goal' ? '没收到那台的答复，不知道办成没有。看一眼它的目标变了没有，没变就再试一次。' : doing === 'ask' ? '没收到那台的答复。' : UNSURE;
+  // 说一句的，再发就是代办；目标的事代办也不行，别叫他再点
+  if (no) return (doing === 'goal' || doing === 'ask') && no.unheard ? { ...no, text: '这台现在不认你本人的话，目标没动。' } : no;
   if (code === 'session_draft_gone') return { ...said(String(body?.error)), gone: true };
   if (status === 0) return said(doing ? unsure : '连不上市场，稍后会再试。');
   // 首页上点的没有地方等：写明去点哪个框，点完再来
@@ -221,7 +224,7 @@ export function sessionChannel(node: string, session: string, web = false, box =
       return page;
     },
     async act(action, signal, waits, closing = false) {
-      const text = action.action === 'stop' ? '' : action.text, images = action.action === 'stop' ? undefined : action.images;
+      const text = action.action === 'stop' ? '' : action.text, images = action.action === 'stop' ? undefined : action.images, command = goalAsked(text), goal = command === undefined ? undefined : command ? 'goal' : 'ask';
       const key = JSON.stringify([text, images ?? null, 'own' in action]), last = doubts.get(place);
       const again = (text || images?.length) && last?.key === key && Date.now() - last.at < SAME_FOR ? last : undefined;
       const id = again?.id ?? (action.action !== 'stop' && action.requestId ? action.requestId : requestId());
@@ -229,13 +232,15 @@ export function sessionChannel(node: string, session: string, web = false, box =
       const { r, asked, lost } = await insist(() => call(MESSAGES, signal, { node, session, ...wire, request_id: id }, closing), signal, waits, (x) => inWindow && lostIn(x));
       // 草稿刚被收走：多半就是没收到答复的那一次送到了
       const taken = lost > 0 && r.body?.code === 'session_draft_gone';
-      if (wire.action !== 'stop' && (lostIn(r) || taken)) doubts.set(place, { key, how: wire.action, id, text: text.trim().slice(0, 200), at: again?.at ?? Date.now(), after: again?.after ?? newest });
-      else if (last?.id === id) doubts.delete(place);
-      if (asked && r.body?.code === 'browser-asks') return said(`${unasked(waits!)}这句没有送过去，字还在。`);
+      // 光问一声的什么都没动：自己不用记着，先前没准信的那一条还是没准信
+      if (goal === 'ask') { /* 下次照新的问 */ } else if (wire.action !== 'stop' && (lostIn(r) || taken)) doubts.set(place, { key, how: wire.action, id, text: text.trim().slice(0, 200), at: again?.at ?? Date.now(), after: again?.after ?? newest });
+      // 目标又办过一条：上一条没准信的不能再拿旧编号送，那台会照当时的答复回，不真的去办
+      else if (last?.id === id || (goal && last && goalAsked(last.text) !== undefined)) doubts.delete(place);
+      if (asked && r.body?.code === 'browser-asks') return said(`${unasked(waits!)}${goal ? '目标没动。' : '这句没有送过去，字还在。'}`);
       if (taken) return { ok: false, text: UNSURE, unavailable: false, gone: true };
       if (indexedReport(session) && r.body?.code === 'window' && r.body.why === 'unsent') return said('没有收到客户端确认。请先去原会话核对，避免重复发送。');
       if (codeOf(r.body) === 'no-images') return said(noImages(session));
-      if (r.status !== 200 || r.body?.ok !== true) return notWoken(wire, r.body) ?? problem(r.status, r.body, wire.action === 'stop' ? 'stop' : 'say');
+      if (r.status !== 200 || r.body?.ok !== true) return notWoken(wire, r.body, goal && 'goal') ?? problem(r.status, r.body, wire.action === 'stop' ? 'stop' : goal ?? 'say');
       if (wire.action === 'stop' && inWindow) return halted(r.body);
       const sent = actionResult(wire, r.body, '已叫醒它，正在处理这句话。') ?? { ok: false, text: '节点没说清结果。先看看会话里有没有这句话。', unavailable: false };
       if (!sent.ok) return sent;
@@ -281,7 +286,7 @@ export async function decideDraft(id: string, action: 'drop' | 'back'): Promise<
  *  sent：送到那个会话了；kept：它在市场里说不了话，记下来等放的智能体来读 */
 export async function pickAnswer(id: string, answer: number, hand: object, last = false): Promise<SessionResult<'sent' | 'kept'>> {
   const r = await call(DRAFTS, new AbortController().signal, { id, action: 'pick', answer, request_id: requestId(), ...hand }, last);
-  return r.status === 200 && r.body?.ok === true ? { ok: true, data: r.body.delivered === 'kept' ? 'kept' : 'sent' } : notWoken({ action: 'steer' }, r.body, true) ?? problem(r.status, r.body, 'say');
+  return r.status === 200 && r.body?.ok === true ? { ok: true, data: r.body.delivered === 'kept' ? 'kept' : 'sent' } : notWoken({ action: 'steer' }, r.body, 'list') ?? problem(r.status, r.body, 'say');
 }
 
 /** 属主本人开关「帮我盯」：点一下立即生效，不弹确认框 */

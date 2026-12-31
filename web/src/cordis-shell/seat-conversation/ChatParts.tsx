@@ -4,13 +4,14 @@
  */
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
-import { MarkdownDelegateProvider, MarkdownText, UserTextRun, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives';
+import { IconGoalOutlineRegular, MarkdownDelegateProvider, MarkdownText, UserTextRun, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives';
 import { taskIn } from '../../../../server/src/task-lines.ts';
 import { safeLink } from '../../bench-blocks/blocks-view.ts';
 import { fileIn, fullerIn } from '../../file-words.ts';
 import { AS_PROXY } from '../../seat-session.ts';
+import { goalOwn, type GoalSaid } from '../../session-goal.ts';
 import { formatImageSize, SESSION_IMAGE_MAX_COUNT } from '../../session-images.ts';
-import { longText, lostMessageText, plain, queuedFromLabel } from '../../sessions-view.ts';
+import { longText, lostMessageText, plain, queuedFromLabel, type GoalNow } from '../../sessions-view.ts';
 import { answerText } from './answer-text.ts';
 import type { Desk } from './drafts.ts';
 import { UNTIMED, type LeftRow } from './events.ts';
@@ -242,21 +243,53 @@ export function QueueLine({ useSession, recall, putDraft, clearRecall }: {
   </div>;
 }
 
+/** 目标那一行上点一下就办的 */
+const GOAL_ACTS = { pause: ['停目标', '/goal pause'], resume: ['恢复目标', '/goal resume'], more: ['再加 20 轮，接着做', '/goal resume'] } as const;
+/** 它没做完的目标：走到哪、那句原话、能怎么办，和官方的目标条摆在同一个位置。told：刚办过一条目标的命令，清单跟上之前先写那台的答复，按钮收着。原话放不下的只露开头，点「看全」连后面固定接的那一句都摆出来 */
+function GoalStrip({ goal, aim, told, say, edit }: { goal: GoalNow; aim: GoalSaid | null; told: string | null; say: (text: string) => Promise<unknown>; edit?: () => void }) {
+  const words = useRef<HTMLSpanElement>(null);
+  const [saying, setSaying] = useState(false), [full, setFull] = useState(false), [cut, setCut] = useState(false);
+  const act = goal.act && GOAL_ACTS[goal.act], own = aim && `${plain(goalOwn(aim.text))}${aim.cut ? '…' : ''}`;
+  useEffect(() => {
+    const e = words.current;
+    if (!e) return undefined;
+    // 一挂上就先报一次，以后窗口宽窄变了再报
+    const watch = new ResizeObserver(() => setCut(e.scrollWidth > e.clientWidth));
+    watch.observe(e);
+    return () => watch.disconnect();
+  }, [own]);
+  const go = async (command: string) => { setSaying(true); try { await say(command); } finally { setSaying(false); } };
+  return <p role="status" className="wm-chat-goal wm-chat-aim" data-testid={goal.act === 'pause' ? 'seat-conversation-goal-active' : 'seat-conversation-goal'}>
+    <IconGoalOutlineRegular size={14} aria-hidden />
+    <b>{told ?? goal.line}</b>
+    {/* 全文摆在上面的时候，这一句空着位置：几个按钮都留在原地 */}
+    {own && <span className="wm-chat-aim-words">
+      <span ref={words} className="wm-chat-offer" title={own} style={full ? { visibility: 'hidden' } : undefined} data-testid={full ? undefined : 'seat-conversation-aim'}>{own}</span>
+      {(cut || full) && <button type="button" className="wm-chat-more" aria-expanded={full} data-testid="seat-conversation-aim-full" onClick={() => setFull(!full)}>{full ? '收短' : '看全'}</button>}
+    </span>}
+    {!told && <span className="wm-chat-aim-acts">
+      {act && <button type="button" className="wm-chat-more" disabled={saying} data-testid="seat-conversation-goal-act" onClick={() => { void go(act[1]); }}>{act[0]}</button>}
+      {goal.edit && edit && <button type="button" className="wm-chat-more" data-testid="seat-conversation-goal-edit" onClick={edit}>改</button>}
+    </span>}
+    {own && full && <span className="wm-chat-aim-full" data-testid="seat-conversation-aim">{aim.text}{aim.cut ? '…' : ''}</span>}
+  </p>;
+}
+
+/** 刚立上，还不知道转到第几轮 */
+const SET: GoalNow = { line: '' };
 /** 输入框上面那一行：刚才那句的答复、停下以后还排着几句、没发成的原因、重读没成的原因（「请先刷新确认」这种话得留着），
- *  没收下的那几句，要他去那台电脑上点的「允许」，它停着的目标，和这台把从这里说的话当成谁说的。say：替人说一句现成的，和他自己打的一样算；giveUp：不等他点「允许」了；back：没收下的放回输入框 */
-export function SayLine({ useSession, say, giveUp, back }: { useSession: UseSession; say: (text: string) => Promise<unknown>; giveUp: () => void; back: (words: string) => void }) {
+ *  没收下的那几句，要他去那台电脑上点的「允许」，它没做完的目标，和这台把从这里说的话当成谁说的。say：替人说一句现成的，和他自己打的一样算；edit：他要改目标；giveUp：不等他点「允许」了；back：没收下的放回输入框 */
+export function SayLine({ useSession, say, edit, giveUp, back }: { useSession: UseSession; say: (text: string) => Promise<unknown>; edit?: () => void; giveUp: () => void; back: (words: string) => void }) {
   const receipt = useSession((s) => s.receipt), goalReceipt = useSession((s) => s.goalReceipt), parked = useSession((s) => s.parked);
   const unsent = useSession((s) => s.unsent);
   const missed = useSession((s) => s.missed);
   const confirm = useSession((s) => s.confirm), empty = useSession((s) => s.empty);
   const unread = useSession((s) => s.readError?.message);
   const long = useSession((s) => s.long);
-  const voice = useSession((s) => s.voice), goal = useSession((s) => (s.voice === true ? s.goal : false)), activeGoal = useSession((s) => (s.voice === true ? s.activeGoal : null));
-  const showReceipt = !!receipt && !(goalReceipt && (!!activeGoal || !!goal));
-  const [saying, setSaying] = useState(false);
-  const resume = async () => { setSaying(true); try { await say('/goal resume'); } finally { setSaying(false); } };
-  const pause = async () => { setSaying(true); try { await say('/goal pause'); } finally { setSaying(false); } };
-  if (!showReceipt && !parked && !unsent && !missed && !unread && !long && !goal && !activeGoal && !empty && confirm === null && voice !== false) return null;
+  const voice = useSession((s) => s.voice), goal = useSession((s) => (s.voice === true ? s.goal : null)), aim = useSession((s) => s.aim);
+  // 头一次立的，清单还没跟上：那台的答复和他写的那几句先摆在同一个位置
+  const strip = goal ?? (goalReceipt && aim && voice === true ? SET : null), showReceipt = !!receipt && !(goalReceipt && strip);
+  if (!showReceipt && !parked && !unsent && !missed && !unread && !long && !strip && !empty && confirm === null && voice !== false) return null;
   return <div className="wm-chat-line">
     {unread && <p role="alert" data-testid="seat-conversation-error">{unread}</p>}
     {unsent && <p role="alert" data-testid="seat-conversation-send-error">{unsent}</p>}
@@ -269,12 +302,7 @@ export function SayLine({ useSession, say, giveUp, back }: { useSession: UseSess
       : showReceipt && <p role="status" data-testid="seat-conversation-receipt">{receipt}</p>}
     {empty && <p role="status" data-testid="seat-conversation-empty">还没说过话。在下面说第一句。</p>}
     {long && <p role="status" data-testid="seat-conversation-long">这一轮较长，开头没摆出来：往上翻到头，点「加载更早」</p>}
-    {activeGoal && <p role="status" className="wm-chat-goal" data-testid="seat-conversation-goal-active">
-      <span>目标在转，第 {activeGoal.rounds}/{activeGoal.maxRounds} 轮</span>
-      <button type="button" className="wm-chat-more" disabled={saying} onClick={() => { void pause(); }}>停目标</button>
-    </p>}
-    {goal && <p role="status" className="wm-chat-goal" data-testid="seat-conversation-goal">{goal === 'blocked' ? '它说目标做不下去。先答它缺什么，再点' : goal === 'round-limit' ? '目标的轮数用完了，恢复会再加 20 轮' : '它的目标还没做完，现在停着'}
-      <button type="button" className="wm-chat-more" disabled={saying} onClick={() => { void resume(); }}>恢复目标</button></p>}
+    {strip && <GoalStrip goal={strip} aim={aim} told={goalReceipt ? receipt : null} say={say} edit={edit} />}
     {voice === false && <p className="wm-chat-proxy" data-testid="seat-conversation-proxy">{AS_PROXY}</p>}
   </div>;
 }

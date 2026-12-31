@@ -62,9 +62,9 @@ export const machineOf = (v: unknown): JsonObject | undefined => {
 /** 断线、那台重启停下的目标，宿主自己会接着转（0.8.32 起）；没事可做的，自己歇一会儿再转（0.8.37 起）：接过几次、最近一次几时、下一次几时；over 是不再自己接，why 是为什么停、为什么歇 */
 const pickupOf = (v: unknown): JsonObject | undefined => (object(v) && Number.isSafeInteger(v.times) && (v.times as number) >= 0
   ? { times: v.times, at: instant(v.at), next: instant(v.next), ...(v.over === true ? { over: true } : {}), why: clip(v.why, 40) } : undefined);
-/** 它的目标走到哪：在转，或者停着、为什么停，转了几轮。立的是什么目标不交出去 */
+/** 它的目标走到哪：在转，或者停着、为什么停，转了几轮；id 认得出是不是同一个目标。立的是什么不交出去 */
 const goalOf = (v: unknown): JsonObject | undefined => (object(v) && (v.state === 'active' || v.state === 'stopped') && [v.rounds, v.maxRounds].every((n) => Number.isSafeInteger(n) && (n as number) >= 0)
-  ? { state: v.state, why: clip(v.why, 40), rounds: v.rounds, maxRounds: v.maxRounds, pickup: pickupOf(v.pickup) } : undefined);
+  ? { id: clip(v.id, 100), state: v.state, why: clip(v.why, 40), rounds: v.rounds, maxRounds: v.maxRounds, pickup: pickupOf(v.pickup) } : undefined);
 /** 没入网、目标没做完的会话：在这里看不了、说不了话，只列出来 */
 const outsideOf = (v: unknown): JsonObject[] => (object(v) && Array.isArray(v.goals) ? v.goals.slice(0, MAX_ROWS).flatMap((x) => {
   const goal = object(x) ? goalOf(x.goal) : undefined;
