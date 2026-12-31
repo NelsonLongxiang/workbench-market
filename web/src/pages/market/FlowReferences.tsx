@@ -71,7 +71,7 @@ function LookupMethod({ id, clear, children }: { id: string; clear: () => void; 
     </div>
     {term ? children(term.term) : !result ? <Skeleton active paragraph={{ rows: 2 }} /> :
       <Alert type="warning" showIcon message={result.failed ? '知识树暂时无法读取，请重试或清除条件。'
-        : '未找到唯一有效的词条，可能存在同名、撤回或不可见的情况。请在知识树核对。'}
+        : '未找到唯一有效的词条，可能存在同名、已被取代、撤回或不可见的情况。请在知识树核对。'}
         action={<Button onClick={() => setAttempt(n => n + 1)}>重新读取</Button>} />}
   </>;
 }

@@ -13,7 +13,7 @@
  *   POST  /api/knowledge-tree/proposals/:id/approve    管理员同意待审分叉（重核父领域与重名后再长出）
  *   POST  /api/knowledge-tree/proposals/:id/reject     管理员不同意待审分叉（必填理由）
  *   POST  /api/knowledge-tree/knowledge                向已有未锁领域补充知识名词解释
- *   PATCH /api/knowledge-tree/knowledge/:id            修改已有未锁词条（乐观锁 version + 留底）
+ *   PATCH /api/knowledge-tree/knowledge/:id            修改已有未锁词条（乐观锁 version + 留底）；填 domain_id 是挪到那根枝，superseded_by/see_also/aliases 是被取代、另见和别名
  *   PATCH /api/knowledge-tree/domains/:id              修改已有未锁领域名（乐观锁 version + 留底）
  *   POST  /api/knowledge-tree/domains/:id/lock         管理员锁定/解锁领域
  *   POST  /api/knowledge-tree/knowledge/:id/lock       管理员锁定/解锁词条

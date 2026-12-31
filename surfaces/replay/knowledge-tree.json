@@ -407,12 +407,33 @@
           "response": {
             "status": 201,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "2586", "etag": "W/\"a1a-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "2631", "etag": "W/\"a47-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "domain": { "id": 1, "parent_id": 0, "depth": 1, "name": "回放验证领域", "meta_domain_id": "meta-ontology", "is_depth_breaker": true, "created_by": "admin-token", "created_by_name": "管理员", "created_at": 1893456000000, "status": "active", "withdrawn_by": "", "withdrawn_at": 0, "request_id": "", "version": 1, "locked": false, "locked_by": "", "locked_at": 0, "updated_by": "admin-token", "updated_by_name": "管理员", "updated_at": 1893456000000, "proposed_by": "", "proposed_by_name": "", "approved_by": "", "approved_by_name": "" },
               "knowledge": [
-                { "id": 1, "domain_id": 1, "term": "合成词条", "definition": "用于路由回放验证的合成定义。", "created_by": "admin-token", "created_by_name": "管理员", "updated_by": "admin-token", "updated_by_name": "管理员", "updated_at": 1893456000000, "status": "active", "withdrawn_by": "", "withdrawn_at": 0, "version": 1, "locked": false, "locked_by": "", "locked_at": 0, "request_id": "" }
+                {
+                  "domain_id": 1,
+                  "term": "合成词条",
+                  "definition": "用于路由回放验证的合成定义。",
+                  "created_by": "admin-token",
+                  "created_by_name": "管理员",
+                  "updated_by": "admin-token",
+                  "updated_by_name": "管理员",
+                  "updated_at": 1893456000000,
+                  "status": "active",
+                  "withdrawn_by": "",
+                  "withdrawn_at": 0,
+                  "version": 1,
+                  "locked": false,
+                  "locked_by": "",
+                  "locked_at": 0,
+                  "request_id": "",
+                  "superseded_by": 0,
+                  "see_also": [],
+                  "aliases": [],
+                  "id": 1
+                }
               ],
               "growth_event": { "event_type": "breakthrough", "depth": 1, "domain_count": "36", "knowledge_count": 7, "meta_count": "110", "meta_knowledge_count": 10, "sum_value": "163", "rings_total": "38", "rings_added": "15", "last_prime": "163", "next_prime": "167", "breaker_domain_id": 1, "breaker_domain_name": "回放验证领域", "breaker_by": "admin-token", "breaker_by_name": "管理员", "created_at": 1893456000000, "id": 2 },
               "state": {
@@ -463,10 +484,31 @@
           "response": {
             "status": 201,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "539", "etag": "W/\"21b-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "584", "etag": "W/\"248-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
-              "entry": { "id": 2, "domain_id": 1, "term": "补充词条", "definition": "验证同节点补充知识写入。", "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "updated_by": "user:alpha", "updated_by_name": "Synthetic alpha", "updated_at": 1893456000000, "status": "active", "withdrawn_by": "", "withdrawn_at": 0, "version": 1, "locked": false, "locked_by": "", "locked_at": 0, "request_id": "" },
+              "entry": {
+                "domain_id": 1,
+                "term": "补充词条",
+                "definition": "验证同节点补充知识写入。",
+                "created_by": "user:alpha",
+                "created_by_name": "Synthetic alpha",
+                "updated_by": "user:alpha",
+                "updated_by_name": "Synthetic alpha",
+                "updated_at": 1893456000000,
+                "status": "active",
+                "withdrawn_by": "",
+                "withdrawn_at": 0,
+                "version": 1,
+                "locked": false,
+                "locked_by": "",
+                "locked_at": 0,
+                "request_id": "",
+                "superseded_by": 0,
+                "see_also": [],
+                "aliases": [],
+                "id": 2
+              },
               "real_rings": { "base": 84, "written_total": 3, "sum_value": 87, "rings_total": "23", "last_prime": "83", "next_prime": "89", "exact": true },
               "real_rings_added": 0
             }
@@ -495,10 +537,31 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "417", "etag": "W/\"1a1-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "462", "etag": "W/\"1ce-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
-              "entry": { "id": 2, "domain_id": 1, "term": "补充词条", "definition": "验证同节点补充知识写入。", "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "updated_by": "user:alpha", "updated_by_name": "Synthetic alpha", "updated_at": 1893456000000, "status": "withdrawn", "withdrawn_by": "user:alpha", "withdrawn_at": 1893456000000, "version": 1, "locked": false, "locked_by": "", "locked_at": 0, "request_id": "" }
+              "entry": {
+                "id": 2,
+                "domain_id": 1,
+                "term": "补充词条",
+                "definition": "验证同节点补充知识写入。",
+                "created_by": "user:alpha",
+                "created_by_name": "Synthetic alpha",
+                "updated_by": "user:alpha",
+                "updated_by_name": "Synthetic alpha",
+                "updated_at": 1893456000000,
+                "status": "withdrawn",
+                "withdrawn_by": "user:alpha",
+                "withdrawn_at": 1893456000000,
+                "version": 1,
+                "locked": false,
+                "locked_by": "",
+                "locked_at": 0,
+                "request_id": "",
+                "superseded_by": 0,
+                "see_also": [],
+                "aliases": []
+              }
             }
           }
         },
@@ -525,10 +588,31 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "387", "etag": "W/\"183-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "432", "etag": "W/\"1b0-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
-              "entry": { "id": 2, "domain_id": 1, "term": "补充词条", "definition": "验证同节点补充知识写入。", "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "updated_by": "admin-token", "updated_by_name": "管理员", "updated_at": 1893456000000, "status": "active", "withdrawn_by": "", "withdrawn_at": 0, "version": 1, "locked": false, "locked_by": "", "locked_at": 0, "request_id": "" }
+              "entry": {
+                "id": 2,
+                "domain_id": 1,
+                "term": "补充词条",
+                "definition": "验证同节点补充知识写入。",
+                "created_by": "user:alpha",
+                "created_by_name": "Synthetic alpha",
+                "updated_by": "admin-token",
+                "updated_by_name": "管理员",
+                "updated_at": 1893456000000,
+                "status": "active",
+                "withdrawn_by": "",
+                "withdrawn_at": 0,
+                "version": 1,
+                "locked": false,
+                "locked_by": "",
+                "locked_at": 0,
+                "request_id": "",
+                "superseded_by": 0,
+                "see_also": [],
+                "aliases": []
+              }
             }
           }
         },
@@ -944,12 +1028,33 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "2780", "etag": "W/\"adc-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "2825", "etag": "W/\"b09-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "domain": { "id": 2, "parent_id": 0, "depth": 1, "name": "回放待审分叉一", "meta_domain_id": "meta-ontology", "is_depth_breaker": false, "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "created_at": 1893456000000, "status": "active", "withdrawn_by": "", "withdrawn_at": 0, "request_id": "replay-prop-1", "version": 1, "locked": false, "locked_by": "", "locked_at": 0, "updated_by": "user:alpha", "updated_by_name": "Synthetic alpha", "updated_at": 1893456000000, "proposed_by": "user:alpha", "proposed_by_name": "Synthetic alpha", "approved_by": "admin-token", "approved_by_name": "管理员" },
               "knowledge": [
-                { "id": 3, "domain_id": 2, "term": "待审词一", "definition": "待管理员审批后长出。", "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "updated_by": "user:alpha", "updated_by_name": "Synthetic alpha", "updated_at": 1893456000000, "status": "active", "withdrawn_by": "", "withdrawn_at": 0, "version": 1, "locked": false, "locked_by": "", "locked_at": 0, "request_id": "" }
+                {
+                  "domain_id": 2,
+                  "term": "待审词一",
+                  "definition": "待管理员审批后长出。",
+                  "created_by": "user:alpha",
+                  "created_by_name": "Synthetic alpha",
+                  "updated_by": "user:alpha",
+                  "updated_by_name": "Synthetic alpha",
+                  "updated_at": 1893456000000,
+                  "status": "active",
+                  "withdrawn_by": "",
+                  "withdrawn_at": 0,
+                  "version": 1,
+                  "locked": false,
+                  "locked_by": "",
+                  "locked_at": 0,
+                  "request_id": "",
+                  "superseded_by": 0,
+                  "see_also": [],
+                  "aliases": [],
+                  "id": 3
+                }
               ],
               "growth_event": null,
               "state": {
@@ -1097,11 +1202,32 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "839", "etag": "W/\"347-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "964", "etag": "W/\"3c4-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
-              "entry": { "id": 2, "domain_id": 1, "term": "补充词条", "definition": "修订后的词条定义（第 2 版）。", "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "updated_by": "user:alpha", "updated_by_name": "Synthetic alpha", "updated_at": 1893456000000, "status": "active", "withdrawn_by": "", "withdrawn_at": 0, "version": 2, "locked": false, "locked_by": "", "locked_at": 0, "request_id": "" },
-              "revision": { "target_kind": "knowledge", "target_id": 2, "domain_id": 1, "from_version": 1, "to_version": 2, "before_term": "补充词条", "before_definition": "验证同节点补充知识写入。", "after_term": "补充词条", "after_definition": "修订后的词条定义（第 2 版）。", "why": "补充修订口径", "actor_by": "user:alpha", "actor_name": "Synthetic alpha", "created_at": 1893456000000, "request_id": "", "reverted_from_revision_id": 0, "id": 1 }
+              "entry": {
+                "id": 2,
+                "domain_id": 1,
+                "term": "补充词条",
+                "definition": "修订后的词条定义（第 2 版）。",
+                "created_by": "user:alpha",
+                "created_by_name": "Synthetic alpha",
+                "updated_by": "user:alpha",
+                "updated_by_name": "Synthetic alpha",
+                "updated_at": 1893456000000,
+                "status": "active",
+                "withdrawn_by": "",
+                "withdrawn_at": 0,
+                "version": 2,
+                "locked": false,
+                "locked_by": "",
+                "locked_at": 0,
+                "request_id": "",
+                "superseded_by": 0,
+                "see_also": [],
+                "aliases": []
+              },
+              "revision": { "target_kind": "knowledge", "target_id": 2, "domain_id": 1, "from_version": 1, "to_version": 2, "before_term": "补充词条", "before_definition": "验证同节点补充知识写入。", "after_term": "补充词条", "after_definition": "修订后的词条定义（第 2 版）。", "why": "补充修订口径", "actor_by": "user:alpha", "actor_name": "Synthetic alpha", "created_at": 1893456000000, "request_id": "", "reverted_from_revision_id": 0, "before_domain_id": 0, "after_domain_id": 0, "before_links": null, "after_links": null, "id": 1 }
             }
           }
         },
@@ -1157,11 +1283,11 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "898", "etag": "W/\"382-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "978", "etag": "W/\"3d2-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
               "domain": { "id": 1, "parent_id": 0, "depth": 1, "name": "回放验证领域新版", "meta_domain_id": "meta-ontology", "is_depth_breaker": true, "created_by": "admin-token", "created_by_name": "管理员", "created_at": 1893456000000, "status": "active", "withdrawn_by": "", "withdrawn_at": 0, "request_id": "", "version": 2, "locked": false, "locked_by": "", "locked_at": 0, "updated_by": "user:alpha", "updated_by_name": "Synthetic alpha", "updated_at": 1893456000000, "proposed_by": "", "proposed_by_name": "", "approved_by": "", "approved_by_name": "" },
-              "revision": { "target_kind": "domain", "target_id": 1, "domain_id": 1, "from_version": 1, "to_version": 2, "before_term": "回放验证领域", "before_definition": "", "after_term": "回放验证领域新版", "after_definition": "", "why": "统一业务叫法", "actor_by": "user:alpha", "actor_name": "Synthetic alpha", "created_at": 1893456000000, "request_id": "", "reverted_from_revision_id": 0, "id": 2 }
+              "revision": { "target_kind": "domain", "target_id": 1, "domain_id": 1, "from_version": 1, "to_version": 2, "before_term": "回放验证领域", "before_definition": "", "after_term": "回放验证领域新版", "after_definition": "", "why": "统一业务叫法", "actor_by": "user:alpha", "actor_name": "Synthetic alpha", "created_at": 1893456000000, "request_id": "", "reverted_from_revision_id": 0, "before_domain_id": 0, "after_domain_id": 0, "before_links": null, "after_links": null, "id": 2 }
             }
           }
         },
@@ -1201,10 +1327,10 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "445", "etag": "W/\"1bd-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "572", "etag": "W/\"23c-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "revisions": [
-                { "id": 1, "target_kind": "knowledge", "target_id": 2, "domain_id": 1, "from_version": 1, "to_version": 2, "before_term": "补充词条", "before_definition": "验证同节点补充知识写入。", "after_term": "补充词条", "after_definition": "修订后的词条定义（第 2 版）。", "why": "补充修订口径", "actor_by": "user:alpha", "actor_name": "Synthetic alpha", "created_at": 1893456000000, "request_id": "", "reverted_from_revision_id": 0 }
+                { "id": 1, "target_kind": "knowledge", "target_id": 2, "domain_id": 1, "from_version": 1, "to_version": 2, "before_term": "补充词条", "before_definition": "验证同节点补充知识写入。", "after_term": "补充词条", "after_definition": "修订后的词条定义（第 2 版）。", "why": "补充修订口径", "actor_by": "user:alpha", "actor_name": "Synthetic alpha", "created_at": 1893456000000, "request_id": "", "reverted_from_revision_id": 0, "before_domain_id": 0, "after_domain_id": 0, "before_links": null, "after_links": null, "before_domain_name": "", "after_domain_name": "" }
               ]
             }
           }
@@ -1245,11 +1371,32 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "836", "etag": "W/\"344-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "961", "etag": "W/\"3c1-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
-              "revision": { "target_kind": "knowledge", "target_id": 2, "domain_id": 1, "from_version": 2, "to_version": 3, "before_term": "补充词条", "before_definition": "修订后的词条定义（第 2 版）。", "after_term": "补充词条", "after_definition": "验证同节点补充知识写入。", "why": "退回到留底 #1 改前版本", "actor_by": "admin-token", "actor_name": "管理员", "created_at": 1893456000000, "request_id": "", "reverted_from_revision_id": 1, "id": 3 },
-              "entry": { "id": 2, "domain_id": 1, "term": "补充词条", "definition": "验证同节点补充知识写入。", "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "updated_by": "admin-token", "updated_by_name": "管理员", "updated_at": 1893456000000, "status": "active", "withdrawn_by": "", "withdrawn_at": 0, "version": 3, "locked": false, "locked_by": "", "locked_at": 0, "request_id": "" }
+              "revision": { "target_kind": "knowledge", "target_id": 2, "domain_id": 1, "from_version": 2, "to_version": 3, "before_term": "补充词条", "before_definition": "修订后的词条定义（第 2 版）。", "after_term": "补充词条", "after_definition": "验证同节点补充知识写入。", "why": "退回到留底 #1 改前版本", "actor_by": "admin-token", "actor_name": "管理员", "created_at": 1893456000000, "request_id": "", "reverted_from_revision_id": 1, "before_domain_id": 0, "after_domain_id": 0, "before_links": null, "after_links": null, "id": 3 },
+              "entry": {
+                "id": 2,
+                "domain_id": 1,
+                "term": "补充词条",
+                "definition": "验证同节点补充知识写入。",
+                "created_by": "user:alpha",
+                "created_by_name": "Synthetic alpha",
+                "updated_by": "admin-token",
+                "updated_by_name": "管理员",
+                "updated_at": 1893456000000,
+                "status": "active",
+                "withdrawn_by": "",
+                "withdrawn_at": 0,
+                "version": 3,
+                "locked": false,
+                "locked_by": "",
+                "locked_at": 0,
+                "request_id": "",
+                "superseded_by": 0,
+                "see_also": [],
+                "aliases": []
+              }
             }
           }
         },
@@ -1332,10 +1479,31 @@
           "response": {
             "status": 200,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "409", "etag": "W/\"199-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "headers": { "cache-control": "private, no-store", "content-length": "454", "etag": "W/\"1c6-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
             "body": {
               "ok": true,
-              "entry": { "id": 2, "domain_id": 1, "term": "补充词条", "definition": "验证同节点补充知识写入。", "created_by": "user:alpha", "created_by_name": "Synthetic alpha", "updated_by": "admin-token", "updated_by_name": "管理员", "updated_at": 1893456000000, "status": "active", "withdrawn_by": "", "withdrawn_at": 0, "version": 3, "locked": true, "locked_by": "admin-token", "locked_at": 1893456000000, "request_id": "" }
+              "entry": {
+                "id": 2,
+                "domain_id": 1,
+                "term": "补充词条",
+                "definition": "验证同节点补充知识写入。",
+                "created_by": "user:alpha",
+                "created_by_name": "Synthetic alpha",
+                "updated_by": "admin-token",
+                "updated_by_name": "管理员",
+                "updated_at": 1893456000000,
+                "status": "active",
+                "withdrawn_by": "",
+                "withdrawn_at": 0,
+                "version": 3,
+                "locked": true,
+                "locked_by": "admin-token",
+                "locked_at": 1893456000000,
+                "request_id": "",
+                "superseded_by": 0,
+                "see_also": [],
+                "aliases": []
+              }
             }
           }
         }

@@ -5,7 +5,8 @@
  *      验证普通登记过的零授权会话（含未绑人会话与绑普通成员会话）都能免申请通过 /mcp 与 /api/mcp-rest
  *      调 skill_read { slug: "wm-knowledge-tree" } 拿到原文；匿名仍 401；
  *   2. 技能正文里写的所有工具调用例子（`knowledge_tree_* {...}`、`access_info {...}`）逐个抽出在隔离实例上真跑，都要成功；
- *   3. 技能「应答怎么看」点名的四种真实行为（409 带最新内容和 version 可再写、锁着拒改、已有同名给编号、待审与没同意原因）逐条打出来核对。
+ *   3. 技能「应答怎么看」点名的真实行为（409 带最新内容和 version 可再写、锁着拒改、已有同名给编号、已被 #N 取代、待审与没同意原因）逐条打出来核对；
+ *   4. 「收拢散落的词条」那几个例子跑完，真的挪过去了、标上了、搜旧名找得到。
  *
  *   node scripts/skill-knowledge-tree-examples-test.mjs
  */
@@ -158,7 +159,15 @@ try {
   const checkProp = await rpc(bareSess.token, 'knowledge_tree_propose_branch', { proposal_id: proposedId });
   ok('提请后带 proposal_id 再调一次查到 pending 状态', Number.isInteger(proposedId) && !checkProp.isError && checkProp.payload?.status === 'pending', checkProp.text.slice(0, 160));
 
-  console.log('三、技能「应答怎么看」四种行为逐条实测');
+  // 「收拢散落的词条」：上面几个例子已经真跑过，回读跑完的样子
+  const search = async (query) => (await rpc(bareSess.token, 'knowledge_tree_search', { query })).payload?.items ?? [];
+  const settled = (await rpc(bareSess.token, 'knowledge_tree_get', { knowledge_id: 1 })).payload;
+  const found = await search('归因窗口');
+  ok('挪过去的那条编号没变、到了新枝；标成被取代的排在取代它的后面，写着以哪条为准', settled?.version === 3 && settled?.superseded_by === 2 && found.map((x) => x.id).join() === '2,1' && found[1]?.domain_id === 2 && String(found[1]?.note ?? '').includes('已被 #2「策略组」取代'), [settled, found]);
+  const byOld = await search('旧名');
+  ok('记了别名以后，搜旧名找得到那一条', byOld[0]?.id === 3 && byOld[0]?.matched_alias === '旧名', byOld);
+
+  console.log('三、技能「应答怎么看」逐条实测');
   // 1) 409：旧 version 写回 409 且带当前内容，读出新 version 再写成功
   const conflict = await call('POST', '/api/mcp-rest/tools/knowledge_tree_write', {
     knowledge_id: 2,

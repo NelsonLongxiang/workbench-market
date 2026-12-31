@@ -21,8 +21,8 @@ import type { PrincipalService } from './services/principal.ts';
 
 const ALLOWED_KEYS: Record<string, ReadonlySet<string>> = {
   knowledge_tree_search: new Set(['query', 'limit', 'cursor']),
-  knowledge_tree_get: new Set(['domain_id', 'cursor']),
-  knowledge_tree_write: new Set(['domain_id', 'knowledge_id', 'version', 'term', 'definition', 'name', 'why', 'request_id']),
+  knowledge_tree_get: new Set(['domain_id', 'knowledge_id', 'cursor']),
+  knowledge_tree_write: new Set(['domain_id', 'knowledge_id', 'version', 'term', 'definition', 'superseded_by', 'see_also', 'aliases', 'name', 'why', 'request_id']),
   knowledge_tree_propose_branch: new Set(['proposal_id', 'parent_id', 'name', 'meta_domain_id', 'initial_knowledge', 'why', 'request_id']),
 };
 
@@ -96,7 +96,7 @@ export async function callKnowledgeTreeTool(
   const out = toolName === 'knowledge_tree_search'
     ? await ktree.mcpSearch({ query: args.query, limit: args.limit, cursor: args.cursor })
     : toolName === 'knowledge_tree_get'
-    ? await ktree.mcpGet({ domain_id: args.domain_id, cursor: args.cursor })
+    ? await ktree.mcpGet({ domain_id: args.domain_id, knowledge_id: args.knowledge_id, cursor: args.cursor })
     : toolName === 'knowledge_tree_write'
     ? await ktree.mcpWrite(args, display, Date.now())
     : await ktree.mcpProposeBranch(args, display, Date.now());

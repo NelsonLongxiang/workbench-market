@@ -50,6 +50,13 @@ export interface MetaDomain {
   updated_at: number;
 }
 
+/** 指向与别名里改到的那几项 */
+export interface EntryLinks {
+  superseded_by?: number;
+  see_also?: number[];
+  aliases?: string[];
+}
+
 export interface KnowledgeEntry {
   id: number;
   domain_id: number;
@@ -68,6 +75,12 @@ export interface KnowledgeEntry {
   locked_by_name?: string;
   locked_at?: number;
   revision_count?: number;
+  /** 写下的「被哪一条取代」（0 ＝ 没有）；页面上照 replaced_by 说：取代它的那条撤回了，这条照旧有效 */
+  superseded_by?: number;
+  /** 现在以哪条为准（0 ＝ 就是这条） */
+  replaced_by?: number;
+  see_also?: number[];
+  aliases?: string[];
 }
 
 export interface DomainTreeNode {
@@ -110,6 +123,14 @@ export interface KnowledgeRevision {
   created_at: number;
   request_id?: string;
   reverted_from_revision_id?: number;
+  /** 这次把词条从哪根枝挪到哪根枝；没挪是 0 */
+  before_domain_id?: number;
+  after_domain_id?: number;
+  before_domain_name?: string;
+  after_domain_name?: string;
+  /** 这次改到的指向与别名；没改是 null */
+  before_links?: EntryLinks | null;
+  after_links?: EntryLinks | null;
 }
 
 export interface EnrichedBranchProposal {
@@ -278,7 +299,7 @@ export const knowledgeTreeApi = {
       `/api/knowledge-tree/proposals/${id}/reject`,
       { method: 'POST', body: JSON.stringify({ reason }) },
     ),
-  updateKnowledge: (id: number, payload: { version: number; term?: string; definition?: string; why: string }) =>
+  updateKnowledge: (id: number, payload: { version: number; term?: string; definition?: string; domain_id?: number; why: string } & EntryLinks) =>
     kreq<{ ok: true; entry: KnowledgeEntry; revision: KnowledgeRevision }>(
       `/api/knowledge-tree/knowledge/${id}`,
       { method: 'PATCH', body: JSON.stringify(payload) },
