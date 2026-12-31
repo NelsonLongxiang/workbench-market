@@ -17,7 +17,7 @@ import { restText } from '../../whole-words.ts';
 import { answerText } from './answer-text.ts';
 import type { Desk } from './drafts.ts';
 import { UNTIMED, type LeftRow } from './events.ts';
-import type { AskedFor, CutText, Observable, SeatSnapshot } from './sessions.ts';
+import type { AskedFor, CutText, Observable, QueuedItem, SeatSnapshot } from './sessions.ts';
 
 /** 一句话上面写是谁说的；节点写的来历原文，悬停能看到 */
 export function Who({ matched }: { matched: { readonly who: string; readonly origin?: string } }) {
@@ -202,7 +202,10 @@ export function QueueLine({ useSession, recall, again, putDraft, clearRecall }: 
   const recallingId = useSession((s) => s.recallingId), againId = useSession((s) => s.againId), sends = useSession((s) => s.sends), busyAny = recallingId !== null || againId !== null;
   const notice = useSession((s) => s.recallNotice), shut = useSession((s) => s.shut);
   const [picked, setPicked] = useState<boolean | null>(null);
-  const hasLost = items.some((x) => !!x.lost || (sends && !!(x.kept || x.why)));
+  /** 那台只是说它在忙的，不算没进去 */
+  const barred = ({ why, lost, kept }: QueuedItem) => (sends && !lost && !kept && why !== 'busy' ? why : undefined), hasLost = items.some((x) => !!x.lost || (sends && !!x.kept) || !!barred(x));
+  /** 那台一次只试最前的一句，后面几句都在等它：卡在哪只写在它上面 */
+  const front = items.find(barred);
   useEffect(() => { if (items.length <= 1) setPicked(null); }, [items.length]);
   if (!items.length && !notice) return null;
   const expanded = busyAny || (picked ?? (hasLost || !!shut));
@@ -219,7 +222,7 @@ export function QueueLine({ useSession, recall, again, putDraft, clearRecall }: 
         {listVisible && items.map((item) => {
           const busyThis = item.requestId !== undefined && recallingId === item.requestId;
           const lost = item.lost ? lostMessageText(item.lost) : null, kept = sends && !lost ? item.kept : undefined;
-          const no = lost ? lost.label : kept ? keptText(kept) : sends && item.why ? untouched(item.why, 'held') ?? '那个窗口没收，过一会儿再送' : '';
+          const no = lost ? lost.label : kept ? keptText(kept) : item === front ? untouched(item.why, 'held') ?? '那个窗口没收，过一会儿再送' : '';
           const who = item.from ? queuedFromLabel(item.from) : '';
           const body = item.text ? (item.cut ? `${item.text}…` : item.text) : '';
           const imgCount = item.imagePreviews?.length ?? 0;
@@ -236,7 +239,7 @@ export function QueueLine({ useSession, recall, again, putDraft, clearRecall }: 
             </div>
             <div className="wm-chat-queue-meta">
               <span className={no ? 'wm-chat-queue-status is-lost' : 'wm-chat-queue-status'} data-unsure={lost?.unsure ? '1' : undefined} role="status">
-                {no || (sends ? (item.mine ? '正在送进去' : '那台还没送进去') : item.serverBacked ? '排着' : '已加入队列')}
+                {no || (barred(item) ? '等前面那句' : sends ? (item.mine ? '正在送进去' : '那台还没送进去') : item.serverBacked ? '排着' : '已加入队列')}
               </span>
               {lost ? <span className="wm-chat-queue-acts">
                 {item.text && item.mine && !shut && <button type="button" className="wm-chat-more" data-testid="seat-conversation-lost-put" disabled={busyAny} onClick={() => putDraft(item.text)}>放回输入框</button>}

@@ -7,7 +7,7 @@ import { noImages, uploadSessionImage, type UploadedSessionImage } from './sessi
 import type { MachineHistoryPoint, MachineStat } from './machine-panel-view.ts';
 import type { SessionChannel, Waits } from './cordis-shell/conversation-datasource.ts';
 import { goalAsked } from './session-goal.ts';
-import { noRecallText, noStopText, tailOf, wordsIn, type NodeList, type NodeRow, type SessionRow, type SessionWatch, type Tail } from './sessions-view.ts';
+import { heldIn, noRecallText, noStopText, tailOf, wordsIn, type NodeList, type NodeRow, type SessionRow, type SessionWatch, type Tail } from './sessions-view.ts';
 import type { Placed } from './todo-view.ts';
 import { indexedReport } from '../../server/src/session-sources.ts';
 
@@ -33,7 +33,8 @@ const REFUSED: Record<string, string> = {
 const WAYS = { say: ['这句没有送过去。', '要说话，去它自己的窗口里说。'], held: ['还没送进去。', '要说话，去它自己的窗口里说。'], stop: ['没有停它。', '要停，去它自己的窗口里停。'], answer: ['没有答上。', '要答，去它自己的窗口里答。'], model: ['没有换。', '要换，去它自己的窗口里打 /model。'] } as const;
 /** 没动到别的电脑上的窗口，那台说的是为什么。除了最后一样，一个键都没按 */
 export const untouched = (why: unknown, way: keyof typeof WAYS = 'say'): string | undefined => {
-  const [no, there] = WAYS[way];
+  const [no, there] = WAYS[way], held = way === 'held' ? heldIn(why) : undefined;
+  if (held) return `${held.at}，${held.go}，这一句自己会进去。`;
   return new Map([
     ['off', `那台电脑上没开「替你打字」，${no}`],
     ['window', `它不在能代打的窗口里，${no}${there}`],

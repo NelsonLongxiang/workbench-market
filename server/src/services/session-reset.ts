@@ -45,7 +45,7 @@ const lastOf = (v: unknown): JsonObject | undefined => {
     const whole = typeof m.was === 'string' ? m.was.trim() : '', was = clip(whole, WAS_MAX) ?? '';
     return [{ what, was, cut: flag(m.cut) ?? (was === whole ? undefined : true) }];
   });
-  return { operation: v.operation, step, at: count(v.at), ended_at: count(v.endedAt), backup: exact(v.backup) ? v.backup : undefined, backup_cut: flag(v.backupCut), missing, shut: flag(v.shut), said: step === 'failed' ? clip(v.error, 300) : undefined };
+  return { operation: v.operation, step, at: count(v.at), ended_at: count(v.endedAt), backup: exact(v.backup) ? v.backup : undefined, backup_cut: flag(v.backupCut), backup_deleted: flag(v.backupDeleted), missing, shut: flag(v.shut), said: step === 'failed' ? clip(v.error, 300) : undefined };
 };
 
 /** 能重置的，写会动到什么；不能的，写为什么。turns 是 null：记录太大，那台没数 */

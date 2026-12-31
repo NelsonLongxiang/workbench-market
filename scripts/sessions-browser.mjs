@@ -141,9 +141,9 @@ const machineStatsByNode = { 甲: null, 乙: null };
 /** 新版节点自己的会话也写明在哪台机器、什么状态、能办哪几样、最后说了什么；旧版这些都不写 */
 const rowsOf = (name) => (name === '乙' ? LISTS.乙 : [...LISTS[name], ...(mac === null ? [] : macRows(mac))].map((s) => {
   // 窗口关了、那台停了代打的：手上还有他没送进去的话，才多写一样能撤回（0.8.48 起）；刚撤完的，等那台再报（lag）才去掉
-  if (s.mute === 'exited' || s.mute === 'off') return { ...s, can: [...s.can.filter((c) => c !== 'recall'), ...(held.get(s.id)?.length || Date.now() < (late.get(s.id) ?? 0) ? ['recall'] : [])] };
+  if (s.mute === 'exited' || s.mute === 'off') return { ...s, ...stuckOn(s.id), can: [...s.can.filter((c) => c !== 'recall'), ...(held.get(s.id)?.length || Date.now() < (late.get(s.id) ?? 0) ? ['recall'] : [])] };
   // 从网页上开的，排着几句写在行上
-  if (!s.id.startsWith('session-')) return s.asksFirst === undefined ? s : { ...s, queued: held.get(s.id)?.length || undefined };
+  if (!s.id.startsWith('session-')) return s.asksFirst === undefined ? { ...s, ...stuckOn(s.id) } : { ...s, queued: held.get(s.id)?.length || undefined };
   const { status, ...row } = s, last = short(s.id).findLast((e) => e.type === 'assistant/message' && words(e));
   return { ...row, harness: 'dsh', machine: { id: 'node-' + name, name: `合成车间${name}` }, ...(status === 'running' ? { state: 'working' } : row.waiting?.length ? { state: 'stopped', why: 'dialog' } : { state: 'idle' }), can: row.can ?? ['read', 'say', ...(s.live ? ['stop'] : []), ...(disk.size && name === '甲' ? ['files'] : [])], ...(last ? { said: { text: words(last), at: last.time } } : {}), ...tells.get(s.id) };
 }));
@@ -172,6 +172,10 @@ function wordsPage(all, { limit, lines, before }) {
 }
 /** 没应答的节点；读不到的会话；停在提问里、先排着的话；节点的钟比真的快多少（页面的钟往前拨时一起拨） */
 const down = new Set(), mute = new Set(), held = new Map(), late = new Map();
+/** 0.8.49 起那台说得出他的话为什么还排着：会话号 → { why, since }（ctl 的 blocked）。同一个会话的几句只试最前那一句，写的是它的原因 */
+const blocked = new Map();
+/** 它没在干活、满三分钟还没进去的，清单那一行上也写着；在等这一轮完的（busy）不算 */
+const stuckOn = (id) => { const it = blocked.get(id); return it && it.why !== 'busy' && held.get(id)?.some((e) => e._said && !e._lost) && Date.now() + ahead - it.since >= 3 * MIN ? { stuck: it } : {}; };
 let ahead = 0;
 /** 长话从中间接着读的那几次：过几毫秒才答；down 是一次都读不成 */
 let rest = 0;
@@ -322,7 +326,7 @@ function typeInto(row, { id, text, images, mode, speaker, browser, request_id: a
     return how === 'lost' ? (res) => res.destroy() : [200, told];
   }
   // 打进窗口的，在它的记录里就是人说的一句。从网页上开的没有窗口：记录里写明是他本人，每次一变那台马上就报，清单上写的和窗口读到的是一样的
-  const web = row.asksFirst !== undefined, line = Object.assign(theyWithImages(text, images, now, web ? { kind: 'user', speaker } : 'user'), { _said: ask, _at: now }), boxed = row.cannot?.stop === 'dialog', works = doing(id).state === 'working' || boxed || !!row.asks?.length, line_up = (web && held.get(id)) || [], stuck = hint && !web && !works && mode === 'queue', busy = works || stuck || line_up.length > 0 || how === 'click';
+  const web = row.asksFirst !== undefined, line = Object.assign(theyWithImages(text, images, now, web ? { kind: 'user', speaker } : 'user'), { _said: ask, _at: now }), boxed = row.cannot?.stop === 'dialog', works = doing(id).state === 'working' || boxed || !!row.asks?.length, line_up = (web && held.get(id)) || [], stuck = (hint || blocked.has(id)) && !web && !works && mode === 'queue', busy = works || stuck || line_up.length > 0 || how === 'click';
   // 那一行写着能插（steer）、能排（queue）的，照他选的送；选的做不到，就照做得到的。没写的是 0.8.41 以前：不管选哪样都一样送，从网页上开的才说得出几时读
   const can = (w) => row.can.includes(w), until = how === 'click' ? 'click' : can('steer') && (mode === 'steer' || !can('queue')) ? 'step' : can('queue') || web ? 'turn' : undefined;
   const told = { ok: true, id, delivered: busy ? 'queued' : 'steered', ...(busy && until ? { until } : {}), request_id: ask };
@@ -552,7 +556,7 @@ const answers = (name) => ({
       queued = list.flatMap((e) => (e._rawQueued
         ? [e._rawQueued]
         : e._said
-          ? [{ said: e._said, at: e._at ?? e.time, ...(e._lost ? { lost: e._lost } : {}) }]
+          ? [{ said: e._said, at: e._at ?? e.time, ...(e._lost ? { lost: e._lost } : blocked.has(query.id) ? { why: blocked.get(query.id).why } : {}) }]
           : []));
     }
     return [200, { ok: true, id: query.id, ...(name === '乙' ? wordsPage : eventsPage)(short(query.id), { ...query, limit: Number(query.limit), chars: Number(query.chars) }), ...(name === '乙' || query.before ? {} : { now: doing(query.id) }), ...(queued !== undefined ? { queued } : {}) }];
@@ -597,7 +601,7 @@ Object.assign(nodes.甲, { version: '0.8.30', pairs: onAsk, front: itsPage }); n
  *  opening: 甲节点上能从网页开在哪（照 GET …/user/session/open 的写法，null 是那台还是旧版）, misses: 接下来几次开会话、批一步怎么不成, lag: 开好了、别的电脑上的目标变了、没送进去的话撤回了，过几毫秒清单才报出来,
  *  files: { 全路径: 怎么给 } 会话的文件，写成 null 的拿走；给过一次，甲节点自己的会话就都写着能看文件,
  *  asks: 甲节点给委托，是等他在那台自己的页面上点（true），还是一要就给, uses: [会话号, 用着哪个] 在它自己那边换过（空的是没选过）, touches: 别的电脑上的窗口换模型还动到什么, refusals: 接下来几次换模型、重置那台怎么不成,
- *  reset: [会话号, 怎么答] 重置时要特别答的几样（看上面 resets，空的照常）, queue: [会话号, 几句] 排着没读的话, timers: [会话号, 几个] 挂着的定时, version: 甲节点换成哪一版, unlisted: [哪几家没应答] 能换的一个都列不出来（null 是都好）,
+ *  reset: [会话号, 怎么答] 重置时要特别答的几样（看上面 resets，空的照常）, queue: [会话号, 几句] 排着没读的话, blocked: [会话号, 他的话卡在哪, 卡了几毫秒] 那台说得出排着的话为什么没进去（空的就是不卡了）, timers: [会话号, 几个] 挂着的定时, version: 甲节点换成哪一版, unlisted: [哪几家没应答] 能换的一个都列不出来（null 是都好）,
  *  agent: [第几个智能体, 工具, 参数] }，会话号写整个的也行；回向甲节点要过的委托（wanted）、节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪；跟着它往后看问没问过他的那几次，一次要一百件，不算）、智能体那一下的结果、收到过的开会话、批一步、换模型和重置（made）、甲节点被要过的文件（looked：是什么还是内容、路径、写在哪一条、用第几份委托） */
 let agents = [];
 const numbered = (n) => (typeof n === 'number' ? dsh(n) : n);
@@ -690,6 +694,7 @@ const ctl = createServer(async (req, res) => {
     if (mode) legacyQueued.set(id, mode); else legacyQueued.delete(id);
   }
   if (ask.clearHeld) { held.delete(numbered(ask.clearHeld)); }
+  if (ask.blocked) { const [n, why, past = 0] = ask.blocked; if (why) blocked.set(numbered(n), { why, since: Date.now() + ahead - past }); else blocked.delete(numbered(n)); }
   if (ask.injectQueued) {
     const [n, items] = ask.injectQueued, id = numbered(n);
     held.set(id, [...held.get(id) ?? [], ...items.map((raw) => ({ _rawQueued: raw }))]);

@@ -52,7 +52,7 @@ function makeNode(name, old = false) {
         state.omitQueuedOnce = false;
         return [200, { ok: true, id: query.id, format: 'events', events: [], now: { state: 'working' } }];
       }
-      const queued = (state.queue.get(query.id) ?? []).map((item) => (item._raw ? item._raw : { said: item.said, at: item.at, ...(item.lost ? { lost: item.lost } : {}) }));
+      const queued = (state.queue.get(query.id) ?? []).map((item) => (item._raw ? item._raw : { said: item.said, at: item.at, ...(item.lost ? { lost: item.lost } : {}), ...(item.why ? { why: item.why } : {}) }));
       return [200, { ok: true, id: query.id, format: 'events', events: [], now: { state: 'working' }, queued }];
     },
     '/__dsh_a2a/user/session/prompt': async ({ body, by }) => {
@@ -232,6 +232,16 @@ try {
     assert.equal(rcC.json.recalled, true);
     const lastReq = recallCalls(one).at(-1);
     assert.ok(lastReq.body.browser?.id && lastReq.body.browser?.name, '外部会话撤回需带 browser');
+  });
+
+  await check('还排着的一句为什么没进去（0.8.49 起）：六样照那台说的给；认不出的、已经说了没送到的、没有编号的不给', async () => {
+    const ids = Array.from({ length: 10 }, (_, i) => 'req-why-' + i), six = ['busy', 'draft', 'dialog', 'closed', 'off', 'access'], why = [...six, 'moon', { a: 1 }, undefined, 'draft'];
+    await srv.call('POST', '/api/node-sessions/messages', { ...owner, body: { node: 'peer_01', session: codexSession, action: 'queue', text: '卡着的一句', request_id: ids[1], own: true } });
+    one.state.queue.set(codexSession, [...ids.map((said, i) => ({ said, at: 1_790_000_000_000 + i, why: why[i], ...(i === 9 ? { lost: 'unsure' } : {}) })), { _raw: { text: '窗口里直接打的', at: 1_790_000_000_100, by: 'window', why: 'draft' } }]);
+    const { queued } = (await srv.call('GET', `/api/node-sessions/messages?node=peer_01&session=${encodeURIComponent(codexSession)}`, owner)).json;
+    assert.deepEqual(queued.map((q) => q.why), [...six, ...Array(5).fill(undefined)]);
+    assert.deepEqual([queued[1].text, queued[1].mine, queued[9].lost, queued[10].text], ['卡着的一句', true, 'unsure', '窗口里直接打的']);
+    one.state.queue.set(codexSession, []);
   });
 
   await check('read / gone / 409 no-recall / 503 unconfirmed / 504 silent 全部透传且不误删本人发话记录', async () => {

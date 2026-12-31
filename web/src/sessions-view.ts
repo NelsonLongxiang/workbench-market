@@ -57,6 +57,8 @@ export interface SessionRow {
   dialog_since?: number;
   /** 窗口关掉了的（mute 是 exited）：几时关的。那台看着它关的才有（A2A-NET 0.8.48 起） */
   closed_at?: number;
+  /** 他说的话排着、它没在干活，满三分钟还没进去（A2A-NET 0.8.49 起）：从几时起就该进去了，卡在哪（heldIn）。不带那句话 */
+  stuck?: { since: number; why: string };
   /** 别的电脑上开着的窗口，为什么不能从这里对它说：那台没开（off）、不在能代打的窗口里（window）、窗口关掉了（exited）、那台 Mac 的「终端」不收字（access）、窗口里弹着一道题或者一个框（dialog） */
   mute?: string;
   /** 从这里说的话，它当成是别的会话说的（AS_PEER） */
@@ -379,7 +381,7 @@ export interface Live { key: string; state: string; why?: string; heard: number;
 /** 别的电脑一分钟才往上报一次：窗口读到的比清单新，先照窗口的，等它再报上来。不停在弹窗上了，原来等他点的那一题、它自己停在上面的那个框也就过去了；它记着等他定的几件还在等，它帮手的那个框也还不知道 */
 export function withLive(r: Row, live?: Live): Row {
   if (!r.machine || live?.key !== r.key || live.heard <= (r.machine.seen_at ?? Infinity)) return r;
-  const now: Row = { ...r, state: live.state, why: live.why, at: Math.max(r.at ?? 0, live.at ?? 0) || undefined, machine: { ...r.machine, seen_at: live.heard }, ...(live.why === 'dialog' ? {} : { waiting: r.waiting?.filter((w) => (w.questions ? !blocks(r, w) : !offeredIn(w.what))), permits: undefined, ...(r.why === 'dialog' ? { dialog_since: undefined } : {}) }), mute: r.mute === 'exited' ? undefined : r.mute };
+  const now: Row = { ...r, state: live.state, why: live.why, at: Math.max(r.at ?? 0, live.at ?? 0) || undefined, machine: { ...r.machine, seen_at: live.heard }, ...(live.why === 'dialog' ? {} : { waiting: r.waiting?.filter((w) => (w.questions ? !blocks(r, w) : !offeredIn(w.what))), permits: undefined, ...(r.why === 'dialog' ? { dialog_since: undefined } : {}) }), mute: r.mute === 'exited' ? undefined : r.mute, ...(live.state === 'working' ? { stuck: undefined } : {}) };
   // 又打开了的，等那台报上来才说得了话。刚关掉的，从这一刻起就只能看；那台早就报过关了的，撤不撤得回排着的话照它说的
   if (!isClosed(now)) return { ...now, closed_at: undefined };
   return { ...now, mute: 'exited', can: r.mute === 'exited' ? r.can : r.can.filter((c) => c === 'read' || c === 'files') };
@@ -436,6 +438,17 @@ export const modelWay = (r: Row, hands: boolean | undefined): ModelWay => (r.sit
   : r.can.includes('model') ? 'pick'
   : fromWeb(r) ? { title: '现在还不能从这里换' }
   : r.harness === 'claude-code' ? { why: noModel(r.cannot?.model) } : { title: '要换，在它自己的窗口里换' });
+const HELD = new Map([
+  ['draft', ['它的输入框里有没发出去的字', '去那边发掉或者删掉']],
+  ['dialog', ['它的窗口弹着框或别的画面', '去那边点掉或者退出来']],
+  ['closed', ['它的窗口关了', '重新打开这个会话']],
+  ['off', ['那台停用了「替你打字」', '到那台上打开']],
+  ['access', ['那台没给打字的权限', '到那台屏幕上点「允许」']],
+]);
+/** 排着的话进不了它的窗口：卡在哪（at）、他去做什么（go）；做完话自己会进去。它只是在忙的、不认得的，没有 */
+export const heldIn = (why: unknown): { readonly at: string; readonly go: string } | undefined => { const [at, go] = HELD.get(String(why)) ?? []; return at && go ? { at, go } : undefined; };
+/** 排着的那几句自己写着为什么没进去：没有输入框的窗口写在下面（heldText），市场替它送的写在每一句旁边 */
+export const tellsHeld = (r: Row): boolean => unsent(r) || sends(r);
 const LOST_WHY = new Map([
   ['busy', '等了一天，它一直没歇下来'],
   ['closed', '它的窗口关了，没再打开'],
@@ -699,7 +712,10 @@ export function needsOf(r: Row, now = Date.now()): Need[] {
   });
   // 框挂了多久，清单上写在签后面（beside）；写了的，这一行只写办了会怎样
   if (r.dialog) add('dialog', r.dialog_since ?? '', r.dialog, boxText(r, now) ? CLICK_IT : AT_DIALOG, { alone: AT_DIALOG, stops: r.state === 'stopped' && r.why === 'dialog' });
+  // 会话歇着、话却一直没进去的，那台说得出卡在哪。停在一道题、一个框上的，要他点的就是那一件，不另算一件；那台好几分钟没报过的，说不准
+  const held = r.stuck && !unheard(r) && !(r.stuck.why === 'dialog' && all.some(({ kind, stops }) => stops || kind === 'dialog')) ? heldIn(r.stuck.why) : undefined;
   if (unsent(r)) add('unsent', r.closed_at ?? '', r.closed_at, `你说的话没送进去，${isClosed(r) ? '它的窗口关了' : '那台停了「替你打字」'}`);
+  else if (held) add('unsent', `stuck ${r.stuck!.since}`, r.stuck!.since, `你说的话还没送进去：${held.at}`, { rest: `${held.go}，话自己会进去。` });
   for (const { id, by, at, todo } of r.held ?? []) if (todo) add('todo', id, at, todo.title, { until: todo.by }); else add('draft', id, at, draftText({ by }));
   const hung = hangs(r, now), last = hung && !left ? asks : undefined;
   // 他问了、它没答完的：上面一件都没有才算，免得一件事数成两件
@@ -720,7 +736,7 @@ const halted = (r: Row, now: number): boolean => !unheard(r) && ((hangs(r, now) 
 /** 有几件等他，另放一个小标。只有一件、签上又写着「停着等你」的，不再说一遍 */
 export const countText = (r: Row, now = Date.now()): string => { const n = needsOf(r, now).length; return n > 1 || (n && !halted(r, now)) ? `${n} 件等你定` : ''; };
 /** 点过去办什么。这里回不了话的，只能去看 */
-export const goOf = (r: Row, { kind }: Need): string => (elsewhere(r) || kind === 'dialog' ? '去看' : kind === 'permit' ? '去批' : kind === 'choice' ? '去选' : kind === 'draft' ? '去发' : '去回话');
+export const goOf = (r: Row, { kind }: Need): string => (elsewhere(r) || kind === 'dialog' || kind === 'unsent' ? '去看' : kind === 'permit' ? '去批' : kind === 'choice' ? '去选' : kind === 'draft' ? '去发' : '去回话');
 
 /** 一种状态一种颜色，全站只认这一张表：橙是停着等你（还有几件等你定的小标），绿是在干活，红是停了、断了，蓝是说完了你还没看；不在表里的不上色。每一档用模板的哪几个颜色，在 index.css 的 .wm-state */
 export type Tone = 'waiting' | 'working' | 'broken' | 'unread' | 'plain';
@@ -879,7 +895,7 @@ export function parts(rows: readonly Row[], look: Look): { part: Part; title: st
 /** 没选过时先打开哪个：等你的里头最急的，在这里回不了的往后排；没有就最近说完、你还没看的 */
 export function firstUp(rows: readonly Row[], marks: Marks, now?: number): Row | undefined {
   const up = parts(rows.filter((r) => !reportedChat(r)), { marks: { ...marks, pins: [] }, now }).find((g) => g.part === 'waiting' || g.part === 'unread');
-  const here = (r: Row): boolean => !!r.waiting?.some((w) => w.questions) || (!elsewhere(r) && needsOf(r, now).some(({ kind }) => kind !== 'dialog'));
+  const here = (r: Row): boolean => !!r.waiting?.some((w) => w.questions) || (!elsewhere(r) && needsOf(r, now).some(({ kind }) => kind !== 'dialog' && kind !== 'unsent'));
   return up?.rows.find((r) => (up.part === 'waiting' ? here(r) : r.can.includes('read'))) ?? up?.rows[0];
 }
 
