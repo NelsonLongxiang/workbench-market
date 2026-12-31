@@ -7,16 +7,16 @@ import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { startFakeGithub, ghPublish } from './github-fixture.mjs';
 import { parseReceipt } from '@nelsonlongxiang/dsh-open-a2a-net/receipt';
+import { freePort } from './lib/free-port.mjs';
+import { instanceStartError, startWithEnvironmentRetry } from './lib/self-probe-env.mjs';
 
-const reserve=createServer();await new Promise(r=>reserve.listen(0,'127.0.0.1',r));const PORT=reserve.address().port;await new Promise(r=>reserve.close(r));
-const BASE = `http://127.0.0.1:${PORT}`;
 const DATA = 'tmp/e2e-rcpt-data';
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n} ${x}`); } };
 
-async function waitReady(url, ms = 30000) {
+async function waitReady(url, child, ms = 30000) {
   const end = Date.now() + ms;
-  while (Date.now() < end) {
+  while (Date.now() < end && child.exitCode === null) {
     try { const r = await fetch(url); if (r.status < 500) return true; } catch { }
     await new Promise((r) => setTimeout(r, 250));
   }
@@ -39,15 +39,24 @@ let srvC = null;
 await new Promise((r) => srvA.listen(0, '127.0.0.1', r));
 await new Promise((r) => srvB.listen(0, '127.0.0.1', r));
 
-rmSync(DATA, { recursive: true, force: true });
-mkdirSync(DATA, { recursive: true });
 const gh = await startFakeGithub(); // 自产台/SOP 台只从 GitHub main 同步：本机替身仓库
-const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'src/index.ts'], {
-  cwd: 'server',
-  env: { ...process.env, MCP_GATEWAY: 'off', NODE_ENV: 'test', PORT: String(PORT), WM_CONTROL_PORT:'0', DATA_DIR: `../${DATA}`, ADMIN_TOKEN: 'rcpt-tok', WM_GITHUB_API: gh.api, A2A_OUTBOX_BACKOFF_SCALE: '0.001' },
-  stdio: ['ignore', 'pipe', 'pipe'],
-});
-if (!(await waitReady(BASE + '/api/health'))) { console.log('  ✗ 实例未就绪'); process.exit(1); }
+/** 起一个全新的隔离实例。没起来的带上它自己的日志；只因机器忙（启动自检超时）的，有限次重试 */
+async function start() {
+  rmSync(DATA, { recursive: true, force: true });
+  mkdirSync(DATA, { recursive: true });
+  const port = await freePort(), base = `http://127.0.0.1:${port}`;
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'src/index.ts'], {
+    cwd: 'server',
+    env: { ...process.env, MCP_GATEWAY: 'off', NODE_ENV: 'test', PORT: String(port), WM_CONTROL_PORT:'0', DATA_DIR: `../${DATA}`, ADMIN_TOKEN: 'rcpt-tok', WM_GITHUB_API: gh.api, A2A_OUTBOX_BACKOFF_SCALE: '0.001' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let log = '';
+  for (const out of [child.stdout, child.stderr]) out.on('data', (c) => { log += c; });
+  if (await waitReady(base + '/api/health', child)) return { child, BASE: base };
+  if (child.exitCode === null) { const gone = new Promise((r) => child.once('exit', r)); child.kill('SIGKILL'); await gone; }
+  throw instanceStartError('实例未就绪', log);
+}
+const { child, BASE } = await startWithEnvironmentRetry(start, { label: '回执冒烟的实例' }).catch((e) => { console.log(`  ✗ ${e.message}`); process.exit(1); });
 const AT = { 'X-Admin-Token': 'rcpt-tok' };
 
 try {

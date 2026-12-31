@@ -2,9 +2,10 @@
  * 属主的会话页（只给市场属主）。
  *   GET  /api/node-sessions                       登记着的节点，和接没接通
  *   GET  /api/node-sessions?node=<节点>           这个节点上的会话。一个节点一个请求，哪台没应答不拖住别的
+ *   GET  /api/node-sessions/held                  从这个浏览器说的、还没进去的几句，各在哪个会话（只有编号，不去问那台）；市场的页面照它来送（deliver）
  *   GET  /api/node-sessions/machines              各台机器最近采样与近 24 小时 CPU/内存走势（保留 7 天，只给市场属主）
  *   GET  /api/node-sessions/messages?node&session&before&after&limit&chars&steps   一个会话的最近过程，before 往前翻页，after 只要那一件之后的；steps=none 只要两边说的话
- *   POST /api/node-sessions/messages              说一句（steer 插进当前轮 / queue 排到下一轮；own 是本人在页面上亲手发的，别的电脑上开着的窗口只收这种；draft 是照哪份草稿发的）或停当前轮（stop）
+ *   POST /api/node-sessions/messages              说一句（steer 插进当前轮 / queue 排到下一轮；own 是本人在页面上亲手发的，别的电脑上开着的窗口只收这种；draft 是照哪份草稿发的）或停当前轮（stop）；撤回排着的一句（recall）；会话空下来了，把排着的一句送进去（deliver，services/session-deliver.ts：只报编号，送的是市场自己记着的原文；own 是他点了「还要」）
  *   GET  /api/node-sessions/drafts                智能体放给他的：拟好、等他发的话，请他办的事（services/session-drafts.ts）
  *   POST /api/node-sessions/drafts                点了请他办的事里的一个回答（pick，answer 是第几个，从 0 数），不用了（drop），或者点错了要回来（back）
  *   GET  /api/node-sessions/says?before           智能体用自己的名字对会话说过的话（services/session-agents.ts），新的在前
@@ -38,13 +39,14 @@ import { answersOf, openWhat, type SessionOpenService } from '../services/sessio
 import { modelChoice, type SessionModelService } from '../services/session-model.ts';
 import { waitingWords, type SessionResetService } from '../services/session-reset.ts';
 import { cleanRename, type SessionRenameService } from '../services/session-rename.ts';
+import type { SessionDeliverService } from '../services/session-deliver.ts';
 import type { SessionWatchService } from '../services/session-watches.ts';
 import type { OwnerHandsService } from '../services/owner-hands.ts';
 import type { OwnerDeputyService } from '../services/owner-deputy.ts';
 import type { FileFlow, SessionFilesService, SessionHandedService } from '../services/session-files.ts';
 import type { NodeDelegateService } from '../services/node-delegate.ts';
 import { ownWords, type Browser, type OwnerVoiceService, type OwnWords } from '../services/owner-voice.ts';
-import { ownerBrowser } from '../owner-browser.ts';
+import { knownBrowser, ownerBrowser } from '../owner-browser.ts';
 import { isFilePath, MAX_PLACE } from '../services/session-page.ts';
 import { IMAGE_MAX_BYTES, readRawImageBody, validateImageIds } from '../services/session-images.ts';
 
@@ -101,12 +103,14 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
   app.get('/api/node-sessions', { action: 'node-session.list', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => (
     req.query.node === undefined ? sessions().nodes(person) : sessions().sessions(person, nodeOf(req.query.node)))));
 
+  app.get('/api/node-sessions/held', { action: 'node-session.held', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => svc<SessionDeliverService>('sessionDeliver').waiting(person, knownBrowser(req, person))));
+
   app.get('/api/node-sessions/machines', { action: 'node-session.machines', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((_req, person) => sessions().machines(person)));
 
   app.get('/api/node-sessions/messages', { action: 'node-session.read', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => {
     const before = page(req.query.before, 'before', 0, MAX_PLACE), after = page(req.query.after, 'after', 0, MAX_PLACE);
     if (before !== undefined && after !== undefined) throw new HttpError(400, 'before 和 after 只能给一个', { code: 'after_invalid' });
-    return sessions().act(person, nodeOf(req.query.node), sessionOf(req.query.session), { kind: 'read', said: saidOnly(req.query.steps), steps: true, files: true, page: {
+    return sessions().act(person, nodeOf(req.query.node), sessionOf(req.query.session), { kind: 'read', said: saidOnly(req.query.steps), steps: true, files: true, browser: knownBrowser(req, person) ?? null, page: {
       before, after, limit: page(req.query.limit, 'limit', 1, 100), chars: page(req.query.chars, 'chars', 1, 4000),
     } });
   }));
@@ -119,6 +123,12 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
       const said = str(body.said, 'said', /^[A-Za-z0-9._:-]{1,64}$/, 64);
       byHand(req, body, '撤回消息');
       return sessions().recall(person, node, session, said, requestId, SESSION_ID.test(session) ? undefined : browserOf(req, person));
+    }
+    if (body.action === 'deliver') {
+      const said = str(body.said, 'said', /^[A-Za-z0-9._:-]{1,64}$/, 64);
+      // 送的是他亲手发过的话：只认从市场页面上来的
+      if (!req.headers.origin) throw new HttpError(403, '排着的话只能由市场页面来送', { code: 'owner_voice_page_required' });
+      return svc<SessionDeliverService>('sessionDeliver').deliver(person, node, session, said, browserOf(req, person), !!ownWords(body, req.headers.origin));
     }
     if (body.action !== 'steer' && body.action !== 'queue') throw new HttpError(400, '未知会话操作', { code: 'node_session_action_invalid' });
     const images = validateImageIds(body.images);

@@ -3,6 +3,7 @@
  * 读到的事件怎么画，在 seat-conversation/ 里；这里不引 DSH 的包，也不留任何内容。
  */
 import { readSeatSession, sendSeatAction, type PageAsk, type RecallResult, type SaidWith, type SeatAction, type SeatTarget, type SessionPage, type SessionResult } from '../seat-session.ts';
+import type { Put } from '../node-session.ts';
 import type { UploadedSessionImage } from '../session-images.ts';
 
 /** 读到的一页；problem 是没读成的原因，这时候一件事都没有。`unavailable`＝没权限或会话没了，已经显示的内容该清掉 */
@@ -22,6 +23,8 @@ export interface ConversationDataSource {
   readonly stop: (signal: AbortSignal) => Promise<SessionResult<string>>;
   /** 撤回排着（或没送进去）的那一句；said 是发那句时的 request_id，requestId 用于 503/断线时同号重试 */
   readonly recall?: (said: string, signal: AbortSignal, hand?: SaidWith, waits?: Waits, requestId?: string) => Promise<RecallResult>;
+  /** 市场没有自动送的那一句，他点了「还要」 */
+  readonly deliver?: (said: string, signal: AbortSignal, hand: SaidWith, waits?: Waits) => Promise<SessionResult<Put>>;
 }
 
 /** 一个会话的读一页和办一件事，收成数据源 */
@@ -31,6 +34,7 @@ export interface SessionChannel {
   readonly act: (action: SeatAction, signal: AbortSignal, waits?: Waits, last?: boolean) => Promise<SessionResult<string>>;
   readonly uploadImage?: (file: File, signal: AbortSignal, requestId: string) => Promise<SessionResult<UploadedSessionImage>>;
   readonly recall?: (said: string, signal: AbortSignal, hand?: SaidWith, waits?: Waits, requestId?: string) => Promise<RecallResult>;
+  readonly deliver?: (said: string, signal: AbortSignal, hand: SaidWith, waits?: Waits) => Promise<SessionResult<Put>>;
 }
 
 export const createSeatConversationDataSource = (target: SeatTarget): ConversationDataSource => conversationDataSource({
@@ -48,5 +52,6 @@ export function conversationDataSource(channel: SessionChannel): ConversationDat
     ...(channel.uploadImage ? { uploadImage: (file, signal, requestId) => channel.uploadImage!(file, signal, requestId) } : {}),
     stop: (signal) => channel.act({ action: 'stop' }, signal),
     ...(channel.recall ? { recall: (said, signal, hand, waits, requestId) => channel.recall!(said, signal, hand, waits, requestId) } : {}),
+    ...(channel.deliver ? { deliver: (said, signal, hand, waits) => channel.deliver!(said, signal, hand, waits) } : {}),
   };
 }

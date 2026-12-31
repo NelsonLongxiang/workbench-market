@@ -1039,7 +1039,16 @@
       "text TEXT NOT NULL",
       "recallable INTEGER NOT NULL DEFAULT 0",
       "created_at INTEGER NOT NULL",
-      "recalled_at INTEGER"
+      "recalled_at INTEGER",
+      "browser TEXT",
+      "images INTEGER NOT NULL DEFAULT 0",
+      "said_at INTEGER",
+      "stopped_at INTEGER",
+      "wanted_at INTEGER",
+      "carry TEXT",
+      "carry_at INTEGER",
+      "carry_as TEXT",
+      "carry_why TEXT"
     ],
     "session_recall_audit": [
       "id INTEGER PK",

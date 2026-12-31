@@ -258,6 +258,7 @@
       "POST /api/a2a/decision-cards/decide  -> a2a.decision-card-decide  decide  （状态码不代表授权：只认同源登录的本人：属主，或卡出自自己的助理；节点也会拒绝）",
       "POST /api/a2a/decision-cards/pair  -> a2a.decision-card-pair  admin  （状态码不代表授权：由路由判市场属主，并核当前对端登记与配对状态）",
       "GET /api/node-sessions  -> node-session.list  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "GET /api/node-sessions/held  -> node-session.held  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/machines  -> node-session.machines  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/messages  -> node-session.read  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/messages  -> node-session.write  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
@@ -889,6 +890,13 @@
           "owner"
         ],
         "why": "各节点上有哪些会话只给属主看：会话里是各处的业务内容，管理层、系统管理员也看不到；管理口令、本机命令行都不是属主本人"
+      },
+      {
+        "action": "node-session.held",
+        "only": [
+          "owner"
+        ],
+        "why": "他从这个浏览器说的、还没进去的几句在哪些会话里，只给属主本人看，理由同上"
       },
       {
         "action": "node-session.machines",

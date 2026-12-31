@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
-import { decideDraft, getChoice, getSaid, getTail, getThose, pickAnswer, sessionChannel } from '../web/src/node-session.ts';
+import { decideDraft, deliverHeld, getChoice, getHeld, getSaid, getTail, getThose, pickAnswer, sessionChannel } from '../web/src/node-session.ts';
 import { noStopText } from '../web/src/sessions-view.ts';
 
 let passed = 0, failed = 0;
@@ -352,6 +352,26 @@ await test('一条目标的命令没收到答复：再点同一条还用原来�
   const id = fresh(DSH); start('断'); await done(sessionChannel('peer_a', id).act(say('接着做'), live()));
   replies = [DONE]; await done(sessionChannel('peer_a', id).act(say('/goal pause'), live()));
   replies = [WOKE]; await done(sessionChannel('peer_a', id).act(say('接着做'), live())); assert.equal(ids()[2], ids()[0]);
+});
+await test('排着的话替他送：来问的不带会话；送的只报编号，不说是他亲手点的；没登录、不是属主的回「不许问」，别的没成都回「没问到」', async () => {
+  const rows = [{ node: 'peer_a', session: WINDOW, said: ['q-1', 'q-2'] }];
+  start([200, { ok: true, held: rows }]); assert.deepEqual([await getHeld(live()), queries.length, [...queries[0].keys()]], [rows, 1, []]);
+  for (const [status, want] of [[401, undefined], [403, undefined], [500, null], [404, null]]) { start(no(status, 'synthetic')); assert.equal(await getHeld(live()), want, String(status)); }
+  start([200, { ok: true, id: WINDOW, said: 'q-1', put: 'kept', why: 'working', no: 'x' }]);
+  assert.deepEqual(await deliverHeld('peer_a', WINDOW, 'q-1', live()), { put: 'kept', why: 'working' });
+  assert.deepEqual([Object.keys(sent[0]).sort(), sent[0].action, sent[0].said], [['action', 'node', 'request_id', 'said', 'session'], 'deliver', 'q-1']);
+  for (const [answer, want] of [[no(401, 'node_session_login_required'), undefined], [no(403, 'node_session_owner_required'), undefined], [no(403, 'session_deliver_not_yours'), null], [no(409, 'owner_voice_refused'), null], ['断', null], [[200, { ok: true }], null]]) {
+    start(answer); assert.equal(await deliverHeld('peer_a', WINDOW, 'q-1', live()), want, JSON.stringify(answer)); assert.equal(sent.length, 1, '不自己再送，下一回再来');
+  }
+});
+await test('他点了「还要」：写明是他亲手点的；要他在那台点一次「允许」的，短码给他看，点了就送，编号不换；不等了的照说；没送成的写为什么', async () => {
+  const IN = [200, { ok: true, id: WINDOW, said: 'q-1', put: 'in', as: 'x' }], again = (w) => sessionChannel('peer_a', fresh(WINDOW)).deliver('q-1', live(), OWN, w);
+  start(IN); assert.deepEqual(await done(again(waits())), { ok: true, data: { put: 'in' } });
+  assert.deepEqual([sent[0].action, sent[0].said, sent[0].own, sent[0].time_zone, 'text' in sent[0]], ['deliver', 'q-1', true, 'Asia/Shanghai', false]);
+  start(ASKS, ASKS, IN); const w = waits(); assert.deepEqual(await done(again(w), 9), { ok: true, data: { put: 'in' } });
+  assert.deepEqual([w.codes[0], w.codes.at(-1), sent.length, same(ids())], ['KQXD', null, 3, true]);
+  start(ASKS); const v = waits(), going = again(v); await later(3_000); v.quit(); assert.equal((await done(going)).text, '没有再等，这句还排着。');
+  start(no(409, 'owner_voice_refused', { error: '这台现在不认你本人的话。' })); assert.deepEqual([(await done(again(waits()))).ok, (await done(again(waits()))).text.includes('不认你本人的话')], [false, true]);
 });
 
 mock.timers.reset();

@@ -92,7 +92,7 @@ await test('noRecallText 与 lostMessageText：覆盖全部规定代号，unsure
   }
   const unsure = lostMessageText('unsure');
   assert.equal(unsure.unsure, true);
-  assert.ok(unsure.label.includes('说不准') && unsure.label.includes('程序中途重启过'));
+  assert.ok(unsure.label.includes('说不准送没送到') && unsure.label.includes('看一眼'));
   assert.equal(unsure.label.includes('没送进去'), false, 'unsure 不得写「没送进去」');
 });
 
@@ -533,6 +533,73 @@ await test('0.8.44 queued[].from：服务端白名单截断 80 字且多带字�
     ],
   );
   svcFrom.dispose();
+});
+
+/** 一个空着的窗口：queued 照给的列着，送和撤照安排好的答 */
+function restingWindow(rows, { deliver = [], send } = {}) {
+  let queued = rows.map((q) => ({ at: 1_790_000_000_000, mine: true, ...q })), draft = '';
+  const given = [], svc = createSeatSessions({
+    sessionId: 'window-' + rows[0]?.said, scope: {}, canRecall: true,
+    datasource: {
+      readPage: async () => ({ events: [{ type: 'user/message', seq: 1, content: [{ type: 'text', text: '开头' }] }], queued }),
+      send: send ?? (async () => ({ ok: true, data: 'ok' })), stop: async () => ({ ok: true, data: 'ok' }),
+      recall: async (said) => { queued = queued.filter((q) => q.said !== said); return { ok: true, recalled: true }; },
+      deliver: async (said, _signal, hand) => {
+        given.push([said, hand.own, now().againId]);
+        const got = deliver.shift();
+        if (got.put && got.put !== 'kept') queued = queued.filter((q) => q.said !== said);
+        return got.put ? { ok: true, data: got } : { ok: false, text: got.text, unavailable: false };
+      },
+    },
+  });
+  const now = () => svc.binding.session.getSnapshot(), stands = (more) => svc.setStanding({ running: false, stopped: true, asked: Date.now(), typed: true, sends: true, ...more });
+  return {
+    svc, now, given, stands, list: () => now().queuedItems.map((x) => [x.requestId, x.kept, x.why]), draft: () => draft,
+    read: async () => { await svc.refresh(true); await new Promise((r) => setTimeout(r, 25)); },
+    drop: (said) => svc.recall(said, () => draft, (text) => { draft = text; }),
+  };
+}
+
+await test('窗口空着，没自动送的那几句：写着为什么；点「还要」只报编号、算他亲手点的；进去了就没有了，没进去的写接下来怎样；连点两下只送一次', async () => {
+  const w = restingWindow([{ said: 'k-1', text: '孔距都照总图来', kept: 'old' }, { said: 'k-2', text: '改完列给我', kept: 'browser' }, { said: 'k-3', text: '再核一遍', why: 'draft' }],
+    { deliver: [{ put: 'in' }, { put: 'kept', why: 'silent' }, { text: '没有再等，这句还排着。' }, { put: 'back' }] });
+  w.stands(); await w.read();
+  assert.deepEqual([w.now().sends, w.list()], [true, [['k-1', 'old', undefined], ['k-2', 'browser', undefined], ['k-3', undefined, 'draft']]]);
+  await Promise.all([w.svc.again('k-1'), w.svc.again('k-1'), w.svc.again('k-2')]);
+  await new Promise((r) => setTimeout(r, 25));
+  assert.deepEqual([w.given, w.now().recallNotice, w.now().againId, w.list().map((x) => x[0])], [[['k-1', true, 'k-1']], null, null, ['k-2', 'k-3']]);
+  for (const text of ['那台这会儿没应答，过一会儿再送。', '没有再等，这句还排着。', '它又忙起来了，这一轮完了就送进去。']) { await w.svc.again('k-2'); assert.deepEqual(w.now().recallNotice, { text, tone: 'warn' }); }
+  await w.svc.again('不在单子上'); assert.equal(w.given.length, 4);
+  w.svc.dispose(); await w.svc.again('k-3'); assert.equal(w.given.length, 4, '窗口关了就不再送');
+});
+
+await test('窗口空着，没自动送的那一句点「不要了」：字不进输入框，点错了拿得回来；带图的、它又忙起来以后撤的，照旧放回输入框', async () => {
+  const w = restingWindow([{ said: 'd-1', text: '孔距都照总图来', kept: 'stopped' }, { said: 'd-2', text: '改完列给我', kept: 'images' }, { said: 'd-3', text: '再核一遍', kept: 'old' }]);
+  w.stands(); await w.read();
+  await w.drop('d-1'); assert.deepEqual([w.draft(), w.now().recallNotice], ['', { text: '不送了。', tone: 'ok', restoreText: '孔距都照总图来' }]);
+  await w.drop('d-2'); assert.deepEqual([w.draft(), w.now().recallNotice.text], ['改完列给我', '撤回了，原文已放回输入框。']);
+  w.svc.dispose();
+  const v = restingWindow([{ said: 'd-3', text: '再核一遍', kept: 'old' }]);
+  v.stands({ running: true, stopped: false, sends: undefined }); await v.read(); assert.equal(v.now().sends, false);
+  await v.drop('d-3'); assert.deepEqual([v.draft(), v.now().recallNotice.text], ['再核一遍', '撤回了，原文已放回输入框。']);
+  v.svc.dispose();
+});
+
+await test('它在忙时说的一句写着「这一轮完了就看到」；一空下来，那一行收掉。空着、前面还有话的，不写它在忙。停下以后也不说「你再说一句」，别的会话、撤不回来的窗口照旧说', async () => {
+  const BUSY = '送到了。它在忙，手上这一轮完了就看到。', send = async (_text, _mode, _signal, _hand, _waits, requestId) => ({ ok: true, data: BUSY, queued: true, requestId });
+  const w = restingWindow([], { send }), say = (s, text) => s.svc.binding.session.prompt([{ type: 'text', text }], 'queue');
+  w.stands({ running: true, stopped: false, sends: undefined }); await w.read(); await say(w, '孔距都照总图来');
+  assert.equal(w.now().receipt, BUSY);
+  w.stands({ running: true, stopped: false, sends: undefined }); assert.equal(w.now().receipt, BUSY);
+  w.stands(); assert.equal(w.now().receipt, null);
+  await say(w, '改完列给我'); assert.equal(w.now().receipt, null);
+  w.svc.dispose();
+  // 撤不回排着的话的旧程序，市场替他送不了：窗口也照旧说
+  for (const [typed, recalls, parked] of [[true, true, 0], [undefined, true, 1], [true, false, 1]]) {
+    const v = restingWindow([{ said: 'p-1', text: '再核一遍' }]); v.svc.setRecall(recalls);
+    v.stands({ typed, sends: undefined }); await v.read(); await v.svc.binding.session.cancel(); assert.equal(v.now().parked, parked);
+    v.svc.dispose();
+  }
 });
 
 console.log(`session-recall-unit: ${passed} passed / 0 failed`);

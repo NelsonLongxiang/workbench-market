@@ -2685,6 +2685,11 @@ CREATE INDEX IF NOT EXISTS idx_session_owner_says_at ON session_owner_says (crea
 if (!hasColumn('session_owner_says', 'recallable')) {
   db.exec('ALTER TABLE session_owner_says ADD COLUMN recallable INTEGER NOT NULL DEFAULT 0');
 }
+// 排着的话由市场送进去（services/session-deliver.ts）：从哪个浏览器说的（browser，只留摘要）、带几张图、原来是几时说的（放回去重排的才有），
+// 他停过那一轮（stopped_at）、撤过它（wanted_at）没有，送到哪一步了（carry，几时、用哪个新编号、上次为什么没成）。
+for (const column of ['browser TEXT', 'images INTEGER NOT NULL DEFAULT 0', 'said_at INTEGER', 'stopped_at INTEGER', 'wanted_at INTEGER', 'carry TEXT', 'carry_at INTEGER', 'carry_as TEXT', 'carry_why TEXT']) {
+  addColumnIfMissing('session_owner_says', column);
+}
 
 // 撤回排队消息留痕（谁、哪句、结果；绝不存正文）。
 db.exec(`

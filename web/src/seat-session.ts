@@ -8,8 +8,9 @@ export type SaidWith = Partial<ByHand> & { draft?: string };
 export type SeatAction = ({ action: 'steer' | 'queue'; text: string; images?: readonly string[]; requestId?: string } & SaidWith) | { action: 'stop' };
 /** 非属主排着的话是谁发来的（0.8.44 起） */
 export interface QueuedFrom { kind: string; name?: string }
-/** 节点报上来的还在排着（或没送进去）的一句：said（或老宿主的 request_id）是说那句时的编号；没有编号的是窗内手打或别人说的话（0.8.44 起带 from）；text 与 mine 由节点或市场服务端补全 */
-export interface QueuedMessage { said?: string; at?: number; lost?: string; text?: string; cut?: boolean; mine?: boolean; by?: 'window' | 'other'; from?: QueuedFrom }
+/** 节点报上来的还在排着（或没送进去）的一句：said（或老宿主的 request_id）是说那句时的编号；没有编号的是窗内手打或别人说的话（0.8.44 起带 from）；text 与 mine 由节点或市场服务端补全。
+ *  后三样是市场写的（server/src/services/session-deliver.ts）。kept：会话空下来了也不替他送，为什么；going：从那台撤回来了，手上正送着；why：上一回那个窗口没收，为什么 */
+export interface QueuedMessage { said?: string; at?: number; lost?: string; text?: string; cut?: boolean; mine?: boolean; by?: 'window' | 'other'; from?: QueuedFrom; kept?: string; going?: boolean; why?: string }
 /** 撤回排着的话的应答 */
 export type RecallResult =
   | { ok: true; recalled: true; replayed?: boolean }
@@ -164,6 +165,9 @@ export function pageOf({ events, next, anew, now, voice, queued }: Record<string
       ...(r.mine === true ? { mine: true } : {}),
       ...(by !== undefined ? { by } : {}),
       ...(from ? { from } : {}),
+      ...(typeof r.kept === 'string' && r.kept ? { kept: r.kept } : {}),
+      ...(r.going === true ? { going: true } : {}),
+      ...(typeof r.why === 'string' && r.why ? { why: r.why } : {}),
     }];
   }) : undefined;
   return Array.isArray(events) ? { ok: true, data: { events, ...(typeof next === 'number' ? { next } : {}), ...(anew === true ? { anew } : {}), ...(now ? { now: now as Doing } : {}), ...(typeof voice === 'boolean' ? { voice } : {}), ...(listed !== undefined ? { queued: listed } : {}) } }

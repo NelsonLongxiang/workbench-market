@@ -3,7 +3,7 @@
  *   node scripts/sessions-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { addPhrase, allRows, alone, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, boxed, canReply, choosing, CLICK_IT, clockOf, compareHarness, countText, covered, deskPlace, draftText, elsewhere, filterRows, firstUp, forget, goalLine, goalNow, goalOpen, goOf, HARNESS_ORDER, harnessCounts, harnessText, heldText, includesDsh, inlineOnly, inPlace, inRound, lastSaid, letAllGo, letAsk, letGo, letNeed, longText, lookFirst, marksText, MORE_ROUNDS, moreRounds, movedAt, muteText, needsOf, newMarks, nextRead, noStopText, noteAsleep, noteAwake, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, picks, pickedSession, placesOf, plain, readsWhen, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toggleHarness, toneOf, unanswered, unread, unsent, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, WATCH_STALE, WATCH_STALE_MS, WATCH_WAITING, watchCanNudge, watchLine, watchRoundLine, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
+import { addPhrase, allRows, alone, answered, answeredBy, askText, AT_DIALOG, badgeOf, beside, boxed, canReply, choosing, CLICK_IT, clockOf, compareHarness, countText, covered, deskPlace, draftText, elsewhere, filterRows, firstUp, forget, goalLine, goalNow, goalOpen, goOf, HARNESS_ORDER, harnessCounts, harnessText, heldText, includesDsh, inlineOnly, inPlace, inRound, keptText, lastSaid, letAllGo, letAsk, letGo, letNeed, longText, lookFirst, marksText, MORE_ROUNDS, moreRounds, movedAt, muteText, needsOf, newMarks, nextRead, noStopText, noteAsleep, noteAwake, noteReplied, noteStopped, offerText, outsideRows, parseMarks, partOf, parts, pauseFirst, PHRASES, phrasesFor, pickedSession, picks, placesOf, plain, putText, readsWhen, sessionParams, siteOf, SOON, spoken, standingOf, stillAsked, stillAsks, stillAsleep, stillTold, swapPhrase, tailOf, tally, taskOf, taskText, taskWords, tellsAsks, toggleHarness, toneOf, unanswered, unread, unsent, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, WATCH_STALE, WATCH_STALE_MS, WATCH_WAITING, watchCanNudge, watchLine, watchRoundLine, withAnswered, withChoice, withDrafts, withLive, withPin, withSeen, withTail, worthAsk, worthLook, worthScan } from '../web/src/sessions-view.ts';
 import { besidesTask, nextOf, taskIn } from '../server/src/task-lines.ts';
 import { chosenText, choiceText, leftText, nameOf } from '../web/src/choice-view.ts';
 import { notWoken } from '../web/src/seat-session.ts';
@@ -1158,6 +1158,22 @@ test('空着的窗口，说的话直接打进去，不当排着的送；在干�
   const at = (more, id) => standingOf(onList(farRow({ state: 'idle', can: ['read', 'say', 'steer', 'queue', 'stop'], ...more }, id))).straight;
   assert.deepEqual([at(), at({ state: 'stopped', why: 'interrupted' }), at({ harness: 'antigravity' }, 'antigravity:1')], [true, true, true]);
   assert.deepEqual([at({ state: 'working', at: NOW }), at(BOXED), at(STANDS), at({ asks_first: false }), at({ harness: 'codex' }, 'codex:1'), at({ harness: 'pi-web' }, 'pi-web:1'), at({ can: ['read', 'say', 'queue'] }), at({ harness: 'dsh' }, 'dsh:1')], Array(8).fill(undefined));
+});
+test('排着的话由市场替他送的，只有空着、那台又撤得回的窗口：在干活的、停在框上的、额度用完的、关了的、撤不回的，那台自己等；别家的不归它送', () => {
+  const at = (more, id) => { const s = standingOf(onList(farRow({ state: 'idle', can: ['read', 'say', 'steer', 'queue', 'stop', 'recall'], ...more }, id))); return [s.typed, s.sends]; };
+  assert.deepEqual([at(), at({ state: 'stopped', why: 'error' }), at({ harness: 'antigravity' }, 'antigravity:1')], Array(3).fill([true, true]));
+  assert.deepEqual([at({ state: 'working', at: NOW }), at(STANDS), at({ state: 'stopped', why: 'limit' }), at({ state: 'stopped', why: 'interrupted' }), at({ can: ['read', 'say', 'steer', 'queue'] })], Array(5).fill([true, undefined]));
+  assert.deepEqual([at({ asks_first: false }), at({ harness: 'codex' }, 'codex:1'), at({ harness: 'pi-web' }, 'pi-web:1'), at({ harness: 'dsh' }, 'dsh:1')], Array(4).fill([undefined, undefined]));
+  // 清单上那一行：空着的不写「排着」
+  const line = (more) => besideOf(onList(farRow({ state: 'idle', queued: 2, can: ['read', 'say', 'steer', 'queue', 'recall'], ...more })), { now: NOW }).rest.split(' · ').at(-1);
+  assert.deepEqual([line(), line({ state: 'working', at: NOW }), line({ queued: 0 }).includes('句')], ['还有 2 句没进去', '排着 2 句', false]);
+});
+test('没自动送的那一句写为什么；他点了「还要」没当场进去的，写接下来怎样；进去了的、那一句自己写着的，不再写一遍', () => {
+  assert.deepEqual(['old', 'browser', 'stopped', 'recalled', 'images', '新的一种'].map(keptText), ['隔太久没送，还要不要', '不是从这个浏览器说的，没自动送', '你停过那一轮，没自动送', '你点过撤回，没自动送', '带着图，没自动送。撤回来，再点一次发送', '没自动送，还要不要']);
+  assert.deepEqual(['in', 'twice', 'unsure'].map((put) => putText({ put })), [undefined, undefined, undefined]);
+  assert.deepEqual([putText({ put: 'back', why: 'draft' }), putText({ put: 'kept', why: 'refused' }), putText({ put: 'kept', why: 'lost' }), putText({ put: 'kept' })], Array(4).fill(undefined), '那一句自己写着');
+  assert.deepEqual([putText({ put: 'back' }), putText({ put: 'kept', why: 'working' }), putText({ put: 'gone' }), putText({ put: 'kept', why: 'silent' })], ['它又忙起来了，这一轮完了就送进去。', '它又忙起来了，这一轮完了就送进去。', '那台已经没有这一句了，到会话里看一眼。', '那台这会儿没应答，过一会儿再送。']);
+  for (const why of ['busy', 'behind', 'dialog', 'exited', 'limit', 'mute', 'no-recall', 'words']) assert.match(putText({ put: 'kept', why }), /。$/, why);
 });
 test('窗口刚读到它又动了：它自己停在上面的那个框收起；它帮手弹的、它一直在干活的，等那台再报。先打开哪个：在这里回得了的在前，只有框的垫底', () => {
   const live = (more) => ({ key: farRow().key, state: 'working', heard: NOW, at: NOW - 1_000, ...more }), after = (more, l) => { const r = onList(withLive(farRow(more), l)); return [r.dialog_since, needsOf(r, NOW).length, partOf(r, look)]; }, since = BOXED.dialog_since;

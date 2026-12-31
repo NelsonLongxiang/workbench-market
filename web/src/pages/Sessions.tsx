@@ -45,6 +45,7 @@ import type { FileAsked } from '../cordis-shell/conversation-host';
 import { createDesk, keptIn } from '../cordis-shell/seat-conversation/drafts';
 import { nameOf, type Choice } from '../choice-view';
 import { DONE } from '../closing-view';
+import { hurry, onSent } from '../courier';
 import { buildMachineCards, createMachineHistoryGate, MACHINE_HISTORY_MIN_INTERVAL_MS, type MachineHistoryPoint, type MachineStat } from '../machine-panel-view';
 import { goalBook } from '../goal-book';
 import { decideDraft, getMachinesHistory, sessionChannel, setSessionWatch } from '../node-session';
@@ -600,6 +601,10 @@ function Conversation({ row, me, aiming, onAim, host, renewed, onOpenHands, onHo
   const when = readsWhen(row), mode = when === 'both' ? how : when === 'turn' ? 'queue' : 'steer';
   useEffect(() => { conversation?.setSendMode(mode); }, [conversation, mode]);
   const onState = useCallback((on: () => void) => conversation?.state.subscribe(on) ?? (() => {}), [conversation]);
+  /** 它空下来了，还有他说的话没进去：马上去送。送过一句的和他刚说完一样，窗口马上再读，接着勤读一会儿 */
+  const unsent = useSyncExternalStore(onState, () => { const s = conversation?.state.getSnapshot(); return !!s?.sends && s.queuedItems.some((x) => x.mine && !x.lost && !x.kept); });
+  useEffect(() => { if (unsent) hurry(row.node, row.id); }, [unsent, row.node, row.id]);
+  useEffect(() => onSent((node, id) => { if (node === row.node && id === row.id) { saidAt.current = Date.now(); readAt.current = 0; } }), [row.node, row.id]);
   /** 那台把他从这里说的话当他本人说的（true），还是当代办的（false）；还没读到是 null。别的电脑上的窗口只认他本人说的 */
   const voice = useSyncExternalStore(onState, () => conversation?.state.getSnapshot().voice ?? null), says = row.can.includes('say') && !(slow && voice === false);
   /** 只能看的，题目写在窗口最上面 */

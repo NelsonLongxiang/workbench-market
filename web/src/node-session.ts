@@ -11,7 +11,7 @@ import { noRecallText, noStopText, tailOf, wordsIn, type NodeList, type NodeRow,
 import type { Placed } from './todo-view.ts';
 import { indexedReport } from '../../server/src/session-sources.ts';
 
-const LIST = '/api/node-sessions', MACHINES = '/api/node-sessions/machines', MESSAGES = '/api/node-sessions/messages', DRAFTS = '/api/node-sessions/drafts', WATCH = '/api/node-sessions/watch';
+const LIST = '/api/node-sessions', MACHINES = '/api/node-sessions/machines', MESSAGES = '/api/node-sessions/messages', DRAFTS = '/api/node-sessions/drafts', WATCH = '/api/node-sessions/watch', HELD = '/api/node-sessions/held';
 
 /** 节点不接、读不出来的几种，按它给的代号说清楚 */
 const REFUSED: Record<string, string> = {
@@ -29,8 +29,8 @@ const REFUSED: Record<string, string> = {
   'owner-voice-required': '只有市场属主本人亲手点才能操作目标，这句没有送过去。',
   'owner-deputy-not-open': '代办不能操作窗口会话，这句没有送过去。',
 };
-/** 去窗口里办的三样：说一句，停下这一轮，答它弹着的题（session-open.ts） */
-const WAYS = { say: ['这句没有送过去。', '要说话，去它自己的窗口里说。'], stop: ['没有停它。', '要停，去它自己的窗口里停。'], answer: ['没有答上。', '要答，去它自己的窗口里答。'] } as const;
+/** 去窗口里办的几样：说一句，把排着的一句送进去（held），停下这一轮，答它弹着的题（session-open.ts） */
+const WAYS = { say: ['这句没有送过去。', '要说话，去它自己的窗口里说。'], held: ['还没送进去。', '要说话，去它自己的窗口里说。'], stop: ['没有停它。', '要停，去它自己的窗口里停。'], answer: ['没有答上。', '要答，去它自己的窗口里答。'] } as const;
 /** 没动到别的电脑上的窗口，那台说的是为什么。除了最后一样，一个键都没按 */
 export const untouched = (why: unknown, way: keyof typeof WAYS = 'say'): string | undefined => {
   const [no, there] = WAYS[way];
@@ -267,7 +267,31 @@ export function sessionChannel(node: string, session: string, web = false, box =
       const p = problem(r.status, r.body, 'say');
       return { ok: false, code, text: p.text, unavailable: p.unavailable };
     },
+    async deliver(held: string, signal: AbortSignal, hand: SaidWith, waits?: Waits): Promise<SessionResult<Put>> {
+      const id = requestId(), { r, asked } = await insist(() => call(MESSAGES, signal, { node, session, action: 'deliver', said: held, request_id: id, ...hand }), signal, waits, lostIn);
+      if (asked && r.body?.code === 'browser-asks') return said(`${unasked(waits!)}这句还排着。`);
+      const put = putOf(r);
+      return put ? { ok: true, data: put } : problem(r.status, r.body, 'say');
+    },
   };
+}
+
+/** 从这个浏览器说的、还没进去的几句：一个会话一行，按说的先后，只有编号 */
+export interface Held { readonly node: string; readonly session: string; readonly said: readonly string[] }
+/** 送一句的结果（server/src/services/session-deliver.ts 的 deliver）：in 进去了，back 放回去照旧排着，gone 那台已经没有它了，twice 他自己说过了，unsure 说不准，kept 没送；why 是为什么 */
+export interface Put { readonly put: string; readonly why?: string }
+/** 不许问的：没登录、不是属主 */
+const barred = ({ status }: Sent): boolean => status === 401 || status === 403;
+/** 有没有要替他送的（courier.ts）。没问到是 null，不许问是 undefined */
+export async function getHeld(signal: AbortSignal): Promise<readonly Held[] | null | undefined> {
+  const r = await call(HELD, signal);
+  return r.status === 200 && Array.isArray(r.body?.held) ? (r.body.held as Held[]) : barred(r) ? undefined : null;
+}
+const putOf = ({ status, body }: Sent): Put | null => (status === 200 && typeof body?.put === 'string' ? { put: body.put, ...(typeof body.why === 'string' ? { why: body.why } : {}) } : null);
+/** 叫市场把排着的一句送进去：只报编号。没问到是 null；登录过期、不是属主了是 undefined */
+export async function deliverHeld(node: string, session: string, said: string, signal: AbortSignal): Promise<Put | null | undefined> {
+  const r = await call(MESSAGES, signal, { node, session, action: 'deliver', said, request_id: requestId() });
+  return putOf(r) ?? (['node_session_login_required', 'node_session_owner_required'].includes(codeOf(r.body)) ? undefined : null);
 }
 
 /** 智能体替他拟好、等他发的几句，和请他办的事，先放的在前。谁放的后面都接着汉字写：名字以字母、数字结尾的隔开一格 */

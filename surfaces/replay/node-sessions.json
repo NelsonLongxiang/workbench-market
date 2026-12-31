@@ -6,6 +6,7 @@
     "GET /api/node-sessions/machines",
     "GET /api/node-sessions/messages",
     "POST /api/node-sessions/messages",
+    "GET /api/node-sessions/held",
     "POST /api/node-sessions/images",
     "GET /api/node-sessions/drafts",
     "POST /api/node-sessions/drafts",
@@ -26,7 +27,8 @@
   ],
   "exempt": [
     { "route": "GET /api/node-sessions/drafts", "class": "invalid", "why": "在等他发的草稿一次全给，不读请求里的任何东西", "shown_by": "owner/drafts" },
-    { "route": "GET /api/node-sessions/machines", "class": "invalid", "why": "各台机器最近采样与走势一次全给，不读请求里的任何东西", "shown_by": "owner/machines" }
+    { "route": "GET /api/node-sessions/machines", "class": "invalid", "why": "各台机器最近采样与走势一次全给，不读请求里的任何东西", "shown_by": "owner/machines" },
+    { "route": "GET /api/node-sessions/held", "class": "invalid", "why": "该送的几句一次全给，不读请求里的任何东西", "shown_by": "owner/held" }
   ],
   "scenarios": [
     {
@@ -702,6 +704,97 @@
               "x-powered-by": "Express"
             },
             "body": { "ok": true, "delivered": "steered", "window": true, "replayed": false }
+          }
+        },
+        {
+          "id": "held-anonymous",
+          "route": "GET /api/node-sessions/held",
+          "class": "unauthorized",
+          "what": "没登录：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/held", "headers": { "x-forwarded-for": "192.0.2.99" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "held-staff",
+          "route": "GET /api/node-sessions/held",
+          "class": "unauthorized",
+          "what": "普通员工：403",
+          "request": { "method": "GET", "path": "/api/node-sessions/held", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "115", "etag": "W/\"73-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 403, "code": "node_session_owner_required", "error": "只有市场属主能看各节点的会话" }
+          }
+        },
+        {
+          "id": "held",
+          "route": "GET /api/node-sessions/held",
+          "class": "normal",
+          "what": "他排着的话有哪几句该送了：没从这个浏览器说过的，一句都没有",
+          "request": { "method": "GET", "path": "/api/node-sessions/held", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "21", "etag": "W/\"15-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "held": [] }
+          }
+        },
+        {
+          "id": "deliver-not-yours",
+          "route": "POST /api/node-sessions/messages",
+          "class": "unauthorized",
+          "what": "替他送一句，那一句不是他从市场说的：403，什么都不送",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] } },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/messages",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "claude-code:synthetic-1", "action": "deliver", "said": "replay-nobody-0001", "request_id": "replay-deliver-not-yours" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "107",
+              "etag": "W/\"6b-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": { "ok": false, "status": 403, "code": "session_deliver_not_yours", "error": "只送你本人从市场发出的话" }
+          }
+        },
+        {
+          "id": "deliver-not-window",
+          "route": "POST /api/node-sessions/messages",
+          "class": "invalid",
+          "what": "节点自己的会话排着的话，不用市场送：409",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] } },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/messages",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "action": "deliver", "said": "replay-window-0001", "request_id": "replay-deliver-not-window" }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "109",
+              "etag": "W/\"6d-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": { "ok": false, "status": 409, "code": "session_deliver_not_here", "error": "这个会话排着的话不用市场送" }
           }
         },
         {
