@@ -3,7 +3,7 @@
 /** 「一直做下去」的判断单测（web/src/session-goal.ts、goal-book.ts）：给不给、先替他填哪一句、对那台说哪几条命令、目标的原话从记录里哪读、在这个浏览器里记什么 */
 import assert from 'node:assert/strict';
 import { BOOK_MOST, goalBook, GOALS_KEY } from '../web/src/goal-book.ts';
-import { ASK_GOAL, canGoal, GOAL_MOST, GOAL_STOPS, goalAsked, goalChoices, goalIn, goalOwn, goalSaid, goalSteps, goalTold, goalWhole } from '../web/src/session-goal.ts';
+import { ASK_GOAL, canGoal, GOAL_MOST, GOAL_STOPS, goalAsked, goalChoices, goalIn, goalMost, goalOwn, goalSaid, goalSteps, goalTold, goalWhole } from '../web/src/session-goal.ts';
 
 let passed = 0, failed = 0;
 const test = (name, run) => { try { run(); passed++; console.log('✓', name); } catch (e) { failed++; console.log('✗', name); console.log(e); } };
@@ -90,6 +90,12 @@ test('说哪几条：他写的正好以 edit 开头，那台会当成改目标�
   assert.equal(goalSteps(null, 'Edit\n第二行', true)[0], `/goal 目标：Edit\n第二行\n${GOAL_STOPS}`);
   assert.equal(goalSteps(null, 'editor 换新版', false)[0], `/goal editor 换新版\n${GOAL_STOPS}`);
   assert.equal(goalSteps(goal('active'), 'edit the report', false)[0], `/goal edit edit the report\n${GOAL_STOPS}`);
+});
+test('最多写多少字：平常两千；改的那一句本来就更长的，能写到市场一次送得了的 8,000 字，连命令和后面固定接的那一句一个字也不超', () => {
+  assert.deepEqual([goalMost(''), goalMost(AIM), goalMost('核'.repeat(GOAL_MOST))], [GOAL_MOST, GOAL_MOST, GOAL_MOST]);
+  const most = goalMost('核'.repeat(GOAL_MOST + 1)), longest = (g, window, text) => Math.max(...goalSteps(g, text, window).map((x) => x.length));
+  assert.equal(longest(goal('active'), false, '核'.repeat(most)), 8_000);
+  for (const g of [null, goal('active'), goal('stopped', 'paused'), goal('stopped', 'round-limit', 20)]) for (const window of [false, true]) assert(longest(g, window, `edit ${'核'.repeat(most - 5)}`) <= 8_000, `${JSON.stringify(g)} ${window}`);
 });
 
 test('哪些是目标的命令：「/goal」「/目标」后面空着、隔着空白写着什么；像它的词、写在话中间的都不是', () => {

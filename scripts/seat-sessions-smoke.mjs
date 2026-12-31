@@ -117,7 +117,7 @@ const peer = createServer(async (req, res) => {
   if (url.pathname === '/__dsh_a2a/user/session' && url.searchParams.get('id') === session) {
     whileAnswering?.();
     const events = tellsAll ? everything.map((e) => ({ ...e, steps: 2 })) : [spoke(0, 'user', line), ...(url.searchParams.has('before') ? [] : assignmentExchange)];
-    return json(res, 200, { ok: true, id: session, format: url.searchParams.get('format'), events, now: { state: 'working', since: 1 }, secret: token });
+    return json(res, 200, { ok: true, id: session, format: url.searchParams.get('format'), events, now: { state: 'working', since: 1, goal: { id: 'goal-1', objective: '合成目标：三层货架' } }, secret: token });
   }
   if (url.pathname === '/__dsh_a2a/user/session/prompt' && body?.id === session) {
     if (drop) { req.socket.destroy(); return; }

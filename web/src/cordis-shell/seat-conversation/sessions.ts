@@ -296,6 +296,8 @@ export function createSeatSessions<Scope>(options: {
   let ruled: { readonly at: number; readonly was: GoalNow | null | undefined } | null = null;
   /** 正在写目标；另外去取来的目标原话，几时可以再去取 */
   let aiming = false, sought: GoalSaid | undefined, seekAt = 0;
+  /** 最新一页上那台自己写着的目标原话（0.8.49 起），是哪一个目标的 */
+  let stated: (GoalSaid & { readonly id?: string }) | undefined;
 
   const snapshot = store<SeatSnapshot>({
     sessionId, pendingSubmissions: [], running: false, subagent: null, removed: false,
@@ -306,11 +308,13 @@ export function createSeatSessions<Scope>(options: {
   });
   const patch = (change: Partial<SeatSnapshot>) => snapshot.set({ ...snapshot.getSnapshot(), ...change });
 
-  /** 读一页，只要 upTo 之前的；这一段里没有能看的就接着往前，最多连读几段 */
+  /** 读一页，只要 upTo 之前的；这一段里没有能看的就接着往前，最多连读几段。只写在最新一页上的（它此刻怎样、还排着哪几句、记录换过没有）照样带着 */
   async function read(ask: PageAsk, upTo = Infinity): Promise<ConversationPage> {
+    let top: ConversationPage | undefined;
     for (let left = 4; ; left--) {
       const page = await datasource.readPage(ask, abort.signal), events = page.events.filter((e) => e.seq < upTo);
-      if (events.length || page.problem || page.next === undefined || !left) return { ...page, events };
+      top ??= page;
+      if (events.length || page.problem || page.next === undefined || !left) return { ...top, ...page, next: page.next, events };
       ask = { ...ask, before: page.next, after: undefined };
     }
   }
@@ -320,7 +324,7 @@ export function createSeatSessions<Scope>(options: {
     for (let left = options.slow ? 0 : 4; left && page.events.length && page.next !== undefined && (!opened(page.events) || (standing?.stopped && unanswered(page.events) === null)); left--) {
       const older = await read({ before: page.next, limit: PAGE }, page.events[0].seq);
       if (older.problem) break;
-      page = { events: [...older.events, ...page.events], next: older.next };
+      page = { ...page, events: [...older.events, ...page.events], next: older.next };
     }
     return page;
   }
@@ -335,16 +339,23 @@ export function createSeatSessions<Scope>(options: {
     const still = !standing || standing.stopped || standing.asked < halted;
     return !(standing?.typed && snapshot.getSnapshot().canRecall) && still && (halted || (heldUp && Date.now() - heldUp >= 10_000)) ? activeQueuedCount() : 0;
   };
-  /** 目标的原话：记录里最近写的一次，和在这里刚立、刚改的那一份，认后来的。什么都还没读到的不说。清单还没跟上的，不知道现在是哪一个目标 */
+  /** 清单是后来问的，上面已经是另一个目标：手上这一页写的旧了 */
+  const swapped = (): boolean => !!stated?.id && !!standing?.goalId && stated.id !== standing.goalId && standing.asked > lastReadBegan;
+  /** 目标的原话。那台自己写着的，照它的写，做完了的也先备着：写目标的那一块一打开就填好；太长只给了开头的，问来的全文对得上，就用全文。说不出来的旧版：记录里最近写的一次，和在这里刚立、刚改的那一份，
+   *  认后来的。什么都还没读到的不说。清单还没跟上的，不知道现在是哪一个目标 */
   const aimNow = (): GoalSaid | null => {
-    const read = goalSaid(held);
-    return (asked && options.goals?.best(sought && sought.seq >= (read?.seq ?? 0) ? sought : read, held.at(-1)?.seq, ruled ? undefined : standing?.goalId)) || null;
+    if (!asked || swapped()) return null;
+    if (stated && !stated.cut) return stated;
+    const read = goalSaid(held), known = options.goals?.best(sought && sought.seq >= (read?.seq ?? 0) ? sought : read, held.at(-1)?.seq, ruled ? undefined : standing?.goalId) ?? null;
+    return !stated || (known && !known.cut && known.text.startsWith(stated.text)) ? known : stated;
   };
   /** 目标的命令办成了：原话跟着变（text；null 是撤掉了，没动它的不给），那台的答复写在目标那一行，等清单跟上。
    *  办的工夫里那台可能照旧的那句又开了一轮，读到最新的一件再记一次，从那里算起 */
   const rule = async (text: string | null | undefined, words: string | null, was: GoalNow | null | undefined): Promise<void> => {
     const keep = () => { if (text === null) options.goals?.drop(); else if (text !== undefined) options.goals?.keep(text, held.at(-1)?.seq ?? -1); };
     keep();
+    // 手上这一页写的是改以前的
+    if (text !== undefined) stated = undefined;
     // 办的时候他换了一个会话看：记下来就行
     if (disposed) return;
     ruled = { at: Date.now(), was };
@@ -357,7 +368,7 @@ export function createSeatSessions<Scope>(options: {
     const entries = drawEvents(held, { more: next !== undefined, ends, sentAs, sentImages: eventImagePreviews, since }), end = entries.at(-2)?.event;
     const left = standing?.stopped && end?.type === LEFT ? end.seq : null;
     const was = snapshot.getSnapshot(), at = tucked(), long = (was.long || (at > 0 && held[at].type === 'assistant/message' && !standing?.running)) && older() && !opened(held, next !== undefined, since), parked = parkedNow();
-    const goal = standing?.goal !== undefined ? standing.goal : standing?.stopped && goalOpen(held) ? UNFINISHED : null, aim = goal?.edit || aiming || ruled ? aimNow() : null;
+    const goal = standing?.goal !== undefined ? standing.goal : standing?.stopped && goalOpen(held) ? UNFINISHED : null, aim = goal?.edit || aiming || ruled || stated ? aimNow() : null;
     if (was.left !== left || was.long !== long || !same(was.goal, goal) || !same(was.aim, aim) || was.parked !== parked) patch({ left, long, goal, aim, parked });
     const task = options.onTask && taskOf(held);
     if (task?.seq !== wrote?.seq || task?.offer !== wrote?.offer) options.onTask?.(wrote = task);
@@ -556,7 +567,7 @@ export function createSeatSessions<Scope>(options: {
    *  DSH 的写在宿主插的那几条里，要翻普通的页，写目标的那一块自己会去问；别的电脑上的窗口写在他说的头一句里，只翻两边说的话 */
   async function seekAim(): Promise<void> {
     const { goal, aim } = snapshot.getSnapshot(), mine = epoch;
-    if (!asked || !(goal?.edit || (aiming && options.slow)) || Date.now() < seekAt) return;
+    if (!asked || stated || !(goal?.edit || (aiming && options.slow)) || Date.now() < seekAt) return;
     seekAt = Infinity;
     /** 没读成、这个窗口已经换了记录的是 null */
     const look = async (ask: PageAsk): Promise<ConversationPage | null> => {
@@ -620,7 +631,10 @@ export function createSeatSessions<Scope>(options: {
     asked = turn;
     lastReadBegan = began;
     if (after === undefined) wholeAt = Date.now();
-    const { voice = null } = page;
+    const { voice = null, now } = page;
+    stated = now?.goal && { id: now.goal.id, text: now.goal.objective, seq: -1, told: true, ...(now.goal.cut ? { cut: true } as const : {}) };
+    // 那台自己说得出来，这个浏览器里就不另外记着
+    if (stated && !stated.cut) options.goals?.drop();
     if (!fresh) {
       page = await toOpening(page);
       if (disposed || mine !== generation) return;
@@ -1044,7 +1058,7 @@ export function createSeatSessions<Scope>(options: {
     note(words: string): void { if (!disposed) { receiptFor = null; patch({ receipt: words, goalReceipt: false }); } },
     setChoice(choice: Choice | null): void { if (!disposed) patch({ choice }); },
     /** 他点开、收起了写目标的那一块：目标的原话要拿给他改 */
-    setAiming(on: boolean): void { if (!disposed) { aiming = on; draw(); void seekAim(); } },
+    setAiming(on: boolean): void { if (!disposed) { aiming = on; draw(); void (on && stated ? refresh(true) : seekAim()); } },
     /** 目标在那一块里立上了、改好了、撤掉了，照 rule 写；was 是点的时候 getSnapshot 里的 goal */
     aimed: rule,
     /** 打开那一块时问来的：那台说，它现在的目标写的就是这一句。是哪一个目标的，画的时候照清单记上 */
@@ -1068,9 +1082,9 @@ export function createSeatSessions<Scope>(options: {
       if (now.sends && receiptFor && waiting.get(receiptFor)?.placement === 'queued') { receiptFor = null; patch({ receipt: null, goalReceipt: false }); }
       finish();
       draw();
-      // 停在半路的，马上再读一遍：可能它的答话刚写完，还没读到
+      // 停在半路的，马上再读一遍：可能它的答话刚写完，还没读到。在别处换了一个目标的也再读
       const last = held.at(-1);
-      if (last && now.stopped && !ends.has(last.seq)) void refresh(true);
+      if (swapped() || (last && now.stopped && !ends.has(last.seq))) void refresh(true);
     },
     dispose(): void {
       if (disposed) return;

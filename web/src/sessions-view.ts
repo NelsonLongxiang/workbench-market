@@ -447,6 +447,8 @@ const HELD = new Map([
 ]);
 /** 排着的话进不了它的窗口：卡在哪（at）、他去做什么（go）；做完话自己会进去。它只是在忙的、不认得的，没有 */
 export const heldIn = (why: unknown): { readonly at: string; readonly go: string } | undefined => { const [at, go] = HELD.get(String(why)) ?? []; return at && go ? { at, go } : undefined; };
+/** 它空下来了，排着的这一句还卡着：那台此刻怎么说的。只说它在忙的、没说的，不算卡着，马上去送；没送进去的（lost）、市场不替他送的（kept）另有写法 */
+export const barredBy = ({ why, lost, kept }: { readonly why?: string; readonly lost?: string; readonly kept?: string }): string | undefined => (lost || kept || why === 'busy' ? undefined : why);
 /** 排着的那几句自己写着为什么没进去：没有输入框的窗口写在下面（heldText），市场替它送的写在每一句旁边 */
 export const tellsHeld = (r: Row): boolean => unsent(r) || sends(r);
 const LOST_WHY = new Map([
