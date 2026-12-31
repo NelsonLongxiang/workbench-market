@@ -6,6 +6,7 @@ import { actionResult, call, notWoken, ownProblem, pageOf, pageQuery, requestId,
 import { noImages, uploadSessionImage, type UploadedSessionImage } from './session-images.ts';
 import type { MachineHistoryPoint, MachineStat } from './machine-panel-view.ts';
 import type { SessionChannel, Waits } from './cordis-shell/conversation-datasource.ts';
+import type { Timers } from './schedule-view.ts';
 import { goalAsked } from './session-goal.ts';
 import { heldIn, noRecallText, noStopText, tailOf, wordsIn, type NodeList, type NodeRow, type SessionRow, type SessionWatch, type Tail } from './sessions-view.ts';
 import type { Placed } from './todo-view.ts';
@@ -110,6 +111,14 @@ export async function getMachinesHistory(signal?: AbortSignal): Promise<SessionR
   const r = await call(MACHINES, signal ?? new AbortController().signal);
   if (r.status !== 200 || !Array.isArray(r.body?.machines)) return problem(r.status, r.body);
   return { ok: true, data: { machines: r.body.machines as MachineStat[], history: (r.body.history ?? {}) as Record<string, MachineHistoryPoint[]>, now: typeof r.body.now === 'number' ? r.body.now : Date.now() } };
+}
+
+/** 一台上设了哪些定时。那台没装的、版本不对的，和这一次没读成的，各写各的 */
+const NO_TIMERS = new Map([['absent', '那台没装定时。'], ['version', '那台的定时版本不对，读不出来。']]);
+export async function getSchedules(node: string, signal: AbortSignal): Promise<SessionResult<Timers>> {
+  const r = await call(`${LIST}/schedules?${new URLSearchParams({ node })}`, signal), code = codeOf(r.body);
+  if (r.status === 200 && Array.isArray(r.body?.schedules)) return { ok: true, data: r.body as unknown as Timers };
+  return code === 'no-schedules' ? said(NO_TIMERS.get(String(r.body?.why)) ?? '那台现在读不到定时。', true) : code === 'schedules-failed' ? said('那台没读成，过一会儿再看。') : problem(r.status, r.body);
 }
 
 async function read(node: string, session: string, ask: PageAsk, signal: AbortSignal): Promise<SessionResult<SessionPage>> {

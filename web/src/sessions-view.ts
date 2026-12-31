@@ -948,10 +948,10 @@ export function taskOf(events: readonly SessionEvent[]): TaskSaid | undefined {
   }
   return undefined;
 }
-/** 几点写的，和它那条回复下面的写法一样：当天的只写几点，早些的带上哪天 */
+/** 几点写的：当天的只写几点，早些的带上哪天，隔了半年以上的才写哪年 */
 export function clockOf(at: number, now = Date.now()): string {
-  const [d, n] = [at, now].map((t) => new Date(t)), two = (x: number) => String(x).padStart(2, '0'), year = d.getFullYear() === n.getFullYear();
-  const day = year && d.getMonth() === n.getMonth() && d.getDate() === n.getDate() ? '' : `${year ? '' : `${d.getFullYear()}年`}${d.getMonth() + 1}月${d.getDate()}日 `;
+  const d = new Date(at), two = (x: number) => String(x).padStart(2, '0'), year = Math.abs(at - now) > 183 * 86_400_000 ? `${d.getFullYear()}年` : '';
+  const day = d.toDateString() === new Date(now).toDateString() ? '' : `${year}${d.getMonth() + 1}月${d.getDate()}日 `;
   return `${day}${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 const CHANGE = '把当前任务改成：';

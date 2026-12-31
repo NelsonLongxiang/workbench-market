@@ -32,6 +32,7 @@ import ResetSession from '../components/ResetSession';
 import SessionLine from '../components/SessionLine';
 import SessionOrigin, { HarnessLabel, HarnessPicked } from '../components/SessionOrigin';
 import MachinePanel, { MachinePanelButton } from './sessions/MachinePanel';
+import SchedulePanel, { ScheduleButton } from './sessions/SchedulePanel';
 import SessionReportDrawer from './sessions/SessionReportDrawer';
 import RelTime, { agoText } from '../components/RelTime';
 import Sign, { Count } from '../components/Sign';
@@ -65,6 +66,7 @@ import { letAskGo } from '../todo-send';
 import { seekingText, type Todo } from '../todo-view';
 import { doneWithUndo } from '../undo-message';
 import { useRepeat } from '../use-repeat';
+import { useTimers } from '../use-schedules';
 import { useSessions, type Drafts } from '../use-sessions';
 import { unseenIn } from '../unseen';
 
@@ -108,6 +110,8 @@ export default function Sessions() {
   /** 右边打开着的文件，是哪个会话的；换一个会话就收起来。hold：对话就要变宽变窄了，眼前那一句留在原处 */
   const [file, setFile] = useState<(FileOpened & { row: string }) | null>(null), hold = useRef<() => void>(() => {});
   const [machinesOpen, setMachinesOpen] = useState(false);
+  /** 各台机器的定时：清单摆好了再去读，不和它抢；从全景点「去看」来的，一来就开着 */
+  const timers = useTimers(clear ? lists : null), [timersOpen, setTimersOpen] = useState(() => params.has('timers'));
   const [machineHistory, setMachineHistory] = useState<{ machines: MachineStat[]; history: Record<string, MachineHistoryPoint[]> }>({ machines: [], history: {} });
   const [machinesLoading, setMachinesLoading] = useState(false);
   const loadMachinesHistory = useCallback(async () => {
@@ -141,8 +145,10 @@ export default function Sessions() {
     () => buildMachineCards(lists ?? [], rows, machineHistory.machines, machineHistory.history),
     [lists, rows, machineHistory],
   );
+  const toggleTimers = () => { hold.current(); setMachinesOpen(false); setFile(null); setTimersOpen(!timersOpen); };
   const toggleMachines = useCallback(() => {
     hold.current();
+    setTimersOpen(false);
     setMachinesOpen((was) => {
       const next = !was;
       if (next) setFile(null);
@@ -150,7 +156,7 @@ export default function Sessions() {
     });
   }, []);
   const openFile = useCallback((r: Row, asked: FileAsked) => {
-    setMachinesOpen(false);
+    setMachinesOpen(false); setTimersOpen(false);
     setFile((was) => ({ row: r.key, asked, n: (was?.n ?? 0) + 1 }));
   }, []);
   useEffect(() => { setFile((f) => (f?.row === row?.key ? f : null)); }, [row?.key]);
@@ -236,12 +242,13 @@ export default function Sessions() {
     : seeking > 0 ? <span role="status" data-testid="sessions-seeking">{seekingText(seeking)}</span> : rows.length && clear ? `${rows.length} 个会话都空着` : '各台机器上的会话：看它最近做了什么，直接说一句。'}
     extra={lists && !problem?.unavailable && <>
       <MachinePanelButton cards={machineCards} open={machinesOpen} onToggle={toggleMachines} />
+      <ScheduleButton timers={timers} marks={marks} open={timersOpen} onToggle={toggleTimers} />
       <SessionReportDrawer lists={lists} refresh={again} />
       {lists.some((l) => l.node.paired && l.node.voice) && <Button type="primary" disabled={opening} onClick={() => { setUndo(null); setParams({ new: '1', ...here }, { replace: true }); }} data-testid="session-new">开一个新会话</Button>}
     </>}>
     {problem && <Alert showIcon type="warning" message={problem.text} data-testid="sessions-problem" />}
     <LostPicks rows={rows} />
-    {!problem?.unavailable && <div className="wm-ss-two" data-place={file || machinesOpen ? '' : undefined}>
+    {!problem?.unavailable && <div className="wm-ss-two" data-place={file || machinesOpen || timersOpen ? '' : undefined}>
       <section className="wm-box" aria-label="会话清单" ref={list}><List lists={lists} rows={rows} look={look} sift={sift} onSift={setSift} reading={reading} clear={clear} picked={row?.key} onPick={pick} onAllSeen={allSeen} undone={undo?.text} onUndo={unsee} /></section>
       <section className="wm-box" aria-label="这个会话" data-testid="session-window">
         {opening ? lists && (me || !reading) ? <OpenSession lists={lists} me={me} onOpened={land} onBack={() => setParams(here ?? {}, { replace: true })} /> : <Skeleton active className="wm-ss-pad" />
@@ -258,6 +265,7 @@ export default function Sessions() {
       </section>
       {!opening && row && file?.row === row.key && <FilePane node={row.node} session={row.id} folder={row.folder} file={file} onOpen={openHands} hold={() => hold.current()} onClose={() => { hold.current(); setFile(null); }} />}
       {machinesOpen && <MachinePanel cards={machineCards} pickedSessionKey={row?.key} loading={machinesLoading} onPickSession={(r) => pick(r)} onRefresh={() => { nodesAgain(); requestMachinesHistory(true); }} onClose={() => { hold.current(); setMachinesOpen(false); }} />}
+      {timersOpen && <SchedulePanel timers={timers} marks={marks} change={change} picked={row && `${row.node} ${row.id}`} opens={(node, session) => { const r = rows.find((x) => x.node === node && x.id === session); return r && (() => pick(r)); }} onClose={toggleTimers} />}
     </div>}
     {handsOf && <OpenHands {...handsOf} onClose={(done) => { setHandsOf(null); if (done && handsOf.what === 'reset' && row) openReset(row); }} />}
     {resets.map(({ row: was, n }) => {

@@ -261,6 +261,7 @@
       "GET /api/node-sessions  -> node-session.list  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/held  -> node-session.held  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/machines  -> node-session.machines  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "GET /api/node-sessions/schedules  -> node-session.schedules  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/messages  -> node-session.read  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/messages  -> node-session.write  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/images  -> node-session.image-upload  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
@@ -906,6 +907,13 @@
           "owner"
         ],
         "why": "各台机器的 CPU、内存与 DSH 服务水位和会话清单属同一属主面，只给属主本人看"
+      },
+      {
+        "action": "node-session.schedules",
+        "only": [
+          "owner"
+        ],
+        "why": "各台机器上设了哪些定时只给属主本人看：标题、送进哪个会话，写的都是各处的业务"
       },
       {
         "action": "node-session.read",
