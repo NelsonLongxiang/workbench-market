@@ -1024,6 +1024,7 @@ body .ant-badge .ant-badge-count { background: var(--wm-color-warning-bg); color
 .wm-talk:hover { color: var(--wm-color-text); }
 .wm-talk:focus-visible { outline: 3px solid var(--wm-color-focus); outline-offset: -3px; }
 .wm-talk-who { display: flex; align-items: baseline; gap: var(--wm-space-2); min-width: 0; }
+.wm-talk-who:has(> .wm-harness) { align-items: center; }
 .wm-talk-who b, .wm-talk-said { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wm-talk-who > span:not(.wm-ss-sign, .wm-session-identity), .wm-talk-at { flex: none; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); white-space: nowrap; }
 .wm-talk-session .wm-session-identity { --wm-mark-size: 24px; width: 100%; }
@@ -1888,8 +1889,11 @@ button.wm-ss-row { cursor: pointer; }
   .wm-ss-acts { grid-area: 1 / 4 / 2 / 6; }
   .wm-ss-head > .wm-ss-n { grid-area: 2 / 5; }
 }
-/* 窄双栏：按钮和字都收紧，「停下这一轮」只写「停下」。 */
+/* 窄双栏：按钮和字都收紧，「停下这一轮」只写「停下」。页头那几个按钮不摆图标，和几张小卡还排得成一行，不占下面的地方 */
 @media (min-width: 992px) and (max-width: 1199px) {
+  .wm-ss > .wm-top > .wm-top-actions { gap: var(--wm-space-1); }
+  .wm-ss .wm-top-actions > .ant-btn { padding-inline: 6px; }
+  .wm-ss .wm-top-actions > .ant-btn > .ant-btn-icon { display: none; }
   .wm-ss-find { --wm-mark-size: 14px; font-size: var(--wm-font-size-caption); }
   .wm-ss-head { padding: var(--wm-space-1) var(--wm-space-2); }
   .wm-ss-head .wm-session-identity { --wm-mark-size: 28px; }
@@ -2064,6 +2068,15 @@ button.wm-ss-row { cursor: pointer; }
 .wm-mp-empty { padding: var(--wm-space-4); color: var(--wm-color-text); font-size: var(--wm-font-size-body-sm); }
 .wm-mp-empty p { margin: 0 0 var(--wm-space-2); }
 .wm-mp-muted { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+/* 会话页「定时」：同一格停靠面板，里头一条一张卡，和左边清单同一套（pages/sessions/SchedulePanel.tsx） */
+.wm-mp > .wm-ss-scroll > section > p { margin: 0; padding: var(--wm-space-1) var(--wm-space-3); }
+.wm-tm-row { display: flex; align-items: center; gap: var(--wm-space-2); }
+.wm-tm-row > .wm-ss-row { flex: 1; min-width: 0; padding-block: 6px; gap: 2px; }
+.wm-tm-row > .ant-btn { flex: none; min-height: 32px; margin-right: 10px; }
+.wm-tm-name { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--wm-space-2); }
+.wm-tm-name b { min-width: 0; overflow-wrap: anywhere; font-weight: var(--wm-font-weight-body-strong); }
+.wm-tm-name .wm-ss-sign { flex: none; }
+.wm-tm-when { -webkit-line-clamp: none; }
 .wm-mp-overview { flex: none; max-height: 148px; overflow-y: auto; border-bottom: 1px solid var(--wm-color-border); background: var(--wm-color-table-header-bg); }
 .wm-mp-overview ul { list-style: none; margin: 0; padding: var(--wm-space-1); display: flex; flex-direction: column; gap: 2px; }
 .wm-mp-ov-row { width: 100%; min-height: 36px; display: flex; align-items: center; gap: var(--wm-space-2); padding: 4px var(--wm-space-2); border: 1px solid transparent; border-radius: var(--wm-radius-md); background: transparent; color: var(--wm-color-text); text-align: left; font: inherit; cursor: pointer; }

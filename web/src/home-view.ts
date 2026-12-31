@@ -2,8 +2,8 @@
  *  数据只有市场自己的「关注」：总结句、等你拍板的件数与卡片说法。原来的「在走的线」表（生命周期的对象 × 阶段）
  *  随生命周期全景一起清退（属主 2026-12-21），行、格子、点格筛选这些函数一并删掉。 */
 
-/** 各台机器上的会话，几个数：news 说完了他还没看的，done 别的会话替他答了、他还没看过的，older 早先没答、收成一行的，missed 有几台机器没读到。连有几台都还不知道的：busy 还在读，down 没读成 */
-export interface Talks { news: number; done?: number; older?: number; missed: number; busy?: boolean; down?: boolean; /** 还有几个会话没看清停在哪 */ seeking?: number }
+/** 各台机器上的会话，几个数：news 说完了他还没看的，done 别的会话替他答了、他还没看过的，timers 要看一眼的定时，older 早先没答、收成一行的，missed 有几台机器没读到。连有几台都还不知道的：busy 还在读，down 没读成 */
+export interface Talks { news: number; done?: number; timers?: number; older?: number; missed: number; busy?: boolean; down?: boolean; /** 还有几个会话没看清停在哪 */ seeking?: number }
 /** 总结句：只数能当场办的；可以代办的、要到别处处理的、停太久的、已折叠的陈旧 SOP 运行另说一句。市场属主接通了节点的，那一句是 web/src/todo-view.ts 的 todoLine */
 export function decideLine(now: number, elsewhere: number, proxy = 0, stuck = 0, stale = 0): string {
   const parts = [

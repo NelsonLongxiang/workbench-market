@@ -4,6 +4,7 @@
   "routes": [
     "GET /api/node-sessions",
     "GET /api/node-sessions/machines",
+    "GET /api/node-sessions/schedules",
     "GET /api/node-sessions/messages",
     "POST /api/node-sessions/messages",
     "GET /api/node-sessions/held",
@@ -514,6 +515,71 @@
           }
         },
         {
+          "id": "schedules-anonymous",
+          "route": "GET /api/node-sessions/schedules",
+          "class": "unauthorized",
+          "what": "没登录看不到那台的定时：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/schedules?node=peer_f6d0", "headers": { "x-forwarded-for": "192.0.2.99" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "schedules-staff",
+          "route": "GET /api/node-sessions/schedules",
+          "class": "unauthorized",
+          "what": "普通员工看不到：403",
+          "request": { "method": "GET", "path": "/api/node-sessions/schedules?node=peer_f6d0", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "115", "etag": "W/\"73-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 403, "code": "node_session_owner_required", "error": "只有市场属主能看各节点的会话" }
+          }
+        },
+        {
+          "id": "schedules-admin-token",
+          "route": "GET /api/node-sessions/schedules",
+          "class": "unauthorized",
+          "what": "管理口令不是属主本人：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/schedules?node=peer_f6d0", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "schedules-bad-node",
+          "route": "GET /api/node-sessions/schedules",
+          "class": "invalid",
+          "what": "节点编号写法不对：400",
+          "request": { "method": "GET", "path": "/api/node-sessions/schedules?node=synthetic", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "51", "etag": "W/\"33-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node 写法不对", "code": "node_invalid" }
+          }
+        },
+        {
+          "id": "schedules-shut",
+          "route": "GET /api/node-sessions/schedules",
+          "class": "invalid",
+          "what": "那台还没配过他本人的话：409，不拿看会话的那一份去问",
+          "request": { "method": "GET", "path": "/api/node-sessions/schedules?node=peer_f6d0", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "125", "etag": "W/\"7d-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 409, "code": "owner_voice_refused", "error": "这台现在不认你本人的话，看不到它的定时。" }
+          }
+        },
+        {
           "id": "voice-anonymous",
           "route": "POST /api/node-sessions/pair",
           "class": "unauthorized",
@@ -630,6 +696,48 @@
               ],
               "next": 10,
               "voice": true
+            }
+          }
+        },
+        {
+          "id": "schedules",
+          "route": "GET /api/node-sessions/schedules",
+          "class": "normal",
+          "what": "那台上的定时：在用的、停着的，标题、多久一次、送进哪个会话；没有要说的那段话",
+          "request": { "method": "GET", "path": "/api/node-sessions/schedules?node=peer_f6d0", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "685", "etag": "W/\"2ad-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "now": 1893456000000,
+              "total": 2,
+              "schedules": [
+                {
+                  "id": "schedule-synthetic-1",
+                  "title": "replay synthetic daily",
+                  "status": "active",
+                  "rule": { "kind": "daily", "time": "09:00:00", "zone": "Asia/Shanghai" },
+                  "target": "session",
+                  "next_at": 1893459600000,
+                  "last_at": 1893373203000,
+                  "last_due": 1893373200000,
+                  "updated_at": 1893373203000,
+                  "session": "session-99887766-0000-4000-8000-aabbccddeeff",
+                  "session_name": "replay synthetic session"
+                },
+                {
+                  "id": "schedule-synthetic-2",
+                  "title": "replay synthetic paused",
+                  "status": "paused",
+                  "rule": { "kind": "every", "seconds": 3600 },
+                  "target": "session",
+                  "updated_at": 1893373203000,
+                  "session": "session-99887766-0000-4000-8000-aabbccddeeff",
+                  "session_name": "replay synthetic session"
+                }
+              ]
             }
           }
         },

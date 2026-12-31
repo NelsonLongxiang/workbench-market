@@ -12,6 +12,7 @@ import FilterTiles, { type Tile } from '../components/FilterTiles';
 import WmPage from '../components/WmPage';
 import DecisionCard from '../components/DecisionCard';
 import HomeTalks, { HomeAnswered } from '../components/HomeTalks';
+import HomeTimers from '../components/HomeTimers';
 import { LostPicks } from '../components/QuestionCard';
 import TodoList from '../components/TodoList';
 import ContinueWith, { useRecent } from '../components/Recent';
@@ -20,8 +21,10 @@ import { ATTENTION_CHANGED, attentionChanged, getAttention, getAuthMe, lastAtten
 import { PARTIAL_ATTENTION_EMPTY, SEAT_ASKS_MORE, STALE_UNASSIGNED_SOP_DAYS, answerChoices, attentionReadState, groupCards, isMine, splitElsewhereStale, stuckTotal, type AttentionItem } from '../attention-view';
 import { greeting, decideLine, decideFailed, DECIDE_DOWN, DECIDE_DOWN_SHORT, DECIDE_SIGNED_OUT, type Talks } from '../home-view';
 import { pageShown } from '../page-stalls';
+import { noticesOf } from '../schedule-view';
 import { noteReplied, parts, placesOf, stillAsked, withSeen } from '../sessions-view';
 import { decideTodos, handledOf, inOrder, olderCount, todoLine } from '../todo-view';
+import { useTimers } from '../use-schedules';
 import { useSessions } from '../use-sessions';
 
 /** 全景每一类只列最急的几条，其余到「等你拍板」看全部；说完了他还没看的会话最多几行 */
@@ -78,6 +81,8 @@ export default function Home() {
 
   // 会话：钉住的在这里不另算一类，照样按在等他、说完了没看过分
   const { lists, problem, rows, todos, older, marks, change, settled, seeking, again, draftsAgain } = useSessions(owner === true);
+  /** 各台机器的定时，该跑没跑的、刚被停下的 */
+  const timers = useTimers(lists), ticks = noticesOf(timers.all ?? [], marks.seen);
   const look = { marks: { ...marks, pins: [] } }, mine = rows.map((r) => stillAsked(r, look)), done = handledOf(mine);
   /** 别的会话替他答了的，自成一段：同一个会话不在「说完了你还没看」里再摆一遍 */
   const news = parts(mine, look).find((g) => g.part === 'unread')?.rows.filter((r) => !r.handled) ?? [];
@@ -86,7 +91,7 @@ export default function Home() {
   /** 读到了，可那台还说不出有没有配对在等他点的：不当成没有 */
   const mute = (lists ?? []).filter((l) => l.node.paired && l.sessions && !l.problem && !l.clicks);
   /** 一台都没登记、一台都没接通，或者轮不到他看的：没有「要你动手」这张单子，还是「等你拍板」。连有几台都还没问到的，照实说还在读 */
-  const talks: Talks | undefined = todos ? { news: news.length, done: done.length, older: olderCount(older), missed: missed.length, seeking } : owner && !lists && !problem?.unavailable ? { news: 0, missed: 0, ...(problem ? { down: true } : { busy: true }) } : undefined;
+  const talks: Talks | undefined = todos ? { news: news.length, done: done.length, timers: ticks.length, older: olderCount(older), missed: missed.length, seeking } : owner && !lists && !problem?.unavailable ? { news: 0, missed: 0, ...(problem ? { down: true } : { busy: true }) } : undefined;
 
   // 总结句、汇总格和卡片用同一份分组：能当场办的才算「等你拍板」
   const choices = (x: AttentionItem) => answerChoices(admin, x), { now, proxy, stuck, elsewhere } = groupCards(attention, choices);
@@ -113,10 +118,10 @@ export default function Home() {
     ? <Link to={to} className="wm-more-link" data-testid={`home-more-${g}`}>还有 {n - PREVIEW} 条，到「等你拍板」看全部 →</Link> : null;
 
   /** 该读的都读到了。会话要都看清了、或者等够了才摆：这里的按钮点了就发出去，不能刚摆上又往下挪 */
-  const ready = attLoaded && (owner === false || (owner === true && settled));
+  const ready = attLoaded && (owner === false || (owner === true && settled && timers.settled));
   useEffect(() => { if (ready) pageShown('home'); }, [ready]);
   /** 等你拍板的一件也没有，这一块就不摆；会话也没有，首屏给「接着用」 */
-  const decides = attDown || attFailed || signedOut || attention.length > 0, idle = !decides && !hands?.length && !older.length && !news.length && !done.length;
+  const decides = attDown || attFailed || signedOut || attention.length > 0, idle = !decides && !hands?.length && !older.length && !news.length && !done.length && !ticks.length;
   /** 「关注」读不到、只读到一部分时，单子上还有的照说有几件 */
   const known = hands?.length ? todoLine(hands.length, talks!) : '';
   const summary = !ready ? null : signedOut ? DECIDE_SIGNED_OUT : attDown ? known + DECIDE_DOWN_SHORT : attFailed ? known + decideFailed(lastAttentionOkAt())
@@ -173,7 +178,8 @@ export default function Home() {
           </details>}</>}
           <HomeAnswered items={done} change={change} />
           <HomeTalks rows={news} max={NEWS} />
-          <ContinueWith items={recent} beside={attention.length > 0 || signedOut || !!hands?.length || older.length > 0 || news.length > 0 || done.length > 0} />
+          <HomeTimers items={ticks} change={change} />
+          <ContinueWith items={recent} beside={attention.length > 0 || signedOut || !!hands?.length || older.length > 0 || news.length > 0 || done.length > 0 || ticks.length > 0} />
         </>}
       {ready && recent !== null && missed.length > 0 && <Typography.Paragraph type="secondary" className="wm-caption wm-talks-missed" data-testid="home-talks-missed">
         {missed.map((l) => placesOf(lists!).get(l.node.id)!.where).join('、')} 的会话这会儿没读到{missed.some((l) => l.sessions) ? '，上面列的是上次读到的' : ''}。</Typography.Paragraph>}

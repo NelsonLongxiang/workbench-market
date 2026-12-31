@@ -98,10 +98,10 @@ const NOT_TYPED = ['off', 'window', 'exited', 'dialog', 'draft', 'view', 'closed
 /** 别的电脑上的会话，现在插不了话、停不下来，为什么（0.8.41 起）：那个程序没留入口；那个 Codex 没接共用的后台服务；那台的程序是旧版；后面几样和不能打字的同义；两台都报了它；那台没声了。
  *  清单那一行上写的，和停的时候回的，是同一套 */
 export const CANNOT = ['no-entry', 'no-server', 'older', 'off', 'window', 'access', 'exited', 'dialog', 'ambiguous', 'lost'];
-/** 文件读不出来（0.8.40 起）：那台电脑的屏幕上正问让不让读这个文件夹 */
+/** 文件读不出来（0.8.40 起）：那台电脑的屏幕上正问让不让读这个文件夹。那台的定时看不了（0.8.37 起）：没装、装的版本不对 */
 const REASONS = new Map<string, readonly string[]>([
   ['not-live', NOT_WOKEN], ['window', NOT_TYPED], ['no-stop', CANNOT], ['no-recall', CANNOT],
-  ['unreadable', ['asks']], ['images', ['type', 'size', 'form', 'number']],
+  ['unreadable', ['asks']], ['no-schedules', ['absent', 'version']], ['images', ['type', 'size', 'form', 'number']],
 ]);
 /** 文件在会话的文件夹外面，要他再点一样才给看（0.8.39 起） */
 export const HANDED = 'session.handed';

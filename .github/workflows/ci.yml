@@ -319,6 +319,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/sessions-browser.mjs scripts/session-lets-browser.py
+      - name: 会话页「定时」和全景上要看一眼的定时浏览器回归（一台一组只看·该跑没跑的、刚停的摆上面·知道了、撤回、下一次再提醒·点一条打开会话·没开通、没读成各怎么写·两档桌面深浅；假节点）
+        env:
+          PYTHON: python
+        run: node scripts/sessions-browser.mjs scripts/session-timers-browser.py
       - name: 会话页·长话都是全文（表格、代码不断·别的电脑上的、往前翻出来的、新说的都补·换上来画面不跳·读不到的写还差多少、能再试；假节点）
         env:
           PYTHON: python
@@ -755,6 +759,8 @@ jobs:
         run: node scripts/page-renew-unit.mjs
       - name: 「某某可以对他说话」的开关单测（有没有这个开关·开不了的为什么·开和关、答复丢了各怎么说·记录里、排着的写着是谁说的；单列一步）
         run: node scripts/session-lets-unit.mjs
+      - name: 各台机器的定时怎么说、怎么算晚的单测（多久跑一次照 DSH 的说法·晚了、刚停、送不到·一件只提醒一次·那台的钟；单列一步）
+        run: node scripts/schedule-view-unit.mjs
       - name: 会话里的长话读全的单测（和原文一字不差·段乱着回来、断在半个字上·没读成的隔多久再试、几时写没读到·太长的先停；单列一步）
         run: node scripts/whole-words-unit.mjs
       - name: 会话里眼前那一行不动的单测（字在哪一层长高都知道·认哪一行·按多久·他自己动了就松手；单列一步）

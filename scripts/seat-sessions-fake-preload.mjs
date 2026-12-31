@@ -111,6 +111,14 @@ globalThis.fetch = async (input, init) => {
   if (url.pathname === '/__dsh_a2a/user/session/answer' && byHim && browser) {
     return body.key === step.key ? json({ ok: true, id: body.id, key: body.key, option: body.option, taken: true, speaker: body.speaker, request_id: body.request_id }) : json({ ok: false, code: 'gone', error: 'this ask is no longer open' }, 409);
   }
+  // 那台上设了哪些定时（0.8.37 起）：只认他本人的那两份。都挂在另一个会话上：挂在这一个上，它就重置不了
+  if (url.pathname === '/__dsh_a2a/user/schedules' && method === 'GET' && his) {
+    const to = { target: 'session', session: 'session-99887766-0000-4000-8000-aabbccddeeff', sessionName: 'replay synthetic session', updatedAt: '2029-12-31T01:00:03.000Z' };
+    return json({ ok: true, now: '2030-01-01T00:00:00.000Z', total: 2, schedules: [
+      { id: 'schedule-synthetic-1', title: 'replay synthetic daily', status: 'active', kind: 'daily', time: '09:00:00', timeZone: 'Asia/Shanghai', nextAt: '2030-01-01T01:00:00.000Z', lastAt: '2029-12-31T01:00:03.000Z', lastDue: '2029-12-31T01:00:00.000Z', ...to },
+      { id: 'schedule-synthetic-2', title: 'replay synthetic paused', status: 'paused', kind: 'every', everySeconds: 3600, ...to },
+    ] });
+  }
   if (given !== delegate) return json({ code: 'scope', error: 'missing synthetic delegate' }, 403);
   if (url.pathname === '/__dsh_a2a/user/sessions' && method === 'GET' && ['fixture/11223344', null].includes(url.searchParams.get('team'))) {
     const own = { id: session, team: 'fixture/11223344', joined: true, live: true, archived: false }, machine = { id: 'm-synthetic', name: '合成电脑', seenAt: '2029-12-31T23:59:30Z' };

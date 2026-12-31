@@ -925,9 +925,10 @@ test('摆在上面的是它最新写的那份：别人写的、它想的、它�
   assert.deepEqual([taskOf([asks]), taskOf([asks, they(3, '[SCHEDULE REMINDER] …', 'schedule'), it(4, '还在等。')])], [task(2, { offer }), task(2, { offer })]);
   assert.deepEqual([taskOf([asks, they(3, '就这么办')]), taskOf([they(1, '接着做'), asks])], [task(2), task(2, { offer })]);
 });
-test('几点写的和它那条回复下面一样：当天只写几点，早些的带上哪天', () => {
+test('几点写的：当天只写几点，早些的带上哪天，隔了半年以上的才写哪年；刚过完年，昨天的、明天的都不带年', () => {
   const at = (...d) => new Date(...d).getTime(), now = at(2026, 11, 24, 12, 0);
   assert.deepEqual([clockOf(at(2026, 11, 24, 9, 5), now), clockOf(at(2026, 11, 23, 23, 59), now), clockOf(at(2025, 11, 24, 12, 0), now)], ['09:05', '12月23日 23:59', '2025年12月24日 12:00']);
+  assert.deepEqual([clockOf(at(2026, 11, 31, 21, 27), at(2027, 0, 1, 3, 0)), clockOf(at(2027, 0, 2, 3, 0), at(2026, 11, 31, 22, 0)), clockOf(at(2026, 0, 1, 3, 0), at(2027, 0, 1, 3, 0))], ['12月31日 21:27', '1月2日 03:00', '2026年1月1日 03:00']);
 });
 test('「改」「就按这个」放进输入框的话：四行照写、去掉加粗；没动过的那句再点别的就换掉，写了字的接在后面', () => {
   const task = { parts: [['做成什么样', '**八台**泵排成一张表'], ['下一步', '补三台']], offer: '先发 `五台`' }, edit = '把当前任务改成：\n做成什么样：八台泵排成一张表\n下一步：补三台', offer = '把当前任务改成：先发 五台', ready = [...PHRASES, edit, offer];
