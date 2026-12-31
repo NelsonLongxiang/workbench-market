@@ -133,6 +133,38 @@ export interface KnowledgeRevision {
   after_links?: EntryLinks | null;
 }
 
+/** 逐字对出来的一段：del 只在树上那条里，add 只在新写的这条里；amount 是这一段里有数量 */
+export interface DiffPiece { kind: 'same' | 'del' | 'add'; text: string; amount?: true }
+
+/** 树上和新写的这条最相近的一条 */
+export interface NearEntry {
+  knowledge_id: number;
+  domain_id: number;
+  domain_name: string;
+  term: string;
+  definition: string;
+  same: boolean;
+  /** 只是名字一样、说的不是一回事时没有 */
+  pieces: DiffPiece[] | null;
+  /** 数量不一样的几处；空的那边是没写 */
+  amounts: { from: string; to: string }[];
+}
+
+/** 提的时候首批的一条：新写的，或者树上已有那条的编号 */
+export type FirstItem = { term: string; definition: string } | { knowledge_id: number };
+
+/** 新枝首批的一条。有 knowledge_id 的是把树上已有的迁过来，名字和解释是它现在的 */
+export interface InitialEntry {
+  term: string;
+  definition: string;
+  knowledge_id?: number;
+  version?: number;
+  from?: { domain_id: number; domain_name: string; version: number; changed: boolean };
+  problem?: string;
+  /** 看详情时才带 */
+  near?: NearEntry;
+}
+
 export interface EnrichedBranchProposal {
   id: number;
   parent_id: number;
@@ -141,12 +173,12 @@ export interface EnrichedBranchProposal {
   name: string;
   meta_domain_id: string;
   meta_domain_name: string;
-  initial_knowledge: { term: string; definition: string }[];
+  initial_knowledge: InitialEntry[];
   why: string;
   proposed_by: string;
   proposed_by_name: string;
   proposed_at: number;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'approved' | 'rejected' | 'withdrawn';
   decided_by?: string;
   decided_by_name?: string;
   decided_at?: number;
@@ -259,7 +291,7 @@ export const knowledgeTreeApi = {
     parent_id: number;
     name: string;
     meta_domain_id: string;
-    initial_knowledge: { term: string; definition: string }[];
+    initial_knowledge: FirstItem[];
     request_id?: string;
   }) => kreq<{ ok: true; domain: DomainTreeNode; knowledge: KnowledgeEntry[]; growth_event: GrowthEvent | null; state: KnowledgeTreeStateResponse; real_rings_added: number }>(
     '/api/knowledge-tree/branches',
@@ -281,7 +313,7 @@ export const knowledgeTreeApi = {
     parent_id: number;
     name: string;
     meta_domain_id: string;
-    initial_knowledge: { term: string; definition: string }[];
+    initial_knowledge: FirstItem[];
     why: string;
     request_id?: string;
   }) => kreq<{ ok: true; proposal: EnrichedBranchProposal; deduped?: boolean }>('/api/knowledge-tree/proposals', { method: 'POST', body: JSON.stringify(payload) }),
@@ -289,11 +321,14 @@ export const knowledgeTreeApi = {
     kreq<{ proposals: EnrichedBranchProposal[] }>(`/api/knowledge-tree/proposals?status=${encodeURIComponent(status)}`),
   getProposal: (id: number) =>
     kreq<{ ok: true; proposal: EnrichedBranchProposal }>(`/api/knowledge-tree/proposals/${id}`),
-  approveProposal: (id: number) =>
+  /** versions 是看到的各条要迁入的版本：看过之后又改了的，不会照旧迁进来 */
+  approveProposal: (id: number, versions: Record<number, number> = {}) =>
     kreq<{ ok: true; proposal: EnrichedBranchProposal; domain: DomainTreeNode; knowledge: KnowledgeEntry[]; growth_event: GrowthEvent | null; state: KnowledgeTreeStateResponse; real_rings_added: number }>(
       `/api/knowledge-tree/proposals/${id}/approve`,
-      { method: 'POST', body: '{}' },
+      { method: 'POST', body: JSON.stringify({ versions }) },
     ),
+  withdrawProposal: (id: number) =>
+    kreq<{ ok: true; proposal: EnrichedBranchProposal }>(`/api/knowledge-tree/proposals/${id}/withdraw`, { method: 'POST', body: '{}' }),
   rejectProposal: (id: number, reason: string) =>
     kreq<{ ok: true; proposal: EnrichedBranchProposal }>(
       `/api/knowledge-tree/proposals/${id}/reject`,

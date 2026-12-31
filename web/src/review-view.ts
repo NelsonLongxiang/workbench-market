@@ -3,6 +3,8 @@
  *  统一待办的条目不是审核（kind：任务、SOP 执行……），没有当场的答法，按 kind 说清是什么。 */
 import { HOST_DECISION_SOURCES, hostDecideAt, type AttentionItem } from './attention-view.ts';
 import { benchToolText } from './bench-tool-names.ts';
+import type { InitialEntry, NearEntry } from './knowledge-tree-api.ts';
+import { nearText } from './pages/knowledge/proposal-view.ts';
 
 export type ChangeDetail = {
   kind: 'app' | 'skill'; op: 'rollback' | 'delete'; slug: string; title: string; exists: boolean;
@@ -12,6 +14,7 @@ export type ChangeDetail = {
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const part = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' ? v as Record<string, unknown> : null);
 
 /** 取变更申请的 detail：只认 change-requests 来源、kind 和 op 认得的；别的字段形状不对就按空值收，不让卡片崩 */
 export function changeDetailOf(item: Pick<AttentionItem, 'source'> & { detail?: unknown }): ChangeDetail | null {
@@ -244,7 +247,7 @@ export type BranchProposalDetail = {
   name: string;
   parent_path: string;
   meta_domain_name: string;
-  initial_knowledge: { term: string; definition: string }[];
+  initial_knowledge: InitialEntry[];
   why: string;
   proposed_by_name: string;
 };
@@ -258,7 +261,15 @@ export function branchProposalDetailOf(item: Pick<AttentionItem, 'source'> & { d
   const rawInit = Array.isArray(d.initial_knowledge) ? d.initial_knowledge : [];
   const initial_knowledge = rawInit
     .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
-    .map((x) => ({ term: str(x.term).trim(), definition: str(x.definition).trim() }))
+    .map((x): InitialEntry => {
+      const id = num(x.knowledge_id), from = part(x.from), near = part(x.near), nearId = num(near?.knowledge_id);
+      return {
+        term: str(x.term).trim(), definition: str(x.definition).trim(),
+        ...(id ? { knowledge_id: id } : {}), ...(str(x.problem) ? { problem: str(x.problem) } : {}),
+        ...(from ? { from: { domain_id: num(from.domain_id) ?? 0, domain_name: str(from.domain_name), version: num(from.version) ?? 0, changed: from.changed === true } } : {}),
+        ...(near && nearId ? { near: { ...(near as unknown as NearEntry), knowledge_id: nearId, term: str(near.term), amounts: Array.isArray(near.amounts) ? near.amounts : [] } } : {}),
+      };
+    })
     .filter((x) => x.term);
   const rawPath = d.parent_path;
   const parentPath = Array.isArray(rawPath)
@@ -275,20 +286,31 @@ export function branchProposalDetailOf(item: Pick<AttentionItem, 'source'> & { d
   };
 }
 
-export function branchProposalCard(d: BranchProposalDetail): { title: string; who: string; lines: string[]; link: string } {
+/** warns 是点同意之前要先看一眼的：迁不进来的、和树上已有的很像的、提请之后又改过的 */
+export function branchProposalCard(d: BranchProposalDetail): { title: string; who: string; lines: string[]; warns: string[]; link: string } {
   const pathText = d.parent_path ? `${d.parent_path} → ${d.name}` : `元领域（系统根） → ${d.name}`;
-  const preview = d.initial_knowledge.slice(0, 3).map((k) => {
+  const fresh = d.initial_knowledge.filter((k) => !k.knowledge_id), moved = d.initial_knowledge.filter((k) => k.knowledge_id);
+  const few = <T,>(list: T[], say: (x: T) => string): string => `${list.slice(0, 3).map(say).join('；')}${list.length > 3 ? ` 等 ${list.length} 条` : ''}`;
+  const like = fresh.flatMap((k) => (k.near ? [{ term: k.term, near: k.near }] : [])), stuck = moved.filter((k) => k.problem), changed = moved.filter((k) => !k.problem && k.from?.changed);
+  const named = (k: InitialEntry): string => `#${k.knowledge_id}「${k.term}」`;
+  const preview = fresh.slice(0, 3).map((k) => {
     const def = k.definition.length > 36 ? `${k.definition.slice(0, 36)}…` : k.definition;
     return def ? `${k.term}（${def}）` : k.term;
   }).join('；');
-  const moreCount = d.initial_knowledge.length > 3 ? ` 等共 ${d.initial_knowledge.length} 条` : '';
+  const moreCount = fresh.length > 3 ? ` 等共 ${fresh.length} 条` : '';
   return {
     title: `知识树待审分叉「${d.name}」`,
     who: `${d.proposed_by_name} 提议`,
     lines: [
       `长在路径：${pathText}${d.meta_domain_name ? ` · 归属「${d.meta_domain_name}」` : ''}`,
-      d.initial_knowledge.length ? `首批解释：${preview}${moreCount}` : '',
+      fresh.length ? `首批解释：${preview}${moreCount}` : '',
+      moved.length ? `迁入已有的：${few(moved, (k) => `${named(k)}${k.from ? `（从「${k.from.domain_name}」）` : ''}`)}` : '',
       d.why ? `为什么：${d.why}` : '',
+    ].filter(Boolean),
+    warns: [
+      stuck.length ? `现在同意不了：${few(stuck, (k) => `${named(k)}${k.problem}`)}` : '',
+      changed.length ? `提请之后又改过：${few(changed, named)}。点开看过现在的内容再同意` : '',
+      like.length ? `先核一下：${few(like, (x) => `「${x.term}」${nearText(x.near)}`)}。点开看逐字对照` : '',
     ].filter(Boolean),
     link: `/knowledge-tree?proposal=${d.id}`,
   };

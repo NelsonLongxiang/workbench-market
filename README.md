@@ -546,6 +546,7 @@ server/src/      （一个文件一行，按文件名排序；新文件只插一
   knowledge-tree-math.ts（知识树无上限深度计数与质数/年轮引擎：S_d = 12·3^d + 55·2^d + 17 与 Meissel-Lehmer 精确 π(S)）
   knowledge-tree-guard.ts（知识树写前守卫：口令/令牌/密钥文本检测与智能体显示名格式化，无内部编号外泄）
   knowledge-tree-links.ts（知识树词条之间的几样关系：已被哪条取代、另见、别名怎么存怎么读，取代它的那条撤回了怎么算，互相取代、重名怎么挡；纯函数）
+  knowledge-tree-diff.ts（知识树两条解释逐字对：哪几个字不一样，数量连量词单列出来，新提的词条和树上哪条最像；纯函数）
   knowledge-tree-mcp-tools.ts（知识树 MCP 工具声明 `knowledge_tree_search` / `knowledge_tree_get` / `knowledge_tree_write` / `knowledge_tree_propose_branch`：纯数据、零运行时依赖）
   knowledge-tree-mcp-dispatch.ts（知识树 MCP 工具分发：复走 `KnowledgeTreeService` 与统一判定、版本乐观锁与幂等、60 次/小时限流、锁定与待审隔离、64 KB 分页与迭代成环保护）
   judgment-compare.ts（判定的并行比对：WM_JUDGMENT_COMPARE 打开时比新旧结论、记不一致）
@@ -708,7 +709,7 @@ server/src/services/  app·app-data·sop·skill·sandbox·cockpit·workbench·co
   knowledge.ts（经验库：Cordis 服务 `knowledge`·从 ygl-trees 的 library 出口（契约 ygl-library/1）按类增量同步目录、每天全量对账·正文按需取·给页面的键是带本库密钥的 HMAC，不露 ygl-trees 的 id·谁能看哪条按授予逐条判·有项目、没给范围的条目按「项目 → 领域」对照当领域级，对不上的只给管理层）
   owner-choices.ts（经验库「我的选择」自动留底：Cordis 服务 `ownerChoices`·收会话页选择题、智能体请定的带 todo 卡片、「关注」答复卡三处办成的选择·写前过遮密钥、双击重放按唯一键只留一条、留底失败不挡原操作、启动时幂等补录历史 attention_answers 与未清空的 todo 草稿·仅返回登录本人自己的记录·留存期限暂不设上限）
   owner-lessons.ts（从属主的选择里总结出来的经验：Cordis 服务 `ownerLessons`·出处两件不同的事、凭的那句是他说的·试用、正式、停用、收起来由服务端定·要他本人点的只把推荐排到前面·他删掉的那一类不再收）
-  knowledge-tree.ts（知识树：Cordis 服务 `knowledgeTree`·独占台库 `knowledge-tree`·系统维护元领域骨架、全团队共养分叉审批与名词解释、乐观锁修改留底与回退、词条挪枝与「已被哪条取代」和别名、管理员锁定、按全树最大深度破层串行推进年轮）
+  knowledge-tree.ts（知识树：Cordis 服务 `knowledgeTree`·独占台库 `knowledge-tree`·系统维护元领域骨架、全团队共养分叉审批与名词解释、提请时把已有的词条迁进来、提请人读回首批和撤回、乐观锁修改留底与回退、词条挪枝与「已被哪条取代」和别名、管理员锁定、按全树最大深度破层串行推进年轮）
   local-account.ts（站内账号：Cordis 服务 `localAccounts`·scrypt 密码、输错锁定、临时密码、登录用的一次性码）
   login-session.ts（市场会话与登录 state：Cordis 服务 `loginSessions`·滑动续期加绝对上限（`renewSession`，满一天续一次、注销和过期的续不回来）·注销与停用即失效·state 一次性并绑浏览器·由市场维持的登录提供方会话把提供方凭据加密存放，注销、到期、停用时清掉）
   principal.ts（主体与外部身份：Cordis 服务 `principals`·把登录认出的人对到主体·停用与恢复）
@@ -778,7 +779,7 @@ server/src/routes/    按域分的路由模块，各带一个注册函数（一�
   knowledge.ts（经验库 /api/knowledge：列表、详情、同步状态（含记成经验的待写、放弃条数）、补记成经验 POST /api/knowledge/remember·跨站和管理口令 403、没登录 401·条目按范围判：全公司认业务的看，dept:<x> 的条目认领域 x 上的 area: 授予，其余只给管理层·看不到的和不存在的同一个 404·「项目 → 领域」对照 /api/knowledge/project-depts 只有管理层、属主看和改，每次改记一行）
   owner-choices.ts（经验库「我的选择」/api/knowledge/choices 与 /api/knowledge/choices/:id：挂在 /api/knowledge/:key 之前，按名字、会话、来源、提问方、类别筛选与游标翻页·只认同源登录本人，管理口令、智能体令牌、个人令牌、跨站一律 403，未登录和命令行 401，别人的记录 404·留存期限暂不设上限）
   owner-lessons.ts（经验库「我的经验」/api/knowledge/lessons：只给市场属主本人，看全部、删掉一条、放回来）
-  knowledge-tree.ts（知识树 /api/knowledge-tree：总账、树、年轮、元领域池、分叉预览、管理员直建分叉、提交/审批待审分叉、补写/修改词条与领域名、把词条挪到别的枝、标「已被哪条取代」与别名、锁定/解锁、修改留底与退回、维护元领域·跨站 403、没登录 401、全部经统一判定判权、判定出错 503）
+  knowledge-tree.ts（知识树 /api/knowledge-tree：总账、树、年轮、元领域池、分叉预览、管理员直建分叉、提交/审批/撤回待审分叉、补写/修改词条与领域名、把词条挪到别的枝、标「已被哪条取代」与别名、锁定/解锁、修改留底与退回、维护元领域·跨站 403、没登录 401、全部经统一判定判权、判定出错 503）
   types.ts（类型管理 /api/types）
   relations.ts（关系的提议 /api/relations/proposals：列表（每条带 can_approve）、确认、驳回；确认人大多不是管理员，写请求总门放行这两条，路由内认人）
   seat-token.ts（席位换令牌 POST /api/a2a/seat-token：节点宿主用节点私钥签，换一张 1 小时的 MCP 令牌，只放宿主内存、代成员调用；拒的一律同一个 401，按来源和按席位限频；不往外发请求，不认 X-Team-Seat）

@@ -7,11 +7,12 @@
  *   GET   /api/knowledge-tree/meta                     系统维护的元领域与元领域知识池（全员只读）
  *   GET   /api/knowledge-tree/preview                  预览在 parent_id 下分叉是否破层及新增年轮
  *   POST  /api/knowledge-tree/branches                 管理员直接新建分叉（非管理员 403，须走提交待审分叉）
- *   POST  /api/knowledge-tree/proposals                成员/管理员提交待审分叉申请
+ *   POST  /api/knowledge-tree/proposals                成员/管理员提交待审分叉申请；首批里写 knowledge_id 的是把已有的迁过来
  *   GET   /api/knowledge-tree/proposals                查看待审（或全部）分叉申请
- *   GET   /api/knowledge-tree/proposals/:id            查看单条分叉申请结果
- *   POST  /api/knowledge-tree/proposals/:id/approve    管理员同意待审分叉（重核父领域与重名后再长出）
+ *   GET   /api/knowledge-tree/proposals/:id            查看单条分叉申请：首批里新写的带上树上相近的那条和逐字对的结果，要迁入的带现在的样子
+ *   POST  /api/knowledge-tree/proposals/:id/approve    管理员同意待审分叉（重核父领域、重名和要迁入的几条后再长出；versions 是看到的各条版本）
  *   POST  /api/knowledge-tree/proposals/:id/reject     管理员不同意待审分叉（必填理由）
+ *   POST  /api/knowledge-tree/proposals/:id/withdraw   提请人撤回自己提的、还没定的那份
  *   POST  /api/knowledge-tree/knowledge                向已有未锁领域补充知识名词解释
  *   PATCH /api/knowledge-tree/knowledge/:id            修改已有未锁词条（乐观锁 version + 留底）；填 domain_id 是挪到那根枝，superseded_by/see_also/aliases 是被取代、另见和别名
  *   PATCH /api/knowledge-tree/domains/:id              修改已有未锁领域名（乐观锁 version + 留底）
@@ -247,7 +248,7 @@ export function registerKnowledgeTreeRoutes(app: HttpService, deps: KnowledgeTre
     if (!c) return;
     const id = parsePosInt(req.params.id);
     if (!id) return void res.status(400).json({ error: 'proposal_id_invalid', message: '分叉申请编号须为正整数' });
-    const out = await ktree().approveProposal(id, c.display, true, Date.now());
+    const out = await ktree().approveProposal(id, c.display, true, Date.now(), { versions: bodyOf(req).versions });
     if (!out.ok) return void refused(res, out);
     res.json(out);
   }));
@@ -259,6 +260,16 @@ export function registerKnowledgeTreeRoutes(app: HttpService, deps: KnowledgeTre
     if (!id) return void res.status(400).json({ error: 'proposal_id_invalid', message: '分叉申请编号须为正整数' });
     const b = bodyOf(req);
     const out = await ktree().rejectProposal(id, b.reason, c.display, true, Date.now());
+    if (!out.ok) return void refused(res, out);
+    res.json(out);
+  }));
+
+  app.post('/api/knowledge-tree/proposals/:id/withdraw', { action: 'knowledge-tree.branch-create', kind: 'write', unauthenticated: 401 }, wrap(async (req, res) => {
+    const c = await decide(req, res, 'knowledge-tree.branch-create', 'write');
+    if (!c) return;
+    const id = parsePosInt(req.params.id);
+    if (!id) return void res.status(400).json({ error: 'proposal_id_invalid', message: '分叉申请编号须为正整数' });
+    const out = await ktree().withdrawProposal(id, c.display, Date.now());
     if (!out.ok) return void refused(res, out);
     res.json(out);
   }));

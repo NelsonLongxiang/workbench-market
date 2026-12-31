@@ -112,6 +112,19 @@ export function nameTaken<T extends LinkedEntry>(
   return null;
 }
 
+/** 一批要放进同一根新枝的词条，自己和自己撞不撞名（名词和别名放在一起比，不分大小写）：撞上的是哪个说法、第几条和第几条 */
+export function clash(list: readonly { term: string; aliases: readonly string[] }[]): { name: string; first: number; second: number } | null {
+  const seen = new Map<string, number>();
+  for (const [i, k] of list.entries()) {
+    for (const name of [k.term, ...k.aliases]) {
+      const at = seen.get(name.toLowerCase());
+      if (at !== undefined && at !== i) return { name, first: at, second: i };
+      seen.set(name.toLowerCase(), i);
+    }
+  }
+  return null;
+}
+
 /** 读出来给人和智能体看的那几项：有才写，没有指向和别名的词条读出来和以前一样 */
 export interface LinkView {
   aliases?: string[];

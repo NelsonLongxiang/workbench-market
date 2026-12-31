@@ -5,8 +5,9 @@
  *      验证普通登记过的零授权会话（含未绑人会话与绑普通成员会话）都能免申请通过 /mcp 与 /api/mcp-rest
  *      调 skill_read { slug: "wm-knowledge-tree" } 拿到原文；匿名仍 401；
  *   2. 技能正文里写的所有工具调用例子（`knowledge_tree_* {...}`、`access_info {...}`）逐个抽出在隔离实例上真跑，都要成功；
- *   3. 技能「应答怎么看」点名的真实行为（409 带最新内容和 version 可再写、锁着拒改、已有同名给编号、已被 #N 取代、待审与没同意原因）逐条打出来核对；
- *   4. 「收拢散落的词条」那几个例子跑完，真的挪过去了、标上了、搜旧名找得到。
+ *   3. 技能「应答怎么看」点名的真实行为（409 带最新内容和 version 可再写、锁着拒改、已有同名给编号、已被 #N 取代、待审与没同意原因、
+ *      提请的应答里说很像、撤回以后只写编号重提）逐条打出来核对；
+ *   4. 「收拢散落的词条」那几个例子跑完，真的挪过去了、标上了、搜旧名找得到；提请里写了编号的，同意之前原地不动。
  *
  *   node scripts/skill-knowledge-tree-examples-test.mjs
  */
@@ -152,12 +153,13 @@ try {
     if (ex.tool === 'access_info' && args.tool === '工具名') args.tool = 'knowledge_tree_write';
     const r = await rpc(bareSess.token, ex.tool, args);
     ok(`第 ${ex.n} 个例子（${ex.tool} ${JSON.stringify(args).slice(0, 72)}）跑通`, !r.isError && !r.rpcError && r.payload !== null, r.rpcError ?? r.text.slice(0, 180));
-    if (ex.tool === 'knowledge_tree_propose_branch' && r.payload?.proposal_id) {
-      proposedId = r.payload.proposal_id;
-    }
+    if (ex.tool === 'knowledge_tree_propose_branch' && !proposedId) proposedId = r.payload?.proposal_id ?? null;
   }
   const checkProp = await rpc(bareSess.token, 'knowledge_tree_propose_branch', { proposal_id: proposedId });
-  ok('提请后带 proposal_id 再调一次查到 pending 状态', Number.isInteger(proposedId) && !checkProp.isError && checkProp.payload?.status === 'pending', checkProp.text.slice(0, 160));
+  ok('提请后带 proposal_id 再调一次：还在待审，首批写了什么读得回来', Number.isInteger(proposedId) && !checkProp.isError && checkProp.payload?.status === 'pending'
+    && JSON.stringify(checkProp.payload.initial_knowledge) === JSON.stringify([{ term: '名词', definition: '解释' }]), checkProp.text.slice(0, 260));
+  const back = (await rpc(bareSess.token, 'knowledge_tree_propose_branch', { proposal_id: 2 })).payload;
+  ok('撤回的例子撤的就是写编号的那一份：状态是已撤回，要迁的两条还写着编号', back?.status === 'withdrawn' && back.initial_knowledge?.map((k) => k.knowledge_id).join() === '1,2', back);
 
   // 「收拢散落的词条」：上面几个例子已经真跑过，回读跑完的样子
   const search = async (query) => (await rpc(bareSess.token, 'knowledge_tree_search', { query })).payload?.items ?? [];
@@ -211,6 +213,19 @@ try {
   const rejRes = await call('POST', `/api/knowledge-tree/proposals/${proposedId}/reject`, { reason: '与现有策略管理重复，直接挂在下面即可' }, AT);
   const afterRej = await rpc(bareSess.token, 'knowledge_tree_propose_branch', { proposal_id: proposedId });
   ok('待审被拒后查 proposal_id 返回 rejected 和具体原因', rejRes.status === 200 && !afterRej.isError && afterRej.payload?.status === 'rejected' && String(afterRej.payload?.reject_reason ?? '').includes('重复'), afterRej.text.slice(0, 180));
+
+  // 5) 提请的应答里说很像：撤回，只写那条的编号重提，同意了整条挪过去
+  const say = (name, args) => rpc(bareSess.token, name, args);
+  const known = (await say('knowledge_tree_write', { domain_id: 1, term: '放量条件', definition: '至少连续三天都达标才放量。', why: '测试很像', request_id: 'skill-ex-near' })).payload;
+  const first = (await say('knowledge_tree_propose_branch', { parent_id: 0, name: '放量口径', meta_domain_id: 'meta-evidence', initial_knowledge: [{ term: '放量门槛', definition: '至少连续三周都达标才放量。' }], why: '单独一枝', request_id: 'skill-ex-copy' })).payload;
+  ok('抄了一条很像的：应答的 similar 写着像哪条，amounts 写着数量差在哪', first?.similar?.[0]?.knowledge_id === known?.knowledge_id && first.similar[0].amounts.join() === '「三天」→「三周」', first);
+  const undone = (await say('knowledge_tree_propose_branch', { proposal_id: first?.proposal_id, withdraw: true })).payload;
+  const again = (await say('knowledge_tree_propose_branch', { parent_id: 0, name: '放量口径', meta_domain_id: 'meta-evidence', initial_knowledge: [{ knowledge_id: known?.knowledge_id }], why: '单独一枝', request_id: 'skill-ex-move' })).payload;
+  const still = (await say('knowledge_tree_get', { knowledge_id: known?.knowledge_id })).payload;
+  const agreed = await call('POST', `/api/knowledge-tree/proposals/${again?.proposal_id}/approve`, {}, AT);
+  const moved = (await say('knowledge_tree_get', { knowledge_id: known?.knowledge_id })).payload;
+  ok('撤回以后只写编号重提：同意之前原地不动，同意了整条挪过去，编号没变', undone?.status === 'withdrawn' && again?.status === 'pending' && !again.similar && still?.domain_id === 1 && agreed.status === 200
+    && moved?.domain_id === agreed.json?.domain?.id && moved?.path?.join('/') === '放量口径/放量条件' && moved?.version === 2, [undone, again, agreed.text.slice(0, 200), moved]);
 } catch (e) {
   fail++;
   console.log(`  ✗ 没跑完：${e?.message ?? e}`);

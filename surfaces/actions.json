@@ -137,6 +137,7 @@
       "GET /api/knowledge-tree/proposals/:id  -> knowledge-tree.read  read  （没认出人回 401）",
       "POST /api/knowledge-tree/proposals/:id/approve  -> knowledge-tree.meta-manage  admin  （没认出人回 401）",
       "POST /api/knowledge-tree/proposals/:id/reject  -> knowledge-tree.meta-manage  admin  （没认出人回 401）",
+      "POST /api/knowledge-tree/proposals/:id/withdraw  -> knowledge-tree.branch-create  write  （没认出人回 401）",
       "POST /api/knowledge-tree/knowledge  -> knowledge-tree.knowledge-write  write  （没认出人回 401）",
       "PATCH /api/knowledge-tree/knowledge/:id  -> knowledge-tree.knowledge-write  write  （没认出人回 401）",
       "PATCH /api/knowledge-tree/domains/:id  -> knowledge-tree.knowledge-write  write  （没认出人回 401）",

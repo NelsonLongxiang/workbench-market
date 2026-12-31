@@ -153,6 +153,7 @@
       "GET /api/knowledge-tree/proposals/:id  <- <anonymous>",
       "POST /api/knowledge-tree/proposals/:id/approve  <- <anonymous>",
       "POST /api/knowledge-tree/proposals/:id/reject  <- <anonymous>",
+      "POST /api/knowledge-tree/proposals/:id/withdraw  <- <anonymous>",
       "POST /api/knowledge-tree/knowledge  <- <anonymous>",
       "PATCH /api/knowledge-tree/knowledge/:id  <- <anonymous>",
       "PATCH /api/knowledge-tree/domains/:id  <- <anonymous>",
