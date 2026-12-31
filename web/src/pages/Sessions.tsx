@@ -181,11 +181,18 @@ export default function Sessions() {
 
   /** 清单里写着的都算看到了：清单是先读的，窗口后读，不会把还没读到的也算进去 */
   const upTo = (r: Row, time = 0) => ({ [r.key]: Math.max(time, r.said?.at ?? 0, r.at ?? 0) });
+  /** 在后台的标签页里读到的，不算他看过：等他回到这一页再记 */
+  const unmarked = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const back = () => { if (document.hidden) return; unmarked.current?.(); unmarked.current = null; };
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  }, []);
   const onRead = useCallback<OnRead>((r, events, now) => {
-    const at = events.at(-1)?.time;
+    const at = events.at(-1)?.time, mark = () => change((m) => withSeen(m, upTo(r, at)));
     // 清单上已经是这个样子的，不用再说
     if (now && far(r) && (now.state !== r.state || now.why !== r.why || (at ?? 0) > (r.at ?? 0))) setLive({ ...now, key: r.key, heard: Date.now(), at });
-    change((m) => withSeen(m, upTo(r, at)));
+    if (document.hidden) unmarked.current = mark; else mark();
     // 窗口读的一页连着它做的每一步，常翻不到人说话的地方：那时不拿它盖掉清单自己看到的
     const { tail, sure } = tailOf(events);
     if (sure && r.can.includes('read')) note(r, tail);
@@ -231,7 +238,7 @@ export default function Sessions() {
     </>}>
     {problem && <Alert showIcon type="warning" message={problem.text} data-testid="sessions-problem" />}
     <LostPicks rows={rows} />
-    {!problem?.unavailable && <div className="wm-ss-two">
+    {!problem?.unavailable && <div className="wm-ss-two" data-place={file || machinesOpen ? '' : undefined}>
       <section className="wm-box" aria-label="会话清单" ref={list}><List lists={lists} rows={rows} look={look} sift={sift} onSift={setSift} reading={reading} clear={clear} picked={row?.key} onPick={pick} onAllSeen={allSeen} undone={undo?.text} onUndo={unsee} /></section>
       <section className="wm-box" aria-label="这个会话" data-testid="session-window">
         {opening ? lists && (me || !reading) ? <OpenSession lists={lists} me={me} onOpened={land} onBack={() => setParams(here ?? {}, { replace: true })} /> : <Skeleton active className="wm-ss-pad" />
@@ -302,7 +309,7 @@ function List({ lists, rows, look, sift, onSift, reading, clear, picked, onPick,
       </div>;
   };
   return <>
-    <div className="wm-ss-find">
+    <div className="wm-ss-find" data-place={filtered ? '' : undefined}>
       <Select size="small" allowClear placeholder="全部机器" aria-label="只看哪台机器" popupMatchSelectWidth={false} listHeight={480} value={where} onChange={(where?: string) => onSift({ ...sift, where })} data-testid="sessions-machine"
         options={machines.map(([value, title]) => ({ value, label: value, title }))} />
       {/* 可以同时点亮几种：点了不收起，再点一下放开 */}

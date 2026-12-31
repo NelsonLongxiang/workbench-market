@@ -315,6 +315,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/sessions-browser.mjs scripts/session-whole-browser.py
+      - name: 开着的标签页自己换到新版（在后台换好、写了一半的话还在、到的回话不算看过·正在用的不换·重新载入就没了的还在就不换；假节点）
+        env:
+          PYTHON: python
+        run: node scripts/sessions-browser.mjs scripts/page-renew-browser.py
       - name: 失败归因
         if: failure()
         run: |
@@ -739,6 +743,8 @@ jobs:
         run: node scripts/session-recall-unit.mjs
       - name: 排着的话替他送，页面这一头的单测（多久来问一次、一次送几句·没送成的隔多久再试·几时停；单列一步）
         run: node scripts/courier-unit.mjs
+      - name: 开着的标签页自己换到新版的单测（在后台、刚回来、摆在眼前各要多久没碰过·同一版只换一次·读不到的不动；单列一步）
+        run: node scripts/page-renew-unit.mjs
       - name: 会话里的长话读全的单测（和原文一字不差·段乱着回来、断在半个字上·没读成的隔多久再试、几时写没读到·太长的先停；单列一步）
         run: node scripts/whole-words-unit.mjs
       - name: 会话里眼前那一行不动的单测（字在哪一层长高都知道·认哪一行·按多久·他自己动了就松手；单列一步）

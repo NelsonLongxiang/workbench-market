@@ -427,7 +427,7 @@ export function ImageDraftTray({ attachments, onAddFiles, onRemoveAttachment, bi
     return () => bindBridge(null);
   }, [bindBridge, onAddFiles, images.length]);
   if (images.length === 0) return null;
-  return <div className="wm-chat-img-tray" data-testid="session-image-tray">
+  return <div className="wm-chat-img-tray" data-keep="" data-testid="session-image-tray">
     {images.map((item) => (
       <div key={item.id} className="wm-chat-img-item" data-testid="session-image-draft">
         {item.previewUrl && <img src={item.previewUrl} alt={item.file.name || '待发图片'} className="wm-chat-img-thumb" />}

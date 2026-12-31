@@ -4,7 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { App, Button, Input } from 'antd';
 import { CheckOutlined } from '@ant-design/icons';
-import { carry } from '../api';
+import { carry, HALF_CHOSEN } from '../api';
 import { answerTo, nameOf, pickOne, skips, writeOne, type Answer, type Picked, type Question } from '../choice-view';
 import { far, plain, signOf, talkKey, type Need, type Row } from '../sessions-view';
 import { choose, takenOut } from '../todo-send';
@@ -17,7 +17,7 @@ import { ago, BRIEF, Card, placeOf } from './TodoCard';
 /** 选到一半的，按哪个会话的哪一次记着；只在这一页开着的时候留着，换了人就没了 */
 type Picks = Readonly<Record<string, Picked>>;
 interface Half { row: string; key: string; name: string; picks: Picks }
-const halves = (): Map<string, Half> => { const now = carry.get<Map<string, Half>>('picks') ?? new Map<string, Half>(); carry.set('picks', now); return now; };
+const halves = (): Map<string, Half> => { const now = carry.get<Map<string, Half>>(HALF_CHOSEN) ?? new Map<string, Half>(); carry.set(HALF_CHOSEN, now); return now; };
 const begun = (picks: Picks): boolean => Object.values(picks).some((p) => p.selected.length > 0 || !!p.words?.trim());
 /** 他选到一半，那边先答了、或者过了时间：写一句，不让卡片悄悄没了。out 和 rows 要是同一次画的：没答上、正放回来的那一刻，拿新的 out 去比刚才的清单，会当成那道题过去了 */
 export function LostPicks({ rows }: { rows: readonly Row[] }) {
