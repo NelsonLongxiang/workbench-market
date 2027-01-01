@@ -182,7 +182,8 @@ await test('开好了接着说第一句：当他亲手说的发进那个会话�
 });
 await test('开好了，第一句没说成：写明为什么，字交给页面放进它的输入框；没接进网络、在这里说不了话的，字留在这一页', async () => {
   const on = book(); start(MADE, no(409, 'window', { why: 'draft' }));
-  const r = await done(begin(on).over); assert.deepEqual([r.ok, r.id, on.get().words, on.get().sent], [true, ID, '', undefined]); assert.match(r.unsaid, /这句没有送过去/);
+  const r = await done(begin(on).over); assert.deepEqual([r.ok, r.id, on.get().words, on.get().sent], [true, ID, '', undefined]); assert.match(r.unsaid.text, /这句没有送过去/);
+  const vague = book(); start(MADE, '断'); const v = await done(begin(vague).over, 9); assert.deepEqual([v.ok, v.id, vague.get().words, v.unsaid.unsure, r.unsaid.unsure], [true, ID, '', true, undefined], '没收到答复的，不说没送到'); assert.match(v.unsaid.text, /^没收到结果/);
   const off = book(); start([200, { ok: true, id: 'session-1', joined: false }]);
   assert.deepEqual([await done(begin(off).over), ids().length, off.get()], [{ ok: true, id: 'session-1', joined: false }, 1, { words: '先看看目录', sent: undefined, asks: undefined }]);
   const bad = book(); start(no(409, 'busy')); assert.equal((await done(begin(bad).over)).ok, false); assert.equal(bad.get().words, '先看看目录', '没开成的，写的都还在');

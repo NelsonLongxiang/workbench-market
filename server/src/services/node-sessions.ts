@@ -260,8 +260,10 @@ export class NodeSessionService extends NodeDelegateService {
     return { principal, display_name: p.display_name ?? '' };
   }
 
+  /** 每一下谁办的、办成没有。没办成的写是哪一种：只写代号和节点给的原因代号（why），话和给人看的句子都不写 */
   audit<T extends UserResult<JsonObject>>(by: string, node: string, action: string, session: string | null, result: T, own = false): T {
-    console.log(JSON.stringify({ source: 'node-sessions', by, node, session, action, ...(own ? { own } : {}), status: result.ok ? 200 : result.status, at: new Date().toISOString() }));
+    const word = (x: unknown) => (typeof x === 'string' && /^[\w-]{1,64}$/.test(x) ? x : undefined), no = result.ok ? {} : { code: word(result.code), why: word((result as { why?: unknown }).why) };
+    console.log(JSON.stringify({ source: 'node-sessions', by, node, session, action, ...(own ? { own } : {}), status: result.ok ? 200 : result.status, ...no, at: new Date().toISOString() }));
     return result;
   }
 

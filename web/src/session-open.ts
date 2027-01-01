@@ -6,7 +6,7 @@
 import type { Answer } from './choice-view.ts';
 import { denied, inChinese, insist, sessionChannel, unasked, untouched, type Sent } from './node-session.ts';
 import type { DraftBook } from './open-draft.ts';
-import { call, requestId, type SessionResult } from './seat-session.ts';
+import { call, requestId, type SessionProblem, type SessionResult } from './seat-session.ts';
 import { deskPlace, harnessText, placesOf, type Machine, type NodeList, type Place } from './sessions-view.ts';
 import type { Waits } from './cordis-shell/conversation-datasource.ts';
 
@@ -128,9 +128,9 @@ export async function openSession(node: string, what: object, harness: string, b
   }
 }
 
-/** 开一个新的，接着把第一句话发进去（没写就不发）。opened：开好了，正要说。unsaid：开好了，话没说成，为什么；字由页面放进它的输入框。
+/** 开一个新的，接着把第一句话发进去（没写就不发）。opened：开好了，正要说。unsaid：开好了，话没说成（或者说不准），为什么；字由页面放进它的输入框。
  *  说完才算办完：开好了、话还没说就离开了这一页的，回来再点，还是那一个 */
-export async function startSession(node: string, what: object, harness: string, book: DraftBook, hand: object, signal: AbortSignal, waits: Waits, opened: () => void): Promise<(Opened & { ok: true; queued?: boolean; unsaid?: string }) | (Opened & { ok: false })> {
+export async function startSession(node: string, what: object, harness: string, book: DraftBook, hand: object, signal: AbortSignal, waits: Waits, opened: () => void): Promise<(Opened & { ok: true; queued?: boolean; unsaid?: SessionProblem }) | (Opened & { ok: false })> {
   const { words } = book.get(), made = await openSession(node, what, harness, book, hand, signal, waits);
   if (!made.ok || signal.aborted) return made;
   let said: SessionResult<string> | undefined;
@@ -141,7 +141,7 @@ export async function startSession(node: string, what: object, harness: string, 
   }
   // 在这里说不了话的那种，字留着给他带走
   book.set({ sent: undefined, asks: undefined, ...(made.joined ? { words: '' } : {}) });
-  return { ...made, ...(!said ? {} : said.ok ? { queued: !!said.queued } : { unsaid: said.text }) };
+  return { ...made, ...(!said ? {} : said.ok ? { queued: !!said.queued } : { unsaid: said }) };
 }
 
 /** 答它动手前问的那一步。gone：这一步已经过去了，或者交还给那台的窗口了，在这里不用再答 */

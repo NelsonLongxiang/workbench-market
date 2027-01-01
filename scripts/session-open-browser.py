@@ -144,6 +144,8 @@ def walk(p):
     check('没开成的照那台说的写清楚；是选的那样没有了的，再问一次能开什么；字都在', first_why == '那台电脑上的 Claude Code 还没登录，先到那边登录。' and fault.inner_text() == '那台现在不让在这个文件夹里开，换一个再点。' and until(pg, lambda: pg.asked.count('GET') == gets + 1) and words.input_value() == '先看看夜班怎么轮的。' and len({x['request_id'] for x in made()[n:]}) == 2, [first_why, fault.all_inner_texts(), pg.asked, made()[n:]])
     ctl(windows=['closed']); go.click(); T('session-conversation').wait_for(); unsent = T('seat-conversation-send-error')
     check('开好了、第一句没说成：到了它的窗口，字在输入框里，写明为什么', until(pg, lambda: left_in(pg) == '先看看夜班怎么轮的。') and until(pg, lambda: unsent.all_inner_texts() == ['那个会话已经不在它的窗口里了，这句没有送过去。']) and kept(pg)['words'] == '', [left_in(pg), unsent.all_inner_texts(), kept(pg)])
+    pg.reload(); T('session-conversation').wait_for()
+    check('这时候刷新：字还在输入框里，上面照样写着几点、为什么没送到', until(pg, lambda: left_in(pg) == '先看看夜班怎么轮的。' and re.fullmatch(r'上次（\d\d:\d\d）没送到：那个会话已经不在它的窗口里了，这句没有送过去。', ''.join(unsent.all_inner_texts()).strip()) is not None), [left_in(pg), unsent.all_inner_texts()])
     t = len(told()); pg.locator('[data-composer-card] [aria-label*=发送]:visible').click()
     check('再点一次「发出」就送进去了', until(pg, lambda: left_in(pg) == '') and [g['body']['text'] for g in told()[t:]] == ['先看看夜班怎么轮的。'] and unsent.count() == 0, [left_in(pg), told()[t:]])
     n = len(made()); fill('图纸归档', '看一眼目录。'); by_script(pg, '[data-testid=open-go]'); fault.wait_for()

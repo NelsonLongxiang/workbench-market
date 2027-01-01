@@ -15,6 +15,8 @@ import { createDesk, keptIn } from '../web/src/cordis-shell/seat-conversation/dr
 import { fromHere, LEFT_ROW, QUIET_ROW, seqOfRow, SEQ_SPAN, UNTIMED, wholeJson } from '../web/src/cordis-shell/seat-conversation/events.ts';
 import { createSeatSessions } from '../web/src/cordis-shell/seat-conversation/sessions.ts';
 import { goalBook } from '../web/src/goal-book.ts';
+import { TRIED_KEY, TRIED_MOST, tryBook } from '../web/src/last-try.ts';
+import { clockOf, triedText, UNALLOWED, UNSURE, UNSURE_GOAL } from '../web/src/sessions-view.ts';
 import { UNSEEN_KEY, unseenIn } from '../web/src/unseen.ts';
 
 let passed = 0;
@@ -2334,6 +2336,152 @@ await test('太长、那台只给了开头的：先写开头；问来的全文�
 await test('不让看了：那台写着的目标原话一并收掉', async () => {
   const s = await aiming({ states: states('g-1', '算完十二套') }); s.datasource.problem = { text: '当前看不到这个会话', unavailable: true }; await s.seat.refresh(); assert.equal(s.aim(), undefined); await s.done();
 });
+
+console.log('八、点了发送没送到的那一句：为什么，跟着框里的字留着');
+/** 在输入框里打好一句、点发送（不像 say，那是页面上现成的一句）；answer 是那台怎么答的，可以是一个函数 */
+const typeIn = async (s, text, answer, more = []) => {
+  const sent = [], cleared = [], { requestId } = s.seat.binding.session.beginSubmission({ onAccept: () => cleared.push(text) });
+  s.datasource.send = async (t, how, signal, hand, waits, id) => { sent.push({ text: t, how, id, own: !!hand.own }); return typeof answer === 'function' ? answer(waits, signal) : answer; };
+  const r = await s.seat.binding.session.prompt([...(text === undefined ? [] : [{ type: 'text', text }]), ...more], 'steer', undefined, requestId);
+  return { ok: r.ok, code: r.error?.code, sent, cleared: cleared.length > 0, id: requestId };
+};
+const NO = (text, more) => ({ ok: false, text, unavailable: false, ...more }), LOST = NO(UNSURE, { unsure: true }), GONE_IN = { ok: true, data: '送到了。' };
+/** 开一个他本人在看的窗口，没送到的记在 book 里 */
+const mineOf = async (book, log, more = {}) => { const s = await open({ tried: book, ...more }); s.datasource.voice = true; s.datasource.size = 50; if (log) s.datasource.log = log; await s.seat.refresh(); return s; };
+const lastAt = (time) => `上次（${clockOf(time)}）`;
+/** 框里添着一张图 */
+const png = { type: 'file', receiptId: 'r1' }, staged = { resolveDraftImage: () => ({ file: new File(['x'], 'a.png', { type: 'image/png' }), mediaType: 'image/png', name: 'a.png' }), dropDraftImage() {} };
+await test('一个会话记最近一句，只认框里正是那几个字；换了人、读不懂的都当没有；只留最近的；存不了的在这一次打开里照样算数', async () => inBrowser(async (mem) => {
+  const one = (text, more) => ({ text, why: '它没开着。', at: Date.now(), after: 7, ...more }), stored = () => JSON.parse(mem.get(TRIED_KEY)).at;
+  const mine = tryBook('甲', 'a s1'), beside = tryBook('甲', 'a s1');
+  mine.keep(one('先核三号仓'));
+  assert.deepEqual([mine.of(' 先核三号仓\n')?.why, mine.of('先核三号'), mine.of(''), mine.of('  '), tryBook('甲', 'a s2').of('先核三号仓'), tryBook('乙', 'a s1').of('先核三号仓')], ['它没开着。', undefined, undefined, undefined, undefined, undefined]);
+  assert.equal(beside.of('先核三号仓')?.after, 7, '别的标签页打开同一个会话，也看得到');
+  beside.keep(one('先核五号仓')); assert.deepEqual([mine.of('先核三号仓')?.text, mine.of('先核五号仓')?.text], ['先核三号仓', '先核五号仓'], '那一页又记了别的一句，这一页框里的还在');
+  beside.drop(); assert.deepEqual([stored(), mine.of('先核三号仓')?.text, mine.of('先核五号仓')], [{}, '先核三号仓', undefined]);
+  beside.keep(one('先核三号仓', { at: Date.now() + 1_000, why: '那个窗口里弹着一道题。' })); assert.equal(mine.of('先核三号仓')?.why, '那个窗口里弹着一道题。', '同一句两边都点过，写后一次的'); beside.drop();
+  mine.drop(); assert.equal(mine.of('先核三号仓'), undefined);
+  for (let i = 0; i < TRIED_MOST + 5; i++) tryBook('甲', `a n${i}`).keep(one(`第 ${i} 句`));
+  assert.deepEqual([Object.keys(stored()).length, Object.keys(stored())[0], tryBook('甲', 'a n4').of('第 4 句'), !!tryBook('甲', `a n${TRIED_MOST + 4}`).of(`第 ${TRIED_MOST + 4} 句`)], [TRIED_MOST, 'a n5', undefined, true]);
+  tryBook('甲', 'a n5').keep(one('又一句')); assert.equal(Object.keys(stored()).at(-1), 'a n5', '刚记的排在最后，不先被挤掉');
+  tryBook('', 'a s9').keep(one('不知道是谁')); assert.equal(stored()['a s9'], undefined, '不知道是谁的，不写进浏览器');
+  tryBook('乙', 'a s1').keep(one('换了人')); assert.deepEqual(Object.keys(stored()), ['a s1'], '换了人，上一个人的不留');
+  for (const odd of ['{', '7', '[]', '{"who":"甲"}', '{"who":"甲","at":7}', '{"who":"甲","at":{"a s1":null}}', '{"who":"甲","at":{"a s1":{"text":"先核三号仓","why":7,"at":1,"after":1}}}', '{"who":"甲","at":{"a s1":{"text":"先核三号仓","why":"x","after":1}}}']) { mem.set(TRIED_KEY, odd); assert.equal(tryBook('甲', 'a s1').of('先核三号仓'), undefined, odd); }
+  Object.defineProperty(globalThis, 'localStorage', { value: undefined, configurable: true });
+  const bare = tryBook('甲', 'a s1'); bare.keep(one('先核三号仓')); assert.equal(bare.of('先核三号仓')?.why, '它没开着。'); bare.drop(); assert.equal(bare.of('先核三号仓'), undefined);
+}));
+await test('重新打开以后写哪一句：明说没送到的写原因；没准信的不说没送到，那以后的记录都看过了才说还没看到；那台答了办不了的照实写；图没留下的写明要重新添', () => {
+  const now = T0 + 3_600_000, one = (more) => ({ text: '先核三号仓', why: '它没开着，这句没有送过去。', at: T0, after: 1, ...more }), when = clockOf(T0, now);
+  assert.equal(triedText(one(), false, 0, now), `上次（${when}）没送到：它没开着，这句没有送过去。`);
+  assert.equal(triedText(one({ why: UNSURE, end: 'unsure' }), true, 0, now), `上次（${when}）点了发送，没收到结果，不知道送到没有。会话里还没看到这句，要发就再点一次。`);
+  assert.equal(triedText(one({ why: UNSURE, end: 'unsure' }), false, 0, now), `上次（${when}）点了发送，没收到结果，不知道送到没有。先看看会话里有没有这句，没有就再点一次。`);
+  assert.equal(triedText(one({ why: UNSURE_GOAL, end: 'unsure' }), true, 0, now), `上次（${when}）点了发送，${UNSURE_GOAL}`);
+  assert.equal(triedText(one({ why: '它没有目标。', end: 'answered' }), true, 0, now), `上次（${when}）点了发送，那台答的是：它没有目标。`);
+  assert.match(triedText(one({ images: 2 }), false, 0, now), /当时带着的 2 张图没留下，要重新添。$/); assert.doesNotMatch(triedText(one({ images: 2 }), false, 1, now), /图没留下/, '又添上了的不催');
+  assert.ok(triedText(one(), false, 0, T0 + 2 * 86_400_000).startsWith(`上次（${clockOf(T0, T0 + 2 * 86_400_000)}）`), '隔了天的带着哪天');
+});
+await test('每一种没送到都记下为什么，刷新、换个标签打开照样写着；送到了就不记；页面上现成的一句不算框里的字，送没送到都不动它', async () => inBrowser(async (mem) => {
+  const book = () => tryBook('甲', 'a s1');
+  const noted = () => JSON.parse(mem.get(TRIED_KEY) ?? '{"at":{}}').at['a s1'];
+  for (const [answer, want, code] of [[NO('那个窗口里弹着一道题或者一个框，要先去那边点。这句没有送过去。'), '没送到：那个窗口里弹着一道题', 'seat/action-failed'], [NO('没有再等，这句没有送过去，字还在。'), '没送到：没有再等', 'seat/action-failed'],
+    [NO('登录过期了，重新登录后再看。', { unavailable: true }), '没送到：登录过期了', 'seat/action-failed'], [LOST, '点了发送，没收到结果，不知道送到没有。', 'seat/unsure'], [NO('它没有目标，恢复不了。', { answered: true }), '点了发送，那台答的是：它没有目标', 'seat/command-refused']]) {
+    const s = await mineOf(book()), r = await typeIn(s, '先核三号仓', answer); assert.deepEqual([r.ok, r.code, r.cleared, s.snap().unsent], [false, code, false, answer.text]);
+    await s.close(); const next = await mineOf(book()), { text } = next.seat.past('先核三号仓');
+    assert.ok(text.startsWith(lastAt(noted().at) + want), text); assert.deepEqual([next.seat.past('先核三号仓，再看五号'), next.seat.past(''), next.snap().unsent], [null, null, null], '字改过了的、清空了的不写');
+    assert.equal((await typeIn(next, '先核三号仓', GONE_IN)).cleared, true); assert.deepEqual([noted(), next.seat.past('先核三号仓')], [undefined, null], '送到了'); await next.close();
+  }
+  for (const [more, parts, before, want] of [[{}, [png], undefined, '席位会话接口不支持图片或附件'], [{ canImages: true, resolveDraftImage: () => undefined }, [png], undefined, '席位会话接口不支持这种附件'], [{ canImages: true, ...staged }, [{ type: 'odd' }], undefined, '席位会话接口不支持这种附件'],
+    [{ canImages: true, ...staged }, [png], undefined, '这台不支持发图|发不了图|收不了图|不能发图'], [{ canImages: true, ...staged }, [png], (s) => { s.datasource.uploadImage = async () => NO('图没传上去，再点一次。'); }, '图没传上去'],
+    [{ canImages: true, ...staged, plan: () => ({ command: '/goal pause', done: '', refused: '' }) }, [png], (s) => { s.datasource.uploadImage = async () => NO('x'); }, '命令不能和图片一起发']]) {
+    const s = await mineOf(book(), undefined, more); before?.(s); const r = await typeIn(s, '先核三号仓', GONE_IN, parts);
+    assert.deepEqual([r.ok, r.sent, noted()?.images], [false, [], 1], want); assert.match(s.seat.past('先核三号仓').text, new RegExp(`没送到：.*(${want}).*当时带着的 1 张图没留下`), want); await s.close();
+  }
+  const other = await mineOf(book(), undefined, { canImages: true, ...staged }); other.datasource.uploadImage = async () => NO('x'); other.datasource.voice = false; await other.seat.refresh();
+  await typeIn(other, '先核三号仓', GONE_IN, [png]); assert.match(other.seat.past('先核三号仓', 1).text, /没送到：只有属主本人.*留在输入框。$/, '图还添着的不催');
+  // 框里没送到的还在，点了页面上现成的一句：没送成的不盖掉它，送成了也不替它收掉
+  for (const answer of [NO('现成的一句没送成。'), GONE_IN]) { other.datasource.send = async () => answer; await say(other, '/goal resume'); assert.match(other.seat.past('先核三号仓', 1).text, /只有属主本人/); }
+  await other.close();
+}));
+await test('路上这一页关了的：没等到「允许」的写去点哪里，正送着的写没收到准信；图还在传的写没传完；关了以后迟来的那一声不改它，迟来的答复说送到了就写送到了', async () => inBrowser(async () => {
+  const book = tryBook('甲', 'a s1'), again = async (log) => { const s = await mineOf(tryBook('甲', 'a s1'), log), now = s.seat.past('先核三号仓'); await s.close(); return now; }, leave = (how) => async (waits, signal) => { await how(waits); await new Promise((go) => signal.addEventListener('abort', go, { once: true })); waits.confirm(null); return LOST; };
+  for (const [how, want] of [[(waits) => waits.confirm('KQXD'), `没送到：${UNALLOWED}`], [() => {}, '点了发送，没收到结果，不知道送到没有。会话里还没看到这句，要发就再点一次。'], [(waits) => { waits.confirm('KQXD'); waits.confirm(null); }, '点了发送，没收到结果']]) {
+    const s = await mineOf(book), going = typeIn(s, '先核三号仓', leave(how)); await frame(); await s.close(); await going;
+    const now = await again(); assert.ok(now.text.includes(`）${want}`), now.text);
+  }
+  const s = await mineOf(book), late = typeIn(s, '先核三号仓', async (_w, signal) => { await new Promise((go) => signal.addEventListener('abort', go, { once: true })); return GONE_IN; }); await frame(); await s.close();
+  assert.equal((await late).cleared, false); assert.deepEqual(await again(), { there: true });
+  const pic = await mineOf(book, undefined, { canImages: true, ...staged }); pic.datasource.uploadImage = (_f, signal) => new Promise((go) => signal.addEventListener('abort', () => go(NO('断了')), { once: true }));
+  const up = typeIn(pic, '先核三号仓', GONE_IN, [png]); await frame(); await pic.close(); await up; assert.match((await again()).text, /没送到：图还没传完，这一页就关了。当时带着的 1 张图没留下/);
+}));
+await test('后来在会话里见到它了：写「已经送到了」，框里换了字就不再记。早说过的、隔了很久又说的短话、智能体说的、认作了别的一句的，都不算它', async () => inBrowser(async () => {
+  const long = '把三号仓这一周的出入库都核一遍，差异逐条写明原因', many = `${long}。`.repeat(12), T = T0;
+  const see = async (text, log, more = {}, set = () => {}) => { const book = tryBook('甲', 'a s1'); book.keep({ text, why: UNSURE, end: 'unsure', at: T, after: 7, as: { id: 'seat-x', how: 'steer', at: T }, ...more }); const s = await mineOf(book, undefined); s.datasource.log = [...LOG, ...log]; set(s); await s.seat.refresh(); const now = s.seat.past(text); return [now?.there === true, s, book]; };
+  for (const [what, text, log, more, yes] of [
+    ['一字不差', long, [said(8, long)], {}, true], ['空格、换行改过', long, [said(8, `${long} \n`)], {}, true], ['几行并成了一行', `${long}\n差异写清楚`, [said(8, `${long} 差异写清楚`)], {}, true], ['明说没送到的，他后来自己在窗口里说了', long, [said(8, long)], { why: '它没开着。', end: undefined, as: undefined }, true],
+    ['很长的，那边在前面加了一行、后面截短了', many, [said(8, `前面加的一行\n${many.slice(0, 260)}`)], {}, true], ['和别的几句并成了一件', `${long}\n差异写清楚`, [said(8, `先看这个\n${long}\n差异写清楚\n还有一句`)], {}, true],
+    ['只是别的话里的一段', long, [said(8, `昨天说的“${long}”先不做`)], {}, false], ['几行没连着', `${long}\n差异写清楚`, [said(8, `${long}\n别的\n差异写清楚`)], {}, false], ['智能体说的', long, [said(8, long, { from: 'peer' })], {}, false], ['它自己说的', long, [answer(8, long)], {}, false],
+    ['代办的，那台在前面写着来历', long, [said(8, `[来源：属主授权的运维 CLI · WorkBench Market seat sessions · 合成属主 · queue]\n${long}`, { from: 'a2a-owner-proxy' })], { as: undefined }, true], ['别人替他说的', long, [said(8, long, { from: 'a2a-owner-proxy' })], {}, false],
+    ['早就在记录里的', `合成第 ${6} 条`, [], { at: T }, false], ['短的，当时说的', '继续', [said(8, '继续', { time: T + 60_000 })], {}, true], ['短的，点以前刚说过一样的', '继续', [said(8, '继续', { time: T - 60_000 })], { after: 8 }, false], ['短的，隔了很久', '继续', [said(8, '继续', { time: T + 31 * 60_000 })], {}, false], ['短的，那台没写几时', '继续', [said(8, '继续')], {}, false],
+    ['点的时候记录还没读到，那以后才有的', long, [said(8, long, { time: T + 60_000 })], { after: -1 }, true], ['记录还没读到，一样的话早就说过', long, [said(8, long, { time: T - 31 * 60_000 })], { after: -1 }, false], ['记录还没读到，那台没写几时', long, [said(8, long)], { after: -1 }, false]]) {
+    const [there, s, book] = await see(text, log, more); assert.equal(there, yes, what);
+    if (yes) { assert.equal(book.of(text).there, true, `${what}：记成送到了`); assert.equal(s.seat.past(`${text}，还有`), null); assert.equal(book.of(text), undefined, `${what}：框里换了字，再打一样的就是另一句`); }
+    await s.close();
+  }
+  // 还排在那台队里的也算送到了；说丢了的、别的编号的不算
+  for (const [queued, yes] of [[[{ said: 'seat-x', text: long }], true], [[{ said: 'seat-x', text: long, lost: 'gone' }], false], [[{ said: 'seat-y', text: long }], false], [[{ text: long }], false]]) { const [there, s] = await see(long, [], {}, (x) => { x.datasource.queued = queued; }); assert.equal(there, yes, JSON.stringify(queued)); await s.close(); }
+  const bare = await see(long, [], { as: undefined }, (x) => { x.datasource.queued = [{ text: long }]; }); assert.equal(bare[0], false, '没有编号的两边都没有，不算对上'); await bare[1].close();
+  // 同样两个字，先送到了一句、又点了一句没送到：会话里的那一件是先头那句
+  const book = tryBook('甲', 'b s1'), s = await mineOf(book); s.datasource.log = LOG.map((e) => e);
+  assert.equal((await typeIn(s, '继续', GONE_IN)).ok, true); await typeIn(s, '继续', LOST); s.datasource.log = [...s.datasource.log, said(8, '继续', { time: Date.now() })]; await s.seat.refresh(true); await frame();
+  assert.match(s.seat.past('继续').text, /点了发送，没收到结果/); s.datasource.log = [...s.datasource.log, said(9, '继续', { time: Date.now() })]; await s.seat.refresh(true); await frame(); assert.deepEqual(s.seat.past('继续'), { there: true }); await s.close();
+}));
+await test('隔着一段没读到的：回头找过才说还没看到；找着了的写已经送到了；没找全的、有话只给了开头的不说没有；那台没应答，下一次再找；记录换过的从头看', async () => inBrowser(async () => {
+  const text = '把三号仓这一周的出入库都核一遍，差异逐条写明原因', grown = (...extra) => [...LOG, ...extra, ...Array.from({ length: 200 }, (_, i) => answer(20 + i, `合成：后来的第 ${i} 步`))];
+  const begin = async (log, set = () => {}, after = 7) => { const book = tryBook('甲', 'a s1'); book.keep({ text, why: UNSURE, end: 'unsure', at: T0, after, as: { id: 'seat-x', how: 'steer', at: T0 } }); const s = await open({ tried: book, slow: true }); Object.assign(s.datasource, { voice: true, size: 100, after: true, log }); set(s); await s.seat.refresh(); return s; };
+  const looks = async (s) => { const first = s.seat.past(text); await settled(); return [first?.text?.split('不知道送到没有。')[1], s.seat.past(text)?.there ?? s.seat.past(text).text.split('不知道送到没有。')[1]]; };
+  const LOOK = '先看看会话里有没有这句，没有就再点一次。', NONE = '会话里还没看到这句，要发就再点一次。';
+  for (const [what, log, set, want] of [['没有它', grown(), undefined, NONE], ['有它', grown(said(8, text)), undefined, true], ['他说的一句只给了开头', grown(said(8, `${'先说别的。'.repeat(80)}\n${text}`)), undefined, LOOK], ['都在手上，他说的一句只给了开头', [...LOG, said(8, `${'先说别的。'.repeat(900)}\n${text}`)], undefined, LOOK], ['隔得太远', [...LOG, ...Array.from({ length: 900 }, (_, i) => answer(20 + i, `合成：后来的第 ${i} 步`))], undefined, LOOK]]) {
+    const s = await begin(log, set); assert.deepEqual(await looks(s), [LOOK, want], what); const reads = s.datasource.asks.filter((a) => a.said).length; s.seat.past(text); await settled(); assert.equal(s.datasource.asks.filter((a) => a.said).length, reads, `${what}：找过一遍就不再找`); await s.close();
+  }
+  const s = await begin(grown()); s.datasource.problem = { text: '没应答', unavailable: false }; assert.deepEqual(await looks(s), [LOOK, LOOK]); s.datasource.problem = null; await settled(); assert.deepEqual(await looks(s), [LOOK, NONE], '下一次再找'); await s.close();
+  const anew = await begin([said(1, text, { time: T0 + 1_000 }), answer(2, '好')], undefined, 500); assert.deepEqual(anew.seat.past(text), { there: true }, '记录换过、比那时还短'); await anew.close();
+  const shut = await begin([], (x) => { x.datasource.problem = { text: '那台没应答', unavailable: false }; }); assert.ok(shut.seat.past(text).text.endsWith(LOOK), '读不出来的照记着的写，不说还没看到'); await shut.close();
+  const early = await open({ tried: tryBook('甲', 'a s1') }); assert.equal(early.seat.past(text), null, '还没读到记录，先不写'); await early.close();
+}));
+await test('没准信的同一句，重新打开再点：还是原来的编号、原来的送法，那台认得出，不会送两遍。明说没送到的、隔久了的、带图的、代办的、已经送到了的、目标的命令，都是新的一句', async () => inBrowser(async () => {
+  const now = Date.now(), base = { text: '先核三号仓', why: UNSURE, end: 'unsure', at: now - 60_000, after: 7, as: { id: 'seat-x', how: 'queue', at: now - 60_000 } };
+  for (const [what, more, set, same, parts] of [['没准信', {}, undefined, true], ['这回添了图', {}, undefined, false, [png]], ['等「允许」时关了', { why: UNALLOWED, end: undefined }, undefined, true], ['明说没送到', { why: '它没开着。', end: undefined, as: undefined }, undefined, false], ['九分钟以前', { as: { ...base.as, at: now - 9 * 60_000 - 1 } }, undefined, false], ['当时带着图', { images: 1 }, undefined, false], ['送到了', { there: true }, undefined, false], ['代办的', {}, (s) => { s.datasource.voice = false; }, false]]) {
+    const book = tryBook('甲', 'a s1'); book.keep({ ...base, ...more }); const s = await mineOf(book, undefined, { canImages: true, ...staged }); s.datasource.uploadImage = async () => ({ ok: true, data: { image: 'i1' } }); set?.(s); await s.seat.refresh();
+    const r = await typeIn(s, '先核三号仓', LOST, parts), [{ id, how }] = r.sent; assert.deepEqual([id === 'seat-x', how], same ? [true, 'queue'] : [false, 'steer'], what);
+    const kept = book.of('先核三号仓'); assert.deepEqual(kept.as, what === '代办的' ? undefined : { id, how, at: same ? base.as.at : kept.at }, `${what}：头一次是几时照旧`);
+    if (same) { const back = await typeIn(s, '先核三号仓', GONE_IN); assert.deepEqual([back.sent[0].id, back.cleared], ['seat-x', true]); assert.notEqual((await typeIn(s, '先核三号仓', GONE_IN)).sent[0].id, 'seat-x', '送到以后再说一样的，是新的一句'); }
+    await s.close();
+  }
+  const book = tryBook('甲', 'a s1'), s = await mineOf(book); await typeIn(s, '/goal resume', NO(UNSURE_GOAL, { unsure: true })); assert.deepEqual([book.of('/goal resume').as, book.of('/goal resume').end], [undefined, 'unsure'], '目标的命令拿旧编号再送，那台只照当时的答复回'); await s.close();
+}));
+await test('没准信的又点了一次：去认它从头一次点的时候算起，中间没看全的不说「还没看到」，送成了也找得着那一条。明说没送到的、已经送到了的，从这一次算起', async () => inBrowser(async () => {
+  const text = '把三号仓这一周的出入库都核一遍，差异逐条写明原因', now = Date.now(), grown = (...extra) => [...LOG, ...extra, ...Array.from({ length: 200 }, (_, i) => answer(20 + i, `合成：后来的第 ${i} 步`))];
+  const begin = async (log, more = {}) => { const book = tryBook('甲', 'a s1'), as = { id: 'seat-x', how: 'steer', at: now - 60_000 }; book.keep({ text, why: UNSURE, end: 'unsure', at: now - 60_000, after: 7, as, ...more }); const s = await open({ tried: book, slow: true }); Object.assign(s.datasource, { voice: true, size: 100, after: true, log }); await s.seat.refresh(); return [s, book]; };
+  const cut = grown(said(8, `${'先说别的。'.repeat(80)}\n${text}`, { time: now - 59_000 }));
+  for (const [what, more, from] of [['九分钟以内，还是原来的编号', {}, 7], ['隔久了，换了编号', { as: { id: 'seat-x', how: 'steer', at: now - 10 * 60_000 } }, 7], ['代办的，没有编号', { as: undefined }, 7], ['等「允许」时关了的', { why: UNALLOWED, end: undefined }, 7], ['记录换过、比那时还短', { after: 900 }, 219], ['明说没送到的', { why: '它没开着。', end: undefined, as: undefined }, 219], ['已经送到了的，又要送一遍', { there: true }, 219]]) {
+    const [s, book] = await begin(cut, more); await typeIn(s, text, LOST); assert.equal(book.of(text).after, from, what);
+    if (from === 7) { s.seat.past(text); await settled(); assert.match(s.seat.past(text).text, /先看看会话里有没有这句/, what); } else assert.match(s.seat.past(text).text, /会话里还没看到这句/, what);
+    await s.close();
+  }
+  // 头一次其实收下了，在没读到的那一段里：同一个编号再送，那台说收下了，页面上不另挂一条等着的
+  const [s, book] = await begin(grown(said(8, text, { time: now - 59_000 }))), r = await typeIn(s, text, GONE_IN); assert.deepEqual([r.sent[0].id, r.cleared, book.of(text)], ['seat-x', true, undefined]);
+  await s.seat.refresh(true); await settled(); await frame(); assert.deepEqual(s.snap().pendingSubmissions, []); await s.close();
+  // 换了编号的是新的一句：先头那一件不当成它，照样挂着等
+  const [next] = await begin(grown(said(8, text, { time: now - 59_000 })), { as: { id: 'seat-x', how: 'steer', at: now - 10 * 60_000 } }); await typeIn(next, text, GONE_IN);
+  await next.seat.refresh(true); await settled(); await frame(); assert.deepEqual(next.snap().pendingSubmissions.map((m) => m.text), [text]); await next.close();
+}));
+await test('没说成的第一句也记下，没准信的不说没送到；撤回来的字放回框里，不写「已经送到了」', async () => inBrowser(async () => {
+  const s = await mineOf(tryBook('甲', 'a s1')); s.seat.fail('它没开着。', ' 先核三号仓 '); assert.match(s.seat.past('先核三号仓').text, /）没送到：它没开着。$/); s.seat.fail(UNSURE, '先核三号仓', true); assert.match(s.seat.past('先核三号仓').text, /点了发送，没收到结果/);
+  s.seat.fail('没有字的', ''); assert.match(s.seat.past('先核三号仓').text, /点了发送/, '没有字的不记'); await s.close();
+  const book = tryBook('甲', 'a s1'); book.keep({ text: '先核三号仓', why: UNSURE, end: 'unsure', at: Date.now(), after: 7, as: { id: 'seat-x', how: 'queue', at: Date.now() } });
+  const q = await mineOf(book, undefined, { canRecall: true }); q.datasource.queued = [{ said: 'seat-x', text: '先核三号仓', mine: true }]; q.datasource.recall = async () => { q.datasource.queued = []; return { ok: true, recalled: true }; }; await q.seat.refresh(); await frame();
+  assert.deepEqual(q.seat.past('先核三号仓'), { there: true }); let box = ''; await q.seat.recall('seat-x', () => box, (words) => { box = words; }); assert.deepEqual([box, q.seat.past(box)], ['先核三号仓', null]); await q.close();
+}));
 
 console.log(`\nseat-conversation-adapter-test: ${passed} 过 / ${failed} 败`);
 process.exit(failed ? 1 : 0);

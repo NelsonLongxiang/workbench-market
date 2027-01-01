@@ -24,11 +24,12 @@ import { ChoiceLine, type Choose } from './seat-conversation/ChoiceCard.tsx';
 import type { Desk } from './seat-conversation/drafts.ts';
 import { fromHere, LEFT_ROW, QUIET_ROW, seqOfRow } from './seat-conversation/events.ts';
 import { createModels, type ModelAccess } from './seat-conversation/models.ts';
-import { createSeatSessions, store, type Observable, type SeatSnapshot, type Spot, type StagedDraftImage, type Standing } from './seat-conversation/sessions.ts';
+import { createSeatSessions, store, type Observable, type Past, type SeatSnapshot, type Spot, type StagedDraftImage, type Standing } from './seat-conversation/sessions.ts';
 import { stayPut } from './seat-conversation/stay-put.ts';
 import type { Choice } from '../choice-view.ts';
 import type { GoalBook } from '../goal-book.ts';
-import { requestId as anyId, type SeatTarget, type SessionEvent } from '../seat-session.ts';
+import type { TryBook } from '../last-try.ts';
+import { requestId as anyId, type SeatTarget, type SessionEvent, type SessionProblem } from '../seat-session.ts';
 import { noImages, validateImageBatch } from '../session-images.ts';
 import { usesText, type Uses } from '../session-model.ts';
 import type { Plan, TaskSaid } from '../sessions-view.ts';
@@ -55,6 +56,8 @@ export interface ConversationOptions {
   /** 在这里立的、改的目标记在哪；目标那一行上点了「改」，写目标的那一块由页面打开。只有「会话」页有 */
   readonly goals?: GoalBook;
   readonly onAim?: () => void;
+  /** 点了发送没送到的那一句，为什么，记在哪：刷新了、换个标签打开，字还在框里，上面就还写着。只有「会话」页有 */
+  readonly tried?: TryBook;
   /** 它自己写的「当前任务」由页面另外摆出来：读到了更新的一份、没有了都说一声，话里的那几行收成一行。不给就照原样写在话里 */
   readonly onTask?: (task: TaskSaid | undefined) => void;
   /** 它停下来让人选：认出来、有变化都说一声，页面定了再用 setChoice 摆出来；点了哪一样，写进输入框也由页面办（onChoose）。只有「会话」页有 */
@@ -112,7 +115,7 @@ export interface MountedConversation {
   /** 翻到那一句，露在最上面，那一轮收着的步骤展开：他说的停在那一句，它说的停在那一轮的开头。没翻到是 false */
   readonly reveal: (spot: Spot, signal: AbortSignal) => Promise<boolean>;
   /** 先写好的第一句没说成，字放进了输入框（edit）：写明为什么 */
-  readonly setUnsent: (why: string) => void;
+  readonly setUnsent: (why: SessionProblem) => void;
   /** 窗口里现在的样子：它没做完的目标（goal）和目标的原话（aim）、那台把他从这里说的话当成谁说的（voice） */
   readonly state: Observable<SeatSnapshot>;
   /** 放进剪贴板，按 http 打开的也行。返回放成了没有 */
@@ -178,7 +181,7 @@ export const prepare = (): Promise<unknown> => packages(TASKS);
 export const mountSeatConversation = (container: HTMLElement, target: SeatTarget): Promise<MountedConversation> =>
   mountConversation(container, { id: target.seat_id, name: '席位', datasource: createSeatConversationDataSource(target) });
 
-export async function mountConversation(container: HTMLElement, { id, name, datasource: source, standing, confirmStop, plan, desk, goals, onAim, onTask, onChoice, onChoose, slow, shelf, models: access, onFile, files, canRecall, cannotRecall, onRecalled, images: imagesAllowed, looking, fileHint = FILE_OFF_HINT }: ConversationOptions): Promise<MountedConversation> {
+export async function mountConversation(container: HTMLElement, { id, name, datasource: source, standing, confirmStop, plan, desk, goals, onAim, tried, onTask, onChoice, onChoose, slow, shelf, models: access, onFile, files, canRecall, cannotRecall, onRecalled, images: imagesAllowed, looking, fileHint = FILE_OFF_HINT }: ConversationOptions): Promise<MountedConversation> {
   const { renderer, locale, uiSession, contextMenu, conversation, chat, tool, cards } = await packages(onTask ? TASKS : ANSWERS);
 
   const { root, fibers, use, dispose: undo } = freshContext();
@@ -206,6 +209,8 @@ export async function mountConversation(container: HTMLElement, { id, name, data
   const canFiles = store(!!files && !!onFile);
   const canImages = store(!!imagesAllowed);
   const draftImageCount = store(0);
+  /** 框里这一句上次没送到：写在输入框上面的那一行 */
+  const past = store<Past | null>(null);
   const stagedDrafts = new Map<string, StagedDraftImage>();
   let attachmentBridge: { addFiles: (files: readonly File[]) => void; count: number } | null = null;
   const bindBridge = (next: { addFiles: (files: readonly File[]) => void; count: number } | null) => {
@@ -347,7 +352,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     },
     steady() { if (!container.querySelector('[data-chat-following-tail]')) still.hold(true); },
   };
-  if (desk) for (const type of ['pointerdown', 'keydown', 'focusout']) container.addEventListener(type, (e) => {
+  if (desk || tried) for (const type of ['pointerdown', 'keydown', 'focusout']) container.addEventListener(type, (e) => {
     if ((e.target as Element).closest('[data-composer-input]')) typing = type !== 'focusout';
   }, { capture: true, signal: listening.signal });
   const dispose = async () => {
@@ -369,7 +374,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
       apply(ctx: any) {
         for (const [name, value] of Object.entries(standIns(enter, openFile, models, stageImage))) ctx.provide(name, value);
         seat = createSeatSessions<unknown>({
-          sessionId: id, datasource, scope: ctx, sendMode, confirmStop, plan, goals, onTask, onChoice, slow, shelf, above, eyes,
+          sessionId: id, datasource, scope: ctx, sendMode, confirmStop, plan, goals, tried, onTask, onChoice, slow, shelf, above, eyes,
           faces: models && { modelSelection: models.face }, canRecall, cannotRecall, onRecalled,
           canImages: !!imagesAllowed,
           resolveDraftImage: (receiptId) => stagedDrafts.get(receiptId),
@@ -461,7 +466,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
         put('conversation.input.left', { id: 'wm.image-pick', order: 1, inject: () => ({ canImages, count: draftImageCount, onPick: (picked: readonly File[]) => { void intakeImages(picked); } }) }, ImagePickButton);
         put('conversation.input.attachments', { id: 'wm.image-tray', inject: () => ({ bindBridge }) }, ImageDraftTray);
         put('conversation.chat.user.images', { id: 'wm.user-images' }, UserMessageImages);
-        put('conversation.input.dock', { id: 'wm.say', order: 10, inject: () => ({ say, edit: onAim, giveUp: () => seat!.giveUp(), back: (words: string) => { putDraft(words); seat!.forget(); } }) }, SayLine);
+        put('conversation.input.dock', { id: 'wm.say', order: 10, inject: () => ({ say, edit: onAim, giveUp: () => seat!.giveUp(), back: (words: string) => { putDraft(words); seat!.forget(); }, past, clear: () => { write(''); tried?.drop(); focus(); } }) }, SayLine);
         if (desk) put('conversation.input.dock', { id: 'wm.draft', order: 11, inject: () => ({ desk }) }, DraftLine);
         if (onChoose) put('conversation.input.dock', { id: 'wm.choice', order: 9, inject: () => ({ choose: onChoose }) }, ChoiceLine);
         put('conversation.chat.node', { key: QUIET_ROW.kind }, () => null);
@@ -544,6 +549,15 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     // 放进去的话他还没看过：长的从头一行开始露。对话组件写完会把末尾的光标滚进来，等它滚完这一帧再滚回去
     write: (text) => { write(text); requestAnimationFrame(() => container.querySelector('[data-input-scroll]')?.scrollTo(0, 0)); },
   });
+  /** 框里的字变了、记录读到了新的，都重看一遍。他自己清空了的就不记了；正在送、正等着他去点「允许」，那一行先让开 */
+  const lookPast = () => {
+    if (disposed) return;
+    const { draft, phase } = input.state.getSnapshot();
+    if (phase === 'plain' && typing && !draft.trim()) tried!.drop();
+    const now = phase !== 'plain' || seat!.binding.session.getSnapshot().confirm !== null ? null : seat!.past(draft, draftImageCount.getSnapshot()), was = past.getSnapshot();
+    if (now?.text !== was?.text || now?.there !== was?.there) past.set(now);
+  };
+  if (!disposed && tried) { for (const from of [input.state, seat!.binding.session, draftImageCount]) from.subscribe(lookPast); lookPast(); }
   return {
     refresh, stop, dispose,
     setSendMode: (mode) => enter.set({ value: { busyEnter: mode } }),
@@ -559,7 +573,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     setImages: (can) => { canImages.set(can); seat!.setImages(can); },
     hold: () => still.hold(),
     reveal,
-    setUnsent: (why) => seat!.fail(why),
+    setUnsent: (why) => seat!.fail(why.text, read(), why.unsure),
     state: seat!.binding.session,
     copy: writeClipboard,
   };

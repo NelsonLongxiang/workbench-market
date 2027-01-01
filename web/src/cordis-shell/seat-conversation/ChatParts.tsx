@@ -17,7 +17,7 @@ import { restText } from '../../whole-words.ts';
 import { answerText } from './answer-text.ts';
 import type { Desk } from './drafts.ts';
 import { UNTIMED, type LeftRow } from './events.ts';
-import type { AskedFor, CutText, Observable, QueuedItem, SeatSnapshot } from './sessions.ts';
+import type { AskedFor, CutText, Observable, Past, QueuedItem, SeatSnapshot } from './sessions.ts';
 
 /** 一句话上面写是谁说的；节点写的来历原文，悬停能看到 */
 export function Who({ matched }: { matched: { readonly who: string; readonly origin?: string } }) {
@@ -306,10 +306,11 @@ const SET: GoalNow = { line: '' };
 /** 等他点「允许」的那一行：第一次从这里做的是哪一样，点了以后怎样 */
 const ASKED: Record<AskedFor, readonly [string, string]> = { say: ['对它说话', '这句自动送进去'], recall: ['撤回它那里的话', '这句自动撤回来'], model: ['给它换模型', '模型自动换好'] };
 /** 输入框上面那一行：刚才那句的答复、停下以后还排着几句、没发成的原因、重读没成的原因（「请先刷新确认」这种话得留着），
- *  没收下的那几句，要他去那台电脑上点的「允许」，它没做完的目标，和这台把从这里说的话当成谁说的。say：替人说一句现成的，和他自己打的一样算；edit：他要改目标；giveUp：不等他点「允许」了；back：没收下的放回输入框 */
-export function SayLine({ useSession, say, edit, giveUp, back }: { useSession: UseSession; say: (text: string) => Promise<unknown>; edit?: () => void; giveUp: () => void; back: (words: string) => void }) {
+ *  没收下的那几句，要他去那台电脑上点的「允许」，它没做完的目标，和这台把从这里说的话当成谁说的。say：替人说一句现成的，和他自己打的一样算；edit：他要改目标；giveUp：不等他点「允许」了；back：没收下的放回输入框；
+ *  past：框里这一句上次为什么没送到，重新打开以后照样写；clear：它后来到了，把框清空 */
+export function SayLine({ useSession, say, edit, giveUp, back, past, clear }: { useSession: UseSession; say: (text: string) => Promise<unknown>; edit?: () => void; giveUp: () => void; back: (words: string) => void; past: Observable<Past | null>; clear: () => void }) {
   const receipt = useSession((s) => s.receipt), goalReceipt = useSession((s) => s.goalReceipt), parked = useSession((s) => s.parked);
-  const unsent = useSession((s) => s.unsent);
+  const before = useSyncExternalStore(past.subscribe, past.getSnapshot), now = useSession((s) => s.unsent), unsent = before?.there ? null : now ?? before?.text;
   const missed = useSession((s) => s.missed);
   const confirm = useSession((s) => s.confirm), [first, then] = ASKED[useSession((s) => s.confirmFor)], empty = useSession((s) => s.empty);
   const unread = useSession((s) => s.readError?.message);
@@ -317,10 +318,12 @@ export function SayLine({ useSession, say, edit, giveUp, back }: { useSession: U
   const voice = useSession((s) => s.voice), goal = useSession((s) => (s.voice === true ? s.goal : null)), aim = useSession((s) => s.aim);
   // 头一次立的，清单还没跟上：那台的答复和他写的那几句先摆在同一个位置
   const strip = goal ?? (goalReceipt && aim && voice === true ? SET : null), showReceipt = !!receipt && !(goalReceipt && strip);
-  if (!showReceipt && !parked && !unsent && !missed && !unread && !long && !strip && !empty && confirm === null && voice !== false) return null;
+  if (!showReceipt && !parked && !unsent && !before?.there && !missed && !unread && !long && !strip && !empty && confirm === null && voice !== false) return null;
   return <div className="wm-chat-line">
     {unread && <p role="alert" data-testid="seat-conversation-error">{unread}</p>}
-    {unsent && <p role="alert" data-testid="seat-conversation-send-error">{unsent}</p>}
+    {unsent && <p role="alert" data-testid="seat-conversation-send-error" data-past={now ? undefined : '1'}>{unsent}</p>}
+    {before?.there && <p role="status" className="wm-chat-goal" data-testid="seat-conversation-tried"><span>这句已经送到了，不用再发。</span>
+      <button type="button" className="wm-chat-more" onClick={clear}>清掉</button></p>}
     {missed && <p role="alert" className="wm-chat-goal" data-testid="seat-conversation-missed"><span className="wm-chat-offer" title={missed}>没在它的记录里看到，可能没收下：{plain(missed)}</span>
       <button type="button" className="wm-chat-more" onClick={() => back(missed)}>放回输入框</button></p>}
     {confirm !== null && <p role="status" className="wm-state wm-chat-goal wm-chat-confirm" data-tone="waiting" data-testid="seat-conversation-confirm"><span>第一次从这个浏览器{first}，要你点一下：那台电脑上弹出了一个框，{confirm ? <>短码是 <b>{confirm}</b> 就点「允许」</> : '点「允许」'}，{then}</span>

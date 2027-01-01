@@ -305,6 +305,7 @@ try {
       w.script.say = [english(status, code, why)]; const r = await planner.say(w, { text: `合成：${code} ${why}` });
       assert.ok(r.status === status && r.text.includes(`${start}，这句没有送进去。`) && !/synthetic|nothing/.test(r.text) && ledger(w).at(-1).state === 'refused', r.text);
     }
+    w.script.say = [refuse(409, '不像代号 的一句', { error: 'synthetic words', why: '不像代号 的原因' })]; assert.match((await planner.say(w, { text: '合成：代号写得不像' })).text, /那台没有接，这句没有送进去/);
     w.script.say = [refuse(409, 'made-up', { error: '那台自己写的一句' })]; assert.match((await planner.say(w, { text: '合成：中文的照原样' })).text, /"那台自己写的一句"/);
     w.script.say = [english(409, 'window', 'unsent')]; const lost = await planner.say(w, { text: '合成：停在框里' }), { state } = ledger(w).at(-1), again = await planner.say(w, { text: '合成：停在框里' }), ids = calls(w, '/prompt').slice(-2).map((x) => x.body.request_id);
     assert.deepEqual([lost.status, lost.json.code, /看不出它收下没有/.test(lost.text), state, ids[0] === ids[1], again.status], [409, 'session_say_unknown', true, 'unknown', true, 200], lost.text + again.text);
@@ -312,6 +313,10 @@ try {
     const [entry, off, unsure] = [await take(b, said), await take(b, said), await take(b, said)];
     assert.ok(entry.text.includes('这个程序不能从外面撤回排着的话，没有撤回。要更正就再说一句') && off.text.includes('那台电脑停用了代打字，没有撤回。') && !/synthetic/.test(entry.text + off.text), entry.text + off.text);
     assert.deepEqual([unsure.status, unsure.json.code, ledger(b)[0].result, (await take(b, said)).json.recalled], [503, 'session_say_recall_unsure', 'queued', true], unsure.text);
+    // 账上写的是哪一种：看不出收没收下的和那台没接的分得开；那台给的句子、写得不像代号的，都不进账
+    const no = () => new Set(srv.log.split('\n').filter((l) => l.includes('"source":"node-sessions"') && l.includes(`"mcp:${NAMED}"`)).map((l) => JSON.parse(l.slice(l.indexOf('{')))).filter((l) => l.status !== 200).map((l) => [l.status, l.code, l.why].join(' ')));
+    for (const one of ['409 window unsent', '409 window draft', '409 queue-full ', '404 unknown-session ', '409 no-recall off', '503 recall-unconfirmed ', '409  ']) assert.ok(await until(() => no().has(one), 2_000), `${one}｜${[...no()].join('｜')}`);
+    assert.doesNotMatch(srv.log, /synthetic words|那台自己写的一句|不像代号/);
   });
 
   await check('头一次用这个浏览器：四个字交给页面，市场不记开着；他在那台点了允许，拿同一个编号再问就开了；那台没说清开没开的，不算开着', async () => {

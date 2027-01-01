@@ -60,9 +60,9 @@ const BARS = new Map<string, readonly [why: string, next: string]>([
   ['ambiguous-session', ['有两台电脑都报着这个会话，分不清是哪一个', '等只剩一台报着再试']],
   ['text', ['这句里没有打得出来的字', '换个说法再说']],
 ]);
-/** 已经是中文的（市场自己说的），照原样 */
+/** 已经是中文的（市场自己说的），照原样。按了键、看不出收没收下的（unsent）也照原样：它不是没接，给智能体的那句在 session-agents.ts 里写 */
 const forAgent = (no: UserFailure & { why?: string }, done: string): UserFailure => {
-  if (/[^\x00-\x7f]/.test(no.error)) return no;
+  if (no.why === 'unsent' || /[^\x00-\x7f]/.test(no.error)) return no;
   const [why, next] = BARS.get(no.why ?? (no.code === 'window' ? '' : no.code)) ?? ['那台没有接', '过几分钟再试'];
   return { ...no, error: `${why}，${done}。${next}` };
 };

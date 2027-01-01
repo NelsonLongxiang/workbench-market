@@ -1896,7 +1896,8 @@ try {
     const audit = srv.log.split('\n').filter((l) => l.startsWith('{') && l.includes('"source":"node-sessions"')).map((l) => JSON.parse(l));
     for (const action of ['list', 'read', 'steer', 'queue', 'stop']) assert(audit.some((r) => r.action === action && r.by === 'user:root-admin' && r.node === 'peer_01' && r.status === 200), action);
     assert(audit.some((r) => r.status === 403 && r.by === 'user:alpha'), '被拒的也留');
-    for (const r of audit) assert.deepEqual(Object.keys(r).sort(), ['action', 'at', 'by', 'node', ...('own' in r ? ['own'] : []), 'session', 'source', 'status']);
+    for (const r of audit) assert.deepEqual(Object.keys(r).sort(), ['action', 'at', 'by', ...(r.status === 200 ? [] : ['code']), 'node', ...('own' in r ? ['own'] : []), 'session', 'source', 'status', ...('why' in r ? ['why'] : [])]);
+    assert(audit.filter((r) => r.status !== 200).every((r) => /^[\w-]{1,64}$/.test(r.code) && /^[\w-]{1,64}$/.test(r.why ?? 'x')) && audit.every((r) => r.status !== 200 || !('why' in r)), '没办成的写是哪一种，只有代号');
     const own = audit.filter((r) => r.own);
     assert(own.length > 9 && own.every((r) => r.own === true && ['steer', 'queue', 'open', 'permit', 'answer'].includes(r.action)) && own.some((r) => r.status === 409), '标着亲手发的，留的那行写明；不送的也留');
     for (const [action, target] of [['open', 'claude-code:synthetic-0'], ['open', CLOSED], ['permit', other], ['answer', other], ['answer', session]]) assert(own.some((r) => r.action === action && r.session === target && r.status === 200), action);

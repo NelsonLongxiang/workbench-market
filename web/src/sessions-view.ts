@@ -9,6 +9,7 @@ import { besidesTask, nextOf, taskIn, type Task } from '../../server/src/task-li
 import { waited } from './attention-view.ts';
 import { findText, findWords, hasWords } from './bench-blocks/blocks-view.ts';
 import { choiceText, leftText, offeredIn, type Choice, type Keyed, type Option, type Question } from './choice-view.ts';
+import type { Try } from './last-try.ts';
 import { permitLine, type Permit } from './permit-view.ts';
 import type { SessionEvent } from './seat-session.ts';
 import type { MachineStat, SessionMemory } from './machine-panel-view.ts';
@@ -936,6 +937,16 @@ export function clockOf(at: number, now = Date.now()): string {
   const d = new Date(at), two = (x: number) => String(x).padStart(2, '0'), year = Math.abs(at - now) > 183 * 86_400_000 ? `${d.getFullYear()}年` : '';
   const day = d.toDateString() === new Date(now).toDateString() ? '' : `${year}${d.getMonth() + 1}月${d.getDate()}日 `;
   return `${day}${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+/** 点了发送，没收到准信：说一句的，办一条目标命令的 */
+export const UNSURE = '没收到结果，不知道送到没有。先看看会话里有没有这句话；没有就再点一次，同一句不会送两遍。';
+export const UNSURE_GOAL = '没收到那台的答复，不知道办成没有。看一眼它的目标变了没有，没变就再试一次。';
+/** 那台还在等他点「允许」，这一页就关了 */
+export const UNALLOWED = '那台电脑上要你点一次「允许」，还没等到。再点一次发送，到那台电脑上点「允许」。';
+/** 框里这一句上次没送到，重新打开以后还写着的那一行。looked：那以后的记录都看过了，没有它；staged：这会儿框里添着几张图 */
+export function triedText({ why, at, end, images }: Try, looked: boolean, staged: number, now = Date.now()): string {
+  const words = why === UNSURE ? `没收到结果，不知道送到没有。${looked ? '会话里还没看到这句，要发就再点一次。' : '先看看会话里有没有这句，没有就再点一次。'}` : why;
+  return `上次（${clockOf(at, now)}）${end === 'unsure' ? '点了发送，' : end === 'answered' ? '点了发送，那台答的是：' : '没送到：'}${words}${images && !staged ? `当时带着的 ${images} 张图没留下，要重新添。` : ''}`;
 }
 const CHANGE = '把当前任务改成：';
 /** 放进输入框、由人点「发出」的两句：照着改的四行，和它建议改成的那一句 */
