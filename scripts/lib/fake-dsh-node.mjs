@@ -1,9 +1,16 @@
 /** 回环上的假 DSH 节点：签名的名片、配对、按委托认人；其余路径怎么答由用的测试给。全是合成数据。 */
-import { createHash, generateKeyPairSync } from 'node:crypto';
+import { createHash, createPublicKey, generateKeyPairSync, verify } from 'node:crypto';
 import { createServer } from 'node:http';
 import { signCard } from '@nelsonlongxiang/dsh-open-a2a-net/card';
 
 function json(res, status, value) { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); }
+/** 来取名片的带着签名、签名是对着这台这个地址的、核得过。照真宿主那样，钥匙回头到来人自己的名片上取 */
+async function claimed({ headers, url }) {
+  const [caller, from, ts, audience, sig] = ['', '-url', '-ts', '-aud', '-sig2'].map((n) => String(headers['x-a2a-caller' + n] ?? ''));
+  if (!sig || audience !== 'http://' + headers.host || Math.abs(Date.now() - Number(ts)) > 60_000) return false;
+  const card = await (await fetch(from + '/.well-known/agent-card.json')).json();
+  return card.team === caller && verify(null, Buffer.from(JSON.stringify(['a2a-origin-claim/2', caller, from, Number(ts), audience, 'GET', url])), createPublicKey({ key: Buffer.from(card.publicKey, 'base64'), format: 'der', type: 'spki' }), Buffer.from(sig, 'base64'));
+}
 
 /**
  * scope：配对时答应给的动作；能给几份不同的，写成几组（[[…], […]]），一份一个令牌（node.tokens），要的不在里面就不给，和旧版本不认得一样。
@@ -11,19 +18,23 @@ function json(res, status, value) { res.writeHead(status, { 'content-type': 'app
  * node.pairs：配对的答复另改成什么样（(答复) => 答复），试答得不对的；要换状态码的回 [状态码, 答复]。
  * node.version：名片上写的版本，不给就不写。node.front：人在浏览器里打开的那一页（/__dsh_a2a_nexus/ 底下），({ path, query }) => (res) => …，不给就没有。
  * node.onCard：答名片以前先办一件，试「市场正等着节点的时候」又发生了什么。
+ * node.org：给邻居看的名片上多写的几项（有哪些队、各有谁）。带着核得过的签名来取的才给（来过几次记在 node.claims）；不给这一项，就是没把市场列成邻居。
  * 收到的每个请求记在 node.requests 里（取名片另计在 node.cards），配对之外的请求没带对委托一律 403。
  */
 export function fakeDshNode(name, scope, answers) {
   const strict = Array.isArray(scope[0]), offers = strict ? scope : [scope], tokens = offers.map((_, n) => 'dshod_synthetic-' + name + (n ? '-' + n : ''));
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const spki = publicKey.export({ format: 'der', type: 'spki' });
-  const node = { pairs: (answer) => answer, name, token: tokens[0], tokens, secret: 'one-off-' + name, publicKey: spki.toString('base64'), fp: 'sha256:' + createHash('sha256').update(spki).digest('hex'), requests: [], cards: 0 };
+  const node = { pairs: (answer) => answer, name, token: tokens[0], tokens, secret: 'one-off-' + name, publicKey: spki.toString('base64'), fp: 'sha256:' + createHash('sha256').update(spki).digest('hex'), requests: [], cards: 0, claims: 0 };
   node.server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     if (url.pathname === '/.well-known/agent-card.json') {
       node.cards++;
       await node.onCard?.();
-      return json(res, 200, signCard({ capabilities: {}, expiresAt: Date.now() + 60_000, name: 'fixture', session: 'fixture', team: 'fixture', ...(node.version ? { version: node.version } : {}) }, privateKey));
+      const card = signCard({ capabilities: {}, expiresAt: Date.now() + 60_000, name: 'fixture', session: 'fixture', team: 'fixture', ...(node.version ? { version: node.version } : {}) }, privateKey);
+      if (!await claimed(req)) return json(res, 200, card);
+      node.claims++;
+      return json(res, 200, { ...card, ...node.org });
     }
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);

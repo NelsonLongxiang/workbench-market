@@ -16,10 +16,12 @@
  * 停下来让他选的（DSH 0.8.31 起，Claude Code 的窗口 0.8.38 起），waiting 的那一条带着编号和几题（key、questions），也在页面上答（session-open.ts）；没有这两样的，只能到它自己那里答。
  */
 import type { UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
+import { neighbourCard } from '../a2a/peer-card.ts';
 import { db } from '../db.ts';
-import { CANNOT, fail, NodeDelegateService, nodeFailure, object, PROMPT_TIMEOUT_MS, type JsonObject } from './node-delegate.ts';
+import { keyFingerprint } from './a2a-peers.ts';
+import { CANNOT, fail, NodeDelegateService, nodeFailure, object, PAGE_TIMEOUT_MS, PROMPT_TIMEOUT_MS, type JsonObject } from './node-delegate.ts';
 import { actOnSession, clientOptions, SEAT_SESSION_DELEGATE, SESSION_ID, sessionClient, type SessionClient, type SessionOperation } from './seat-sessions.ts';
-import { unnumberedQueuedOf } from './session-page.ts';
+import { unnumberedQueuedOf, type PageAsked } from './session-page.ts';
 import type { OwnerHandsService } from './owner-hands.ts';
 import { atRest, browserMark, typedIntoWindow, type SessionDeliverService } from './session-deliver.ts';
 import type { SessionFilesService } from './session-files.ts';
@@ -27,6 +29,7 @@ import { goalByHand, isGoalCommand, type Browser, type OwnerVoiceService } from 
 import type { OwnerDeputyService } from './owner-deputy.ts';
 import type { GrantService } from './grant.ts';
 import type { PrincipalService } from './principal.ts';
+import type { RoomService } from './rooms.ts';
 import type { SessionLetsService } from './session-lets.ts';
 import type { SessionWatchService } from './session-watches.ts';
 import { acceptsIndexedText, acceptsWindowGoal, indexedReport } from '../session-sources.ts';
@@ -236,6 +239,8 @@ export class NodeSessionService extends NodeDelegateService {
   /** 最近在清单上见过的会话名与类型、以及选择题快照（仅内存有界缓存，供答题成功时留底用，不落库） */
   private readonly knownSessions = new Map<string, { name: string; harness: string; seenAt: number }>();
   private readonly knownQuestions = new Map<string, CachedQuestionAsk>();
+  /** 各台几时读过清单，清单上写着的网络地址（区名/八位）各是哪个会话 */
+  private readonly addresses = new Map<string, { at: number; of: ReadonlyMap<string, { session: string; name: string }> }>();
   constructor(ctx: any) {
     super(ctx, 'nodeSessions', {
       ...SEAT_SESSION_DELEGATE,
@@ -345,6 +350,52 @@ export class NodeSessionService extends NodeDelegateService {
     return at.still() ?? { ...at, secret: stored.secret, client: (options?: ReturnType<typeof clientOptions>) => this.clientFor(at.peer, stored.delegate, at.actor, options) };
   }
 
+  /** 问那台的一份清单，走看会话的那一份委托。不记账，由来问的人记 */
+  async askNode(person: string, peerId: string, path: `/${string}`): Promise<UserResult<JsonObject>> {
+    const node = await this.open(() => this.permit(person), peerId);
+    if ('ok' in node) return node;
+    const got = await this.ask(node.peer, node.secret, path, undefined, PAGE_TIMEOUT_MS);
+    return node.still() ?? got;
+  }
+  /** 读一页说的话，写着他那几句的编号。聊天室在后头接着看记录用的：不当成他打开过这个会话，排着的话一概不动，也不记账 */
+  async glance(person: string, peerId: string, session: string, page: PageAsked): Promise<UserResult<JsonObject>> {
+    const node = await this.open(() => this.permit(person), peerId);
+    if ('ok' in node) return node;
+    const op: SessionOperation = { kind: 'read', said: true, steps: true, numbers: true, page };
+    return actOnSession(sessionClient(node.client(clientOptions(op))), session, op, node.secret, node.still);
+  }
+  /** 这个会话列在哪一台的清单上：先看 first，再看别的。照最近读过的清单认，都没见过的现读一遍；哪台都没有的是 undefined */
+  async homeOf(person: string, session: string, first: string): Promise<string | undefined> {
+    const all = [first, ...this.peers.list({ status: 'active' }).map((p) => p.id).filter((id) => id !== first)], seen = () => all.find((id) => this.cachedSessionMeta(id, session));
+    if (seen()) return seen();
+    await this.sessions(person, first);
+    if (!seen()) await Promise.all(all.slice(1).map((id) => this.sessions(person, id)));
+    return seen();
+  }
+  /** 那台给邻居看的名片：比给外人的多写着它上面有哪些队、各有谁。和它的会话清单一样，是它自己说的，不在签名里 */
+  async neighbour(person: string, peerId: string): Promise<UserResult<JsonObject>> {
+    const at = await this.reach(() => this.permit(person), peerId);
+    if ('ok' in at) return at;
+    const card = await neighbourCard(at.peer.root_url, (key) => keyFingerprint(key) === at.peer.key_fingerprint);
+    return at.still() ?? (card ? { ...card, ok: true } : this.nodeChanged());
+  }
+  /** 这几个网络地址，各是哪台上的哪个会话：照会话清单上写着的认。后面带 @八位 的是那把钥匙的宿主上的；没带的先认 first 那台的，再认只有一台写着的。
+   *  一分钟内没读过清单的几台现读一遍，最多等 wait 毫秒，哪台慢先不等它（late） */
+  async homes(person: string, addresses: readonly string[], first: string, wait: number): Promise<{ found: ReadonlyMap<string, { node: string; session: string; name: string }>; late: boolean }> {
+    const peers = this.peers.list({ status: 'active' }), others = peers.map((p) => p.id).filter((id) => id !== first);
+    const on = (address: string): readonly string[] => { const mark = /@([0-9a-f]{8})$/.exec(address)?.[1]; return mark ? peers.filter((p) => p.key_fingerprint.startsWith(`sha256:${mark}`)).map((p) => p.id) : [first, ...others]; };
+    const find = (address: string): { node: string; session: string; name: string } | undefined => {
+      const bare = address.replace(/@[0-9a-f]{8}$/, ''), hits = on(address).flatMap((node) => { const hit = this.addresses.get(node)?.of.get(bare); return hit ? [{ node, ...hit }] : []; });
+      return hits.length > 1 && hits[0].node !== first ? undefined : hits[0];
+    };
+    const now = Date.now(), stale = (): string[] => [...new Set(addresses.filter((a) => !find(a)).flatMap(on))].filter((id) => now - (this.addresses.get(id)?.at ?? 0) > 60_000);
+    const all = stale();
+    if (all.length) await Promise.race([Promise.all(all.map((id) => this.sessions(person, id))), new Promise<void>((go) => { setTimeout(go, wait).unref(); })]);
+    return { found: new Map(addresses.flatMap((a) => { const hit = find(a); return hit ? [[a, hit] as const] : []; })), late: stale().length > 0 };
+  }
+  /** 没送到的一句，不当排着的记：要不要再送，由记着它的那一处管（rooms.ts） */
+  unsaid(principal: string, requestId: string): void { this.forgetOwnerSay(requestId, principal); }
+
   /** 智能体要往一个会话里放草稿，先问：那台上有没有这个会话、在市场里能不能对它说话。只答这一句，清单不交出去；没接通、没应答是 unknown */
   async says(who: () => Actor | UserFailure, peerId: string, session: string): Promise<'yes' | 'none' | 'mute' | 'unknown'> {
     return (await this.find(who, peerId, [session])).found;
@@ -382,6 +433,7 @@ export class NodeSessionService extends NodeDelegateService {
       const rows: unknown = listed.sessions;
       if (!Array.isArray(rows)) return fail(502, 'node_session_node_response', '节点返回了无效的会话清单');
       const { machine, outside, clicks } = listed as unknown as JsonObject, { version } = node.card, unjoined = outsideOf(outside), tells = reached(version, GOALS);
+      this.addresses.set(peerId, { at: Date.now(), of: new Map(rows.flatMap((r) => (object(r) && typeof r.id === 'string' && SESSION_ID.test(r.id) && exact(r.team, 200) ? [[r.team, { session: r.id, name: clip(r.name, 200) ?? r.id }] as const] : []))) });
       // 节点的取页接口只收编号。多台机器报了同号对话时只给各自的清单，避免把甲的正文放在乙的窗口里。
       const seen = new Set<string>(), repeated = new Set<string>();
       for (const row of rows) if (object(row) && typeof row.id === 'string' && indexedReport(row.id) && row.archived !== true) {
@@ -639,7 +691,7 @@ export class NodeSessionService extends NodeDelegateService {
       const client = await voice.through(sessionClient(node.client(clientOptions(op))), own, node.peer, node.actor);
       if ('ok' in client) return client;
       // 他停下这一轮：那以前排着的，不再自动送
-      if (op.kind === 'stop' && isHuman) this.deliveries.stopped(principal, peerId, session);
+      if (op.kind === 'stop' && isHuman) { this.deliveries.stopped(principal, peerId, session); (this.ctx.get('rooms') as RoomService).stopped(principal, peerId, session); }
       // 空着的窗口，说的话当场打进去，页面还是旧的也一样：当「排着」送的，那台要等它的输入框里没有字才打，可能一直进不去。
       // 前面还排着他说过的，这一句就排在后面，先说的先进去。看不出它空着的，照他选的送
       const mayType = typed && own?.browser && !typed.placed && !goalCmd && typedIntoWindow(session), ahead = mayType ? this.deliveries.ahead(principal, peerId, session, own.browser!.id) : [];
@@ -668,6 +720,7 @@ export class NodeSessionService extends NodeDelegateService {
       let result = await (typed ? type(mode!) : actOnSession(client, session, op, node.secret, node.still));
       // 它的输入框里有他打了一半的字、弹着框：一个键都没按，照他选的排着
       if (straight && !result.ok && result.code === 'window' && (result as { why?: unknown }).why !== 'unsent') result = node.still() ?? await type('queue');
+      if (op.kind === 'stop' && isHuman && result.ok && result.stopped === true) (this.ctx.get('rooms') as RoomService).halted(peerId, session);
       if (trackOwn && ((!result.ok && result.status >= 400 && result.status < 500) || (result.ok && result.delivered === 'command'))) {
         this.forgetOwnerSay(op.requestId, principal);
       } else if (trackOwn && result.ok && result.delivered === 'steered') {

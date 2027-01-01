@@ -656,6 +656,33 @@
       "errors": 0
     },
     {
+      "route": "/rooms",
+      "url": "/rooms",
+      "path": "/rooms",
+      "title": "聊天室 · 工作台市场",
+      "heading": "聊天室",
+      "testids": [
+        "nav-/",
+        "nav-/access",
+        "nav-/areas",
+        "nav-/cockpit",
+        "nav-/knowledge",
+        "nav-/knowledge-tree",
+        "nav-/market",
+        "nav-/team",
+        "nav-/work-items",
+        "nav-admin",
+        "rooms-problem",
+        "theme-switch",
+        "wm-me",
+        "wm-me-avatar",
+        "wm-me-name",
+        "wm-side",
+        "wm-top"
+      ],
+      "errors": 0
+    },
+    {
       "route": "/mcp-gateways",
       "url": "/mcp-gateways",
       "path": "/mcp-gateways",

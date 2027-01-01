@@ -3,7 +3,7 @@
  * 换就是把整页重新载入，还是原来的地址。只在他不在用的时候换：
  *  · 标签页在后台，十分钟没碰过；一直摆在眼前的，要半小时没动过；
  *  · 离开够久、刚回到这一页，还没动手；
- *  · 只有全景和「会话」两页：一开就是几天的是它们，别的页表单多；
+ *  · 只有全景、「会话」和「聊天室」三页：一开就是几天的是它们，别的页表单多；
  *  · 重新载入就没了的东西还在（cordis-shell/page-resources.ts 的 holding），先不换，过几分钟再看。
  * 换之前现读一遍外壳：市场正在换版、网不通、登录过期，都读不到新的，就不动。同一版在一个标签页里只换一次。
  */
@@ -12,7 +12,7 @@ import { pageKind } from './page-paths.ts';
 const MINUTE = 60_000;
 /** 每隔多久看一回；在后台、摆在眼前的，各要多久没碰过；刚回来的，几秒之内换得成才换 */
 export const LOOK_MS = 5 * MINUTE, AWAY_MS = 10 * MINUTE, IDLE_MS = 30 * MINUTE, BACK_MS = 2_000;
-const PAGES: ReadonlySet<string | undefined> = new Set(['home', 'sessions']);
+const PAGES: ReadonlySet<string | undefined> = new Set(['home', 'sessions', 'rooms']);
 
 export function renewal({ now, after, hidden, page, holding, current, latest, tried, reload }: {
   now: () => number;

@@ -85,11 +85,11 @@ export const ownProblem = ({ code, error }: Record<string, unknown> = {}): Sessi
   (typeof code === 'string' && code.startsWith('owner_voice_') && typeof error === 'string' ? { ok: false, text: error, unavailable: false, ...(code === 'owner_voice_refused' ? { unheard: true } : {}) } : null);
 
 /** 睡着的会话没叫醒，话没送到：照那台说的为什么写，没说的（A2A-NET 0.8.29 和更早）多半也是内存不够。
- *  在那台的 DSH 里打开它是不看内存的，装不下整台会停：内存那一关没过的（asleep），都不引他去那里。of：要办的是单子上的一件，还是一条目标的命令；不写是输入框里的一句 */
-export function notWoken(action: Pick<SeatAction, 'action'>, body: Record<string, unknown> | null, of?: 'list' | 'goal'): SessionProblem | null {
+ *  在那台的 DSH 里打开它是不看内存的，装不下整台会停：内存那一关没过的（asleep），都不引他去那里。of：要办的是单子上的一件，还是一条目标的命令，还是聊天室里说的一句；不写是输入框里的一句 */
+export function notWoken(action: Pick<SeatAction, 'action'>, body: Record<string, unknown> | null, of?: 'list' | 'goal' | 'room'): SessionProblem | null {
   if (body?.code !== 'not-live') return null;
   const said = (text: string, asleep = false): SessionProblem => ({ ok: false, text, unavailable: false, ...(asleep ? { asleep } : {}) });
-  const [kept, again] = of === 'list' ? ['这件事还在单子上，', '再点。'] : of === 'goal' ? ['目标没动，', '再试。'] : ['你这句还留在输入框，', '再发。'], later = `${kept}过一会儿${again}`, stay = '先别去 DSH 打开它，会把整台拖停。';
+  const [kept, again] = of === 'list' ? ['这件事还在单子上，', '再点。'] : of === 'goal' ? ['目标没动，', '再试。'] : of === 'room' ? ['这句没有送过去，', '再送一次。'] : ['你这句还留在输入框，', '再发。'], later = `${kept}过一会儿${again}`, stay = '先别去 DSH 打开它，会把整台拖停。';
   if (action.action === 'stop') return said('它没在跑，没有要停的。');
   if (body.why === 'loading') return said(`它正在醒过来，一时还没好。${kept}过半分钟${again}`);
   if (body.why === 'reset') return said(`上一次重置还没收尾，现在说什么它都收不到。${kept}先到那台 DSH 的重置插件里收尾。`);

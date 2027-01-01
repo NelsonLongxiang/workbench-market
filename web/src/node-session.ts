@@ -73,7 +73,7 @@ export function denied(body: Record<string, unknown> | null): SessionProblem | n
   return null;
 }
 /** unavailable：不许看了、会话没了，已经显示的也要清掉。doing：办的是哪一样，说一句，停下这一轮，一条目标的命令，还是光问一声目标写着什么（ask）；不写就是在看 */
-function problem(status: number, body: Record<string, unknown> | null, doing?: 'say' | 'stop' | 'goal' | 'ask'): SessionProblem {
+export function problem(status: number, body: Record<string, unknown> | null, doing?: 'say' | 'stop' | 'goal' | 'ask'): SessionProblem {
   const code = codeOf(body), no = denied(body), stop = doing === 'stop';
   const unsure = stop ? `没收到那台的答复，不知道停了没有。${AGAIN}` : doing === 'goal' ? '没收到那台的答复，不知道办成没有。看一眼它的目标变了没有，没变就再试一次。' : doing === 'ask' ? '没收到那台的答复。' : UNSURE;
   // 说一句的，再发就是代办；目标的事代办也不行，别叫他再点
@@ -286,22 +286,32 @@ export function sessionChannel(node: string, session: string, web = false, box =
   };
 }
 
-/** 从这个浏览器说的、还没进去的几句：一个会话一行，按说的先后，只有编号 */
+/** 从这个浏览器说的、还没进去的几句：一个会话一行，按说的先后，只有编号。在聊天室里说的，session 是「room:」加队名 */
 export interface Held { readonly node: string; readonly session: string; readonly said: readonly string[] }
+/** 聊天室里的那一间写成 courier.ts 认的样子 */
+export const ROOM = 'room:';
 /** 送一句的结果（server/src/services/session-deliver.ts 的 deliver）：in 进去了，back 放回去照旧排着，gone 那台已经没有它了，twice 他自己说过了，unsure 说不准，kept 没送；why 是为什么 */
 export interface Put { readonly put: string; readonly why?: string }
 /** 不许问的：没登录、不是属主 */
 const barred = ({ status }: Sent): boolean => status === 401 || status === 403;
+/** 登录过期了、不是属主了：别再叫它送 */
+export const shutOut = ({ body }: Sent): boolean => ['node_session_login_required', 'node_session_owner_required'].includes(codeOf(body));
 /** 有没有要替他送的（courier.ts）。没问到是 null，不许问是 undefined */
 export async function getHeld(signal: AbortSignal): Promise<readonly Held[] | null | undefined> {
   const r = await call(HELD, signal);
-  return r.status === 200 && Array.isArray(r.body?.held) ? (r.body.held as Held[]) : barred(r) ? undefined : null;
+  if (r.status !== 200 || !Array.isArray(r.body?.held)) return barred(r) ? undefined : null;
+  const rooms = new Map<string, { node: string; session: string; said: string[] }>();
+  for (const { node, team, said } of (r.body.rooms ?? []) as { node: string; team: string; said: string }[]) {
+    const key = `${node} ${team}`, row = rooms.get(key) ?? { node, session: ROOM + team, said: [] };
+    row.said.push(said); rooms.set(key, row);
+  }
+  return [...r.body.held as Held[], ...rooms.values()];
 }
 const putOf = ({ status, body }: Sent): Put | null => (status === 200 && typeof body?.put === 'string' ? { put: body.put, ...(typeof body.why === 'string' ? { why: body.why } : {}) } : null);
 /** 叫市场把排着的一句送进去：只报编号。没问到是 null；登录过期、不是属主了是 undefined */
 export async function deliverHeld(node: string, session: string, said: string, signal: AbortSignal): Promise<Put | null | undefined> {
   const r = await call(MESSAGES, signal, { node, session, action: 'deliver', said, request_id: requestId() });
-  return putOf(r) ?? (['node_session_login_required', 'node_session_owner_required'].includes(codeOf(r.body)) ? undefined : null);
+  return putOf(r) ?? (shutOut(r) ? undefined : null);
 }
 
 /** 智能体替他拟好、等他发的几句，和请他办的事，先放的在前。谁放的后面都接着汉字写：名字以字母、数字结尾的隔开一格 */

@@ -32,6 +32,7 @@ export type BuiltInRoutePluginId =
   | 'wm.page.work-items'
   | 'wm.page.work-item-detail'
   | 'wm.page.sessions'
+  | 'wm.page.rooms'
   | 'wm.page.mcp-gateways'
   | 'wm.page.bench-mcp'
   | 'wm.page.bench-datasets'
@@ -92,6 +93,7 @@ export const BUILT_IN_ROUTE_MANIFEST: readonly BuiltInRouteContribution[] = Obje
   Object.freeze({ pluginId: 'wm.page.work-items', path: '/work-items', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.work-item-detail', path: '/work-items/:id', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.sessions', path: '/sessions', layout: 'shell' }),
+  Object.freeze({ pluginId: 'wm.page.rooms', path: '/rooms', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.mcp-gateways', path: '/mcp-gateways', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.bench-mcp', path: '/bench-mcp/:bench', layout: 'shell' }),
   Object.freeze({ pluginId: 'wm.page.bench-datasets', path: '/bench-datasets/:bench', layout: 'shell' }),

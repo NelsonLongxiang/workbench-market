@@ -2,7 +2,7 @@
  *  现成的回答点了只放进输入框，答的是哪一件写在那句里，由他看过再点「发出」。全景上的同一件在 TodoList.tsx，点了直接发。 */
 import { useState } from 'react';
 import { Button } from 'antd';
-import { matterOf, mattersIn, type Reply } from '../closing-view';
+import { matterOf, mattersIn, type Reply } from '../../../server/src/closing-words';
 import { plain, type Need } from '../sessions-view';
 import { replyText, titleOf } from '../todo-view';
 import { Told } from './markdown';

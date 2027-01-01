@@ -3,9 +3,10 @@
  * 别的会话替他答的，从「等他定」挪出来，写着是谁、怎么答的，他看过才退。
  * 纯函数。几时去读、存在哪在 web/src/use-asks.ts；摆出来和刚问的那一件是同一个样子（web/src/sessions-view.ts 的 needsOf）。
  */
+import { answersNothing } from '../../server/src/session-words.ts';
 import { taskIn } from '../../server/src/task-lines.ts';
-import { askIn, forHim, isAbout, matterOf, same, sameAsk, takesBack } from './closing-view.ts';
-import { alone, answerable, answered, drafted, far, goesOn, isClosed, noteReplied, partLeft, PHRASES, quoteOf, reportedChat, resting, saidIn, stillAsks, wordsIn, type Asked, type Asks, type By, type Handled, type Marks, type Row } from './sessions-view.ts';
+import { askIn, forHim, isAbout, quotedIn, sameAsk, stays, stillOpen, takesBack } from '../../server/src/closing-words.ts';
+import { alone, answerable, answered, drafted, far, goesOn, isClosed, noteReplied, reportedChat, resting, saidIn, stillAsks, wordsIn, type Asked, type Asks, type By, type Handled, type Marks, type Row } from './sessions-view.ts';
 import type { SessionEvent } from './seat-session.ts';
 
 /** 跟到哪了。seq、time：最后看过的一件；by：这一轮是谁叫它做的；lets：开头的是他让对它说话的那个智能体；closed：这一轮收过尾了；open：还没答的，先问的在前；handled：替他答了的 */
@@ -28,35 +29,10 @@ function answerIn(a: Asked, text: string, now: number): string | undefined {
 }
 const handledBy = (a: Asked, { seq, time }: SessionEvent, who: string, text: string): Handled => ({ seq, at: time!, who, text, ask: a.ask, asked: a.seq, askedAt: a.at, ...(a.agent ? { agent: true } : {}) });
 
-/** 他在全景上点的回答，一行答一件：「问的那句」：回的话（todo-view.ts 的 replyText）。不是这样写的，是他自己说的话 */
-const QUOTED = /^「([^」]+)」：(\S.*)$/;
-const quotedIn = (text: string): (readonly [quote: string, words: string])[] | null => {
-  const all = text.trim().split('\n').flatMap((line) => { const found = QUOTED.exec(line.trim()); return found ? [[found[1], found[2].trim()] as const] : []; });
-  return all.length && all.length === text.trim().split('\n').length ? all : null;
-};
-/** 这两句不算答：叫它说说做到哪了、先别动，问的事还没定 */
-const NOT_YET: ReadonlySet<string> = new Set([PHRASES[2], PHRASES[3]]);
-/** 他说了这一句，还剩哪几件没答：自己说的，那以前的都算答过了；点的回答只答它引着的那一件，那一段里写着的别的几件还留着 */
-export function stillOpen<T extends Asks>(open: readonly T[], text: string): readonly T[] {
-  const all = quotedIn(text), from = (a: T, is: (said: string) => boolean) => (a.replies ?? []).filter((r) => !!r.says && is(r.says));
-  if (NOT_YET.has(text.trim().replace(/[。！!]$/, ''))) return open;
-  if (!all) return [];
-  return all.reduce<readonly T[]>((left, [quote, words]) => {
-    const is = [(s: string) => quoteOf(s) === quote, (s: string) => same(quoteOf(s), quote)].find((like) => left.some((a) => like(a.ask) || from(a, like).length));
-    return is ? left.flatMap((a) => {
-      const mine = from(a, is);
-      if (!mine.length) return is(a.ask) ? [] : a;
-      // 引的那一句里写着两件的，看回的是哪几个字
-      const said = mine.filter((r) => r.text === words), gone = new Set((said.length ? said : mine).map(matterOf));
-      return partLeft(a, (r) => !gone.has(matterOf(r))) ?? [];
-    }) : left;
-  }, open);
-}
-
 /** 这一件是他本人说的，那以前问的都算答过了：再往前不用看 */
 export function settles(e: SessionEvent): boolean {
   const said = e.type === 'user/message' ? saidIn(e) : null;
-  return said?.by === 'person' && !NOT_YET.has(said.text.trim().replace(/[。！!]$/, '')) && !quotedIn(said.text);
+  return said?.by === 'person' && !answersNothing(said.text) && !quotedIn(said.text);
 }
 /** 他在这个会话的窗口里说成了一句：答过的几件马上就不再提，不等那边的记录读回来（它在忙的时候，要过一阵才读得到） */
 export function noteSaid(r: Row, text: string, now = Date.now()): Record<string, number> {
@@ -180,8 +156,6 @@ export function watched(was: Watched | undefined, r: Row, { events, whole, anew 
   return { ...now, time: Math.max(now.time, r.said?.at ?? 0), open: now.open.flatMap((a) => alone(asListed(a, r), r) ?? []), at: r.at!, looked, rested: resting(r) };
 }
 
-/** 顺带提一句的摆这么久，明明白白问的摆两周：再旧的多半已经过去了 */
-const ASIDE = 60 * HOUR, PLAIN = 14 * 24 * HOUR;
 /** 一个会话在单子上最多摆这么几件，更早的收在它的窗口里 */
 const SHOWN = 3;
 /** 清单上看它停在哪，只看最后几句；从头跟着看的知道得多：那句它自己收回了、别的会话替他答了、说的「你」是叫它做事的那个智能体，就不是在等他。
@@ -194,7 +168,7 @@ export function withAsks(row: Row, w: Watched | undefined, m: Marks, now = Date.
   // 清单上那句是整段的，这边已经去掉了答过的、另有一张的几件：照这边的
   const kept = w.open.find((a) => a.at === row.asks?.at), r = settled(row, w) ? { ...row, asks: undefined } : kept?.part ? { ...row, asks: { ...row.asks!, ...kept } } : row;
   const dropped = m.seen[`${r.key} left`] ?? 0;
-  const open = w.open.filter((a) => a.at > dropped && now - a.at < (a.kind === 'aside' ? ASIDE : PLAIN) && !drafted(a, r) && !goesOn(r, a)).flatMap((a) => alone(a, r) ?? []).flatMap((a) => stillAsks(a, r.key, m) ?? []).reverse();
+  const open = w.open.filter((a) => a.at > dropped && now - a.at < stays(a) && !drafted(a, r) && !goesOn(r, a)).flatMap((a) => alone(a, r) ?? []).flatMap((a) => stillAsks(a, r.key, m) ?? []).reverse();
   const most = SHOWN - (r.asks && !open.some((a) => a.at === r.asks!.at) ? 1 : 0), owed = open.slice(0, most), older = open.slice(most);
   const handled = w.handled.filter((h) => stillAsks({ at: h.askedAt, ask: h.ask }, r.key, m));
   return { ...r, ...(owed.length ? { owed } : {}), ...(older.length ? { older } : {}), ...(handled.length ? { handled } : {}) };

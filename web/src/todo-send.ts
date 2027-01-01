@@ -5,11 +5,11 @@
  */
 import type { MessageInstance } from 'antd/es/message/interface';
 import { answerText, type Answer, type Keyed } from './choice-view';
-import type { Reply } from './closing-view';
+import { quoteOf, type Reply } from '../../server/src/closing-words';
 import { decideDraft, pickAnswer, sessionChannel } from './node-session';
 import { byHand } from './seat-session';
 import { answerQuestion } from './session-open';
-import { forget, fromWeb, letNeed, quoteOf, talkKey, withSeen, type Marks, type Need, type Row } from './sessions-view';
+import { forget, fromWeb, letNeed, talkKey, withSeen, type Marks, type Need, type Row } from './sessions-view';
 import { olderCount, olderMarks, replyText, type Todo } from './todo-view';
 import { doneWithUndo, UNDO_KEY } from './undo-message';
 

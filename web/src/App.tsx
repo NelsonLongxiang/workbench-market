@@ -16,7 +16,8 @@ import Shell from './components/Shell';
 import { KeyOutlined } from '@ant-design/icons';
 import { api, getAuthMe, postPageStall } from './api';
 import { startCourier } from './courier';
-import { deliverHeld, getHeld } from './node-session';
+import { getHeld } from './node-session';
+import { deliverSaid } from './rooms-api';
 import MarketHome from './pages/market/Market';
 import AcceptHandoff from './pages/AcceptHandoff';
 import { adminActive, adminTokenPresent, adminLogin, checkAdminToken, getAdminToken, refreshAdminIdentity, setAdminToken, subscribeAdminToken } from './admin-token';
@@ -76,6 +77,7 @@ const Team = page(() => import('./pages/team/Team'));
 const Areas = page(() => import('./pages/areas/Areas'));
 const WorkItems = page(() => import('./pages/WorkItems'));
 const Sessions = page(() => import('./pages/Sessions'));
+const Rooms = page(() => import('./pages/Rooms'));
 
 // import.meta.hot 只在 vite dev 时有；正式构建里它是 undefined，这一行连同演示页整个被摇掉
 const extensionRoutes = WEB_EXTENSIONS.flatMap((extension) => (extension.routes ?? []).map((route) => ({ ...route, extensionName: extension.name, key: extension.name + ':' + route.path })));
@@ -181,6 +183,7 @@ const BUILT_IN_ROUTE_ELEMENTS: Readonly<Record<RenderableBuiltInPluginId, () => 
   'wm.page.work-items': () => <WorkItems />,
   'wm.page.work-item-detail': () => <WorkItem />,
   'wm.page.sessions': () => <Sessions />,
+  'wm.page.rooms': () => <Rooms />,
   'wm.page.mcp-gateways': () => <McpGateways />,
   'wm.page.bench-mcp': () => <BenchMcp />,
   'wm.page.bench-datasets': () => <BenchDatasets />,
@@ -293,7 +296,7 @@ export default function App() {
   // 他排着的话，会话空下来了替他送进去（courier.ts）。开着哪一页都送；换了人、退出了就停
   React.useEffect(() => {
     let stop: (() => void) | undefined, live = true;
-    void getAuthMe().then((m) => { if (live && m?.roles?.some((r) => r.id === 'owner')) stop = startCourier({ held: getHeld, deliver: deliverHeld }); });
+    void getAuthMe().then((m) => { if (live && m?.roles?.some((r) => r.id === 'owner')) stop = startCourier({ held: getHeld, deliver: deliverSaid }); });
     return () => { live = false; stop?.(); };
   }, [gen]);
 

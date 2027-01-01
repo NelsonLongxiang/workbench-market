@@ -66,6 +66,7 @@ import { registerWorkItemAttachmentRoutes } from './routes/work-item-attachments
 import { registerRosterRoutes } from './routes/a2a-roster.ts';
 import { registerNodeDecisionRoutes } from './routes/node-decisions.ts';
 import { registerNodeSessionRoutes } from './routes/node-sessions.ts';
+import { registerRoomRoutes } from './routes/rooms.ts';
 import { SESSION_AGENT_TOOLS } from './session-agent-mcp-tools.ts';
 import { OWNER_LESSON_TOOLS } from './owner-lesson-mcp-tools.ts';
 import { SESSION_DRAFT_TOOLS } from './session-draft-mcp-tools.ts';
@@ -75,6 +76,7 @@ import type { SessionAgentService } from './services/session-agents.ts';
 import type { OwnerLessonService } from './services/owner-lessons.ts';
 import { deliverSelfCheck } from './services/session-deliver.ts';
 import { letsSelfCheck } from './services/session-lets.ts';
+import { roomsSelfCheck } from './services/rooms.ts';
 import type { SessionDraftService } from './services/session-drafts.ts';
 import { registerSettingsRoutes } from './routes/settings.ts';
 import { settingsViewsLeak } from './settings-view.ts';
@@ -2328,7 +2330,7 @@ registerWorkItemRoutes(http, { markAdmin, adminGuard, adminTokenOk: (req) => adm
 registerWorkItemAttachmentRoutes(http, { markAdmin, adminGuard, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 「安排一件事」的附件：上传、人读（跟事项走）、接单节点凭回执令牌取
 registerRosterRoutes(http, { markAdmin, adminGuard, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // 阶段七：团队名册的读（登录即可读，只有席位信息）
 registerNodeDecisionRoutes(http, { markAdmin, adminGuard, adminActor, crossOriginDenied: (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req)) }); // #1107 A：市场页确认节点决策卡
-registerNodeSessionRoutes(http, (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req))); // 属主的会话页：各节点的会话，看过程、说一句
+for (const register of [registerNodeSessionRoutes, registerRoomRoutes]) register(http, (req) => req.headers['sec-fetch-site'] === 'cross-site' || (!!req.headers.origin && !originIsThisSurface(req) && !devOriginOk(req))); // 属主的会话页：各节点的会话，看过程、说一句；聊天室
 
 // ---------- 扩展（WM_EXTENSIONS_DIR）：挂在身份/写门之后、SPA 回落之前；加载失败拒绝启动 ----------
 try {
@@ -4835,7 +4837,7 @@ const goServer = registerSurface(app, 'market', PORT, () => {
 
 const controlServer = SURFACE_PORTS.control ? registerSurface(app, 'control', SURFACE_PORTS.control) : undefined;
 
-void startupSecurity.run({ market: goServer, control: controlServer, gatewayOn: MCP_GATEWAY_ON, nodeEnv: process.env.NODE_ENV, loginGate: loginGate.mode, appDataRead: APP_DATA_READ, sopRunWrite: SOP_RUN_WRITE, benchViews: BENCH_VIEWS.on, outbound: outboundOff() ? verifyOutboundGate : undefined, sessionSeal: sealSelfCheck, sessionRenewal: () => renewalSelfCheck(SESSION_LIFE), appendOnly: appendOnlySelfCheck, timeLimit: timeLimitSelfCheck, sessionDeliver: deliverSelfCheck, sessionLets: letsSelfCheck, sessionLegacyTtl: SESSION_LEGACY_ONLY, portalForward: verifyPortalForwardStrip, portalSessionStrip: verifyPortalSessionStrip, portalFailure: verifyPortalFailureQuiet, decisionCardsByPerson: decisionCardsByPersonSelfCheck }).then((result) => {
+void startupSecurity.run({ market: goServer, control: controlServer, gatewayOn: MCP_GATEWAY_ON, nodeEnv: process.env.NODE_ENV, loginGate: loginGate.mode, appDataRead: APP_DATA_READ, sopRunWrite: SOP_RUN_WRITE, benchViews: BENCH_VIEWS.on, outbound: outboundOff() ? verifyOutboundGate : undefined, sessionSeal: sealSelfCheck, sessionRenewal: () => renewalSelfCheck(SESSION_LIFE), appendOnly: appendOnlySelfCheck, timeLimit: timeLimitSelfCheck, sessionDeliver: deliverSelfCheck, sessionLets: letsSelfCheck, rooms: roomsSelfCheck, sessionLegacyTtl: SESSION_LEGACY_ONLY, portalForward: verifyPortalForwardStrip, portalSessionStrip: verifyPortalSessionStrip, portalFailure: verifyPortalFailureQuiet, decisionCardsByPerson: decisionCardsByPersonSelfCheck }).then((result) => {
   if (!result.passed) return refuseUnsafeStartup();
   startupPassed(); // 放开启动闸：事项回填这类后台任务从这里开始（自检没过不开始）
   startRedis();

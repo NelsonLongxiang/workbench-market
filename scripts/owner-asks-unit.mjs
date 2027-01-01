@@ -5,9 +5,9 @@
  *   node scripts/owner-asks-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { asksText, due, follow, lostSeqs, newer, NOTHING, noteSaid, parseAsks, recall, settles, stillOpen, watched, withAsks } from '../web/src/owner-asks.ts';
+import { asksText, due, follow, lostSeqs, newer, NOTHING, noteSaid, parseAsks, recall, settles, watched, withAsks } from '../web/src/owner-asks.ts';
 import { allRows, answerable, letAsk, letGo, needsOf, noteReplied, PHRASES, stillAsked, withSeen } from '../web/src/sessions-view.ts';
-import { askIn } from '../web/src/closing-view.ts';
+import { askIn, stillOpen } from '../server/src/closing-words.ts';
 import { replyText } from '../web/src/todo-view.ts';
 
 let passed = 0, failed = 0;

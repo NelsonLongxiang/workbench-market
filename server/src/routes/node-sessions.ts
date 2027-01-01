@@ -2,7 +2,7 @@
  * 属主的会话页（只给市场属主）。
  *   GET  /api/node-sessions                       登记着的节点，和接没接通
  *   GET  /api/node-sessions?node=<节点>           这个节点上的会话。一个节点一个请求，哪台没应答不拖住别的
- *   GET  /api/node-sessions/held                  从这个浏览器说的、还没进去的几句，各在哪个会话（只有编号，不去问那台）；市场的页面照它来送（deliver）
+ *   GET  /api/node-sessions/held                  从这个浏览器说的、还没进去的几句，各在哪个会话，聊天室里没送到的另列（rooms）。只有编号，不去问那台；市场的页面照它来送（deliver，rooms.ts 的 again）
  *   GET  /api/node-sessions/machines              各台机器最近采样与近 24 小时 CPU/内存走势（保留 7 天，只给市场属主）
  *   GET  /api/node-sessions/schedules?node=<节点>  这台上设了哪些定时：在用还是停着、上次下次几时、送进哪个会话（services/node-schedules.ts）。只看，没有开关
  *   GET  /api/node-sessions/messages?node&session&before&after&limit&chars&skip&steps   一个会话的最近过程，before 往前翻页，after 只要那一件之后的；steps=none 只要两边说的话；skip 每段文字从第几个字给起，和 before 一起用，长的一段一段读全
@@ -24,16 +24,13 @@
  *   GET  /api/node-sessions/files?node&session&path&at   会话那台电脑上的一个路径是什么：文件夹列名字，文件给大小和时间（services/session-files.ts）
  *   GET  /api/node-sessions/file?node&session&path&at    一个文件的字节，一律按附件给
  *   POST /api/node-sessions/pair                  给一个节点配一份委托（use：voice 是属主本人的话，hands 是他亲手办的几样：说话、换模型、重置，deputy 是帮我盯替属主加轮数，files 是看会话文件夹里的文件，handed 再加上会话亲手交给他的，sessions 是看会话、替人说话那一份），start 出要对的短码和去哪点，节点上点过「允许」以后 poll 领
- * 只认请求里的登录凭据认出的本人：管理口令、本机命令行、个人令牌都不是人。是不是属主在服务里判，等过节点之后再判一次。
- * 写请求照旧先过写请求总门（属主本来就是管理员），不进它的放行单。
+ * 认人、核参数、认「亲手点的」：和聊天室（rooms.ts）共用 owner-page.ts。
  */
 import type express from 'express';
-import { pipeline } from 'node:stream/promises';
 import type { HttpService } from '../http.ts';
 import { svc } from '../context.ts';
 import { HttpError } from '../errors.ts';
-import { requestPerson } from '../request-person.ts';
-import { isSessionId, type NodeSessionService } from '../services/node-sessions.ts';
+import type { NodeSessionService } from '../services/node-sessions.ts';
 import { SESSION_ID } from '../services/seat-sessions.ts';
 import type { SessionAgentService } from '../services/session-agents.ts';
 import type { SessionDraftService } from '../services/session-drafts.ts';
@@ -43,71 +40,37 @@ import type { NodeSchedulesService } from '../services/node-schedules.ts';
 import { waitingWords, type SessionResetService } from '../services/session-reset.ts';
 import { cleanRename, type SessionRenameService } from '../services/session-rename.ts';
 import type { SessionDeliverService } from '../services/session-deliver.ts';
+import type { RoomService } from '../services/rooms.ts';
 import type { SessionLetsService } from '../services/session-lets.ts';
 import type { SessionWatchService } from '../services/session-watches.ts';
 import type { OwnerHandsService } from '../services/owner-hands.ts';
 import type { OwnerDeputyService } from '../services/owner-deputy.ts';
-import type { FileFlow, SessionFilesService, SessionHandedService } from '../services/session-files.ts';
+import type { SessionFilesService, SessionHandedService } from '../services/session-files.ts';
 import type { NodeDelegateService } from '../services/node-delegate.ts';
-import { ownWords, type Browser, type OwnerVoiceService, type OwnWords } from '../services/owner-voice.ts';
-import { knownBrowser, ownerBrowser } from '../owner-browser.ts';
+import { ownWords, type OwnerVoiceService, type OwnWords } from '../services/owner-voice.ts';
+import { knownBrowser } from '../owner-browser.ts';
 import { isFilePath, MAX_PLACE } from '../services/session-page.ts';
 import { IMAGE_MAX_BYTES, readRawImageBody, validateImageIds } from '../services/session-images.ts';
-
-const JUDGED_HERE = '由服务判市场属主，并核节点登记和配对；节点也会拒绝';
-
-/** 文件的字节边收边给。给到一半出了岔子就断开：长度早就写在头里了，浏览器知道没给全 */
-async function give(req: express.Request, res: express.Response, { headers, flow, cancel }: FileFlow): Promise<void> {
-  res.writeHead(200, headers);
-  if (req.method === 'HEAD') { cancel(); res.end(); return; }
-  await pipeline(flow, res).catch(() => undefined);
-}
+import { bodyOf, browserOf, byHand, JUDGED_HERE, nodeOf, ownerRoute, page, requestOf, saidOf, sessionOf, str } from '../owner-page.ts';
 
 export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (req: express.Request) => boolean): void {
   const sessions = () => svc<NodeSessionService>('nodeSessions'), drafts = () => svc<SessionDraftService>('sessionDrafts'), opening = () => svc<SessionOpenService>('sessionOpen'), models = () => svc<SessionModelService>('sessionModel'), resets = () => svc<SessionResetService>('sessionReset'), renames = () => svc<SessionRenameService>('sessionRename'), files = () => svc<SessionFilesService>('sessionFiles');
-  /** 认人：不是同源、没登录的在这里就回掉 */
-  const route = (fn: (req: express.Request, person: string, res: express.Response) => Promise<{ ok: boolean; status?: number } | FileFlow>): express.RequestHandler =>
-    (req, res, next) => { void (async () => {
-      res.set('Cache-Control', 'private, no-store');
-      if (crossOriginDenied(req)) return res.status(403).json({ error: 'node_session_cross_origin_denied' });
-      const { principal } = await requestPerson(req);
-      if (!principal) return res.status(401).json({ error: 'node_session_login_required' });
-      const result = await fn(req, principal, res);
-      if ('flow' in result) return give(req, res, result);
-      return res.status(result.ok ? 200 : result.status ?? 502).json(result);
-    })().catch(next); };
-  const str = (v: unknown, name: string, re: RegExp, max: number): string => {
-    if (typeof v !== 'string' || v.length > max || !re.test(v)) throw new HttpError(400, `${name} 写法不对`, { code: `${name}_invalid` });
-    return v;
-  };
-  const page = (v: unknown, name: string, min: number, max: number): number | undefined => {
-    if (v === undefined) return undefined;
-    const n = Number(str(v, name, /^[0-9]+$/, 15));
-    if (n < min || n > max) throw new HttpError(400, `${name} 超出范围`, { code: `${name}_invalid` });
-    return n;
-  };
-  const nodeOf = (v: unknown) => str(v, 'node', /^peer_[0-9a-f]+$/, 64);
-  const sessionOf = (v: unknown): string => { if (!isSessionId(v)) throw new HttpError(400, 'session 写法不对', { code: 'session_invalid' }); return v; };
-  const requestOf = (v: unknown) => str(v, 'request_id', /^[A-Za-z0-9._:-]{1,64}$/, 64);
+  const route = ownerRoute(crossOriginDenied);
   const draftOf = (v: unknown, name: string) => str(v, name, /^draft_[0-9a-f]{24}$/, 30);
   const saidOnly = (v: unknown) => v !== undefined && str(v, 'steps', /^none$/, 4) === 'none';
-  /** 在别的电脑上办事要报上是哪个浏览器。编号只给核过的属主本人 */
-  const browserOf = (req: express.Request, person: string): Browser | undefined => ('ok' in sessions().permit(person) ? undefined : ownerBrowser(req, req.res!, person));
   /** 送进别的电脑上的窗口的话才带，用不上的时候不给 */
   const inWindow = (req: express.Request, person: string, session: string, own?: OwnWords): OwnWords | undefined => {
     const browser = own && !SESSION_ID.test(session) ? browserOf(req, person) : undefined;
     return browser ? { ...own, browser } : own;
   };
-  /** 开会话、批它要做的一步、答它问的题：没标着亲手点的不往下走 */
-  const byHand = (req: express.Request, body: Record<string, unknown>, what: string): void => {
-    if (!ownWords(body, req.headers.origin)) throw new HttpError(403, `${what}只认市场属主本人在页面上亲手点`, { code: 'owner_voice_by_hand' });
-  };
-  const bodyOf = (req: express.Request): Record<string, unknown> => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
 
   app.get('/api/node-sessions', { action: 'node-session.list', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => (
     req.query.node === undefined ? sessions().nodes(person) : sessions().sessions(person, nodeOf(req.query.node)))));
 
-  app.get('/api/node-sessions/held', { action: 'node-session.held', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((req, person) => svc<SessionDeliverService>('sessionDeliver').waiting(person, knownBrowser(req, person))));
+  app.get('/api/node-sessions/held', { action: 'node-session.held', kind: 'read', statusNotVerdict: JUDGED_HERE }, route(async (req, person) => {
+    const browser = knownBrowser(req, person), got = await svc<SessionDeliverService>('sessionDeliver').waiting(person, browser), rooms = got.ok ? svc<RoomService>('rooms').held(person, browser) : [];
+    return rooms.length ? { ...got, rooms } : got;
+  }));
 
   app.get('/api/node-sessions/machines', { action: 'node-session.machines', kind: 'read', statusNotVerdict: JUDGED_HERE }, route((_req, person) => sessions().machines(person)));
 
@@ -127,12 +90,12 @@ export function registerNodeSessionRoutes(app: HttpService, crossOriginDenied: (
     const requestId = requestOf(body.request_id);
     if (body.action === 'stop') return sessions().act(person, node, session, { kind: 'stop', requestId });
     if (body.action === 'recall') {
-      const said = str(body.said, 'said', /^[A-Za-z0-9._:-]{1,64}$/, 64);
+      const said = saidOf(body.said);
       byHand(req, body, '撤回消息');
       return sessions().recall(person, node, session, said, requestId, SESSION_ID.test(session) ? undefined : browserOf(req, person));
     }
     if (body.action === 'deliver') {
-      const said = str(body.said, 'said', /^[A-Za-z0-9._:-]{1,64}$/, 64);
+      const said = saidOf(body.said);
       // 送的是他亲手发过的话：只认从市场页面上来的
       if (!req.headers.origin) throw new HttpError(403, '排着的话只能由市场页面来送', { code: 'owner_voice_page_required' });
       return svc<SessionDeliverService>('sessionDeliver').deliver(person, node, session, said, browserOf(req, person), !!ownWords(body, req.headers.origin));

@@ -312,6 +312,10 @@ export const NARROWED: readonly NarrowedAction[] = [
   { action: 'node-session.watch', only: ['owner'], why: '开关会话「帮我盯」只有属主本人能做，智能体只能读名单、写看过记录、按条件替属主加轮数' },
   { action: 'node-session.watch-rounds', only: ['owner'], why: '查看「帮我盯」替属主加轮数的留痕只给属主本人看' },
   { action: 'node-session.lets', only: ['owner'], why: '让哪个智能体能对他电脑上的窗口说话，只有属主本人定；智能体自己打不开，别的管理层也不行' },
+  // 聊天室（services/rooms.ts）：房里说的都是各处的业务，话是以属主本人的名义说的。拉同事进来是以后的事，到时候按成员判
+  { action: 'node-session.room-list', only: ['owner'], why: '有哪几间房、谁在里面、哪几件等着他、最后说的是哪一句，只给属主本人看' },
+  { action: 'node-session.room-read', only: ['owner'], why: '房里说过的话只给属主本人看：里面有他和各个会话说的，和它们互相交的活' },
+  { action: 'node-session.room-write', only: ['owner'], why: '在房里说话、撤回、再送一遍只有属主本人能做：话以他本人的名义送进那个会话' },
   { action: 'node-session.file-list', only: ['owner'], why: '会话那台电脑上的文件只给属主本人看：是各处的业务材料，管理层、系统管理员也看不到；管理口令、本机命令行都不是属主本人' },
   { action: 'node-session.file-read', only: ['owner'], why: '一个文件的内容只给属主本人看，理由同上' },
   { action: 'node-session.pair', only: ['owner'], why: '给节点配「属主本人的话」「他亲手办的几样」「看会话的文件」，续看会话那一份，都只有属主本人能做：配的是谁，节点以后就把谁当成本人；管理口令、本机命令行都不是属主本人' },
