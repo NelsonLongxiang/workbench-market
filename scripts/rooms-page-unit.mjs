@@ -8,13 +8,12 @@ process.env.TZ = 'Asia/Shanghai';
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { askedIn } from '../server/src/room-asks.ts';
-import { eventDrawer } from '../web/src/cordis-shell/seat-conversation/events.ts';
 import { ROOM } from '../web/src/node-session.ts';
 import { memberOf } from '../web/src/room-members.ts';
 import { saidOf } from '../web/src/room-says.ts';
-import { aboutIn, answered, entriesOf, firstTo, headOf, insteads, isLink, leadOf, quoteHead, recallable, roomSign, spanText, stepsOf, takesBack, undelivered, waitsOf, wayOf, whoText, withOne } from '../web/src/room-view.ts';
+import { aboutIn, answered, atFirst, entriesOf, firstTo, headOf, insteads, isLink, leadOf, quoteHead, recallable, roomSign, shortNames, spanText, spotOf, stepsOf, takesBack, undelivered, waitsOf, wayOf, whoText } from '../web/src/room-view.ts';
 import { deliverSaid, getRooms, getSays, sayAgain, sayIn, takeBack, whyNot } from '../web/src/rooms-api.ts';
-import { RoomsStore, roomId } from '../web/src/rooms-store.ts';
+import { RoomsStore, roomId, strayOf } from '../web/src/rooms-store.ts';
 import { replyText } from '../web/src/todo-view.ts';
 
 const checks = [], test = (name, run) => checks.push([name, run]);
@@ -114,9 +113,9 @@ test('接着打的字算回哪一件：它最后问的那件；点过「不回�
 // —— 三、走到哪了、还能点什么 ——
 
 const member = (more = {}) => ({ who: A, line: { at: NOW - HOUR }, busy: false, can: true, home: { node: 'peer_a', session: 's1', to: '/sessions?s=s1' }, ...more });
-const way = (trip, it = member(), at = 0, now = NOW + MIN) => { const { text, acts, steps } = wayOf({ at: NOW + at, trip }, it, now, whyNot); return [text ?? steps.map((s) => `${s.on} ${s.text}`).join(' / '), acts.join(' ')]; };
+const way = (trip, it = member(), at = 0, now = NOW + MIN, told = false) => { const { text, acts, steps } = wayOf({ at: NOW + at, trip }, it, now, whyNot, told); return [text ?? steps.map((s) => `${s.on} ${s.text}`).join(' / '), acts.join(' ')]; };
 test('一句话的每一步：写的是那边真说了的，能点的是此刻真办得到的', () => {
-  for (const [trip, words, acts, it, at, now] of [
+  for (const [trip, words, acts, it, at, now, told] of [
     [{ held: 'sending' }, /^正在送…$/, ''],
     [{}, /^wait 已收到 \/ wait 在工作 \/ wait 回执$/, ''],
     [{ held: 'step' }, /做完手上这一步就看到/, ''],
@@ -133,17 +132,19 @@ test('一句话的每一步：写的是那边真说了的，能点的是此刻�
     [{ held: 'lost', code: 'KQXD' }, /短码是「KQXD」就点「允许」/, 'quit'],
     [{ held: 'sending', code: '' }, /那边弹出了一个框，点「允许」/, 'quit'],
     [{ failed: 'unseen' }, /它的记录里没有这一句/, 'see'],
-    [{ got_at: NOW }, /^done 已收到 11:00 \/ now 在工作 1 分钟 \/ wait 回执$/, 'talk'],
+    [{ got_at: NOW }, /^done 已收到 11:00 \/ now 在工作 1 分钟 \/ wait 回执$/, 'how'],
     [{ got_at: NOW }, /^done 已收到 11:00 \/ bad 停着等你答 \/ wait 回执$/, 'see', member({ halt: { text: '停着等你答', box: true } })],
-    [{ got_at: NOW }, /bad 停在半路：额度用完了/, 'talk', member({ halt: { text: '停在半路：额度用完了' } })],
-    [{ got_at: NOW }, /在工作/, '', member({ can: false })],
-    [{ got_at: NOW, done_at: NOW + 20 * MIN }, /^done 已收到 11:00 \/ done 干了 20 分钟 \/ done 回执 11:20$/, '', undefined, 0, NOW + HOUR],
-    [{ got_at: NOW, done_at: NOW + MIN, failed: 'stopped' }, /^done 已收到 11:00 \/ done 干了 1 分钟 \/ bad 没做完 11:01 \/ bad 被停下了$/, ''],
-    [{ got_at: NOW, done_at: NOW + MIN, failed: 'gap' }, /^done 已收到 11:00 \/ wait 没看到收尾 \/ wait 中间断过一段，没读到$/, ''],
-    [{ got_at: NOW, done_at: NOW + MIN, failed: 'quiet' }, /done 完了 11:01 \/ done 它没留话$/, ''],
+    [{ got_at: NOW }, /bad 停在半路：额度用完了/, 'how', member({ halt: { text: '停在半路：额度用完了' } })],
+    [{ got_at: NOW }, /在工作/, 'how', member({ can: false })],
+    [{ got_at: NOW }, /在工作/, '', member({ home: undefined })],
+    [{ got_at: NOW, done_at: NOW + 20 * MIN }, /^done 已收到 11:00 \/ done 干了 20 分钟 \/ done 回执 11:20$/, 'how', undefined, 0, NOW + HOUR],
+    [{ got_at: NOW, done_at: NOW + 20 * MIN }, /done 回执 11:20$/, '', undefined, 0, NOW + HOUR, true],
+    [{ got_at: NOW, done_at: NOW + MIN, failed: 'stopped' }, /^done 已收到 11:00 \/ done 干了 1 分钟 \/ bad 没做完 11:01 \/ bad 被停下了$/, 'how'],
+    [{ got_at: NOW, done_at: NOW + MIN, failed: 'gap' }, /^done 已收到 11:00 \/ wait 没看到收尾 \/ wait 中间断过一段，没读到$/, 'how'],
+    [{ got_at: NOW, done_at: NOW + MIN, failed: 'quiet' }, /done 完了 11:01 \/ done 它没留话$/, 'how'],
     [{ done_at: NOW + MIN, failed: 'dead' }, /^bad 作废了 11:01 \/ bad 网络上这一件过期，没人接$/, ''],
   ]) {
-    const [text, can] = way(trip, it, at, now), on = JSON.stringify(trip);
+    const [text, can] = way(trip, it, at, now, told), on = JSON.stringify([trip, told]);
     assert.match(text, words, on); assert.equal(can, acts, on);
   }
   assert.deepEqual([way({ failed: 'unseen' }, undefined)[1], way({ failed: 'unseen' }, member({ home: undefined }))[1]], ['see', ''], '不知道它的会话页在哪的，不给这个按钮');
@@ -152,7 +153,15 @@ test('撤不撤得回、看到了没有，照那边说的算', () => {
   assert.deepEqual([{ held: 'round' }, { held: 'click' }, { held: 'lost' }, { held: 'no' }, { held: 'sending' }, { held: 'step' }, {}, { held: 'round', got_at: 1 }].map(recallable), [true, true, true, true, false, false, false, false]);
   assert.deepEqual([undefined, {}, { held: 'lost' }, { got_at: 1 }, { done_at: 1, failed: 'dead' }].map((trip) => undelivered({ trip })), [false, true, true, false, false]);
 });
+test('「看它怎么做的」翻到哪：他那一句，它看到的那一刻；回执、半路先说的，从他那一句看起；找不到他那一句的，看它说的这一句；还没进去的、网络上的几件没有', () => {
+  const list = said([page('a', 0, '对一遍', { trip: { got_at: NOW + 5 } }), { ...end(2, 10, '先看清单。', { re: 'a' }), id: 'word:s1:2', kind: 'word' }, end(3, 20, LOCK, { re: 'a' }), page('b', 30, click(LOCK, '换'), { re: 'end:s1:3', trip: { got_at: NOW + 31 } }), page('c', 40, '还没进去', { trip: { held: 'round' } }), end(12, 50, '柜子锁好了。'), net('t1', 60, '借个扳手'), back('t1', 70, '借了。')]);
+  const first = { text: '对一遍', time: NOW + 5 };
+  assert.deepEqual(list.map((s) => spotOf(s, list)), [first, first, first, { text: click(LOCK, '换'), time: NOW + 31 }, undefined, { text: '柜子锁好了。', time: NOW + 50, seq: 12 }, undefined, undefined]);
+  assert.deepEqual(spotOf(list[2], list.slice(1)), { text: LOCK, time: NOW + 20, seq: 3 }, '他那一句没摆出来，就看它说的这一句');
+  assert.deepEqual(spotOf(list[2], said([page('a', 0, '对一遍'), end(3, 20, LOCK, { re: 'a' })])), { text: LOCK, time: NOW + 20, seq: 3 }, '他那一句几时进去的还不知道，也看它说的这一句');
+});
 test('多久、头几个字', () => {
+  assert.deepEqual([quoteHead('回「换」就换'), quoteHead('一二三四五六', 4)], ['「回『换』就换」', '「一二三四…」']);
   assert.deepEqual([0, 59_000, 60_000, 59 * MIN, HOUR, 125 * MIN].map(spanText), ['不到 1 分钟', '不到 1 分钟', '1 分钟', '59 分钟', '1 小时', '2 小时 5 分']);
   assert.deepEqual([headOf('短的一句'), headOf('**很长的**一句话，写到第十八个字以后就该截断了'), stepsOf({}, NOW).length], ['短的一句', '很长的一句话，写到第十八个字以后就该…', 3]);
 });
@@ -185,7 +194,7 @@ test('名单上的一位：对到会话清单上的那一行，说得进去的�
   assert.match(at(listed(), row(), { ...PEER, voice: false })[6], /^那台还没开通「你本人的话」/);
   for (const more of [{ can: ['read'] }, {}, { state: 'lost' }]) { const got = at(listed(), row({ mute: 'exited', ...more })); assert.equal(got[0], false, '关了的说不了，那台还写着能说也一样'); assert.match(got[6], /^它没开着/); }
   const win = { harness: 'claude-code', session: undefined, id: 'synthetic-window-1/0000000000000001', name: '图纸整理' };
-  assert.deepEqual(at(listed(win), undefined, undefined), [false, false, false, true, false, '还没报上来', '还没报上来是哪个会话，那台换上新版就能说。']);
+  assert.deepEqual(at(listed(win), undefined, undefined), [false, false, false, true, false, '还没报上来', '那台换上新版就能说。']);
   assert.deepEqual(at(listed({ ...win, live: false }), undefined, undefined)[5], '不在线');
   assert.deepEqual(at(listed(), undefined, undefined, false).slice(5), ['正在看', '正在看它在哪台上。']);
   assert.deepEqual(at(listed(), undefined, undefined).slice(3), [false, false, '没找到', '哪台的清单上都没有它，先说不了。']);
@@ -202,16 +211,29 @@ test('没点名归谁：牵头的说得进去就是它，不然是头一位说�
   assert.deepEqual([firstTo(some(true, true))?.who.id, firstTo(some(true, false, true))?.who.id, firstTo(some(false, false)), leadOf(some(true, true)).who.id, leadOf([member()]).who.id], ['m1', 'm0', undefined, 'm1', A.id]);
   assert.deepEqual([['备件对齐', 2], ['备件对齐', 3], ['备件四位直连', 4], ['', 0]].map(([name, n]) => isLink({ name, members: some(...Array(n).fill(true)) })), [true, false, true, true]);
 });
+test('刚进来先看着哪一位：没点名先说给的那位；一位都说不进去的，先看在干活的，再是看得到会话的，再是名单上头一位', () => {
+  const at = (...all) => atFirst(all.map((more, i) => member({ who: { ...A, id: `m${i}` }, ...more })))?.who.id, no = { can: false }, blind = { can: false, home: undefined };
+  assert.deepEqual([at({}, { lead: true }), at(blind, { lead: true, ...no }, {}), at(blind, no, { ...no, busy: true }), at(blind, no), at(blind, blind), at()], ['m1', 'm2', 'm2', 'm1', 'm0', undefined]);
+});
+test('房里几位的名字：开头和别的一位一样的去掉，留下看得出是谁的那一截；去掉以后分不清的写全名', () => {
+  for (const [names, short] of [
+    [['滨海车间--巡检组--夜班点检--排班', '滨海车间--仓库--备件盘点', '滨海车间--巡检组--滤芯对照', '滨海车间--仓库--润滑油用量', 'line3-overhaul-office'], ['夜班点检--排班', '备件盘点', '滤芯对照', '润滑油用量', 'line3-overhaul-office']],
+    [['点检-三号线', '点检-四号线'], ['点检-三号线', '点检-四号线']],
+    [['一组--排班', '二组--排班'], ['一组--排班', '二组--排班']],
+    [['一组--早班--排班', '一组--夜班--排班'], ['早班--排班', '夜班--排班']],
+    [['一组--排班', '一组--排班'], ['一组--排班', '一组--排班']],
+    [['一组--排班', '一组--盘点', '排班'], ['一组--排班', '盘点', '排班']],
+    [['一组', '一组--排班'], ['一组', '排班']],
+    [['一组--', '一组--排班'], ['一组--', '排班']],
+    [['一组--排班', '一组--排班--夜里'], ['排班', '夜里']],
+    [['一组--排班--夜里', '一组--盘点', '排班--夜里', '排班--白天'], ['一组--排班--夜里', '盘点', '夜里', '白天']],
+    [[], []],
+  ]) assert.deepEqual(shortNames(names), short, names.join('，'));
+});
 test('房间清单上的签：等你定的最前，断了的其次，再是在干活的；一位都看不清的不说都空着', () => {
   const sign = (members, n = 0, chief = ME) => roomSign({ members, chief, asks: Array.from({ length: n }, (_, i) => ({ id: String(i), at: 0 })) }, ME.id).text, idle = member(), busy = member({ busy: true }), lost = member({ line: { state: 'lost' } }), blind = member({ home: undefined });
   assert.deepEqual([sign([lost, busy], 2), sign([lost, busy]), sign([busy, idle]), sign([idle]), sign([blind]), sign([]), sign([idle], 2, HIM)], ['等你定 2 件', '1 个断了', '1 个在干活', '都空着', '还没报上来', '还没有人', '都空着']);
   assert.deepEqual([waitsOf({ chief: ME, asks: [{ id: 'e1', at: 1 }] }, ME.id), waitsOf({ chief: HIM, asks: [{ id: 'e1', at: 1 }] }, ME.id)?.text, waitsOf({ chief: ME, asks: [] }, ME.id)], [{ text: '等你定 1 件', mine: true, first: 'e1' }, '等 何苗 定 1 件', undefined]);
-});
-
-test('和一位说过的：单独聊的、在房里点名对它说的、它回这几句的、它问负责人的；别人的、它和别的智能体说的不在里面', () => {
-  const list = said([page('a', 0, '对一遍'), end(1, 10, '对完了。', { re: 'a' }), page('b', 20, '你数一下', { to: B }), { ...end(2, 30, '数完了。', { re: 'b' }), id: 'end:s2:2', by: B }, net('t1', 40, '借个扳手'), back('t1', 50, '借了。'), net('t2', 55, '锁怎么办'), end(3, 60, LOCK, { re: 'net:t2' }), page('c', 70, '悄悄问一句', { aside: A.id }), end(4, 80, '好。', { re: 'c', aside: A.id })], [{ id: 'end:s1:3' }]);
-  assert.deepEqual([withOne(list, A.id), withOne(list, B.id)].map((some) => some.map((s) => s.id)), [['a', 'end:s1:1', 'end:s1:3', 'c', 'end:s1:4'], ['b', 'end:s2:2']]);
-  assert.deepEqual([quoteHead('回「换」就换'), quoteHead('一二三四五六', 4)], ['「回『换』就换」', '「一二三四…」']);
 });
 
 // —— 六、手上的东西：怎么读、怎么送、怎么收回 ——
@@ -233,7 +255,7 @@ function world(over = {}) {
     me: async () => w.me, nodes: async () => (w.nodes ? ok(w.nodes) : refuse), sessions: async (id) => { const s = w.sessions[id], rows = typeof s === 'function' ? await s() : s; return rows ? ok({ sessions: rows }) : refuse; }, rooms: async (id) => (typeof w.lists[id] === 'function' ? w.lists[id]() : w.lists[id] ? ok(w.lists[id]) : refuse),
     says: async (_key, ask) => { w.log.push(['says', ask]); const p = w.pages.length > 1 ? w.pages.shift() : w.pages[0]; return typeof p === 'function' ? p(ask) : p.ok === false ? p : ok(p); },
     say: (key, words, hand, _signal, waits, last) => how('say', words, { key, hand, waits, last }), again: (key, id, hand) => how('again', id, { key, hand }), recall: (key, id, hand) => how('recall', id, { key, hand }),
-    stop: async (home) => { w.log.push(['stop', home]); return ok('停下了。'); }, id: () => `id-${++n}`, live: () => w.lives,
+    id: () => `id-${++n}`, live: () => w.lives,
   });
   w.store.onTold((text) => w.told.push(text));
   w.open = async () => { w.store.enter(); await w.store.readAll(live()); w.store.pick(ID); await w.store.follow(live()); await settle(); return w; };
@@ -306,9 +328,60 @@ timed('说一句：框里的字当场清掉，先摆「正在送」，服务端�
 timed('没送过去的：字放回框里，写明为什么；这会儿又写了的接在后面，一个字不丢；那一句不留在房里', async () => {
   const w = await world({ say: { ok: false, text: '它刚离开。', unavailable: false } }).open();
   w.store.write(ID, { words: '第一句' }); const going = w.store.send(ID, B.id, { re: 'end:s2:1' }, HAND); w.store.write(ID, { words: '第二句' }); await going; await settle();
-  assert.deepEqual([w.store.draft(ID), w.room().says], [{ words: '第一句\n第二句', why: '它刚离开。' }, []]);
-  w.store.write(ID, { words: '再说一次' }); await w.store.send(ID, B.id, {}, HAND);
-  assert.deepEqual(w.store.draft(ID), { words: '再说一次', to: B.id, why: '它刚离开。' }, '说给谁的也照旧');
+  assert.deepEqual([w.store.draft(ID), w.room().says], [{ words: '第一句\n第二句', to: B.id, why: '它刚离开。' }, []]);
+  w.store.write(ID, { words: '再说一次', to: B.id, about: 'end:s2:1' }); await w.store.send(ID, B.id, { re: 'end:s2:1' }, HAND);
+  assert.deepEqual(w.store.draft(ID), { words: '再说一次', to: B.id, about: 'end:s2:1', why: '它刚离开。' }, '说给谁、回的哪一件也照旧');
+});
+const C = { ...A, id: 'dsh/00000073', name: '选型-滤芯' }, three = () => { const w = world(); w.lists.peer_a.rooms[0].members.push(listed({ id: C.id, name: C.name, session: 's3' })); return w; };
+timed('全页选中的只有一位：换了人，框里的字留着，写明原来是写给谁的，照着它问的那一件不带过去；换回去、改成别的话了就不写', async () => {
+  const w = await three().open(), now = () => w.store.draft(ID), type = (words, more) => w.store.write(ID, { ...now(), words, ...more });
+  w.store.aim(ID, A.id); assert.deepEqual([now(), strayOf(now())], [{ words: '', to: A.id }, undefined]);
+  w.store.aim(ID, B.id); assert.deepEqual([now(), strayOf(now())], [{ words: '', to: B.id }, undefined], '还没写字的，换了就换了');
+  w.store.aim(ID, A.id); type('先对三号线', { about: 'end:s1:3', why: '它刚离开。' }); const before = now();
+  w.store.aim(ID, A.id); assert.equal(now(), before, '点的就是这一位，什么都不动');
+  w.store.aim(ID, B.id); assert.deepEqual([now(), strayOf(now())], [{ words: '先对三号线', to: B.id, meant: { to: A.id, words: '先对三号线' } }, A.id]);
+  w.store.aim(ID, C.id); assert.equal(strayOf(now()), A.id, '又换了一位，还是写给头一位的');
+  type('先对三号线，再对四号线'); assert.equal(strayOf(now()), A.id, '接着写了几个字的，照样写明');
+  w.store.aim(ID, A.id); assert.equal(strayOf(now()), undefined);
+  w.store.aim(ID, B.id); assert.deepEqual([now().meant, strayOf(now())], [{ to: A.id, words: '先对三号线，再对四号线' }, A.id]);
+  type('你那边呢'); assert.equal(strayOf(now()), undefined, '换成别的话了');
+  w.store.aim(ID, C.id); assert.deepEqual([now().meant, strayOf(now())], [{ to: B.id, words: '你那边呢' }, B.id]);
+});
+timed('说完还停在这一位；没送过去的那几个字放回来时，他正看着别的一位，不把他带走，写明是写给谁的', async () => {
+  const w = await three().open(), now = () => w.store.draft(ID);
+  w.store.aim(ID, B.id); w.store.write(ID, { ...now(), words: '你数一下' }); await w.store.send(ID, B.id, {}, HAND); await settle();
+  assert.deepEqual([now(), w.sent().map((x) => x.to)], [{ words: '', to: B.id }, [B.id]], '不跳回牵头的');
+  w.say = { ok: false, text: '它刚离开。', unavailable: false }; w.store.write(ID, { ...now(), words: '再数一遍', about: null });
+  const going = w.store.send(ID, B.id, {}, HAND); w.store.aim(ID, C.id); await going; await settle();
+  assert.deepEqual([now(), strayOf(now())], [{ words: '再数一遍', to: C.id, why: '它刚离开。', meant: { to: B.id, words: '再数一遍' } }, B.id]);
+  w.store.giveBack(ID, { words: '先别动那一批', to: C.id, about: 'end:s3:1' });
+  assert.deepEqual([now().words, now().to, now().about, strayOf(now())], ['先别动那一批\n再数一遍', C.id, undefined, B.id], '框里还有写给别人的，照旧写明');
+});
+timed('各台的清单到齐了，才说得准先看着哪一位；哪台太慢，两秒半以后不再等它', async () => {
+  let go; const w = world({ sessions: { peer_a: () => new Promise((yes) => { go = yes; }) } }), done = () => [w.store.get().rooms !== null, w.store.get().settled];
+  w.store.enter(); void w.store.readAll(live()); await settle(); assert.deepEqual(done(), [true, false]);
+  go([row()]); await settle(); assert.deepEqual(done(), [true, true]);
+  const slow = world({ sessions: { peer_a: () => new Promise(() => {}) } }); slow.store.enter(); void slow.store.readAll(live()); await pass(3_000);
+  assert.equal(slow.store.get().settled, true);
+});
+timed('右边那一栏照清单上的那一行读：清单每读一遍就交给它新的，几时读的也算，房间不跟着重画；没再读的，照旧是原来那一个；刚读过的不再读', async () => {
+  const other = world(); other.sessions.peer_a.push(row({ id: 's5', name: '夜班' })); other.lists.peer_a.rooms.push({ ...other.lists.peer_a.rooms[0], team: 'night', members: [listed({ id: 'dsh/00000075', name: '夜班', session: 's5' })] }); await other.open();
+  assert.deepEqual([other.store.seat({ node: 'peer_a', session: 's1' })?.id, other.store.get().rooms.find((r) => r.id === 'peer_a:night').members[0].home?.session, other.store.seat({ node: 'peer_a', session: 's5' })], ['s1', 's5', undefined], '没开着的那间，不替它记');
+  const w = await world().open(), { home } = w.room().members[0], seat = () => w.store.seat(home), first = seat(), room = w.room(); let rung = 0, reads = 0; w.store.subscribe(() => { rung++; });
+  assert.deepEqual([first.id, first.name, w.store.seat(undefined), w.store.seat({ ...home, session: '没有' })], ['s1', '点检-三号线', undefined, undefined]);
+  w.sessions.peer_a = () => { reads++; return [row({ files: 1 })]; };
+  await w.store.peek('peer_a'); assert.deepEqual([reads, seat() === first], [0, true], '刚读过');
+  await pass(4_000); await w.store.peek('peer_a'); await settle();
+  assert.deepEqual([reads, seat() === first, seat().files, w.room() === room, rung], [1, false, 1, true, 1]);
+  const now = seat(); w.store.sent('peer_a', 'overhaul'); await w.store.follow(live()); await settle(); assert.deepEqual([reads, seat() === now], [1, true], '只读了说过的话');
+  await pass(4_000); await w.store.peek('peer_a'); await settle(); assert.deepEqual([reads, seat().asked - now.asked, w.room() === room], [2, 4_000, true]);
+});
+timed('名字只留看得出是谁的那一截：名单、说过的话、最近一句都一个叫法，全名带着；已经离开的照那时候记的', async () => {
+  const long = (who, name) => ({ ...who, name }), gone = { kind: 'agent', id: 'dsh/00000079', name: '三组--旧岗位', harness: 'dsh' }, [a, b] = ['三组--点检', '三组--盘点'];
+  const w = world({ pages: [{ rev: 1, says: [page('a', 0, '对一遍', { to: long(A, a) }), net('t1', 5, '催一下', { by: long(B, b), to: long(A, a) }), net('t2', 9, '走了', { by: gone, to: long(A, a) })], asks: [] }] }); w.lists.peer_a.rooms[0].members = [listed({ name: a }), listed({ id: B.id, name: b, session: 's2' })];
+  w.lists.peer_a.rooms.push({ ...w.lists.peer_a.rooms[0], team: 'night', last: net('t3', 1, '夜里说的', { by: long(B, b) }) }); await w.open();
+  const night = w.store.get().rooms.find((r) => r.id === 'peer_a:night');
+  assert.deepEqual([w.room().members.map((m) => [m.who.name, m.who.full]), w.room().says.map((s) => [s.by.name, s.to.name, s.to.full]), w.room().last.by.name, night.last.by.name], [[['点检', a], ['盘点', b]], [['林一', '点检', a], ['盘点', '点检', a], ['三组--旧岗位', '点检', a]], '三组--旧岗位', '盘点']);
 });
 timed('没收到准信的：再说同一句还用原来的编号，那边认得出，不会送两遍；记录里已经有了的就算送到了；隔了九分钟、换了字的是新的一句', async () => {
   const unsure = { ok: false, text: '没收到答复。', unavailable: false, unsure: true }, w = await world({ say: unsure }).open(), say = (text) => w.store.say(ID, A.id, text, {}, HAND);
@@ -365,20 +438,6 @@ timed('等他到那台去点「允许」：短码写在那一句旁边；不等�
   assert.equal(w.room().says[0].trip.code, 'KQXD');
   w.store.quit(w.room().says[0].id); await going;
   assert.deepEqual([stopped, w.store.draft(ID).words, w.room().says], [true, '归档', []]);
-});
-timed('单独聊的窗口：只摆和这一位说过的，房里点名说的也在；只摆它看到了的；说的话带着「单独聊」，它正问着的那件也带着；别处问的不带', async () => {
-  const ask = end(3, 20, LOCK, { aside: A.id }), rows = [page('r', 0, '房里说的', { to: B, trip: { got_at: NOW } }), page('a', 1, '你看一眼柜子', { trip: { got_at: NOW + 2 } }), ask, page('b', 30, '还没进去的', { aside: A.id, trip: { held: 'round' } }), { ...end(8, 40, '别的一位'), id: 'end:s2:8', by: B, aside: B.id }];
-  const w = await world({ pages: [{ rev: 1, says: rows, asks: [{ id: ask.id }] }] }).open(), t = w.store.talk(ID, A.id), { events, now } = await t.datasource.readPage({}, live());
-  assert.deepEqual([events.map((e) => [e.type, e.speaker?.kind, e.content[0].text]), now.state, t.standing().running], [[['user/message', 'owner', '你看一眼柜子'], ['assistant/message', undefined, LOCK]], 'idle', false]);
-  const drawn = eventDrawer('dsh/00000071')(events, { more: false, ends: new Map(), sentAs: new Map() }).map((e) => e.event.seq);
-  assert.ok(drawn.length > events.length && drawn.every((n, i) => Number.isSafeInteger(n) && (!i || n > drawn[i - 1])), `对话窗口里一件接一件，编号不撞：撞了官方的组件整段不画（${drawn.slice(0, 4)}）`);
-  let rung = 0; const off = t.changed(() => { rung++; }); w.store.write('x', { words: '别的框' }); assert.equal(rung, 0, '不相干的动静不叫它重读');
-  const sent = await t.datasource.send('换一把新的', 'steer', live(), HAND, undefined, 'seat-1');
-  assert.deepEqual([sent, w.sent()], [{ ok: true, data: '', queued: true, requestId: 'seat-1' }, [{ to: A.id, text: '换一把新的', id: 'seat-1', re: ask.id, aside: true }]]);
-  w.store.write(`${ID} ${A.id}`, { words: '', about: null }); await t.datasource.send('另说一件', 'steer', live(), HAND, undefined, 'seat-2');
-  assert.deepEqual([w.sent().at(-1).re, w.store.draft(`${ID} ${A.id}`).about], [undefined, undefined], '点过「不回这句」的不带，说完就不算了');
-  w.say = { ok: false, text: '它刚离开。', unavailable: false }; assert.deepEqual(await t.datasource.send('好', 'steer', live(), HAND, undefined, 'seat-3'), { ok: false, text: '它刚离开。', unavailable: false });
-  await t.datasource.stop(live()); assert.deepEqual(w.log.find(([k]) => k === 'stop')[1].session, 's1'); off();
 });
 timed('几时再读：那边还没读完的一秒后再问；刚说过话的两秒一问；没有动静的五秒；换了一间马上读', async () => {
   const w = await world({ pages: [{ rev: 1, says: [], asks: [], reading: true }, { rev: 1, says: [], asks: [] }] }).open(), at = async (ms) => { const n = w.read().length; await pass(ms); await w.store.follow(live()); await settle(); return w.read().length - n; };

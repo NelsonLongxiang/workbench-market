@@ -191,6 +191,11 @@ const asSent = ({ id, placement, time, text }: Unseen, previews?: readonly SentI
   attachments: (previews ?? []).map((p) => ({ type: 'image' as const, value: { previewUrl: p.url, ...(p.name ? { name: p.name } : {}) } })),
 });
 
+/** 翻到哪一句：它的原话（长的只比开头）、几时的；它说的，知道是第几件（seq） */
+export interface Spot { readonly text: string; readonly time: number; readonly seq?: number }
+/** 往前读这么多段、这么久还没见到的，不找了；时刻差出这么多的，只是字一样，不是那一句 */
+const SEEKS = 20, SEEK_MS = 20_000, APART = 30 * 60_000;
+
 /** 送到了，那台答的是这条命令现在办不了 */
 const REFUSED = 'seat/command-refused';
 /** 那台说不出目标走到哪（旧版），记录里看得出还没做完的 */
@@ -714,6 +719,42 @@ export function createSeatSessions<Scope>(options: {
     return true;
   }
 
+  /** 那一句是手上第几件：手上没有的往前读着找，收起来的画出来。读到比它还早了也没有、太远了、没读成的是 undefined */
+  async function seek({ text, time, seq }: Spot, signal: AbortSignal): Promise<number | undefined> {
+    const words = flat(text).slice(0, HEAD), until = Date.now() + SEEK_MS, apart = (e: SessionEvent) => Math.abs((e.time ?? Infinity) - time);
+    // 两台的钟有出入：读到比那个时刻再早半小时，才算那一段都看过了
+    const passed = () => next === undefined || (seq === undefined ? (held[0]?.time ?? Infinity) <= time - APART : (held[0]?.seq ?? 0) <= seq);
+    /** 「继续」这样的话说过好几遍：时刻最近的那一句。前面还有没读到的，差出一分钟就先不认 */
+    const find = (): SessionEvent | undefined => {
+      const like = (e: SessionEvent) => flat(saidIn(e)?.text ?? wordsIn(e)).includes(words);
+      if (seq !== undefined) return held.find((e) => e.seq === seq && (like(e) || apart(e) <= APART));
+      const hit = held.filter((e) => e.type === 'user/message' && !e.from?.startsWith('goal') && like(e)).sort((a, b) => apart(a) - apart(b)).at(0);
+      return hit && apart(hit) <= (passed() ? APART : 60_000) ? hit : undefined;
+    };
+    for (let left = SEEKS; !disposed && !signal.aborted; left--) {
+      consumeOlder();
+      const hit = find(), at = hit ? held.indexOf(hit) : -1;
+      if (hit && hit.seq < since) since = drawFrom(held, { more: next !== undefined, ends }, held.length - at, held.length - at + WHOLE);
+      if (hit || !left || passed() || Date.now() > until) {
+        draw(); patch({ hasMore: older(), historyWasPartial: older() }); reader?.go();
+        return hit?.seq;
+      }
+      // 消息列表自己也在往前读：等它读完
+      if (snapshot.getSnapshot().loadingOlder) { left++; await new Promise((go) => { setTimeout(go, 100); }); continue; }
+      const mine = epoch, first = held[0]?.seq;
+      patch({ loadingOlder: true, historyLoadStatus: 'loading' });
+      const page = await read({ before: next, limit: options.slow ? FIRST.limit : PAGE }, first);
+      if (disposed) return undefined;
+      if (mine !== epoch) continue;
+      patch({ loadingOlder: false, historyLoadStatus: 'idle' });
+      if (page.problem) return undefined;
+      // 一段一段先接上，不画；找到了一起画
+      if (since === -Infinity && first !== undefined) since = first;
+      held = [...page.events, ...held]; next = page.next;
+    }
+    return undefined;
+  }
+
   /** `text` 是接口给的结果原话（发给了当前轮、排上了队、停了、本来就没在跑） */
   async function act(run: () => Promise<SessionResult<string>>): Promise<SeatResult<{ accepted: true; text: string; decision?: boolean; queued?: boolean; resumed?: boolean; requestId?: string }>> {
     if (disposed) return { ok: false, error: { code: 'seat/closed', message: '会话已关闭' } };
@@ -922,6 +963,7 @@ export function createSeatSessions<Scope>(options: {
     sessions,
     binding,
     refresh,
+    seek,
     /** 撤回排着（或没送进去）的那一句：先问节点，没问到不提前拿掉，重读一遍 queued 再下结论 */
     async recall(said: string, readDraft: () => string, writeDraft: (text: string) => void, restoreImages?: (files: readonly File[]) => Promise<void> | void): Promise<void> {
       if (disposed || !datasource.recall || snapshot.getSnapshot().recallingId !== null || snapshot.getSnapshot().againId !== null) return;

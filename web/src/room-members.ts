@@ -16,12 +16,12 @@ function haltOf(row: Row, line: Line, now: number): Halt | undefined {
 }
 
 /** row：清单上对到的那一行；node：那一行是哪台报的；all：各台的清单都读到了没有 */
-export function memberOf(it: Listed, row: Row | undefined, node: NodeRow | undefined, all: boolean, now = Date.now()): Member {
-  const who = { kind: 'agent' as const, id: it.id, name: it.name, harness: it.harness }, base = { who, ...(it.lead ? { lead: true as const } : {}), busy: false, can: false };
+export function memberOf(it: Listed & { readonly full?: string }, row: Row | undefined, node: NodeRow | undefined, all: boolean, now = Date.now()): Member {
+  const who = { kind: 'agent' as const, id: it.id, name: it.name, harness: it.harness, ...(it.full ? { full: it.full } : {}) }, base = { who, ...(it.lead ? { lead: true as const } : {}), busy: false, can: false };
   if (!row) {
     if (it.session && !all) return { ...base, line: blank(it, '正在看'), no: '正在看它在哪台上。' };
     const dsh = it.harness === 'dsh';
-    return { ...base, line: blank(it, it.live ? dsh || it.session ? '没找到' : '还没报上来' : '不在线'), no: dsh || it.session ? '哪台的清单上都没有它，先说不了。' : '还没报上来是哪个会话，那台换上新版就能说。', ...(dsh || it.session ? {} : { mute: true as const }) };
+    return { ...base, line: blank(it, it.live ? dsh || it.session ? '没找到' : '还没报上来' : '不在线'), no: dsh || it.session ? '哪台的清单上都没有它，先说不了。' : '那台换上新版就能说。', ...(dsh || it.session ? {} : { mute: true as const }) };
   }
   const line = lineOf(row, { marks: { since: now, seen: {}, pins: [] }, now }), silent = !!unheard(row), halt = haltOf(row, line, now), busy = row.state === 'working' && !silent;
   // 断了的没写能不能说：说了先记在这里，连上了再送

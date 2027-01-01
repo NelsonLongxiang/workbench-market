@@ -102,6 +102,12 @@ for (const how of ['wheel', 'touchstart', 'pointerdown', 'keydown']) test(`他�
   see.still.hold(true); see.step(16); see.him(how); see.box.scrollTop -= 200; see.step(16, grow(far.kids[0], 100));
   assert.deepEqual([high(near), see.busy()], [350, [0, 0, 4]]);
 });
+test('要替他翻到别处去：先松手，翻过去不被拉回来；到了那里再按住，照那里的认', () => {
+  const [far, near, last] = [row('甲', 400), row('乙', 600), row('丙', 900)]; let on = null; const see = page([far, near, last], { from: 350, clicked: () => on });
+  see.still.hold(); see.step(16); see.still.release(); assert.deepEqual(see.busy(), [0, 0, 4]);
+  see.box.scrollTop = 990; on = last; see.still.hold(); see.step(16, grow(near.kids[0], 300));
+  assert.deepEqual([high(last), see.box.scrollTop], [10, 1_290]);
+});
 test('认离顶上三分之一屏的那一条，不认只剩个尾巴露在顶上的：长的正是它', () => {
   const [far, near] = [row('甲', 400), row('乙', 600)], see = page([far, near, row('丙', 900)], { from: 250 });
   assert.deepEqual([high(far), high(near)], [-250, 150]);

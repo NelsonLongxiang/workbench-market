@@ -273,6 +273,67 @@ await test('再读一遍：多出来的接在后面，翻出来的旧内容还�
   assert.equal(s.seat.binding.eventSource.getSnapshot().revision, revision);
   await s.close();
 });
+/** 一份一分钟一件的会话，一人一句；again：这几件他说的都是「继续」 */
+const clock = (k) => T0 + k * 60_000;
+async function seeking({ count = 260, size = 100, again = [] } = {}) {
+  const s = await open(), log = Array.from({ length: count }, (_, k) => (k % 2 ? answer : said)(k, again.includes(k) ? '继续' : `合成长会话 ${k}`, { time: clock(k) }));
+  Object.assign(s.datasource, { log, size, after: true }); await s.seat.refresh();
+  const stop = new AbortController();
+  return { ...s, stop, to: (k, more = {}) => s.seat.seek({ text: `合成长会话 ${k}`, time: clock(k), ...more }, stop.signal), asked: () => s.datasource.asks.length };
+}
+await test('从聊天室翻到那一句：手上有的马上画出来，不去问节点；没有的一段一段往前读，找到了才一起画，中间不缺；它说的照第几件认，他说的照字和时刻认', async () => {
+  const s = await seeking(), state = () => [heard(s)[0], heard(s).length, s.asked(), s.snap().hasMore, s.snap().loadingOlder, s.snap().historyLoadStatus];
+  assert.deepEqual(state(), [240, 20, 1, true, false, 'idle']);
+  assert.equal(await s.to(250), 250); assert.deepEqual(state(), [240, 20, 1, true, false, 'idle'], '本来就画着的，什么都不动');
+  assert.equal(await s.to(201, { seq: 201 }), 201); assert.deepEqual(state(), [200, 60, 1, true, false, 'idle'], '收着的画到那一轮的开头');
+  const first = s.to(31, { seq: 31 }); await settled(); assert.equal(await first, 31);
+  assert.deepEqual([state(), heard(s)], [[30, 230, 3, true, false, 'idle'], range(30, 260)]);
+  assert.equal(await s.to(0), 0); assert.deepEqual([state(), heard(s)], [[0, 260, 3, false, false, 'idle'], range(0, 260)]);
+  await s.close();
+});
+await test('从聊天室翻到那一句：「继续」说过好几遍，认时刻最近的那一句；还有没读到的，差出一分钟就先不认；差出半小时的只是字一样', async () => {
+  const s = await seeking({ again: [40, 120, 250] }), to = (time) => s.seat.seek({ text: '继续', time }, s.stop.signal);
+  assert.deepEqual([await to(clock(120) + 4_000), s.asked()], [120, 2], '不拿手上那句顶替');
+  assert.deepEqual([await to(clock(250) + 50_000), await to(clock(101)), await to(clock(200)), s.asked()], [250, 120, undefined, 2], '那一段读过了：差十几分钟的还认，差一个多钟头的不认');
+  assert.deepEqual([await to(clock(60)), s.asked()], [40, 3]);
+  await s.close();
+  const t = await seeking({ again: [150, 170] }); assert.deepEqual([await t.seat.seek({ text: '继续', time: clock(150) + 4_000 }, t.stop.signal), t.asked()], [150, 2], '手上那句只差二十分钟，前面还没读到，也不拿它顶替'); await t.close();
+});
+await test('从聊天室翻到那一句：记录换过、第几件对不上的不认，只是写法不一样的照认；字不在、时刻已经读过去了的，不再往前读', async () => {
+  const s = await seeking();
+  assert.deepEqual([await s.to(201, { seq: 201, text: '别的话', time: clock(201) + 31 * 60_000 }), await s.to(201, { seq: 201, text: '别的话' }), await s.to(201, { seq: 201, time: 0 })], [undefined, 201, 201]);
+  assert.deepEqual([await s.to(0, { text: '没说过的', time: clock(200) }), s.asked()], [undefined, 1]);
+  // 目标的每一轮不是他说的；它说的话里引了他那一句，也不是
+  s.datasource.log.push({ ...said(260, '把三号仓对完', { time: clock(260) }), from: 'goal' }, answer(261, '「把三号仓对完」：对完了。', { time: clock(261) })); await s.seat.refresh();
+  assert.equal(await s.seat.seek({ text: '把三号仓对完', time: clock(260) }, s.stop.signal), undefined);
+  await s.close();
+});
+await test('从聊天室翻到那一句：没读成的照实说没找到，画着的不动，再点一次接着找；读到一半换了人、关了窗口，就不找了', async () => {
+  const s = await seeking(), was = heard(s); s.datasource.problem = { text: '暂时连不上市场', unavailable: false };
+  assert.deepEqual([await s.to(30), heard(s), s.snap().loadingOlder, s.snap().historyLoadStatus, s.snap().hasMore], [undefined, was, false, 'idle', true]);
+  s.datasource.problem = null; assert.equal(await s.to(30), 30); await s.close();
+  for (const shut of [false, true]) {
+    const t = await seeking(), before = heard(t); let go; t.datasource.gate = new Promise((r) => { go = r; });
+    const finding = t.to(30); await settled(); assert.equal(t.snap().loadingOlder, true);
+    if (shut) await t.close(); else t.stop.abort();
+    t.datasource.gate = null; go(); assert.deepEqual([await finding, t.asked()], [undefined, 2], shut ? '关了' : '换了人');
+    if (!shut) { assert.deepEqual([heard(t), t.snap().loadingOlder], [before, false]); await t.close(); }
+  }
+});
+await test('从聊天室翻到那一句：消息列表自己正在往前读的，等它读完接着找；读着读着记录换过了，照新的找', async () => {
+  const s = await seeking(); await s.seat.binding.session.loadOlder(); let go; s.datasource.gate = new Promise((r) => { go = r; });
+  const older = s.seat.binding.session.loadOlder({ deferConsumption: true }); await settled(); const finding = s.to(30); await settled(); assert.equal(s.asked(), 2, '同一段不问两遍');
+  s.datasource.gate = null; go(); await older; assert.deepEqual([await finding, heard(s), s.asked()], [30, range(30, 260), 3]); await s.close();
+  const t = await seeking(); let back; t.datasource.gate = new Promise((r) => { back = r; }); const again = t.to(30); await settled(); t.datasource.gate = null;
+  t.datasource.log = Array.from({ length: 50 }, (_, k) => (k % 2 ? answer : said)(k, `合成长会话 ${k}`, { time: clock(k) })); await t.seat.refresh(); back();
+  assert.deepEqual([await again, heard(t)[0], t.snap().loadingOlder], [30, 30, false]); await t.close();
+});
+await test('从聊天室翻到那一句：往前读二十段还没见到的，不找了；读到的那些都在，往上翻接着看', async () => {
+  const s = await seeking({ count: 900, size: 10 });
+  assert.deepEqual([await s.to(0), s.asked(), heard(s).at(-1)], [undefined, 21, 899]);
+  const had = heard(s).length; await s.seat.binding.session.loadOlder(); assert.ok(heard(s).length > had); assert.equal(s.asked(), 21, '手上的先画');
+  await s.close();
+});
 await test('刚打开只画最近几轮：最近一次有人说的那句起都画，不够三轮、二十件的往前再带；读到的都在手上，往上翻先画手上的，画完了才去问节点；新来的照样接在后面', async () => {
   const opens = async (log, size = 100) => { const s = await open(); Object.assign(s.datasource, { log, size, after: true }); await s.seat.refresh(); return s; };
   const short = (n, from = 0) => Array.from({ length: n }, (_, k) => (k % 2 ? answer : said)(from + k, `合成短句 ${from + k}`, { time: T0 + (from + k) * 1000 }));

@@ -8,6 +8,8 @@ export interface StayPut {
   /** 就要变了。连着变（拖着的时候、几段话前后脚补全）的认头一次记下的那个位置；中间又点了别处，照新点的那一句重记。
    *  asIs：不是他动的，是字自己变长了：眼前的一点不挪，他点过的那一处只露着半截也照旧露着半截 */
   readonly hold: (asIs?: boolean) => void;
+  /** 不按着了：马上要替他翻到别处去 */
+  readonly release: () => void;
   readonly dispose: () => void;
 }
 
@@ -46,6 +48,7 @@ export function stayPut(container: HTMLElement, clicked: () => Element | null): 
   };
   for (const type of HIS) container.addEventListener(type, release, { capture: true, passive: true });
   return {
+    release,
     hold(asIs = false) {
       const box = scroller(), at = clicked();
       if (held && held.at === at && still()) { held.left = LASTS; return; }

@@ -323,7 +323,7 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/sessions-browser.mjs scripts/session-timers-browser.py
-      - name: 聊天室浏览器回归（一间房就是网络上的一个队·说一句，看得到已收到、在工作、回执·等他定的点一下就答·单独聊的收进房里·那台没连上的留着，连上自己送·两档桌面深浅；假节点）
+      - name: 聊天室浏览器回归（一间房就是网络上的一个队·说一句，看得到已收到、在工作、回执·等他定的点一下就答·右边是选中那一位的真实会话，点一句翻到那一轮·那台没连上的留着，连上自己送·两档桌面深浅；假节点）
         env:
           PYTHON: python
         run: node scripts/sessions-browser.mjs scripts/session-rooms-browser.py

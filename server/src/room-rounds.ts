@@ -19,15 +19,17 @@ export interface Heard {
   readonly type: string; readonly seq: number; readonly time?: number; readonly from?: string; readonly said?: string; readonly steps?: number;
   readonly speaker?: { readonly kind: string; readonly via?: string }; readonly content: readonly { readonly type: string; readonly text?: string; readonly cut?: boolean }[];
 }
+/** 他停过它手上的一轮：按下去的时候记录走到第几件，几时真停了。since：那台答得慢，seq 是停了以后才答的；只知道停的那一刻在这两件之间 */
+export interface Halt { readonly seq: number; readonly at: number; readonly since?: number }
 /** 这一次读到的，从旧到新。now：那台说它此刻怎样；anew：记录是重新开始的；at：几时读的，照市场的钟 */
-export interface Look { readonly events: readonly Heard[]; readonly now?: { readonly state: string; readonly why?: string }; readonly anew?: boolean; readonly at: number }
+export interface Look { readonly events: readonly Heard[]; readonly now?: { readonly state: string; readonly why?: string }; readonly anew?: boolean; readonly at: number; readonly halts?: readonly Halt[] }
 
 /** 他从这间房说给它、还没收尾的一句。names：在那台用过的编号（自动送进去的换过一个）；base：说的时候记录到哪了；got：已经到它眼前了 */
 export interface Mine { readonly id: string; readonly names: readonly string[]; readonly text: string; readonly base: number; readonly got?: boolean }
 /** 网络送来的一件。back：那件是它交出去的，这是回执 */
 export interface Net { readonly task: string; readonly back?: true }
-/** 手上的一轮。mine：他的哪几句等着它收尾；net：这间房的哪几件起的头；两样都没有的是别处起的头。asked：插进来以后还没听见它接着说的那几句 */
-export interface Round { readonly mine: readonly string[]; readonly net: readonly Net[]; readonly asked?: readonly string[] }
+/** 手上的一轮。mine：他的哪几句等着它收尾；net：这间房的哪几件起的头；两样都没有的是别处起的头。asked：插进来以后还没听见它接着说的那几句；from：最近进来的一句话是第几件（随着来的不算） */
+export interface Round { readonly mine: readonly string[]; readonly net: readonly Net[]; readonly asked?: readonly string[]; readonly from?: number }
 /** 看到第几件、手上的一轮（空着的是 null）。still：几时起看着它停着、一句收尾也没有 */
 export interface Reader { readonly seq: number; readonly round: Round | null; readonly still?: number }
 
@@ -87,7 +89,7 @@ function written({ text, cut }: Words, mine: readonly Mine[]): string[] {
 }
 
 /** 接着往后看。mine：他从这间房说给它、还没收尾的，先说的在前；tasks：这间房在网络上的几件 */
-export function look(was: Reader, { events, now, anew, at }: Look, mine: readonly Mine[], tasks: ReadonlySet<string>): Seen {
+export function look(was: Reader, { events, now, anew, at, halts = [] }: Look, mine: readonly Mine[], tasks: ReadonlySet<string>): Seen {
   let seq = anew ? -1 : was.seq, round = anew ? ELSEWHERE : was.round, end: Heard | undefined, moved = false;
   const got: { id: string; seq: number; at: number }[] = [], ends: Told[] = [], firsts: Told[] = [], over: { mine: readonly string[]; why: 'stopped' | 'anew' | 'quiet'; at: number }[] = [];
   const outside: { at: number; text: string }[] = [], strangers: string[] = [];
@@ -99,10 +101,19 @@ export function look(was: Reader, { events, now, anew, at }: Look, mine: readonl
   const heard = (e: Heard): void => {
     if (!round?.asked) return;
     firsts.push(told(e, { mine: round.asked, net: [] }));
-    round = { mine: round.mine, net: round.net };
+    const { asked: _, ...rest } = round;
+    round = rest;
   };
   const close = (): void => {
     if (end && round && ours(round)) ends.push(told(end, round));
+    end = undefined; round = null;
+  };
+  /** 他停的那一刻开着的是这一轮：停之前那半句照常摆，不当收尾。next：后面接着来的一件，没有的是到此为止。说不准停在哪一句后面的（since 和 seq 之间又进来了话：许是插进去的，许是停了以后才轮到的），都不写停 */
+  const halted = (next?: Heard): void => {
+    const from = round?.from ?? -1, halt = round && ours(round) ? halts.find((h) => from <= (h.since ?? h.seq) && !(next && next.seq <= h.seq)) : undefined;
+    if (!halt || !round) return;
+    if (end) firsts.push(told(end, round));
+    if (round.mine.length) over.push({ mine: round.mine, why: 'stopped', at: halt.at });
     end = undefined; round = null;
   };
   if (anew && mine.some((m) => m.got)) over.push({ mine: mine.filter((m) => m.got).map((m) => m.id), why: 'anew', at });
@@ -120,6 +131,7 @@ export function look(was: Reader, { events, now, anew, at }: Look, mine: readonl
       continue;
     }
     if (e.type !== 'user/message') continue;
+    halted(e);
     if (text.startsWith(INTERRUPTED)) {
       if (round?.mine.length) over.push({ mine: round.mine, why: 'stopped', at: when(e) });
       end = undefined; round = null;
@@ -131,22 +143,23 @@ export function look(was: Reader, { events, now, anew, at }: Look, mine: readonl
     if (his.length) {
       got.push(...his.map((one) => ({ id: one, seq: e.seq, at: when(e) })));
       left = left.filter((m) => !his.includes(m.id));
-      round = round ? { ...round, mine: [...round.mine, ...his], asked: [...(round.asked ?? []), ...his] } : { mine: his, net: [] };
+      round = round ? { ...round, mine: [...round.mine, ...his], asked: [...(round.asked ?? []), ...his], from: e.seq } : { mine: his, net: [], from: e.seq };
       continue;
     }
     const net = carried(e, text), task = net && [net.back, net.id].find((x) => x !== undefined && tasks.has(x));
     if (task !== undefined && (!round || ours(round))) {
       const one: Net = { task, ...(net!.back === task ? { back: true } : {}) };
-      round = round ? { ...round, net: [...round.net, one] } : { mine: [], net: [one] };
+      round = round ? { ...round, net: [...round.net, one], from: e.seq } : { mine: [], net: [one], from: e.seq };
       continue;
     }
     if (net && task === undefined) strangers.push(...[net.back ?? net.id].filter((x): x is string => x !== undefined));
     if (ALONG.has(e.from ?? '') || NOTE.test(text)) continue;
     if (personal(e, text)) outside.push({ at: when(e), text });
     // 别处的事起的头、插进来的：等着他那几句的一轮照旧；只是网络起头的，分不出后面说的是哪一件，不往房里带
-    if (!round?.mine.length) round = ELSEWHERE;
+    round = round?.mine.length ? { ...round, from: e.seq } : ELSEWHERE;
   }
   const { state, why } = now ?? {}, rests = state === 'idle' || (state === 'stopped' && why !== 'dialog');
+  if (rests) halted();
   if (end && rests) close();
   // 还在干活：这一句后面也许接着调工具，下一次从它起再看
   if (end) return { reader: { seq: end.seq - 1, round }, got, ends, firsts, over, outside, strangers };

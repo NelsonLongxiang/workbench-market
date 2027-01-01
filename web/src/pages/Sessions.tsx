@@ -31,52 +31,46 @@ import PermitCard from '../components/PermitCard';
 import ResetSession from '../components/ResetSession';
 import SessionLine from '../components/SessionLine';
 import SessionOrigin, { HarnessLabel, HarnessPicked } from '../components/SessionOrigin';
+import { ago, SaidOnly, SessionBody, useSessionWindow, type OnRead, type SessionWindow } from '../components/SessionWindow';
 import MachinePanel, { MachinePanelButton } from './sessions/MachinePanel';
 import SchedulePanel, { ScheduleButton } from './sessions/SchedulePanel';
 import SessionReportDrawer from './sessions/SessionReportDrawer';
-import RelTime, { agoText } from '../components/RelTime';
+import { agoText } from '../components/RelTime';
 import Sign, { Count } from '../components/Sign';
-import TaskLines from '../components/TaskLines';
 import QuestionCard, { LostPicks } from '../components/QuestionCard';
 import { Entry, Options } from '../components/TodoList';
 import { useDialog } from '../cordis-shell/ShellContext';
-import { conversationDataSource, type Waits } from '../cordis-shell/conversation-datasource';
+import type { Waits } from '../cordis-shell/conversation-datasource';
 import type { ConversationStopParams } from '../cordis-shell/dialogs/dsh-conversation-stop.dialog';
-import { prepareConversation, useConversation } from '../cordis-shell/use-conversation';
+import { prepareConversation } from '../cordis-shell/use-conversation';
 import type { FileAsked } from '../cordis-shell/conversation-host';
 import { createDesk, keptIn } from '../cordis-shell/seat-conversation/drafts';
 import { nameOf, type Choice } from '../choice-view';
 import { DONE } from '../../../server/src/closing-words';
-import { hurry, onSent } from '../courier';
+import { hurry } from '../courier';
 import { buildMachineCards, createMachineHistoryGate, MACHINE_HISTORY_MIN_INTERVAL_MS, type MachineHistoryPoint, type MachineStat } from '../machine-panel-view';
 import { goalBook } from '../goal-book';
-import { decideDraft, getMachinesHistory, sessionChannel, setSessionWatch } from '../node-session';
+import { decideDraft, getMachinesHistory, setSessionWatch } from '../node-session';
 import { askFor, opening as handsAsked, toOpen } from '../open-hands';
 import { noteSaid } from '../owner-asks';
 import { pageShown } from '../page-stalls';
-import { AS_PEER, byHand, newerIn, type Doing, type SessionEvent, type SessionResult } from '../seat-session';
+import { AS_PEER, byHand, type SessionResult } from '../seat-session';
 import { canGoal, goalChoices, goalSteps } from '../session-goal';
 import { changeModel, readModels } from '../session-model';
 import { cleanRenameInput, RENAME_NAME_MAX, renameSession } from '../session-rename';
 import { aboutOf, lineOf, taskOn } from '../session-line';
 import { OPENERS } from '../session-open';
-import { addPhrase, answeredBy, AT_BOX, badgeOf, barredBy, boxed, choosing, countText, elsewhere, far, filterRows, firstUp, fromWeb, goalLine, harnessCounts, harnessText, heldText, includesDsh, inPlace, inRound, isClosed, JUST_SAID, letAllGo, letGo, modelWay, MORE_ROUNDS, moreRounds, muteText, needOfAsk, needsOf, nextRead, noRecallText, noStopText, noteAsleep, noteAwake, noteStopped, offerText, outsideRows, parts, pauseFirst, PHRASES, phrasesFor, picks, placesOf, plain, readsWhen, resting, seenTo, siteOf, standingOf, stillAsked, stillTold, stillAsleep, swapPhrase, tellsHeld, typedInto,
-  pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toggleHarness, toneOf, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, watchCanNudge, watchLine, watchRoundLine, withPin, withSeen, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type SessionSift, type SessionWatch, type TaskSaid } from '../sessions-view';
+import { addPhrase, answeredBy, AT_BOX, badgeOf, barredBy, boxed, choosing, countText, elsewhere, far, filterRows, firstUp, goalLine, harnessCounts, harnessText, heldText, includesDsh, inPlace, inRound, isClosed, letAllGo, letGo, modelWay, MORE_ROUNDS, moreRounds, muteText, needOfAsk, needsOf, noRecallText, noStopText, noteAsleep, noteAwake, noteStopped, offerText, outsideRows, parts, pauseFirst, PHRASES, phrasesFor, picks, placesOf, plain, readsWhen, resting, seenTo, siteOf, stillAsked, stillTold, stillAsleep, swapPhrase, tellsHeld, typedInto,
+  pickedSession, reportedChat, sessionParams, tailOf, tally, taskText, taskWords, toggleHarness, toneOf, unread, WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, watchCanNudge, watchLine, watchRoundLine, withPin, withSeen, type Badge, type Live, type Look, type Marks, type Need, type NodeList, type NodeRow, type Part, type Row, type SessionSift, type SessionWatch } from '../sessions-view';
 import { letAskGo } from '../todo-send';
 import { seekingText, type Todo } from '../todo-view';
 import { doneWithUndo } from '../undo-message';
 import { useRepeat } from '../use-repeat';
 import { useTimers } from '../use-schedules';
 import { useSessions, type Drafts } from '../use-sessions';
-import { unseenIn } from '../unseen';
 
-const ago = (ms?: number) => (ms ? <RelTime value={new Date(ms).toISOString()} /> : null);
-/** 它最后说的：清单上就带着，不用另外去取 */
-const lastWords = ({ said }: Row) => said && <><p className="wm-ss-quiet">它最后说的 · {ago(said.at)}</p><p className="wm-ss-words">{said.text}</p></>;
 /** 窗口矮（笔记本屏幕放大到 125%）的，「当前任务」先收着，把地方留给对话 */
 const useLow = () => useSyncExternalStore((on) => { window.addEventListener('resize', on); return () => window.removeEventListener('resize', on); }, () => window.innerHeight < 700);
-/** 窗口读到了最新一页：哪个会话（读之前清单上的样子）、最近的几件事、读的时候它在做什么 */
-type OnRead = (r: Row, events: readonly SessionEvent[], now?: Doing) => void;
 
 export default function Sessions() {
   const [params, setParams] = useSearchParams();
@@ -511,11 +505,7 @@ function Window({ row, badge, asks, pinned, onPin, onLetGo, onRead, change, onPu
       <div className="wm-decision-actions"><Button onClick={() => letAskGo(row, { ask: h.ask, at: h.askedAt }, change, message, '知道了，收起来了')} data-testid="answered-seen">知道了</Button></div>
     </div>)}</div>}
     {opens ? <Conversation row={row} onRead={onRead} {...acts} onStop={setStop} onHalting={setHalting} />
-      : <div className="wm-ss-pad" data-testid="session-said">
-        {lastWords(row)}
-        <p className="wm-ss-quiet">{row.ambiguous ? '多台机器上报了同一编号，无法确定正文来自哪台。请在原来的窗口里查看。'
-          : <>这是 {harnessText(row.harness)} 的会话，{row.said ? '在这里还打不开，先看到这些。' : '在这里只看得到它的状态。要跟它说话，去它自己的窗口里说。'}</>}</p>
-      </div>}
+      : <div className="wm-ss-pad" data-testid="session-said"><SaidOnly row={row} /></div>}
   </>;
 }
 
@@ -523,15 +513,7 @@ function Conversation({ row, me, aiming, onAim, host, renewed, onOpenHands, onHo
   const { message } = App.useApp();
   const { show, close } = useDialog<ConversationStopParams>('dsh-conversation-stop');
   useEffect(() => () => close(), [close]);
-  const box = useRef<HTMLDivElement>(null);
-  const readAt = useRef(0), saidAt = useRef(0);
-  const working = row.state === 'working', slow = far(row), held = needsOf(row).some((need) => need.choose && need.stops);
-  /** 最新一页读成的那一次，清单上它的记录是几时的；还没读成过是 null */
-  const upTo = useRef<number | undefined | null>(null);
-  /** 最近读到的几件，后来的接在后面；heavy：线路慢，那台又不会只给新的（0.8.31 和更早），读一次就是一整页 */
-  const recent = useRef<readonly SessionEvent[]>([]), heavy = useRef(false);
-  /** 清单跟着再读，是几时的事 */
-  const listedAt = useRef(0);
+  const held = needsOf(row).some((need) => need.choose && need.stops);
   /** Claude Code / Antigravity 窗口支持排着以后，默认仍是「现在插话」，「排在后面」由他自己选（FIRST-174） */
   const windowHold = typedInto(row);
   const asking = !!row.choice;
@@ -540,7 +522,7 @@ function Conversation({ row, me, aiming, onAim, host, renewed, onOpenHands, onHo
   useEffect(() => setHow(asking || windowHold ? 'steer' : 'queue'), [asking, windowHold]);
   const canRecall = row.can.includes('recall'), cannotRecall = noRecallText(row.cannot?.recall), canImage = row.can.includes('image');
   /** 说成了一句、停了一轮、窗口又读了一遍：清单里它的状态也马上再读，标题上写的和窗口里看到的是同一刻的 */
-  const acted = useRef(onActed), taken = useRef(onTaken), stopped = useRef(onStopped), drafted = useRef(onDrafted), told = useRef(onTold), spoke = useRef(onSaid), slept = useRef(onAsleep), aim = useRef(onAim), choose = useRef<(words: string, was: string) => void>(undefined), latest = useRef(row), openHands = useRef(() => {}), files = row.can.includes('files');
+  const acted = useRef(onActed), taken = useRef(onTaken), stopped = useRef(onStopped), drafted = useRef(onDrafted), told = useRef(onTold), spoke = useRef(onSaid), slept = useRef(onAsleep), aim = useRef(onAim), choose = useRef<(words: string, was: string) => void>(undefined), openHands = useRef(() => {}), files = row.can.includes('files');
   acted.current = onActed;
   taken.current = onTaken;
   stopped.current = onStopped;
@@ -549,71 +531,53 @@ function Conversation({ row, me, aiming, onAim, host, renewed, onOpenHands, onHo
   spoke.current = onSaid;
   slept.current = onAsleep;
   aim.current = onAim;
-  latest.current = row;
   openHands.current = () => onOpenHands('hands');
-  const standing = useRef(standingOf(row, asleep));
-  standing.current = standingOf(row, asleep);
   const [desk] = useState(() => createDesk({
     ...keptIn(row.id), decide: decideDraft, acted: () => drafted.current(), dropped: ({ by }, undo) => doneWithUndo(message, `${by}拟的那句不用了`, undo),
   }));
   useEffect(() => { if (drafts?.asked) desk.set(drafts.list.filter((d) => d.session === row.id && d.text), drafts.asked); }, [desk, drafts, row.id]);
-  const [task, setTask] = useState<TaskSaid>(), low = useLow();
+  const low = useLow();
   /** 在这里立的、改的目标，写了一半的，都记在这个浏览器里 */
   const [book] = useState(() => goalBook(me, row.key));
-  const channel = () => sessionChannel(row.node, row.id, fromWeb(row), () => boxed(latest.current));
   /** 办成了：清单也马上再读。等窗口先记下几时办成的，再去问，问回来的才算是以后的 */
   const done = (r: SessionResult<string>) => { if (r.ok) { slept.current(false); saidAt.current = Date.now(); setTimeout(() => (r.decision && slow ? taken : acted).current(), 0); } return r; };
-  const { conversation, problem } = useConversation(box, row.key, async (dsh, container) => {
-    const source = conversationDataSource(channel());
-    const mounted = await dsh.mountConversation(container, {
-      id: row.id, name: row.name, slow, shelf: unseenIn(me, row.key), standing: standing.current, desk, goals: book, onAim: () => aim.current({}), onTask: setTask, onChoice: (choice) => onChoice(latest.current, choice), onChoose: (words, was) => choose.current?.(words, was), files, onFile: (file) => onFile(latest.current, file), canRecall: latest.current.can.includes('recall'), cannotRecall: noRecallText(latest.current.cannot?.recall), onRecalled: () => (slow ? taken : acted).current(), images: latest.current.can.includes('image'),
-      // 没成的，多半是刚收回了、那边换不了了：马上再读一遍，那一处照现状摆
-      models: {
-        far: !row.site,
-        read: async (signal) => { const r = await readModels(row.node, row.id, signal); if (!r.ok) onHostAgain(); return r; },
-        change: async (to, signal, waits) => { const r = await changeModel(row.node, row.id, to, byHand(true), signal, waits); if (!r.ok) onHostAgain(); return r; },
+  /** 读的那一半和聊天室右边那一栏是同一份（components/SessionWindow.tsx）；这里加上说话、停、换模型、开文件 */
+  const it: SessionWindow = useSessionWindow({ row, me, asleep, onRead, onActed }, (source) => ({
+    desk, goals: book, onAim: () => aim.current({}), onChoice: (choice) => onChoice(latest.current, choice), onChoose: (words, was) => choose.current?.(words, was), files, onFile: (file) => onFile(latest.current, file), canRecall: latest.current.can.includes('recall'), cannotRecall: noRecallText(latest.current.cannot?.recall), onRecalled: () => (slow ? taken : acted).current(), images: latest.current.can.includes('image'),
+    // 没成的，多半是刚收回了、那边换不了了：马上再读一遍，那一处照现状摆
+    models: {
+      far: !row.site,
+      read: async (signal) => { const r = await readModels(row.node, row.id, signal); if (!r.ok) onHostAgain(); return r; },
+      change: async (to, signal, waits) => { const r = await changeModel(row.node, row.id, to, byHand(true), signal, waits); if (!r.ok) onHostAgain(); return r; },
+    },
+    datasource: {
+      ...source,
+      send: async (text, mode, signal, hand, waits, requestId, images) => {
+        const { choice } = latest.current;
+        const r = done(images?.length
+          ? await source.send(text, mode, signal, hand, waits, requestId, images)
+          : await desk.send(text, (draft) => source.send(text, mode, signal, draft ? { ...hand, draft } : hand, waits, requestId)));
+        // 目标的命令那台当场就办，不是回它的话：它问着的那几件都还在
+        const spoken = r.ok && !r.decision;
+        // 没有时限的，它停在那道题上，说的话读不到：还放在「等你」里
+        if (spoken && (choice?.until || choice?.over)) told.current(choice.at);
+        if (spoken) spoke.current(latest.current, text);
+        if (!r.ok && r.asleep) slept.current(true);
+        return r;
       },
-      datasource: {
-        ...source, whole: true,
-        readPage: async (ask, signal) => {
-          const listed = latest.current, page = await source.readPage(ask, signal);
-          if (ask.before !== undefined || ask.said || page.problem || signal.aborted) return page;
-          const newer = newerIn(page, ask.after);
-          if (ask.after !== undefined) heavy.current = slow && !newer;
-          recent.current = newer ? [...recent.current, ...newer].slice(-100) : page.events;
-          upTo.current = listed.at;
-          onRead(listed, recent.current, page.now);
-          return page;
-        },
-        send: async (text, mode, signal, hand, waits, requestId, images) => {
-          const { choice } = latest.current;
-          const r = done(images?.length
-            ? await source.send(text, mode, signal, hand, waits, requestId, images)
-            : await desk.send(text, (draft) => source.send(text, mode, signal, draft ? { ...hand, draft } : hand, waits, requestId)));
-          // 目标的命令那台当场就办，不是回它的话：它问着的那几件都还在
-          const spoken = r.ok && !r.decision;
-          // 没有时限的，它停在那道题上，说的话读不到：还放在「等你」里
-          if (spoken && (choice?.until || choice?.over)) told.current(choice.at);
-          if (spoken) spoke.current(latest.current, text);
-          if (!r.ok && r.asleep) slept.current(true);
-          return r;
-        },
-        // 别的电脑上的，要看到它真停了才有答复，常要几秒。没停成的，为什么、去哪办，留久一点让他看完
-        stop: async (signal) => {
-          onHalting(true);
-          const r = done(await source.stop(signal));
-          if (r.ok) stopped.current();
-          if (!signal.aborted) void (r.ok ? message.info(r.data) : message.warning(r.text, 8));
-          return r;
-        },
+      // 别的电脑上的，要看到它真停了才有答复，常要几秒。没停成的，为什么、去哪办，留久一点让他看完
+      stop: async (signal) => {
+        onHalting(true);
+        const r = done(await source.stop(signal));
+        if (r.ok) stopped.current();
+        if (!signal.aborted) void (r.ok ? message.info(r.data) : message.warning(r.text, 8));
+        return r;
       },
-      confirmStop: () => new Promise((yes) => { show({ confirm: async () => yes(true), cancel: () => yes(false) }); }),
-      plan: (text) => pauseFirst(text, !far(latest.current) || latest.current.can.includes('goal') ? latest.current.goal : null),
-    });
-    readAt.current = Date.now(); acted.current();
-    return mounted;
-  });
-  useEffect(() => { conversation?.setStanding(standing.current); }, [conversation, row.state, row.at, row.asked, row.waiting?.length, JSON.stringify(row.goal), row.can.includes('goal'), asleep]);
+    },
+    confirmStop: () => new Promise((yes) => { show({ confirm: async () => yes(true), cancel: () => yes(false) }); }),
+    plan: (text) => pauseFirst(text, !far(latest.current) || latest.current.can.includes('goal') ? latest.current.goal : null),
+  }));
+  const { conversation, task, slow, latest, readAt, saidAt, channel } = it;
   useEffect(() => { conversation?.setFiles(files); }, [conversation, files]);
   useEffect(() => { conversation?.setRecall(canRecall, cannotRecall); }, [conversation, canRecall, cannotRecall]);
   useEffect(() => { conversation?.setImages(canImage); }, [conversation, canImage]);
@@ -623,10 +587,9 @@ function Conversation({ row, me, aiming, onAim, host, renewed, onOpenHands, onHo
   const when = readsWhen(row), mode = when === 'both' ? how : when === 'turn' ? 'queue' : 'steer';
   useEffect(() => { conversation?.setSendMode(mode); }, [conversation, mode]);
   const onState = useCallback((on: () => void) => conversation?.state.subscribe(on) ?? (() => {}), [conversation]);
-  /** 它空下来了，还有他说的话没进去：马上去送。送过一句的和他刚说完一样，窗口马上再读，接着勤读一会儿 */
+  /** 它空下来了，还有他说的话没进去：马上去送 */
   const unsent = useSyncExternalStore(onState, () => { const s = conversation?.state.getSnapshot(); return !!s?.sends && s.queuedItems.some((x) => x.mine && !x.lost && !x.kept && !barredBy(x)); });
   useEffect(() => { if (unsent) hurry(row.node, row.id); }, [unsent, row.node, row.id]);
-  useEffect(() => onSent((node, id) => { if (node === row.node && id === row.id) { saidAt.current = Date.now(); readAt.current = 0; } }), [row.node, row.id]);
   /** 那台把他从这里说的话当他本人说的（true），还是当代办的（false）；还没读到是 null。别的电脑上的窗口只认他本人说的 */
   const voice = useSyncExternalStore(onState, () => conversation?.state.getSnapshot().voice ?? null), says = row.can.includes('say') && !(slow && voice === false);
   /** 只能看的，题目写在窗口最上面 */
@@ -641,20 +604,6 @@ function Conversation({ row, me, aiming, onAim, host, renewed, onOpenHands, onHo
     onStop(conversation && (() => () => { void conversation.stop().finally(() => onHalting(false)); }));
     return () => onStop(null);
   }, [conversation, onStop, onHalting]);
-  useRepeat(async () => {
-    if (!conversation) return;
-    // 刷新以后，还没看到的那几句也算刚说的
-    const snap = conversation.state.getSnapshot();
-    const unseen = [...snap.pendingSubmissions, ...snap.queuedItems], sinceSaid = Date.now() - Math.max(saidAt.current, ...unseen.map((m) => m.time));
-    if (Date.now() - readAt.current < nextRead(working, sinceSaid, heavy.current)) return;
-    // 停着的，清单上它的记录没动过，就不去占那条线。刚对它说过话的、有话还没看到它收下的照读：那台一分钟才报一次
-    if (slow && !working && !unseen.length && sinceSaid >= JUST_SAID && upTo.current === row.at) return;
-    const was = recent.current.at(-1)?.seq;
-    await conversation.refresh(true);
-    readAt.current = Date.now();
-    // 清单一读就是一整台的：窗口读得再勤，没有新的也隔几秒才跟一次
-    if (recent.current.at(-1)?.seq !== was || Date.now() - listedAt.current >= 5_000) { listedAt.current = Date.now(); acted.current(); }
-  }, 2_000, conversation !== null);
   /** 写目标的那一块，摆在输入框的位置上。目标的事只认他本人的话 */
   const aims = !!conversation && says && voice === true && !!aiming, now = useSyncExternalStore(onState, () => conversation?.state.getSnapshot().goal ?? null), wrote = useSyncExternalStore(onState, () => conversation?.state.getSnapshot().aim ?? null);
   useEffect(() => { conversation?.setAiming(aims); }, [conversation, aims]);
@@ -673,8 +622,6 @@ function Conversation({ row, me, aiming, onAim, host, renewed, onOpenHands, onHo
   const [copied, setCopied] = useState<boolean>();
   /** 旁边开着文件、窗口又矮的，只摆头两句现成话（index.css 的 .wm-ss-say），点了「更多」才都摆出来 */
   const [every, setEvery] = useState(false);
-  /** 窗口里有内容了；第一次没读成的，还空着 */
-  const opened = useSyncExternalStore(onState, () => conversation?.state.getSnapshot().openState === 'open');
   /** 还没说过话的，给头一句的现成话 */
   const blank = useSyncExternalStore(onState, () => !!conversation?.state.getSnapshot().empty);
   /** 点一下就填进输入框的现成话：还没动过的换成新点的这句 */
@@ -685,12 +632,7 @@ function Conversation({ row, me, aiming, onAim, host, renewed, onOpenHands, onHo
   const choosing = choose.current = (words: string, was: string) => conversation?.edit((draft) => swapPhrase(draft, was, words, ready));
   useEffect(() => { if (conversation && words) { choosing(words, was ?? ''); if (why) conversation.setUnsent(why); onPlaced(); } }, [conversation, words]);
   return <>
-    {task && <TaskLines task={task} folded={fold ?? low} onFold={onFold} onPut={says ? put : undefined} />}
-    {problem && <Alert showIcon type="warning" message={problem} data-testid="conversation-problem" />}
-    {/* 线路慢的、那台没应答的，先看得到它最后说的；没读成的原因写在下面，过一会儿自己再读 */}
-    {!opened && !problem && row.said && (slow || conversation) && <div className="wm-ss-pad wm-ss-first" data-testid="session-first">{lastWords(row)}</div>}
-    {!conversation && !problem && <div role="status" className="wm-ss-pad" data-testid="conversation-loading">{slow ? <span className="wm-ss-quiet">正在从那台机器取它最近做了什么，线路慢的话要几秒。</span> : <Skeleton active />}</div>}
-    <div ref={box} className={!says ? 'wm-dsh-conversation wm-ss-chat mute' : aims ? 'wm-dsh-conversation wm-ss-chat aiming' : 'wm-dsh-conversation wm-ss-chat'} data-testid="session-conversation" />
+    <SessionBody it={it} row={row} look={!says ? 'mute' : aims && 'aiming'} folded={fold ?? low} onFold={onFold} onPut={says ? put : undefined} />
     {/* 还在取的时候就写上，不等他找输入框 */}
     {isClosed(row) ? <TakeUp row={row} me={me} onOpened={onOpened} /> : !says && <p className="wm-ss-pad wm-ss-quiet" data-testid="session-mute">{muteText(row, voice !== false)}</p>}
     {says && (row.as_peer || there) && <p className="wm-ss-peer wm-ss-quiet">{row.as_peer && <span data-testid="session-as-peer">{AS_PEER}</span>}{there && <span data-testid="session-no-stop">{there}</span>}</p>}

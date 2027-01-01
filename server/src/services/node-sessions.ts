@@ -690,15 +690,17 @@ export class NodeSessionService extends NodeDelegateService {
       const voice = this.ctx.get('ownerVoice') as OwnerVoiceService;
       const client = await voice.through(sessionClient(node.client(clientOptions(op))), own, node.peer, node.actor);
       if ('ok' in client) return client;
-      // 他停下这一轮：那以前排着的，不再自动送
-      if (op.kind === 'stop' && isHuman) { this.deliveries.stopped(principal, peerId, session); (this.ctx.get('rooms') as RoomService).stopped(principal, peerId, session); }
+      /** 只看一眼它此刻怎样、记录走到哪了 */
+      const glance = (): Promise<UserResult<JsonObject>> => { const op: SessionOperation = { kind: 'read', said: true, steps: true, page: { limit: 1, chars: 1 } }; return actOnSession(sessionClient(node.client(clientOptions(op))), session, op, node.secret, node.still); };
+      // 他停下这一轮：那以前排着的，不再自动送；聊天室里等着这一轮的，真停了再叫它一声（halted）
+      let halted: (() => void) | undefined;
+      if (op.kind === 'stop' && isHuman) { this.deliveries.stopped(principal, peerId, session); halted = await (this.ctx.get('rooms') as RoomService).stopped(principal, peerId, session, glance); }
       // 空着的窗口，说的话当场打进去，页面还是旧的也一样：当「排着」送的，那台要等它的输入框里没有字才打，可能一直进不去。
       // 前面还排着他说过的，这一句就排在后面，先说的先进去。看不出它空着的，照他选的送
       const mayType = typed && own?.browser && !typed.placed && !goalCmd && typedIntoWindow(session), ahead = mayType ? this.deliveries.ahead(principal, peerId, session, own.browser!.id) : [];
       let mode = typed?.kind, straight = false;
       if (mayType && (mode === 'queue' || ahead.length)) {
-        const glance: SessionOperation = { kind: 'read', said: true, steps: true, page: { limit: 1, chars: 1 } };
-        const page = await actOnSession(sessionClient(node.client(clientOptions(glance))), session, glance, node.secret, node.still);
+        const page = await glance();
         if (page.ok && atRest(page.now)) {
           const behind = ahead.some((x) => x.going || (page.queued as JsonObject[] | undefined)?.some((q) => q.said === x.said && !q.lost));
           straight = mode === 'queue' && !behind;
@@ -720,7 +722,7 @@ export class NodeSessionService extends NodeDelegateService {
       let result = await (typed ? type(mode!) : actOnSession(client, session, op, node.secret, node.still));
       // 它的输入框里有他打了一半的字、弹着框：一个键都没按，照他选的排着
       if (straight && !result.ok && result.code === 'window' && (result as { why?: unknown }).why !== 'unsent') result = node.still() ?? await type('queue');
-      if (op.kind === 'stop' && isHuman && result.ok && result.stopped === true) (this.ctx.get('rooms') as RoomService).halted(peerId, session);
+      if (result.ok && result.stopped === true) halted?.();
       if (trackOwn && ((!result.ok && result.status >= 400 && result.status < 500) || (result.ok && result.delivered === 'command'))) {
         this.forgetOwnerSay(op.requestId, principal);
       } else if (trackOwn && result.ok && result.delivered === 'steered') {

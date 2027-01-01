@@ -14,7 +14,7 @@ import { Service } from '@deepseek-ai/cordis';
 import type { UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { db, withImmediateTx } from '../db.ts';
 import { answeredIn, askedIn, waitingIn, type Closing, type Waiting } from '../room-asks.ts';
-import { look, type Heard, type Look, type Mine, type Net, type Reader, type Seen } from '../room-rounds.ts';
+import { look, type Halt, type Heard, type Look, type Mine, type Net, type Reader, type Seen } from '../room-rounds.ts';
 import { fail, object, type JsonObject } from './node-delegate.ts';
 import { clip, exact, instant, isSessionId, type Actor, type NodeSessionService } from './node-sessions.ts';
 import { isGoalCommand, type Browser, type OwnWords } from './owner-voice.ts';
@@ -55,6 +55,8 @@ const NOWHERE_MS = 2 * MINUTE;
 const UNSEEN_MS = 2 * MINUTE;
 /** 隔了这么久还没送到的，不再自己送 */
 const TOO_OLD_MS = 12 * HOUR;
+/** 停之前看一眼它的记录，最多等这么久；一个会话记着最近停过的几次 */
+const GLANCE_MS = 500, HALTS = 20;
 /** 送到一半，服务重启了 */
 const STALE_MS = 3 * MINUTE;
 /** 说过的、问过的，看这么久以内的；数还有几件等他定的，最多看这么多次收尾 */
@@ -121,6 +123,8 @@ export class RoomService extends Service {
   private readonly waits = new Map<string, { at: number; rev: number; asks: readonly Waiting[] }>();
   /** 刚才没读到的几个会话（多半是那台电脑没连上，一问就是十秒），几时再问：不拖住别的 */
   private readonly missed = new Map<string, number>();
+  /** 他停过的几个会话，停的那一刻记录走到哪了 */
+  private readonly halts = new Map<string, readonly Halt[]>();
   private swept = 0;
 
   constructor(ctx: any) { super(ctx, 'rooms'); }
@@ -350,7 +354,8 @@ export class RoomService extends Service {
       if (!back.ok) return;
       events = [...back.events as unknown as Heard[], ...events]; next = back.next as number | undefined;
     }
-    const at = Date.now(), seen: Look = { events, ...(object(first.now) ? { now: first.now as unknown as Look['now'] } : {}), anew, at };
+    if (anew) this.halts.delete(session);
+    const at = Date.now(), halts = this.halts.get(session), seen: Look = { events, ...(object(first.now) ? { now: first.now as unknown as Look['now'] } : {}), anew, at, ...(halts ? { halts } : {}) };
     // 他说的时候没读到它的记录（那台没连上）：从说的那一刻往后看。隔得太久、中间没读全一段的：手上那一轮的收尾在不在里面，不知道
     const from: Reader = !was ? { seq: seqBefore(events, oldest!.row.at) ?? (events[0]?.seq ?? 0) - 1, round: { mine: [], net: [] } } : more() ? { seq: (events[0]?.seq ?? was.seq + 1) - 1, round: { mine: [], net: [] } } : was;
     // 网络送来的、账上还没有的：再读一遍账。还是没有的，不是这间房的
@@ -371,14 +376,12 @@ export class RoomService extends Service {
     for (const g of seen.got) this.set(room, g.id, { got_at: after(g.at, [g.id]), seq: g.seq, held: '', held_at: null, failed: '', gone_at: null, text: noSecrets(his.get(g.id)?.text ?? '') });
     const told = (t: Seen['ends'][number], kind: 'end' | 'word'): void => {
       const mine = t.mine.flatMap((id) => his.get(id) ?? []), last = mine.at(-1), net = t.net.at(-1);
-      // 他停了这一轮（halted）：停之前那半句照常摆，不当收尾
-      const halted = mine.some((m) => m.failed === 'stopped'), as = halted ? 'word' : kind;
       // 等着它的几句都不在了：说的是什么、回的是谁，摆出来也看不懂
       if (!last && !net) return;
       const by = who ?? (last && { id: last.to_id, name: last.to_name, harness: last.to_harness });
       const re = last?.id ?? (net ? netId(net) : ''), [start] = !last && net ? this.rows(room, 'id = ?', re) : [], at = Math.max(after(t.at, t.mine), (start?.at ?? 0) + 1);
-      if (by) this.add(room, { id: `${as}:${session}:${t.seq}`, at, kind: as, by_kind: 'agent', by_id: by.id, by_name: by.name, by_harness: by.harness, text: noSecrets(t.text), cut: t.cut ? 1 : 0, re, aside: mine.length && mine.every((m) => m.aside === mine[0].aside) ? mine[0].aside : '', home, session, seq: t.seq });
-      if (kind === 'end') for (const m of mine) this.set(room, m.id, { done_at: at, failed: halted ? 'stopped' : '' }, 'done_at IS NULL');
+      if (by) this.add(room, { id: `${kind}:${session}:${t.seq}`, at, kind, by_kind: 'agent', by_id: by.id, by_name: by.name, by_harness: by.harness, text: noSecrets(t.text), cut: t.cut ? 1 : 0, re, aside: mine.length && mine.every((m) => m.aside === mine[0].aside) ? mine[0].aside : '', home, session, seq: t.seq });
+      if (kind === 'end') for (const m of mine) this.set(room, m.id, { done_at: at, failed: '' }, 'done_at IS NULL');
     };
     for (const t of seen.firsts) told(t, 'word');
     for (const t of seen.ends) told(t, 'end');
@@ -392,10 +395,9 @@ export class RoomService extends Service {
     if (seen.ends.length + seen.got.length) console.log(JSON.stringify({ source: 'rooms', node: room.node, session, got: seen.got.length, ends: seen.ends.length, at: new Date(now).toISOString() }));
   }
 
-  /** 它停着：收下了的一句，记录里没有，排着的里面也没有；他停了的那一轮，一句话也没留下 */
+  /** 它停着：收下了的一句，记录里没有，排着的里面也没有 */
   private unseen(room: RoomKey, rows: readonly Row[], page: JsonObject, now: number): void {
     if (!atRest(page.now)) return;
-    for (const r of rows) if (r.got_at !== null && r.failed === 'stopped') this.set(room, r.id, { done_at: now }, 'done_at IS NULL');
     const queued = new Set((Array.isArray(page.queued) ? page.queued as JsonObject[] : []).map((q) => q.said));
     for (const r of rows) if (['', 'step', 'round', 'click'].includes(r.held) && now - (r.held_at ?? r.at) > UNSEEN_MS && !this.names(r.id).some((n) => queued.has(n))) this.set(room, r.id, { held: '', failed: 'unseen' }, "got_at IS NULL AND done_at IS NULL AND gone_at IS NULL AND failed = ''");
   }
@@ -535,15 +537,23 @@ export class RoomService extends Service {
     return taken(got.recalled === true);
   }
 
-  /** 他停了这个会话的一轮：那以前没送到的，不再自己送 */
-  stopped(person: string, home: string, session: string): void {
+  /** 他要停这个会话手上的一轮：那以前没送到的，不再自己送。有哪间房看着它的，先看一眼它的记录走到哪了（glance），停的就是那一刻开着的一轮。
+   *  回来的这个，那台说真停了再叫：房里还等着那一轮的，写成没做完（room-rounds.ts 的 halts），不等他回到房间才读 */
+  async stopped(person: string, home: string, session: string, glance: () => Promise<UserResult<JsonObject>>): Promise<() => void> {
     const all = db.prepare("SELECT node, team, id FROM room_says WHERE held = 'lost' AND by_id = ? AND home = ? AND session = ? AND gone_at IS NULL").all(person, home, session) as unknown as (RoomKey & { id: string })[];
     for (const r of all) this.set(r, r.id, { failed: 'stopped' });
-  }
-  /** 那台说真停了一轮：这一轮里他说的几句，等它歇下来记成没做完 */
-  halted(home: string, session: string): void {
-    const all = db.prepare("SELECT node, team, id FROM room_says WHERE kind = 'page' AND home = ? AND session = ? AND got_at IS NOT NULL AND done_at IS NULL AND gone_at IS NULL").all(home, session) as unknown as (RoomKey & { id: string })[];
-    for (const r of all) this.set(r, r.id, { failed: 'stopped' });
+    const rooms = db.prepare('SELECT node, team, seq FROM room_reads WHERE session = ?').all(session) as unknown as (RoomKey & { seq: number })[];
+    if (!rooms.length) return () => {};
+    let timer: ReturnType<typeof setTimeout> | undefined, late = false;
+    const page = glance().catch(() => undefined);
+    // 先问到再停，停了以后才来的就分得开。那台答得慢，不叫他等：答回来的也许已经是停了以后的，连同停之前房里读到的那一件一起记
+    await Promise.race([page, new Promise<void>((done) => { timer = setTimeout(() => { late = true; done(); }, GLANCE_MS); })]);
+    clearTimeout(timer);
+    return () => void page.then((got) => {
+      if (!got?.ok) return;
+      this.halts.set(session, [...this.halts.get(session) ?? [], { seq: beginAt(got).seq, at: Date.now(), ...(late ? { since: Math.max(...rooms.map((r) => r.seq)) } : {}) }].slice(-HALTS));
+      for (const room of rooms) void this.follow(person, room, 0);
+    });
   }
 }
 

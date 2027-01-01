@@ -12,6 +12,7 @@ import { elsewhere, splitPath } from '../file-words';
 import { opening, type Use } from '../open-hands';
 import { fileSize } from '../review-view';
 import { lookAt, type FileFound, type FileOf, type FileRefusal, type Hears } from '../session-file';
+import PaneEdge from './PaneEdge';
 import RelTime from './RelTime';
 
 /** n：点了第几次。同一个文件又点一次，也算一次 */
@@ -33,7 +34,7 @@ export default function FilePane({ node, session, file, folder, onOpen, hold, on
   const files = [file.asked, ...(inside.n === file.n ? inside.files : [])], last = files.length - 1, shown = files[last];
   const deeper = (more: readonly FileAsked[]) => setInside({ n: file.n, files: more });
   return <section className={full ? 'wm-box wm-fp full' : 'wm-box wm-fp'} aria-label="旁边打开的文件" data-testid="file-pane">
-    {!full && <Edge hold={hold} />}
+    {!full && <PaneEdge name="--wm-fp-share" label="文件占多宽" hold={hold} data-testid="file-edge" />}
     <header className="wm-fp-head">
       {last > 0 && <Button size="small" onClick={() => deeper(files.slice(1, -1))} data-testid="file-back">返回</Button>}
       <h2 title={shown.path}>{splitPath(shown.path).name}</h2>
@@ -43,19 +44,6 @@ export default function FilePane({ node, session, file, folder, onOpen, hold, on
     {files.map(({ path, line, at, said = false }, i) => <Contents key={`${i} ${at} ${path}`} hidden={i < last} file={{ node, session, path, ...(at === undefined ? {} : { at }) }} said={said} line={line} times={i ? 0 : file.n}
       onOpen={(use) => onOpen(use === 'files' && said && elsewhere(path, folder) ? 'handed' : use)} onFile={(path, line) => deeper([...files.slice(1), { path, at, ...(line ? { line } : {}) }])} />)}
   </section>;
-}
-
-/** 文件左边那条边：按住拖，改它占多宽。记在并排的那一层上，换一个文件、关了再开都还是这么宽 */
-function Edge({ hold }: { hold: () => void }) {
-  const from = useRef<{ x: number; width: number } | null>(null), done = () => { from.current = null; };
-  return <div className="wm-fp-edge" role="separator" aria-orientation="vertical" aria-label="文件占多宽" title="按住左右拖，改宽窄" data-testid="file-edge"
-    onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); from.current = { x: e.clientX, width: e.currentTarget.parentElement!.offsetWidth }; }}
-    onPointerMove={(e) => {
-      if (!from.current) return;
-      const all = e.currentTarget.parentElement!.parentElement!;
-      hold();
-      all.style.setProperty('--wm-fp-share', `${((from.current.width + from.current.x - e.clientX) / all.clientWidth) * 100}%`);
-    }} onPointerUp={done} onLostPointerCapture={done} />;
 }
 
 const OFFICE: FileRefusal = { text: 'Word、PPT 这里还看不了。让它另存一份 PDF，就能在这里看。' };

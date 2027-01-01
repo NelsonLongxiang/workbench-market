@@ -5,10 +5,12 @@
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { carry, getAuthMe } from './api';
 import { onSent } from './courier';
-import { getNodes, getSessions, ROOM, sessionChannel } from './node-session';
+import { getNodes, getSessions, ROOM } from './node-session';
+import type { Member } from './room-view';
 import { getRooms, getSays, sayAgain, sayIn, takeBack } from './rooms-api';
 import { RoomsStore, type Draft, type RoomsNow } from './rooms-store';
 import { requestId } from './seat-session';
+import type { Row } from './sessions-view';
 import { useRepeat } from './use-repeat';
 
 const KEPT = 'rooms';
@@ -16,7 +18,6 @@ function make(): RoomsStore {
   const store: RoomsStore = new RoomsStore({
     me: () => getAuthMe().then((m) => (m?.authenticated && m.principal ? { kind: 'person', id: m.principal, name: m.display_name || m.login || '' } : null)),
     nodes: getNodes, sessions: getSessions, rooms: getRooms, says: getSays, say: sayIn, again: sayAgain, recall: takeBack, id: requestId, live: () => carry.get(KEPT) === store,
-    stop: ({ node, session, web }, signal) => sessionChannel(node, session, web).act({ action: 'stop' }, signal),
   });
   carry.set(KEPT, store);
   window.addEventListener('pagehide', () => store.flush());
@@ -35,5 +36,9 @@ export function useRooms(pick: (now: RoomsNow) => string): { readonly store: Roo
   useEffect(() => { void store.follow(new AbortController().signal); }, [store, open]);
   return { store, now, open };
 }
-/** 哪个框里写着什么：只有那个框跟着重画 */
+/** 框里写着什么：只有那个框跟着重画 */
 export const useDraft = (store: RoomsStore, id: string): Draft => useSyncExternalStore(store.subscribe, () => store.draft(id));
+/** 看着哪一位：打字的时候整页不跟着重画 */
+export const usePicked = (store: RoomsStore, id: string): string | undefined => useSyncExternalStore(store.subscribe, () => store.draft(id).to);
+/** 它在会话清单上的那一行 */
+export const useSeat = (store: RoomsStore, home: Member['home']): Row | undefined => useSyncExternalStore(store.subscribe, () => store.seat(home));

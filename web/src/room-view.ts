@@ -5,12 +5,14 @@
  * 服务端给的一行行怎么变成这里的一句句，在 room-says.ts。不碰 React，scripts/rooms-unit.mjs 直接测。
  */
 import { matterOf, quoteOf, type Reply } from '../../server/src/closing-words.ts';
+import type { Spot } from './cordis-shell/seat-conversation/sessions.ts';
 import { clockOf, heldIn, plain, type Badge } from './sessions-view.ts';
 import type { Line } from './session-line.ts';
 import { replyText } from './todo-view.ts';
 
 export interface Person { readonly kind: 'person'; readonly id: string; readonly name: string }
-export interface Agent { readonly kind: 'agent'; readonly id: string; readonly name: string; readonly harness: string }
+/** full：名字太长、开头和房里别的几位一样，name 只留了看得出是谁的那一截，这是全名 */
+export interface Agent { readonly kind: 'agent'; readonly id: string; readonly name: string; readonly harness: string; readonly full?: string }
 export interface Host { readonly kind: 'host'; readonly name: string }
 export type Who = Person | Agent | Host;
 
@@ -32,7 +34,7 @@ export interface Answer { readonly by: Who; readonly text?: string; readonly at?
 /** 它收尾时问的：等哪一位定、问的是什么、写明了回哪几个字的几样（和「会话」页认的一样，closing-words.ts）。left：还等着的，里面是剩下能点的几样，没有这一项就是不等了；answers：他回过的 */
 export interface Ask { readonly of: Person; readonly ask: string; readonly about?: string; readonly offered: readonly Reply[]; readonly left?: readonly Reply[]; readonly answers: readonly Answer[] }
 
-/** 房里的一句。cut：只读到开头；full：点出来的回答，发出去的整句是什么（text 只写回的那几个字）；to：说给哪一位；re、reText：回的是哪一句，它开头写着什么；receipt：这是它那一轮的收尾；aside：点进去单独和哪一位说的（那一位的 id） */
+/** 房里的一句。cut：只读到开头；full：点出来的回答，发出去的整句是什么（text 只写回的那几个字）；to：说给哪一位；re、reText：回的是哪一句，它开头写着什么；receipt：这是它那一轮的收尾；aside：以前点进去单独和哪一位说的（那一位的 id） */
 export interface Said {
   readonly id: string; readonly at: number; readonly by: Who; readonly to?: Agent; readonly text: string; readonly cut?: true; readonly full?: string;
   readonly re?: string; readonly reText?: string; readonly receipt?: true; readonly aside?: string; readonly trip?: Trip; readonly ask?: Ask;
@@ -76,17 +78,17 @@ export function stepsOf({ got_at, done_at, failed }: Trip, now = Date.now(), hal
 /** 说出去的还撤不撤得回：排着的、等人点的、没送到的撤得回；正在送的、插进去了的、它看到了的撤不回 */
 export const recallable = ({ held, got_at }: Trip): boolean => got_at === undefined && ['round', 'click', 'lost', 'no'].includes(held ?? '');
 
-/** 一句话能办的：back 撤回，again 再送一次，talk 点进去单独聊，see 到它的会话页去，quit 不等他去那台点「允许」了 */
-export type Act = 'back' | 'again' | 'talk' | 'see' | 'quit';
+/** 一句话能办的：back 撤回，again 再送一次，how 看它怎么做的（右边翻到那一轮），see 到它的会话页去，quit 不等他去那台点「允许」了 */
+export type Act = 'back' | 'again' | 'how' | 'see' | 'quit';
 export interface Way { readonly steps?: readonly Step[]; readonly text?: string; readonly acts: readonly Act[] }
 /** 隔了这么久还没送到的，不再自己送（服务端也这么判）；排着的那一句，它停下这么久还没进去，才说它卡住了：清单报得慢，刚停的那一下不算 */
 const TOO_OLD = 12 * 3_600_000, CALM = 90_000;
-/** 走到哪了、接下来会怎样、此刻能点什么。it：说给的那一位此刻怎样；whyNot：那台没收，照它的代号写成一句话 */
-export function wayOf({ at, trip = {} }: Pick<Said, 'at' | 'trip'>, it: Pick<Member, 'rests' | 'line' | 'halt' | 'home' | 'can'> | undefined, now: number, whyNot: (failed: string) => string): Way {
+/** 走到哪了、接下来会怎样、此刻能点什么。it：说给的那一位此刻怎样；whyNot：那台没收，照它的代号写成一句话；told：它的回执就摆在房里，「看它怎么做的」写在回执那一句上 */
+export function wayOf({ at, trip = {} }: Pick<Said, 'at' | 'trip'>, it: Pick<Member, 'rests' | 'line' | 'halt' | 'home'> | undefined, now: number, whyNot: (failed: string) => string, told = false): Way {
   const { held, elsewhere, code, got_at, done_at, failed = '' } = trip, see: Act[] = it?.home ? ['see'] : [];
   if (got_at !== undefined || done_at !== undefined) {
     const halt = done_at === undefined ? it?.halt : undefined;
-    return { steps: stepsOf(trip, now, halt), acts: done_at !== undefined ? [] : halt?.box ? see : it?.can ? ['talk'] : [] };
+    return { steps: stepsOf(trip, now, halt), acts: halt?.box ? see : it?.home && got_at !== undefined && !told ? ['how'] : [] };
   }
   if (code !== undefined) return { text: `头一次从这个浏览器对它说话，要你到那台电脑上点一下：那边弹出了一个框，${code ? `短码是「${code}」就点「允许」` : '点「允许」'}，这里自己接着送。`, acts: ['quit'] };
   if (held === 'sending') return { text: '正在送…', acts: [] };
@@ -102,6 +104,15 @@ export function wayOf({ at, trip = {} }: Pick<Said, 'at' | 'trip'>, it: Pick<Mem
     return { text: stuck ? `还没送进去：${stuck.at}，${stuck.go}，这一句自己会进去。` : '还没送到：那台电脑没连上。连上以后，有一个市场的页面开着，就自己送进去，不用再说一遍。', acts: ['back'] };
   }
   return failed === 'unseen' ? { text: '那边收下了，可它的记录里没有这一句：到它的会话页看一眼。', acts: see } : { steps: stepsOf(trip, now), acts: [] };
+}
+/** 「看它怎么做的」翻到哪。它看到这一句的那一刻起，就是那一轮；它说的，找得到回的是他哪一句，也从那一句看起，找不到的从它说的这一句往回看。
+ *  在网络上交代的几件，还不知道落在哪一轮里：没有 */
+export function spotOf(said: Said, says: readonly Said[]): Spot | undefined {
+  if (said.by.kind === 'person') return said.to && said.trip?.got_at !== undefined ? { text: said.full ?? said.text, time: said.trip.got_at } : undefined;
+  const [, seq] = /^(?:end|word):.+:(\d+)$/.exec(said.id) ?? [];
+  if (seq === undefined) return undefined;
+  const his = said.re === undefined ? undefined : says.find((s) => s.id === said.re && s.by.kind === 'person');
+  return (his && spotOf(his, says)) ?? { text: said.text, time: said.at, seq: Number(seq) };
 }
 /** 说出去了、它还没看到的 */
 export const undelivered = ({ trip }: Pick<Said, 'trip'>): boolean => !!trip && trip.got_at === undefined && trip.done_at === undefined;
@@ -149,15 +160,6 @@ function dayText(at: number, now: number): string {
 export const headOf = (text: string, most = 18): string => { const words = [...plain(text.slice(0, 20 * most + 400))]; return words.length > most ? `${words.slice(0, most).join('')}…` : words.join(''); };
 /** 回哪一句，连引号一起写：那一句里面的引号换一种，不和外面的混 */
 export const quoteHead = (text: string, most?: number): string => `「${headOf(text, most).replace(/「/g, '『').replace(/」/g, '』')}」`;
-/** 和这一位在这间房里说过的：单独聊的，和在房里点名对它说的、它回这几句的、它问负责人的 */
-export function withOne(says: readonly Said[], who: string): readonly Said[] {
-  const ids = new Set<string>();
-  return says.filter((s) => {
-    const its = s.aside === who || (s.by.kind === 'person' ? s.to?.id === who : idOf(s.by) === who && (!!s.ask || ids.has(s.re ?? '')));
-    if (its) ids.add(s.id);
-    return its;
-  });
-}
 
 // —— 等谁定 ——
 
@@ -187,6 +189,17 @@ export const waitsOf = ({ chief, asks }: Pick<Room, 'chief' | 'asks'>, me: strin
 export const leadOf = (members: readonly Member[]): Member | undefined => members.find((m) => m.lead) ?? members[0];
 /** 没点名先说给谁：牵头的说得进去就是它，不然是名单上头一位说得进去的 */
 export const firstTo = (members: readonly Member[]): Member | undefined => { const lead = leadOf(members); return lead?.can ? lead : members.find((m) => m.can); };
+/** 刚进来先看着哪一位：没点名先说给的那位；一位都说不进去的，先看在干活的，再是看得到会话的 */
+export const atFirst = (members: readonly Member[]): Member | undefined => firstTo(members) ?? members.find((m) => m.busy) ?? members.find((m) => m.home) ?? members[0];
+/** 房里几位的名字：「--」隔开的几截里，开头和别的一位一样的去掉，看得出是谁的那一截写在最前。去掉以后分不清谁是谁的，写全名 */
+export function shortNames(names: readonly string[]): readonly string[] {
+  const cut = names.map((name) => name.split('--')), short = cut.map((its, i) => {
+    let n = 0;
+    while (n < its.length - 1 && cut.some((other, j) => j !== i && its.slice(0, n + 1).every((part, k) => part === other[k]))) n++;
+    return its.slice(n).join('--').trim() || names[i];
+  });
+  return names.map((name, i) => (short.some((s, j) => j !== i && (s === short[i] || names[j] === short[i])) ? name : short[i]));
+}
 /** 只为说得上话、直接连着的，网络上也写成一个队：只有两位的、建的人在名字里写明「直连」的。收在「其他」里，不和房间混着排 */
 export const isLink = ({ name, members }: Pick<Room, 'name' | 'members'>): boolean => members.length < 3 || name.includes('直连');
 /** 房间清单上那一行的颜色和签：有等你定的最前，有断开的其次，再是有在干活的。一位都还看不清的，不说都空着 */
