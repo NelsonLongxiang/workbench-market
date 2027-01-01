@@ -1864,8 +1864,8 @@
           "response": {
             "status": 404,
             "type": "application/json; charset=utf-8",
-            "headers": { "cache-control": "private, no-store", "content-length": "54", "etag": "W/\"36-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
-            "body": { "error": "not_found", "message": "没有快照 #999999" }
+            "headers": { "cache-control": "private, no-store", "content-length": "183", "etag": "W/\"b7-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "not_found", "message": "没有快照 #999999：编号不对，或者已经清掉了（数据集再变一次，写前快照就作废；别的快照满了名额先清旧的）" }
           }
         },
         {

@@ -111,9 +111,9 @@ export const ROW_IMAGE_LIMITS = { bytesPerWrite: 2 * 1024 * 1024 };
  * supersedes：和这批的行一一对应，给了就是「这一行更正那一行」（那一行的 _row）；不更正的写 null。
  */
 export type Provenance = { area: string; task: string; batch: string; grant: string; upstream?: string[]; supersedes?: (number | null)[] };
-// Opt-in snapshots use the existing history without evicting any saved copy.
+/** 可回滚写入留的写前快照。它和别的快照各算各的名额：不占那几份的，也不挤掉它们；一个数据集只有最近一份还退得回去，每台最多同时留 perBench 个数据集的 */
 const WRITE_ROLLBACK_REASON = 'before-write';
-const WRITE_ROLLBACK_LIMITS = { rows: 10_000, bytes: 4 * 1024 * 1024, perDataset: 2, perBench: 8 };
+const WRITE_ROLLBACK_LIMITS = { rows: 10_000, bytes: 4 * 1024 * 1024, perBench: 8 };
 
 const PROV_TEXT_RE = /^[\x21-\x7e]{1,128}$/;
 /** #1456：一行前像。key 是主键值（按数据集定义的主键列序），row 是整行旧值（按列定义序）；新插入的行 row 为 null */
@@ -1250,10 +1250,14 @@ export class BenchStoreCore {
   }
   private async datasetStamp(name: string): Promise<DatasetFence> {
     if (typeof name !== 'string' || !NAME_RE.test(name)) throw new BenchError('invalid', '数据集名写法不对');
+    const stamp = await this.stampOf(name);
+    if (!stamp) throw new BenchError('not_found', '没有这个数据集');
+    return stamp;
+  }
+  private async stampOf(name: string): Promise<DatasetFence | undefined> {
     const row = (await this.conn.all('SELECT dataset_id, revision, state FROM bs_dataset_lifecycle WHERE name = ?', [name]))[0];
     const generation = await this.meta('dataset_generation');
-    if (!row || !generation) throw new BenchError('not_found', '没有这个数据集');
-    return { name, id: String(row.dataset_id), revision: Number(row.revision), generation, state: row.state as DatasetFence['state'] };
+    return row && generation ? { name, id: String(row.dataset_id), revision: Number(row.revision), generation, state: row.state as DatasetFence['state'] } : undefined;
   }
   private async revisionOf(key: 'view_revision' | 'binding_revision'): Promise<number> { return Number(await this.meta(key) ?? 0); }
   private async bumpRevision(key: 'view_revision' | 'binding_revision'): Promise<void> {
@@ -1586,18 +1590,36 @@ export class BenchStoreCore {
     if (ds.row_count > WRITE_ROLLBACK_LIMITS.rows || ds.data_bytes > WRITE_ROLLBACK_LIMITS.bytes) {
       throw new BenchError('limit', '数据集超过可回滚写入预算，整批未写入');
     }
-    const [count] = await this.conn.all(
-      'SELECT COUNT(CASE WHEN dataset = ? THEN 1 END) AS total, COUNT(CASE WHEN dataset = ? AND reason = ? THEN 1 END) AS local, COUNT(CASE WHEN reason = ? THEN 1 END) AS bench FROM bs_snapshots',
-      [ds.name, ds.name, WRITE_ROLLBACK_REASON, WRITE_ROLLBACK_REASON],
-    );
-    if (Number(count.total) >= BENCH_LIMITS.snapshots || Number(count.local) >= WRITE_ROLLBACK_LIMITS.perDataset || Number(count.bench) >= WRITE_ROLLBACK_LIMITS.perBench) {
-      throw new BenchError('limit', '写前快照名额已满，整批未写入');
+    const held = await this.clearVoidWriteSnapshots(ds.name);
+    if (held.length >= WRITE_ROLLBACK_LIMITS.perBench) {
+      throw new BenchError('limit', `写前快照名额已满，整批未写入：这个台最多同时给 ${WRITE_ROLLBACK_LIMITS.perBench} 个数据集留着写前的样子，现在留着的是 ${held.join('、')}。`
+        + '其中一个再写一次或者退回去，就腾出一个；这一批去掉 rollback 也写得进去，只是没有退回点');
     }
     const current = await this.datasetStamp(ds.name);
     // logged updates the catalogue once. Its existing trigger increments this revision.
     const fence = { ...current, revision: current.revision + 1 };
     const { id } = await this.takeSnapshot(ds, WRITE_ROLLBACK_REASON, c, { writeFence: fence });
     return { id, fence };
+  }
+
+  /**
+   * 清掉已经作废的写前快照，回还退得回去的是哪几个数据集的。数据集在那一批之后又变过（再写、退回、改列、退役、删掉重建），围栏就对不上了：
+   * 修订号只加不减，删掉重建的换了编号，对不上的不会再对上，留着只占名额，后面的写入反而没有地方留退回点。
+   * writing 是这一批要写的：它先前那一份，写成了就作废，一起清。只动写前快照，别的原因留的一份不碰；都在写入的那个事务里，没写成就全回来。
+   */
+  private async clearVoidWriteSnapshots(writing: string): Promise<string[]> {
+    const held: string[] = [];
+    for (const s of await this.conn.all('SELECT id, dataset, content FROM bs_snapshots WHERE reason = ? ORDER BY id', [WRITE_ROLLBACK_REASON])) {
+      const name = String(s.dataset), stamp = name === writing ? undefined : await this.stampOf(name);
+      if (stamp && this.writeSnapshotMatches(String(s.content), stamp)) held.push(name);
+      else await this.deleteSnapshot(Number(s.id));
+    }
+    return held;
+  }
+  /** 删一份快照，连同它的行 */
+  private async deleteSnapshot(id: number): Promise<void> {
+    await this.conn.run('DELETE FROM bs_snapshot_rows WHERE snapshot_id = ?', [id]);
+    await this.conn.run('DELETE FROM bs_snapshots WHERE id = ?', [id]);
   }
 
   /**
@@ -1634,7 +1656,7 @@ export class BenchStoreCore {
     const id = Number(r[0].id);
     await this.conn.run(`INSERT INTO bs_snapshot_rows (snapshot_id, seq, row) SELECT ?, rid, ${rowExpr} FROM ${tbl}`, [id]);
     if (writeFence) return { id, reused: false };
-    const all = await this.conn.all('SELECT id, reason FROM bs_snapshots WHERE dataset = ? ORDER BY id DESC', [ds.name]);
+    const all = await this.conn.all('SELECT id, reason FROM bs_snapshots WHERE dataset = ? AND reason <> ? ORDER BY id DESC', [ds.name, WRITE_ROLLBACK_REASON]);
     const pinned = all.find((x) => x.reason === 'replace');
     const others = all.filter((x) => x !== pinned);
     // #1437：大集少留几份。行数过了 bigRows 的数据集每份快照都大，整份留 snapshots 份会把磁盘占满；只留 bigSnapshots 份
@@ -1642,9 +1664,7 @@ export class BenchStoreCore {
     const keep = n > BENCH_LIMITS.bigRows ? BENCH_LIMITS.bigSnapshots : BENCH_LIMITS.snapshots;
     for (const x of others.slice(keep - (pinned ? 1 : 0))) {
       // protect：这一次正要读的那份（退回快照时的目标）。它这次不清，名额暂时多占一份，下一次留快照时收回
-      if (Number(x.id) === protect) continue;
-      await this.conn.run('DELETE FROM bs_snapshot_rows WHERE snapshot_id = ?', [Number(x.id)]);
-      await this.conn.run('DELETE FROM bs_snapshots WHERE id = ?', [Number(x.id)]);
+      if (Number(x.id) !== protect) await this.deleteSnapshot(Number(x.id));
     }
     return { id, reused: false };
   }
@@ -2117,7 +2137,7 @@ export class BenchStoreCore {
     return this.tx(async () => {
       const c = checkCtx(ctx);
       const s = Number.isSafeInteger(snapshotId) ? await this.conn.all('SELECT id, dataset, reason, content, row_count FROM bs_snapshots WHERE id = ?', [snapshotId]) : [];
-      if (!s.length) throw new BenchError('not_found', `没有快照 #${String(snapshotId)}`);
+      if (!s.length) throw new BenchError('not_found', `没有快照 #${String(snapshotId)}：编号不对，或者已经清掉了（数据集再变一次，写前快照就作废；别的快照满了名额先清旧的）`);
       const ds = await this.needOpen(String(s[0].dataset), '退回快照');
       if (s[0].reason === WRITE_ROLLBACK_REASON) {
         if (!this.writeSnapshotMatches(String(s[0].content), await this.datasetStamp(ds.name))) {

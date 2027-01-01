@@ -305,10 +305,13 @@ try {
   const save = await snapshotsOf(stalePath);
   const failedWrite = await writeRollback(stalePath, 'append', [{ id: 3, amount: 11 }, { id: 2, amount: 22 }]);
   check(failedWrite.status === 409 && JSON.stringify(await snapshotsOf(stalePath)) === JSON.stringify(save) && (await rollbackRows('rollback_stale'))?.length === 2, '#1456 写入中主键冲突，半批与新快照一起回滚', failedWrite.json);
-  const lastAllowed = await writeRollback(stalePath, 'append', [{ id: 3, amount: 77 }]);
-  const full = await snapshotsOf(stalePath);
-  const budget = await writeRollback(stalePath, 'upsert', [{ id: 2, amount: 55 }, { id: 4, amount: 44 }]);
-  check(lastAllowed.status === 200 && budget.json?.error === 'limit' && /快照名额/.test(budget.json?.message ?? '') && JSON.stringify(await snapshotsOf(stalePath)) === JSON.stringify(full) && JSON.stringify(await rollbackRows('rollback_stale')) === JSON.stringify([...firstRows, { id: 2, amount: 99 }, { id: 3, amount: 77 }]), '#1456 快照预算满时拒绝整批且保留原历史', budget.json);
+  // 作废的写前快照不占名额：第二次、第三次、第四次都写得进去，留着的是最近一份；手工留的一份不动
+  const byHand = await srv.call('POST', `${stalePath}/snapshots`, { ...mgr, body: { note: '手工留一份' } });
+  const more = []; for (const amount of [77, 78, 79]) more.push(await writeRollback(stalePath, 'upsert', [{ id: 3, amount }]));
+  const nowKept = await snapshotsOf(stalePath);
+  check(byHand.status === 200 && more.every((x) => x.status === 200 && x.json?.rollback === true) && nowKept?.length === 2 && nowKept[0].id === more[2].json?.snapshot_id && nowKept[0].rollback_ready === true && nowKept[1].id === byHand.json?.id && nowKept[1].reason === 'manual', '#1456 同一张表带 rollback 接着写：作废的让出名额，留着最近一份和手工那一份', { more: more.map((x) => x.json), nowKept });
+  const undone = await restoreRollback(more[2].json?.snapshot_id), cleared = await restoreRollback(more[0].json?.snapshot_id);
+  check(undone.status === 200 && JSON.stringify(await rollbackRows('rollback_stale')) === JSON.stringify([...firstRows, { id: 2, amount: 99 }, { id: 3, amount: 78 }]) && cleared.status === 404 && /写前快照就作废/.test(cleared.json?.message ?? ''), '#1456 退回的是最近一次写之前；更早的已经清掉，说得出为什么', { undone: undone.json, cleared: cleared.json });
 
   const doc = { title: '订单台', views: [
     { key: 'overview', title: '总览', blocks: [

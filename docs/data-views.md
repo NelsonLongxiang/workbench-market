@@ -223,7 +223,9 @@
 - 真的改了数据的破坏性操作，每次占一份。所以连着做了几次之后，更早的会被清掉：能退回的是「最近几次破坏性操作之前」，不是任意远。例外是最近一次整份替换留下的上一代：它不参与淘汰，直到下一次整份替换。
 - 退回到某份快照之前，把当时的数据也留一份快照：退错了能再退回来。
 - 追加和按主键更新默认不留快照，应答说明没有退回点。普通小数据集可以显式申请可回滚写入：HTTP 的行写入地址加 `rollback=true`，MCP 的 `dataset_append` / `dataset_upsert` 传布尔值 `rollback: true`。服务端在同一事务里留写前快照（空集也留），成功应答返回 `snapshot_id`，带同一个幂等键重放会返回原快照号。
-- 可回滚写入要求写前和写后都不超过 1 万行、4 MiB，序列化后的快照也须在 4 MiB 以内。每个数据集最多 2 份写前快照、每台最多 8 份，仍受已有数据集快照总数限制。任何一项超过都整批拒绝。普通快照继续按原规则淘汰；显式可回滚写入不会挤掉历史快照。
+- 可回滚写入要求写前和写后都不超过 1 万行、4 MiB，序列化后的快照也须在 4 MiB 以内，超过就整批拒绝。
+- 写前快照只留还退得回去的。数据集再变一次（再写、退回、改列、退役、删掉重建），先前那份就作废，以后也不会再能用；下一次可回滚写入先把台里作废的清掉再数名额，所以同一个数据集带 `rollback` 连写多少次都写得进，留着的总是最近一份。清的只是写前快照，别的快照一份不动；这一批没写成，清掉的全回来。
+- 每台最多同时给 8 个数据集留着写前的样子，满了整批拒绝，写明现在是哪 8 个、怎么腾出来。写前快照单独计数：不占那个数据集自己的 5 份快照名额，留满了 5 份的照样能带 `rollback` 写；两边也互不挤掉。
 - 在数据集页「退回快照…」查看写前快照。列表的 `rollback_ready` 表示当前是否可退回。执行时服务端重核数据集身份、修订和恢复代次，已再次写入时返回 409。退回要给一个理由（页面上有现成的，点一下就行），并遵守现有的快照读取和退回授权。
 
 **整台**
@@ -557,8 +559,8 @@
 | `bs_writes` | 同上，保留最近 `BENCH_LIMITS.writeLog` 条（5,000） | `DELETE … WHERE id <= max-id - writeLog`（`bench-store-core.ts:1327`） | **整行建好即不改**（追加语义；幂等重放读的就是这里存的结果） | 写入日志即审计 | PG：同上 |
 | `bs_dataset_versions` | 每新建版本后每个数据集保留最近 `BENCH_LIMITS.datasetVersions` 个（100） | `DELETE … WHERE dataset = ? AND version <= ?`（`bench-store-core.ts:957`；恢复路径 `:992`） | **整行建好即不改**（版本是历史事实；该表没有 `sha256` 列——带 `sha256` 的是 `bs_view_versions`，2026-12-07 按实际列修正） | 版本行本身即审计；恢复会新写版本，不改旧行 | PG：`BEFORE UPDATE`（整行）可守（路线 B） |
 | `bs_view_versions` | 每保存视图后保留最近 `BENCH_LIMITS.viewVersions` 个（100），**当前生效版必留** | `DELETE … WHERE version <= ? AND version <> ?`（`bench-store-core.ts:1888`） | **整行建好即不改**（原写「版本内容与 `sha256` 不改」；保存视图只新增版本行，没有任何改旧行的路径，2026-12-07 收成整行） | 版本行本身即审计 | PG：同 `bs_dataset_versions`（路线 B） |
-| `bs_snapshots` | 每个数据集最多留 `BENCH_LIMITS.snapshots` 份（5；行数过了 5 万的大集 `bigSnapshots` 份，2），删最旧 | `DELETE FROM bs_snapshots WHERE id = ?`（`bench-store-core.ts:1494`） | 只允许改 `reason`；`id`/`dataset`/`dataset_version`/`row_count`/`content`/`content_sha256`/`author`/`at` 建好不改（表里没有 `why` 列，2026-12-07 按实际列修正）。**业务层语义（不是库层次数门）**：留快照时，最新一份的内容与当前数据相同、且它不是写入回退留下的那份，就复用它不再新建；此时只在该次原因已是 `replace` 且原值还不是 `replace` 的情况下，把原值归因为 `replace`，只归因一次（`takeSnapshot` 的同内容复用分支，`bench-store-core.ts:1473-1476`，行号以 main `5547265e` 为准）；**数据库层没有次数门**，SQLite 触发器与 PostgreSQL 同源 DDL 都只守「除 `reason` 外不可改」，同一快照反复改 `reason` 在库层不会被拒——SQLite 合成夹具两次改写均生效，PostgreSQL 只读核对同源触发器、未实跑（见 ygl-trees 笔记 `068bed21bd`） | 快照行即留痕；`reason` 的改动也留痕 | PG：`BEFORE UPDATE` 逐列比较（`IS DISTINCT FROM`）可守（路线 B） |
-| `bs_snapshot_rows` | 随所属快照一起删 | `DELETE … WHERE snapshot_id = ?`（`bench-store-core.ts:1493`） | **整行建好即不改**（行只在建快照时整批写入，没有任何改旧行的路径） | 随快照 | PG：`BEFORE UPDATE`（整行）可守（路线 B） |
+| `bs_snapshots` | 每个数据集最多留 `BENCH_LIMITS.snapshots` 份（5；行数过了 5 万的大集 `bigSnapshots` 份，2），删最旧。可回滚写入留的写前快照（`before-write`）不算在里面：作废的在下一次可回滚写入时清掉（`clearVoidWriteSnapshots`） | `DELETE FROM bs_snapshots WHERE id = ?`（`bench-store-core.ts` 的 `deleteSnapshot`） | 只允许改 `reason`；`id`/`dataset`/`dataset_version`/`row_count`/`content`/`content_sha256`/`author`/`at` 建好不改（表里没有 `why` 列，2026-12-07 按实际列修正）。**业务层语义（不是库层次数门）**：留快照时，最新一份的内容与当前数据相同、且它不是写入回退留下的那份，就复用它不再新建；此时只在该次原因已是 `replace` 且原值还不是 `replace` 的情况下，把原值归因为 `replace`，只归因一次（`takeSnapshot` 的同内容复用分支，`bench-store-core.ts:1473-1476`，行号以 main `5547265e` 为准）；**数据库层没有次数门**，SQLite 触发器与 PostgreSQL 同源 DDL 都只守「除 `reason` 外不可改」，同一快照反复改 `reason` 在库层不会被拒——SQLite 合成夹具两次改写均生效，PostgreSQL 只读核对同源触发器、未实跑（见 ygl-trees 笔记 `068bed21bd`） | 快照行即留痕；`reason` 的改动也留痕 | PG：`BEFORE UPDATE` 逐列比较（`IS DISTINCT FROM`）可守（路线 B） |
+| `bs_snapshot_rows` | 随所属快照一起删 | `DELETE … WHERE snapshot_id = ?`（`bench-store-core.ts` 的 `deleteSnapshot`） | **整行建好即不改**（行只在建快照时整批写入，没有任何改旧行的路径） | 随快照 | PG：`BEFORE UPDATE`（整行）可守（路线 B） |
 
 **不能用同一个键覆盖（路线 B）**：上表六张另有 `BEFORE INSERT` 守卫 `<表名>_no_replace`，SQLite 与 PostgreSQL 成对。原因：SQLite 的 `REPLACE` 冲突处理先删旧行再插新行，上表的 `BEFORE UPDATE` 看不到。键已存在的插入一律拒（`ON CONFLICT … DO UPDATE / DO NOTHING` 撞上已有键也拒；快照改 `reason` 走 `UPDATE`），复合主键的 `bs_dataset_versions`、`bs_snapshot_rows` 在 SQLite 里撞隐含行号同样拒；`bs_writes` 另有唯一列 `idem_key`，撞它同样拒（没带幂等键的行互不相撞）；删掉之后用同一个键重新插入照常。
 
