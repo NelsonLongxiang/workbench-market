@@ -380,7 +380,8 @@ export class SessionAgentService extends Service {
       .get(by.id, node, session, how, text, now - AGAIN) as { id: string } | undefined;
     const id = again?.id ?? this.note({ node, session, how, text, author }, by, now);
     const r = await (far ? this.lets.say(by.name, node, session, { mode: how, text, requestId: id }, who) : this.sessions.act(`mcp:${by.name}`, node, session, { kind: how, text, requestId: id }, who));
-    // 502、504：没收到答复，也可能送到了。别的都是明说没送
+    // 502、504：没收到答复，也可能送到了；按了键、没看到它收下的（unsent），也说不准。别的都是明说没送
+    if (!r.ok && 'why' in r && r.why === 'unsent') return refuse(r.status, 'session_say_unknown', '看不出它收下没有：可能还停在它的输入框里，也可能已经进去了。先用 session_read 看一眼，记录里没有再照原样说一遍，十分钟里不会打两遍');
     if (!r.ok && (r.status === 502 || r.status === 504)) return refuse(r.status, 'session_say_unknown', '没等到那台的答复，不知道送到没有。十分钟里照原样再说一遍，不会送两遍；也可以先用 session_read 看一眼');
     const result = r.ok ? (r.woken ? 'woken' : String(r.delivered)) : r.code;
     db.prepare('UPDATE session_says SET state = ?, result = ? WHERE id = ?').run(r.ok ? 'sent' : 'refused', result, id);
@@ -395,7 +396,7 @@ export class SessionAgentService extends Service {
     const said = String(args.recall), mine = /^say_[0-9a-f]{24}$/.test(said) && db.prepare('SELECT id FROM session_says WHERE id = ? AND mcp_session = ? AND node = ? AND session = ?').get(said, by.id, node, session);
     if (!mine) return refuse(404, 'session_say_unknown_id', '你没有对这个会话说过这一句：recall 照说的时候应答里的 id 写');
     const r = await this.lets.recall(by.name, node, session, said, who);
-    if (!r.ok) return r.status === 502 || r.status === 504 ? refuse(r.status, 'session_say_recall_unsure', '没等到那台的答复，不知道撤回来没有。照原样再撤一次') : passOn(r);
+    if (!r.ok) return r.status === 502 || r.status === 504 || r.code === 'recall-unconfirmed' ? refuse(r.status, 'session_say_recall_unsure', '没等到那台的答复，不知道撤回来没有。照原样再撤一次') : passOn(r);
     if (r.recalled) db.prepare("UPDATE session_says SET result = 'recalled' WHERE id = ?").run(said);
     return r.recalled ? { id: said, recalled: true } : { id: said, recalled: false, note: '已经进去了，或者没在排着' };
   }

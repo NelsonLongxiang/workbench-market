@@ -27,9 +27,10 @@ await test('市场没指定让谁说话的没有；本来就说不了话、那�
 });
 await test('开不了的照那台说的写为什么、怎么才开得了；什么都没说的是旧程序；没见过的代号也说得过去', () => {
   const no = (cannot, can = ['read']) => letsOf({ speaker: WHO, can, cannot })?.no;
-  assert.deepEqual([no(undefined, ['read', 'say']), no({ lets: 'older' }), no({ lets: 'off' }), no({ lets: 'lost' }), no({ lets: 'ambiguous' }), no({ lets: 'constructor' })], [
+  assert.deepEqual([no(undefined, ['read', 'say']), no({ lets: 'older' }), no({ lets: 'off' }), no({ lets: 'lost' }), no({ lets: 'ambiguous' }), no({ lets: 'window' }), no({ lets: 'exited' }), no({ lets: 'access' }), no({ lets: 'no-entry' }), no({ lets: 'constructor' })], [
     '那台电脑上的程序还是旧的，换成新的才开得了。', '那台电脑上的程序还是旧的，换成新的才开得了。', '那台电脑停用了「替你打字」，在那台上打开以后才开得了。',
-    '那台电脑没有消息了，等它报上来再开。', '有两台电脑都报了这个会话，分不清是哪一个，暂时开不了。', '那台现在开不了，过一会儿再看。']);
+    '那台电脑没有消息了，等它报上来再开。', '有两台电脑都报了这个会话，分不清是哪一个，暂时开不了。',
+    '它不在能代打的窗口里（Mac 上只认「终端」和 tmux），从这里开不了。', '它没开着，重新打开这个会话以后才开得了。', '那台 Mac 的「终端」现在不收字，屏幕上可能有个框在等你点，点掉以后才开得了。', '这个程序不从外面收话，开不了。', '那台现在开不了，过一会儿再看。']);
 });
 await test('开着的就是开着，那台此刻说不说得了话都一样，好让他关；这边关了、那台还没跟着关的，写着还差一步', () => {
   assert.deepEqual(letsOf({ speaker: WHO, can: ['read'], lets: { on: true, at: 1 } }), { name: WHO, on: true });
@@ -64,6 +65,11 @@ await test('开：哪一台、哪个会话、是他亲手点的；开成了写�
   assert.match(request_id, /^[0-9a-f]{32}$/);
   assert.deepEqual([r, asked], [{ ok: true, data: { lets: { on: true, at: 7 }, text: `打开了，${WHO}可以对他说话。它说的写着是它说的；要你点「允许」的框，照旧只认你。再点一下就关。` } }, [null]]);
 });
+await test('开的时候，上一次开着时说的、还没进去的一起撤下：撤下几句、几句来不及，开成了没开成都写明', async () => {
+  const opened = (await press(true, 0, [[200, { ok: true, lets: { on: true, at: 7 }, recalled: 2, going: 1 }]])).r.data.text;
+  assert.equal(opened, `打开了，${WHO}可以对他说话。先前排着的 2 句一起撤下来了。有 1 句来不及撤，可能已经进去了。它说的写着是它说的；要你点「允许」的框，照旧只认你。再点一下就关。`);
+  assert.equal((await press(true, 0, [no(409, 'session_lets_cannot', { why: 'exited', recalled: 1 })])).r.text, '没有打开：它没开着，重新打开这个会话以后才开得了。先前排着的 1 句一起撤下来了。');
+});
 await test('要他去那台电脑上点「允许」的：写出短码，拿同一个编号每 3 秒再问；点了就开；「不等了」和五分钟没点的都是没有打开', async () => {
   const yes = await press(true, 3, [ASKS, ASKS, OPENED]);
   assert.deepEqual([yes.r.ok, yes.asked, got.length, new Set(got.map((x) => x.request_id)).size], [true, ['HKMQ', 'HKMQ', null], 3, 1]);
@@ -91,7 +97,14 @@ await test('关：当场就算关了；排着的撤下几句、几句来不及�
   assert.deepEqual(await shut({ recalled: 2 }), { text: `${DONE}它排着的 2 句一起撤下来了。` });
   assert.deepEqual(await shut({ recalled: 1, going: 1 }), { text: `${DONE}它排着的 1 句一起撤下来了。有 1 句来不及撤，可能已经进去了。`, left: true });
   assert.deepEqual(await shut({ late: 'machine' }), { text: `${DONE}那台电脑没应答：它一连上就先关，排着的不会抢先进去。`, left: true });
-  assert.deepEqual(await shut({ late: 'node' }), { text: `${DONE}那台没应答，它排着的可能还会进去；过一会儿这里自己再去关一次。`, left: true });
+  assert.deepEqual(await shut({ late: 'node' }), { text: `${DONE}那台还没跟着关，它排着的可能还会进去；过一会儿这里自己再去关一次。`, left: true });
+});
+await test('关：几台电脑都报着它、只有一台没应答的，别台撤下的照样写，写明还差一台；开它用的授权已经收回的，不说还会进去', async () => {
+  const shut = async (more) => (await press(false, 0, [[200, { ok: true, lets: null, ...more }]])).r.data, DONE = `关上了，${WHO}说不进去了。`;
+  assert.deepEqual(await shut({ late: 'machine', recalled: 2, going: 1 }), { text: `${DONE}它排着的 2 句一起撤下来了。有 1 句来不及撤，可能已经进去了。还有一台电脑没应答：它一连上就先关，排着的不会抢先进去。`, left: true });
+  assert.equal((await shut({ late: 'machine', recalled: 1 })).text, `${DONE}它排着的 1 句一起撤下来了。还有一台电脑没应答：它一连上就先关，排着的不会抢先进去。`);
+  assert.equal((await shut({ late: 'machine', going: 1 })).text, `${DONE}有 1 句来不及撤，可能已经进去了。还有一台电脑没应答：它一连上就先关，排着的不会抢先进去。`);
+  assert.deepEqual(await shut({ late: 'lapsed' }), { text: `${DONE}开它用的那份授权已经收回了，还排着的由那台自己撤下，最多一分钟。`, left: true });
 });
 mock.timers.reset();
 
