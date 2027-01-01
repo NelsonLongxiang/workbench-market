@@ -100,7 +100,7 @@ const NOT_TYPED = ['off', 'window', 'exited', 'dialog', 'draft', 'view', 'closed
 export const CANNOT = ['no-entry', 'no-server', 'older', 'off', 'window', 'access', 'exited', 'dialog', 'ambiguous', 'lost'];
 /** 文件读不出来（0.8.40 起）：那台电脑的屏幕上正问让不让读这个文件夹。那台的定时看不了（0.8.37 起）：没装、装的版本不对 */
 const REASONS = new Map<string, readonly string[]>([
-  ['not-live', NOT_WOKEN], ['window', NOT_TYPED], ['no-stop', CANNOT], ['no-recall', CANNOT], ['no-model', CANNOT],
+  ['not-live', NOT_WOKEN], ['window', NOT_TYPED], ['no-stop', CANNOT], ['no-recall', CANNOT], ['no-model', CANNOT], ['no-lets', CANNOT],
   ['unreadable', ['asks']], ['no-schedules', ['absent', 'version']], ['images', ['type', 'size', 'form', 'number']],
 ]);
 /** 文件在会话的文件夹外面，要他再点一样才给看（0.8.39 起） */
@@ -190,7 +190,10 @@ export abstract class NodeDelegateService extends Service {
         cache: 'no-store', ...(body ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-owner-delegate': secret }, body: JSON.stringify(body) } : { headers: { 'x-dsh-owner-delegate': secret } }),
       });
       const fields: unknown = await reply.json().catch(() => null);
-      return reply.ok && object(fields) && fields.ok === true ? { ...fields, ok: true } : refusal(reply.status, fields, secret);
+      if (reply.ok && object(fields) && fields.ok === true) return { ...fields, ok: true };
+      const no = refusal(reply.status, fields, secret);
+      // 开关：几台电脑都报着的一个会话，有一台没办成，答的是那一台的错，别的撤下来的几句照样写在里面。session-lets.ts 收下，往外只交句数
+      return path === 'lets' && object(fields) ? { ...no, recalled: fields.recalled, going: fields.going } as UserFailure : no;
     } catch { return silent(); }
   }
 

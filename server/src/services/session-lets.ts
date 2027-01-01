@@ -6,6 +6,7 @@
  * - 两道闸都开着才说得进去：市场这边一道（session_lets），打字的那台自己还有一道，认的是他开的时候那一份委托。
  * - 只能说话、撤回自己说的。「/」「!」开头的是命令，不送。会话看到的头一行写着是谁说的、不算属主本人的话，那一行由那台写，这里改不了。
  * - 关，市场这道当场就关，再去关那台的，它把排着没进去的一起撤下。那台没应答的，下一次读到它的清单就补上。
+ * - 没说进去的，给智能体的是一句它照着就能办的话：为什么、接下来怎么办。那台答的是英文和代号，不原样递过去。
  */
 import { randomUUID } from 'node:crypto';
 import { Service } from '@deepseek-ai/cordis';
@@ -30,12 +31,41 @@ export interface SayAsk { readonly mode: 'queue' | 'steer'; readonly text: strin
 const AGAIN_MS = 60_000;
 const NOT_OURS = '这台现在不认你本人的授权，重新开通以后再点。';
 
-/** 那台说的几个开着的里，是这个智能体、写着哪一份委托开的那一个 */
-const entryOf = (opened: unknown, id: string): string | undefined => {
-  const mine = Array.isArray(opened) ? opened.find((x) => object(x) && x.id === id && typeof x.by === 'string' && x.by !== '') as JsonObject | undefined : undefined;
+/** 那台说的几个开着的里，是这个智能体、写着哪一份委托开的那一个。给了名字的，名字也要对上：说话时那台两样都核，认的是开的时候记下的名字 */
+const entryOf = (opened: unknown, id: string, name?: string): string | undefined => {
+  const mine = Array.isArray(opened) ? opened.find((x) => object(x) && x.id === id && (name === undefined || x.name === name) && typeof x.by === 'string' && x.by !== '') as JsonObject | undefined : undefined;
   return mine && String(mine.by);
 };
 const many = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 100) : []);
+const cannot = (why: unknown): UserFailure => ({ ...fail(409, 'session_lets_cannot', '这个会话现在开不了这个开关'), why }) as UserFailure;
+const GONE = fail(404, 'session_lets_gone', '那台现在没列着这个会话，过一会儿再看');
+/** 那台没跟着关，是哪一种。machine：有一台电脑没连着，它一连上，宿主自己先关它，再办别的；lapsed：开它的那份授权已经收回或到期，那台自己会关、会撤；node：别的，市场过一会儿再去关一次 */
+const lateOf = ({ code }: UserFailure) => (code === 'machine-silent' ? 'machine' : code === 'owner-delegate' ? 'lapsed' : 'node');
+
+/** 那台没接智能体的一句：前半句为什么，后半句接下来怎么办。窗口收不了话的按原因（why），别的按代号 */
+const BARS = new Map<string, readonly [why: string, next: string]>([
+  ['draft', ['它的输入框里留着没发出去的字', '等那边发掉或者删掉了再试']],
+  ['dialog', ['它的窗口里弹着一个框或者一道题，要人点掉才收话', '过几分钟再试']],
+  ['view', ['它的窗口停在别的画面，看不到输入框', '过几分钟再试']],
+  ['closed', ['它已经不在原来那个窗口里了', '先用 session_list 看它还在不在']],
+  ['exited', ['它没开着', '等它再打开了再试']],
+  ['off', ['那台电脑停用了代打字', '等属主在那台上打开了再试']],
+  ['access', ['那台电脑的「终端」现在不收字，屏幕上可能有个框在等人点', '过几分钟再试']],
+  ['window', ['它不在能代打字的窗口里', '从这里办不了，请属主去它自己的窗口里办']],
+  ['older', ['那台电脑上的程序还是旧的，办不了这一样', '等那台升级了再试']],
+  ['lost', ['那台电脑没有消息了', '等它报上来再试']],
+  ['no-entry', ['这个程序不能从外面撤回排着的话', '要更正就再说一句']],
+  ['queue-full', ['你说的已经有 50 句在那儿排着', '等它读过几句再说，或者先撤回几句']],
+  ['unknown-session', ['那台现在没列着这个会话', '先用 session_list 看一眼']],
+  ['ambiguous-session', ['有两台电脑都报着这个会话，分不清是哪一个', '等只剩一台报着再试']],
+  ['text', ['这句里没有打得出来的字', '换个说法再说']],
+]);
+/** 已经是中文的（市场自己说的），照原样 */
+const forAgent = (no: UserFailure & { why?: string }, done: string): UserFailure => {
+  if (/[^\x00-\x7f]/.test(no.error)) return no;
+  const [why, next] = BARS.get(no.why ?? (no.code === 'window' ? '' : no.code)) ?? ['那台没有接', '过几分钟再试'];
+  return { ...no, error: `${why}，${done}。${next}` };
+};
 
 export class SessionLetsService extends Service {
   static Config = defineConfig((env) => ({ agent: (env.WM_SESSION_SPEAKER ?? '').trim() }));
@@ -94,8 +124,8 @@ export class SessionLetsService extends Service {
     const gone = at.still();
     if (gone) return gone;
     const done = await run(hand);
-    if (done.ok || done.code !== 'speaker-not-open') return done;
-    // 那台说没开着：在那边关了，或者他换过了授权、开它的那一份不算了。市场这条也关上，页面上不再写着开着。只关刚才用的这一条，他这时新点开的不动
+    if (done.ok || (done.code !== 'speaker-not-open' && done.code !== 'owner-delegate')) return done;
+    // 那台说没开着：在那边关了，或者他换过了授权、收回了开它的那一份。市场这条也关上，页面上不再写着开着。只关刚才用的这一条，他这时新点开的不动
     db.prepare("UPDATE session_lets SET closed_at = ?, closed_by = 'node' WHERE node = ? AND session = ? AND opened_at = ? AND closed_at IS NULL").run(Date.now(), node, session, pass.row.opened_at);
     return fail(409, 'session_say_shut', '那台上这个开关没开着：可能在那边关掉了，或者属主换过了授权。要属主本人在会话页上再开一次');
   }
@@ -104,7 +134,7 @@ export class SessionLetsService extends Service {
   async say(name: string, node: string, session: string, { mode, text, requestId }: SayAsk, who: () => Actor | UserFailure): Promise<UserResult<JsonObject>> {
     if (/^[/!]/.test(text)) return this.sessions.audit(`mcp:${name}`, node, mode, session, fail(422, 'session_say_command', '「/」「!」开头的是命令，不替你敲进窗口。要说的话换个开头'));
     const said = await this.through(name, node, session, who, (hand) => hand('prompt', { id: session, mode, text, request_id: requestId }, PROMPT_TIMEOUT_MS));
-    const told = !said.ok ? said : said.delivered === 'steered' || said.delivered === 'queued'
+    const told = !said.ok ? forAgent(said, '这句没有送进去') : said.delivered === 'steered' || said.delivered === 'queued'
       ? { ok: true as const, delivered: said.delivered, ...(said.delivered === 'queued' && ['step', 'turn', 'click'].includes(said.until as string) ? { until: said.until } : {}), ...(said.replayed === true ? { replayed: true } : {}) }
       : fail(502, 'node_session_node_response', '节点返回了无效操作结果');
     return this.sessions.audit(`mcp:${name}`, node, mode, session, told);
@@ -113,7 +143,7 @@ export class SessionLetsService extends Service {
   /** 撤回它自己说过、还排着的一句。是不是它说的，那台也核 */
   async recall(name: string, node: string, session: string, said: string, who: () => Actor | UserFailure): Promise<UserResult<JsonObject>> {
     const got = await this.through(name, node, session, who, (hand) => hand('recall', { id: session, said, request_id: 'back_' + randomUUID() }, PROMPT_TIMEOUT_MS));
-    const told = !got.ok ? got : typeof got.recalled === 'boolean' ? { ok: true as const, recalled: got.recalled } : fail(502, 'node_session_node_response', '节点没说清撤回结果');
+    const told = !got.ok ? forAgent(got, '没有撤回') : typeof got.recalled === 'boolean' ? { ok: true as const, recalled: got.recalled } : fail(502, 'node_session_node_response', '节点没说清撤回结果');
     return this.sessions.audit(`mcp:${name}`, node, 'recall', session, told);
   }
 
@@ -140,40 +170,50 @@ export class SessionLetsService extends Service {
     // 先看那台此刻的清单：旧一点的不认得这个开关，拿他的授权去问，答的像是那份授权不认了
     const may = () => this.sessions.permit(owner.principal), told = await this.sessions.line(may, node, session);
     if ('ok' in told) return told;
-    const { row } = told, why = object(row?.cannot) ? row.cannot.lets : undefined;
-    if (!row) return fail(404, 'session_lets_gone', '那台现在没列着这个会话，过一会儿再看');
-    if (!(row.can as string[]).includes('lets')) return { ...fail(409, 'session_lets_cannot', '这个会话现在开不了这个开关'), why: why ?? 'older' } as UserFailure;
+    if (told.twice) return cannot('ambiguous');
+    const { row } = told, why = object(row?.cannot) ? row.cannot.lets : undefined, was = this.at(node, session);
+    if (!row) return GONE;
+    // 已经开着的又点了一次（别处开着的页面还是旧的）：那台列着的还是它、还是那一份委托，就什么都不用办。再去开一次，那台当成新开的，它排着的几句就丢了
+    if (was && this.opener(was) && entryOf(row.opened, agent.id, agent.name) === was.delegate) return { ok: true, lets: { on: true, at: was.opened_at } };
+    if (!(row.can as string[]).includes('lets')) return cannot(why ?? 'older');
     const at = await this.sessions.reach(may, node);
     if ('ok' in at) return at;
     const use = await this.hands.holds(at.peer, owner.principal) ? 'hands' : 'voice', hand = await (use === 'hands' ? this.hands : this.voice).hand(at.peer, at.actor, NOT_OURS, { exact: true });
     if (typeof hand !== 'function') return hand;
-    const done = await hand('lets', { id: session, agent, on: true, request_id: requestId, browser }, PROMPT_TIMEOUT_MS), gone = at.still();
-    if (!done.ok) return done;
+    const done = await hand('lets', { id: session, agent, on: true, request_id: requestId, browser }, PROMPT_TIMEOUT_MS), gone = at.still(), drawn = this.drawn(node, session, done);
+    if (!done.ok) {
+      // 清单上写着开得了、真去开的时候说开不了的，和清单上写着开不了的是同一套
+      const no = done.code === 'ambiguous-session' ? cannot('ambiguous') : done.code === 'no-lets' || done.code === 'window' ? cannot((done as JsonObject & UserFailure).why) : done.code === 'unknown-session' ? GONE : done;
+      return { ...no, ...drawn };
+    }
     if (gone) return gone;
     const by = entryOf(done.opened, agent.id), now = Date.now();
     if (!by) return fail(502, 'session_lets_unconfirmed', '那台收下了，但没说开没开着：再点一次');
     db.prepare(`INSERT INTO session_lets (node, session, agent, opened_by, opened_at, grant_use, delegate, closed_at, closed_by) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, '')
       ON CONFLICT (node, session) DO UPDATE SET agent = excluded.agent, opened_by = excluded.opened_by, opened_at = excluded.opened_at, grant_use = excluded.grant_use, delegate = excluded.delegate, closed_at = NULL, closed_by = ''`)
       .run(node, session, this.named, owner.principal, now, use, by);
-    return { ok: true, lets: { on: true, at: now } };
+    return { ok: true, lets: { on: true, at: now }, ...drawn };
+  }
+
+  /** 开、关的时候，它排着的几句撤下来了、几句来不及：撤下来的账上写明，往外只交句数。没全办成的答复里也可能有 */
+  private drawn(node: string, session: string, done: UserResult<JsonObject>): { recalled?: number; going?: number } {
+    const { recalled, going } = done as JsonObject, back = many(recalled);
+    for (const id of back) db.prepare("UPDATE session_says SET result = 'recalled' WHERE id = ? AND node = ? AND session = ?").run(id, node, session);
+    return { recalled: back.length || undefined, going: many(going).length || undefined };
   }
 
   private close(node: string, session: string, person: string): void {
     db.prepare('UPDATE session_lets SET closed_at = ?, closed_by = ? WHERE node = ? AND session = ? AND closed_at IS NULL').run(Date.now(), person, node, session);
   }
 
-  /** 那台的也关上。用的是开它的那一份委托；那台没应答、这份委托不认了的，照实说：市场这边已经关了，它再也说不了，只是排着的可能还会进去 */
+  /** 那台的也关上。用的是开它的那一份委托；那台没跟着关的，照实说是哪一种：市场这边已经关了，它再也说不了，只是排着的可能还会进去 */
   private async shut(node: string, session: string, person: string, requestId: string): Promise<UserResult<JsonObject>> {
     this.close(node, session, person);
     const row = this.at(node, session);
     if (!row) return { ok: true, lets: null };
     this.tried.set(`${node}\0${session}`, Date.now());
     const done = await this.tellShut(row, requestId);
-    // 没连着的那台电脑一连上，宿主自己先关它，再办别的
-    if (!done.ok) return { ok: true, lets: null, late: done.code === 'machine-silent' ? 'machine' : 'node' };
-    const back = many(done.recalled), going = many(done.going);
-    for (const id of back) db.prepare("UPDATE session_says SET result = 'recalled' WHERE id = ? AND node = ? AND session = ?").run(id, node, session);
-    return { ok: true, lets: null, ...(back.length ? { recalled: back.length } : {}), ...(going.length ? { going: going.length } : {}) };
+    return { ok: true, lets: null, ...this.drawn(node, session, done), ...(done.ok ? {} : { late: lateOf(done) }) };
   }
 
   /** 用开它的那一份委托去收回。开它的人不再是市场属主的，那一份不拿出来用，关不到那台；市场这道已经关着，说不进去 */
@@ -195,7 +235,10 @@ export class SessionLetsService extends Service {
         this.tried.set(key, now);
         void this.inTurn(node, session, async () => {
           const still = this.at(node, session);
-          if (still && still.closed_at !== null) this.sessions.audit(still.opened_by, node, 'lets-off', session, await this.tellShut(still, 'shut_' + randomUUID()));
+          if (!still || still.closed_at === null) return;
+          const done = await this.tellShut(still, 'shut_' + randomUUID());
+          this.drawn(node, session, done);
+          this.sessions.audit(still.opened_by, node, 'lets-off', session, done);
         }).catch(() => {});
       }
       return { ...row, lets: { on: false } };

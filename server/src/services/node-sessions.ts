@@ -126,8 +126,8 @@ const ABILITIES = ['read', 'say', 'stop'];
 const TOLD = ['files', 'rename', 'recall'];
 /** 别的电脑上的，另有换模型、让一个智能体对它说话的开关（0.8.49 起）。节点自己的 DSH 会话，换模型看的是他点没点过「亲手办的几样」那一份；开关用不着 */
 const TOLD_FAR = [...TOLD, 'model', 'lets'];
-/** 那台上，哪几个智能体可以对这个会话说话：是谁、凭哪一份委托开的。只给 session-lets.ts 核对，核完就拿掉，不交出去 */
-const openedOf = (v: unknown): JsonObject[] => (Array.isArray(v) ? v.slice(0, 20).flatMap((x) => (object(x) && exact(x.id, 64) ? [{ id: x.id, ...(exact(x.by) ? { by: x.by } : {}) }] : [])) : []);
+/** 那台上，哪几个智能体可以对这个会话说话：是谁、开的时候记下的名字、凭哪一份委托开的。只给 session-lets.ts 核对，核完就拿掉，不交出去 */
+const openedOf = (v: unknown): JsonObject[] => (Array.isArray(v) ? v.slice(0, 20).flatMap((x) => (object(x) && exact(x.id, 64) ? [{ id: x.id, ...(exact(x.name) ? { name: x.name } : {}), ...(exact(x.by) ? { by: x.by } : {}) }] : [])) : []);
 /** 说得了话的才有意义：能插进手上这一轮，能排到这一轮完了再读，能发图，能立长期目标（0.8.44 起，严格按节点报的 can，不按家名写死） */
 const WAYS = ['steer', 'queue', 'image', 'goal'];
 /** 插不了话、停不下来、撤不回、换不了模型、开关动不了的，各写着为什么。没见过的代号不给，页面就不写 */
@@ -410,14 +410,14 @@ export class NodeSessionService extends NodeDelegateService {
     return row ? { found: (row.can as string[]).includes('say') ? 'yes' : 'mute', session: String(row.id) } : { found: listed.truncated === true ? 'unknown' : 'none' };
   }
 
-  /** 那台清单上此刻的这一行；没列着、撞了号的没有 */
-  async line(who: () => Actor | UserFailure, peerId: string, session: string): Promise<{ row?: JsonObject } | UserFailure> {
+  /** 那台清单上此刻的这一行。没列着的没有；两台电脑都报着、分不清是哪一个的，写明 twice */
+  async line(who: () => Actor | UserFailure, peerId: string, session: string): Promise<{ row?: JsonObject; twice?: true } | UserFailure> {
     const node = await this.open(who, peerId);
     if ('ok' in node) return node;
     const listed = await node.client().sessions();
     if (!listed.ok) return nodeFailure(listed, node.secret);
     const same = (Array.isArray(listed.sessions) ? listed.sessions as unknown[] : []).filter((r) => object(r) && r.id === session) as JsonObject[];
-    return node.still() ?? { row: (same.length === 1 && same[0].ambiguous !== true && rowOf(same[0])) || undefined };
+    return node.still() ?? (same.length > 1 || same[0]?.ambiguous === true ? { twice: true } : { row: (same.length === 1 && rowOf(same[0])) || undefined });
   }
 
   /** 一个节点上的会话。direct：那台的网页认得「直接打开某个会话」的地址；outside：没入网、目标没做完的；lets：页面上给哪一个智能体开关，叫什么。

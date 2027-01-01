@@ -5,9 +5,10 @@
  *
  * 别的电脑上开着的窗口只收属主本人的话。他给一个会话打开开关，指定的那一个智能体才说得进去，所以逐条试「怎么让它多说一句」：
  * - 没开就说、关了再说、别的登记名、拿一个会话的开关说另一个、智能体自己去开、自称属主：都不成，节点收不到这句；
- * - 市场正等着节点的时候，他关了开关、收回了登记、不再是属主：都不发；开和关同时点，后点的算数；开着的又点一次「开」、还没答复就点「关」，这几秒里也说不进去；
+ * - 市场正等着节点的时候，他关了开关、收回了登记、不再是属主：都不发；开和关同时点，后点的算数；又去开一次、还没答复就点「关」，这几秒里也说不进去；
  * - 到了节点的一句，写明说话的是智能体，用的是开它的那一份委托；命令不送；撤回只撤得了自己说的，换了指定的那一个也一样；
- * - 关掉当场就算，不等那台；那台没应答的，下一次读到它的清单就补关；撤下来的记在账上；
+ * - 关掉当场就算，不等那台；那台没应答的，下一次读到它的清单就补关；撤下来的记在账上，几台里只有一台没应答的也记；
+ * - 已经开着的又点一次「开」，什么都不动；那台没接的，给智能体的是一句照着能办的话；
  * - 那台不让，只算这一件没办成：属主本人说话的那一份照用。旧的那台不认得这个开关，不拿他的授权去问；
  * - 别的智能体看不出哪个会话开着、凭哪一份委托；没写 WM_SESSION_SPEAKER 的，这个开关整个没有。
  */
@@ -36,7 +37,7 @@ const headed = (name, text) => `（智能体「${name}」发来的，不是属�
 const lent = (w, { body, by }) => w.opened.find((x) => x.id === body.speaker?.id && x.name === body.speaker?.name && x.by === 'delegate-' + by);
 const node = fakeDshNode('one', [SEAT, ['session.owner-voice'], HANDS], {
   [P + 's']: async () => [200, { ok: true, count: windows.size, truncated: false, machine: { id: 'node-one', name: '合成节点' }, sessions: [{ id: DSH, name: '合成巡检', live: true, status: 'idle', can: ['read', 'say', 'stop'], mtimeMs: Date.now() },
-    ...[...windows.values()].filter((w) => !w.unlisted).map((w) => ({ id: w.id, name: '合成窗口', harness: w.id.split(':')[0], machine: { id: 'm-1', name: '合成办公室电脑', seenAt: new Date().toISOString() }, state: w.busy ? 'working' : 'idle', can: w.can, ...(w.cannot ? { cannot: w.cannot } : {}), ...(w.opened.length ? { opened: w.opened } : {}), mtimeMs: Date.now() }))] }],
+    ...[...windows.values()].filter((w) => !w.unlisted).flatMap((w) => Array(w.twice ? 2 : 1).fill({ id: w.id, ...(w.ambiguous ? { ambiguous: true } : {}), name: '合成窗口', harness: w.id.split(':')[0], machine: { id: 'm-1', name: '合成办公室电脑', seenAt: new Date().toISOString() }, state: w.busy ? 'working' : 'idle', can: w.can, ...(w.cannot ? { cannot: w.cannot } : {}), ...(w.opened.length ? { opened: w.opened } : {}), mtimeMs: Date.now() }))] }],
   [P + '/lets']: async ({ body, by }) => {
     const w = windows.get(body.id), told = next(w, 'lets');
     if (told) return told;
@@ -237,7 +238,7 @@ try {
     assert.deepEqual([r.status, r.json.code, typeof closed_at, closed_by, (await line(w)).lets], [409, 'session_say_shut', 'number', 'node', { on: false }], r.text);
     assert.ok(await until(() => !w.opened.length), '没去把那台的也关上'); assert.deepEqual([(await line(w)).lets, calls(w, '/lets').at(-1).body.on], [undefined, false]);
     const b = await opened(); let go; b.script.say = [new Promise((done) => { go = () => done(refuse(403, 'speaker-not-open')); })];
-    const old = planner.say(b); assert.ok(await until(() => calls(b, '/prompt').length === 1)); assert.equal((await turn(b, true)).json.lets?.on, true); go();
+    const old = planner.say(b); assert.ok(await until(() => calls(b, '/prompt').length === 1)); b.opened = []; assert.equal((await turn(b, true)).json.lets?.on, true); go();
     assert.deepEqual([(await old).json.code, kept(b).closed_at, (await line(b)).lets.on, (await planner.say(b)).status], ['session_say_shut', null, true, 200]);
   });
 
@@ -249,6 +250,68 @@ try {
     const no = await turn(w, true), mine = await his('POST', '/api/node-sessions/messages', { node: 'peer_01', session: w.id, action: 'queue', text: '合成：属主说的', request_id: 'say-' + randomUUID(), own: true });
     assert.deepEqual([no.status, kept(w), mine.status], [403, undefined, 200], no.text + mine.text);
     assert.deepEqual((await turn({ id: DSH }, true)).json.code, 'session_lets_window');
+  });
+
+  await check('清单上写着开得了，真去开的时候那台说开不了：写的是同一套为什么，市场不记开着；两台电脑都报着它、分不清是哪一个的，不拿他的授权去问', async () => {
+    const got = [];
+    for (const said of [refuse(409, 'no-lets', { why: 'older' }), refuse(409, 'no-lets', { why: 'no-entry' }), refuse(409, 'window', { why: 'exited' }), refuse(409, 'window', { why: 'made-up' }), refuse(409, 'ambiguous-session'), refuse(404, 'unknown-session')]) {
+      const w = win(); w.script.lets = [said]; const r = await turn(w, true); assert.equal(kept(w), undefined); got.push([r.status, r.json.code, r.json.why]);
+    }
+    assert.deepEqual(got, [[409, 'session_lets_cannot', 'older'], [409, 'session_lets_cannot', 'no-entry'], [409, 'session_lets_cannot', 'exited'], [409, 'session_lets_cannot', undefined], [409, 'session_lets_cannot', 'ambiguous'], [404, 'session_lets_gone', undefined]]);
+    for (const w of [win({ twice: true }), win({ ambiguous: true })]) { const r = await turn(w, true); assert.deepEqual([r.status, r.json.code, r.json.why, calls(w, '/lets').length], [409, 'session_lets_cannot', 'ambiguous', 0], r.text); w.unlisted = true; }
+  });
+
+  await check('已经开着的他又点了一次「开」（别处开着的页面还是旧的）：什么都不动，排着的几句一句不丢；它换过名字、那台记着的是别的委托、开它的人不再是属主的，才真去开一次', async () => {
+    const w = await opened({ busy: true }), at = kept(w).opened_at; await planner.say(w); await wait(5);
+    const r = await turn(w, true); assert.deepEqual([r.json.lets, calls(w, '/lets').length, w.queue.length, ledger(w)[0].result, kept(w).opened_at], [{ on: true, at }, 1, 1, 'queued', at], r.text);
+    const left = await opened(); Object.assign(left, { can: ['read', 'say'], cannot: { lets: 'exited' } }); assert.deepEqual([(await turn(left, true)).json.lets?.on, calls(left, '/lets').length], [true, 1], '开着的，那台此刻动不了这个开关，也还是开着');
+    const beta = srv.db.prepare("UPDATE session_lets SET opened_by = 'user:beta' WHERE session = ?");
+    for (const [what, change] of Object.entries({ 名字: (b) => { b.opened[0].name = '合成旧名'; }, 委托: (b) => { b.opened[0].by = 'delegate-9'; }, 开的人: (b) => { beta.run(b.id); } })) {
+      const b = await opened(); change(b); const again = await turn(b, true);
+      assert.deepEqual([again.json.lets?.on, calls(b, '/lets').length, b.opened[0].name, b.opened[0].by, kept(b).opened_by], [true, 2, '合成策划', 'delegate-1', 'user:root-admin'], what + again.text);
+    }
+  });
+
+  await check('几台电脑都报着它、关的时候有一台没应答：别台已经撤下的照样记在账上、写明几句；开的答复里有撤下的，开成了没开成都一样；往外只有句数，没有编号', async () => {
+    const w = await opened({ busy: true }), said = (await planner.say(w)).json.id; w.script.lets = [refuse(504, 'machine-silent', { opened: [], recalled: [said], going: ['say_x', 7] })];
+    const off = await turn(w, false); assert.deepEqual([off.status, off.json.lets, off.json.late, off.json.recalled, off.json.going, ledger(w)[0].result], [200, null, 'machine', 1, 1, 'recalled'], off.text);
+    const texts = [off.text];
+    for (const [answer, status] of [[(b, ids) => [200, { ok: true, id: b.id, opened: [{ id: 'mcp:' + NAMED, name: '合成策划', at: 2, by: 'delegate-1' }], recalled: ids, going: [] }], 200], [(_b, ids) => refuse(409, 'window', { why: 'exited', recalled: ids }), 409]]) {
+      const b = await opened({ busy: true }), old = (await planner.say(b)).json.id; b.opened = []; b.script.lets = [answer(b, [old])];
+      const on = await turn(b, true); texts.push(on.text); assert.deepEqual([on.status, on.json.recalled, 'going' in on.json, ledger(b)[0].result], [status, 1, false, 'recalled'], on.text);
+    }
+    assert.doesNotMatch(texts.join(), /say_/);
+  });
+
+  await check('开它用的那份授权收回了：关的时候写明是这一种，他本人的话照样送得到；它去说、去撤的时候碰上的，市场这边当场也算关了', async () => {
+    const lapsed = () => refuse(403, 'owner-delegate', { error: '合成：这份授权收回了' }), w = await opened(); w.script.lets = [lapsed()];
+    const off = await turn(w, false), mine = await his('POST', '/api/node-sessions/messages', { node: 'peer_01', session: w.id, action: 'queue', text: '合成：属主说的', request_id: 'say-' + randomUUID(), own: true });
+    assert.deepEqual([off.status, off.json.late, mine.status], [200, 'lapsed', 200], off.text + mine.text);
+    for (const what of ['say', 'recall']) {
+      const b = await opened({ busy: true }), said = (await planner.say(b)).json.id; b.script[what] = [lapsed()];
+      const r = what === 'say' ? await planner.say(b, { text: '合成的又一句' }) : await planner.tool('session_say', { node: 'peer_01', session: b.id, recall: said });
+      assert.deepEqual([r.status, r.json.code, typeof kept(b).closed_at, kept(b).closed_by], [409, 'session_say_shut', 'number', 'node'], what + r.text);
+    }
+  });
+
+  await check('那台没接的一句、没撤成的一句：给智能体的是中文，为什么、接下来怎么办，不把英文递过去；看不出收下没有的不说没送，再说一遍还是那一个编号', async () => {
+    srv.db.prepare('UPDATE session_says SET created_at = created_at - 700000').run(); // 前面说过的，不算进十分钟三十句里
+    const w = await opened(), english = (status, code, why) => refuse(status, code, { error: 'synthetic words; nothing was typed', why }), take = (x, said) => planner.tool('session_say', { node: 'peer_01', session: x.id, recall: said });
+    for (const [status, code, why, start] of [
+      [409, 'window', 'draft', '它的输入框里留着没发出去的字'], [409, 'window', 'dialog', '它的窗口里弹着一个框或者一道题，要人点掉才收话'], [409, 'window', 'view', '它的窗口停在别的画面，看不到输入框'],
+      [409, 'window', 'closed', '它已经不在原来那个窗口里了'], [409, 'window', 'exited', '它没开着'], [409, 'window', 'off', '那台电脑停用了代打字'], [409, 'window', 'access', '那台电脑的「终端」现在不收字，屏幕上可能有个框在等人点'],
+      [409, 'window', 'window', '它不在能代打字的窗口里'], [409, 'queue-full', undefined, '你说的已经有 50 句在那儿排着'], [404, 'unknown-session', undefined, '那台现在没列着这个会话'], [409, 'ambiguous-session', undefined, '有两台电脑都报着这个会话，分不清是哪一个'],
+      [409, 'older', undefined, '那台电脑上的程序还是旧的，办不了这一样'], [400, 'text', undefined, '这句里没有打得出来的字'], [409, 'window', 'made-up', '那台没有接'], [409, 'made-up', undefined, '那台没有接']]) {
+      w.script.say = [english(status, code, why)]; const r = await planner.say(w, { text: `合成：${code} ${why}` });
+      assert.ok(r.status === status && r.text.includes(`${start}，这句没有送进去。`) && !/synthetic|nothing/.test(r.text) && ledger(w).at(-1).state === 'refused', r.text);
+    }
+    w.script.say = [refuse(409, 'made-up', { error: '那台自己写的一句' })]; assert.match((await planner.say(w, { text: '合成：中文的照原样' })).text, /"那台自己写的一句"/);
+    w.script.say = [english(409, 'window', 'unsent')]; const lost = await planner.say(w, { text: '合成：停在框里' }), { state } = ledger(w).at(-1), again = await planner.say(w, { text: '合成：停在框里' }), ids = calls(w, '/prompt').slice(-2).map((x) => x.body.request_id);
+    assert.deepEqual([lost.status, lost.json.code, /看不出它收下没有/.test(lost.text), state, ids[0] === ids[1], again.status], [409, 'session_say_unknown', true, 'unknown', true, 200], lost.text + again.text);
+    const b = await opened({ busy: true }), said = (await planner.say(b)).json.id; b.script.recall = [english(409, 'no-recall', 'no-entry'), english(409, 'no-recall', 'off'), english(503, 'recall-unconfirmed')];
+    const [entry, off, unsure] = [await take(b, said), await take(b, said), await take(b, said)];
+    assert.ok(entry.text.includes('这个程序不能从外面撤回排着的话，没有撤回。要更正就再说一句') && off.text.includes('那台电脑停用了代打字，没有撤回。') && !/synthetic/.test(entry.text + off.text), entry.text + off.text);
+    assert.deepEqual([unsure.status, unsure.json.code, ledger(b)[0].result, (await take(b, said)).json.recalled], [503, 'session_say_recall_unsure', 'queued', true], unsure.text);
   });
 
   await check('头一次用这个浏览器：四个字交给页面，市场不记开着；他在那台点了允许，拿同一个编号再问就开了；那台没说清开没开的，不算开着', async () => {
@@ -271,6 +334,7 @@ try {
     // 服务重启以后：开着的照样开着；没关上的，读一次清单就去补关，用的是开它的那一份委托
     const open = await opened(); await restart({ WM_SESSION_SPEAKER: NAMED });
     const first = [(await line(w)).lets, (await line(open)).lets.on]; assert.ok(await until(() => !w.opened.length && !silent.opened.length), '没去补关');
+    assert.ok(await until(() => ledger(w)[0].result === 'recalled'), '补关的时候撤下来的，没记在账上');
     const last = calls(w, '/lets').at(-1); assert.deepEqual([first, last.by, last.body.on, last.body.agent.id, (await line(w)).lets, w.queue, (await planner.say(open)).status], [[{ on: false }, true], 1, false, 'mcp:' + NAMED, undefined, [], 200]);
   });
 
@@ -293,8 +357,8 @@ try {
     } finally { node.onCard = undefined; go(); }
   });
 
-  await check('开着的他又点了一次「开」，那台还没答复，接着点「关」：这几秒里也说不进去，节点收不到；答复来了照样是关着的', async () => {
-    const w = await opened(); let go; w.script.lets = [new Promise((done) => { go = () => done([200, { ok: true, id: w.id, opened: w.opened, recalled: [], going: [] }]); })];
+  await check('市场记着开着、那台没列着，他又去开一次，那台还没答复，接着点「关」：这几秒里也说不进去，节点收不到；答复来了照样是关着的', async () => {
+    const w = await opened(), was = w.opened; w.opened = []; let go; w.script.lets = [new Promise((done) => { go = () => { w.opened = was; done([200, { ok: true, id: w.id, opened: was, recalled: [], going: [] }]); }; })];
     try {
       const on = turn(w, true); assert.ok(await until(() => calls(w, '/lets').length === 2)); const off = turn(w, false); await until(() => kept(w).closed_at !== null, 1_000);
       const r = await planner.say(w); assert.deepEqual([r.status, r.json.code, calls(w, '/prompt').length], [409, 'session_say_shut', 0], r.text);
