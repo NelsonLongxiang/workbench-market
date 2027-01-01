@@ -2,15 +2,17 @@
  * 「会话」页的判断都在这里，页面只管画：清单怎么分、怎么排、怎么找，窗口里一句话是谁说的。
  * 清单一行的样子由服务端给（server/src/services/node-sessions.ts 的 rowOf）；没见过的状态、原因、harness 原样写出来。
  */
+import { askIn, asksToGoOn, DONE, haveOwn, inner, isIt, matterOf, mattersIn, partLeft, plain, quietOf, repliesTo, troubled, type Ask, type Quiet, type Reply } from '../../server/src/closing-words.ts';
 import { indexedReport, REPORT_SOURCES } from '../../server/src/session-sources.ts';
+import { NOT_ANSWERS } from '../../server/src/session-words.ts';
 import { besidesTask, nextOf, taskIn, type Task } from '../../server/src/task-lines.ts';
 import { waited } from './attention-view.ts';
 import { findText, findWords, hasWords } from './bench-blocks/blocks-view.ts';
 import { choiceText, leftText, offeredIn, type Choice, type Keyed, type Option, type Question } from './choice-view.ts';
-import { askIn, asksToGoOn, DONE, haveOwn, isIt, matterOf, mattersIn, quietOf, repliesTo, troubled, type Ask, type Quiet, type Reply } from './closing-view.ts';
 import { permitLine, type Permit } from './permit-view.ts';
 import type { SessionEvent } from './seat-session.ts';
 import type { MachineStat, SessionMemory } from './machine-panel-view.ts';
+export { plain };
 
 /** 一个会话的目标走到哪：在转（active），或者停着（stopped）、为什么停；转了几轮、最多几轮。
  *  pickup：模型断了、那台重启过停下的，宿主自己接（0.8.32 起）：接过几次、最近一次几时、下一次几时；over 是不再自己接；why 是那台重启停下的，或者（还在转的）它自己歇一会儿 */
@@ -91,7 +93,7 @@ export interface NodeList { node: NodeRow; machine?: Machine; /** 0.8.44 起各�
 export interface Place { where: string; place: string }
 /** 人问了一句，它没答完就停了：问的是什么、几时问的 */
 export interface Left { ask: string; at: number }
-/** 它说完了，在等人回话：问的是哪一句、几时说的；about：那句太短、单看不懂的，它前面说的是什么；kind：列全了几件的、顺带一提的（closing-view.ts 的 Ask）；task：等的是它的「建议改成」，那份「当前任务」都带着；
+/** 它说完了，在等人回话：问的是哪一句、几时说的；about：那句太短、单看不懂的，它前面说的是什么；kind：列全了几件的、顺带一提的（closing-words.ts 的 Ask）；task：等的是它的「建议改成」，那份「当前任务」都带着；
  *  step：写在那份「当前任务」的「下一步」里；past：那以后它又收过尾，这句不在对话末尾了；
  *  replies：能直接点的几个回答，part：写着好几件、他回过其中几件，这是剩下的；whole：它说的整段，看全了才好点。只读到一部分的，没有回答、没有整段 */
 export interface Asks extends Left { about?: string; kind?: Ask['kind']; task?: Task; step?: true; past?: true; replies?: readonly Reply[]; part?: true; whole?: string }
@@ -262,12 +264,6 @@ const askedKey = ({ since, what }: Waiting): string => `${since ?? ''} ${tagOf(w
 /** 它用平常的话问他的一件，答过了、不用管了、别人替他答的看过了：几时问的写在名字里，记的是这会儿，早就问了的也记得住 */
 const askMark = (key: string, at: number): string => `${key} ask ${at}`;
 export const letAsk = (key: string, at: number, now = Date.now()): Record<string, number> => ({ [askMark(key, at)]: now });
-/** 一段里写着好几件怎么回的，去掉回过的几件（keeps 为否的），还剩哪几件。都回过了的，没有了 */
-export function partLeft<T extends Asks>(a: T, keeps: (r: Reply) => boolean): T | undefined {
-  const all = a.replies ?? [], rest = all.filter(keeps);
-  if (rest.length === all.length) return a;
-  return rest.length ? { ...a, about: undefined, part: true, replies: rest, ask: [...new Set(rest.map((r) => r.says))].join(' ') } : undefined;
-}
 /** 这一件他在这个浏览器里答过、点过「不用管了」没有。写着好几件、只回了其中几件的，留剩下的 */
 export const stillAsks = <T extends Asks>(a: T, key: string, m: Marks): T | undefined =>
   (m.seen[askMark(key, a.at)] ? undefined : partLeft(a, (r) => !m.seen[`${askMark(key, a.at)} ${tagOf(matterOf(r))}`]));
@@ -837,19 +833,6 @@ export function beside(r: Row, now = Date.now()): string {
   return [choice ? '没人答，它已经自己往下做了' : '', r.left ? '没答完就停了' : '', why, box, besides(r, now)].filter(Boolean).join(' · ');
 }
 
-/** 清单里那一句只写字：标题号、加粗、代码、链接、表格这些写法去掉 */
-export const plain = (text: string): string => text
-  .replace(/^[\s|:-]+$/gm, ' ')
-  .replace(/^\s*(?:#{1,6}|[>*+-])\s+/gm, '')
-  .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
-  .replace(/```\w*|\*\*|`/g, '')
-  .replace(/[\s|]+/g, ' ').trim();
-
-/** 点了现成的回答，答的是哪一件：引它写着的那句，长的只引开头。发的时候照它写（todo-view.ts 的 replyText），认的时候照它比（owner-asks.ts 的 stillOpen） */
-export const quoteOf = (text: string): string => { const what = inner(text); return what.length > 40 ? `${what.slice(0, 40)}…` : what; };
-
-/** 引一句原话放进「」里：原话里自己的引号换成里层的 */
-const inner = (text: string): string => plain(text).replace(/[「」]/g, (c) => (c === '「' ? '『' : '』'));
 /** 别的会话替他答了的一件怎么写：谁、怎么答的，照它的原话引（那句里的「你」说的是会话）。名字后面的说明（「（替属主说）」）去掉，以字母、数字结尾的隔开一格 */
 export const answeredBy = ({ who, text }: Pick<Handled, 'who' | 'text'>): string => `${who.replace(/（[^（）]*）$/, '').replace(/\w$/, '$& ')}替你答了：「${inner(text)}」`;
 
@@ -904,7 +887,7 @@ export const tally = (rows: readonly Row[], look: Look): { part: Part; tone: Ton
 });
 
 /** 常用的话：点一下填进输入框，看过再发 */
-export const PHRASES = ['按你推荐的做', '接着做', '说说做到哪了、卡在哪', '先别动，等我看完'] as const;
+export const PHRASES = ['按你推荐的做', '接着做', ...NOT_ANSWERS] as const;
 /** 输入框上面那一排。等着他的只有一件、又要他亲手办的，头一句换成「我弄好了」：照建议办，没人替他办得了 */
 export function phrasesFor(r: Row, now = Date.now()): readonly string[] {
   const needs = needsOf(r, now), only = needs.length === 1 && !needs[0].past ? needs[0].replies : undefined;

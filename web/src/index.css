@@ -2276,3 +2276,108 @@ body .ant-table-wrapper .ant-table-row-expand-icon, body .ant-table-wrapper .ant
 body .ant-table-wrapper .ant-table-row-expand-icon-cell .ant-table-row-expand-icon:is(:hover, :focus, :active) { --wm-expand-line: var(--wm-color-primary); border-color: transparent; color: var(--wm-color-primary); }
 body .ant-table-wrapper .ant-table-row-expand-icon::before { top: 8px; inset-inline: 4px; }
 body .ant-table-wrapper .ant-table-row-expand-icon::after { inset-block: 4px; inset-inline-start: 8px; }
+
+/* ---------- 聊天室（/rooms，pages/Rooms.tsx）：版式和「会话」页同一套。左边房间和房里的人，中间这间房说过的话，点一位智能体，右边单独聊；屏幕不够宽的先收起左边 ---------- */
+/* 一间房、一位说得进话的，各占一行：名字放不下的截断，鼠标放上去看全 */
+.wm-rm-one { flex-direction: row; align-items: center; gap: var(--wm-space-2); min-height: 32px; --wm-mark-size: 18px; }
+.wm-rm-one > b { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--wm-font-weight-body-strong); }
+.wm-rm-one > time { flex: none; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+/* 先说不了的收在一起，为什么只写一遍；名字一个挨一个，一屏看得到是谁 */
+.wm-rm-shut { --wm-mark-size: 14px; padding: 2px 10px 0; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+.wm-rm-shut > p { margin: 0; }
+.wm-rm-shut > ul { display: flex; flex-wrap: wrap; gap: 0 var(--wm-space-3); padding: 0; }
+.wm-rm-shut > ul > li { display: inline-flex; align-items: center; gap: var(--wm-space-1); min-width: 0; max-width: 100%; min-height: 22px; }
+.wm-rm-shut > ul > li > :is(a, span:not(.wm-rm-mark)) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wm-rm-shut > ul > li > a { display: inline-flex; align-items: center; min-width: 32px; min-height: 32px; }
+.wm-rm-shut i { flex: none; font-style: normal; }
+.wm-rm-shut i::before { content: '· '; }
+.wm-rm-how { display: grid; align-content: start; gap: var(--wm-space-3); max-width: 640px; }
+.wm-rm-how > :is(h2, p) { margin: 0; }
+.wm-rm-how > h2 { font-size: var(--wm-font-size-subtitle); line-height: var(--wm-line-height-subtitle); }
+.wm-rm-how > div { display: flex; flex-wrap: wrap; gap: var(--wm-space-2); }
+.wm-rm-person { display: flex; align-items: center; gap: var(--wm-space-2); min-height: 32px; padding: 0 10px; }
+.wm-rm-person > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--wm-font-weight-body-strong); }
+.wm-rm-person > span:last-child { margin-left: auto; }
+.wm-rm-tag { flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 1px 5px; border: 1px solid var(--wm-color-border-strong); border-radius: var(--wm-radius-sm); background: var(--wm-color-surface); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-body); line-height: 1.5; }
+.wm-rm-tag.chief { border-color: var(--wm-color-primary); background: var(--wm-color-primary-subtle); color: var(--wm-color-primary); }
+.wm-rm-tag.done { border-color: var(--wm-color-success); background: var(--wm-color-success-bg); color: var(--wm-color-success-text); }
+.wm-rm-head { flex: none; display: flex; align-items: center; gap: var(--wm-space-3); min-height: 44px; padding: var(--wm-space-1) var(--wm-space-4); border-bottom: 1px solid var(--wm-color-border); }
+.wm-rm-head > div { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--wm-space-3); }
+.wm-rm-head h2 { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--wm-font-size-subtitle); line-height: var(--wm-line-height-subtitle); }
+.wm-rm-head > .wm-ss-n { flex: none; margin: 0; }
+/* 说过的话：自己说的靠右，别人说的靠左；一行字不超过 720，离得开的地方留空 */
+.wm-rm-flow { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--wm-space-3); padding: var(--wm-space-3) var(--wm-space-4); }
+.wm-rm-flow > :first-child { margin-top: auto; }
+.wm-rm-day { margin: 0; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); text-align: center; }
+.wm-rm-said { display: grid; grid-template-columns: 28px minmax(0, 720px); gap: 0 var(--wm-space-2); border-radius: var(--wm-radius-md); }
+.wm-rm-said.mine { grid-template-columns: minmax(0, 640px); justify-content: end; }
+.wm-rm-face { flex: none; display: grid; place-items: center; width: 28px; height: 28px; }
+.wm-rm-face:not(.wm-avatar) { --wm-mark-size: 20px; box-sizing: border-box; border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-full); background: var(--wm-color-surface); overflow: hidden; }
+.wm-rm-mark { flex: none; display: inline-grid; place-items: center; }
+.wm-rm-mark .wm-harness { gap: 0; font-size: 0; }
+.wm-rm-plain { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wm-rm-body { min-width: 0; display: grid; gap: var(--wm-space-1); justify-items: start; }
+.mine > .wm-rm-body { justify-items: end; }
+.wm-rm-who { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--wm-space-2); min-height: 24px; margin: 0; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+.wm-rm-who > b { color: var(--wm-color-text); font-size: var(--wm-font-size-body-sm); }
+.wm-rm-re { min-height: 32px; margin-block: -4px; padding: 0 var(--wm-space-1); border: 0; border-radius: var(--wm-radius-sm); background: none; color: var(--wm-color-primary); font: inherit; cursor: pointer; }
+.wm-rm-re:hover { background: var(--wm-color-row-hover); }
+.wm-rm-words { box-sizing: border-box; max-width: 100%; margin: 0 !important; padding: 0; background: none; font-size: var(--wm-font-size-body); }
+.wm-rm-words.mine { padding: var(--wm-space-2) var(--wm-space-3); border-radius: var(--wm-radius-lg); background: var(--wm-color-primary-subtle); }
+.wm-rm-said.looked, .wm-rm-aside.looked { box-shadow: 0 0 0 4px var(--wm-color-surface), 0 0 0 6px var(--wm-color-focus); }
+/* 说给它的这一句走到哪了：走过的打勾，正在走的一亮一暗，还没到的只有字 */
+.wm-rm-trip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-1) var(--wm-space-3); min-height: 24px; margin: 0; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+.mine > .wm-rm-body > .wm-rm-trip { justify-content: flex-end; text-align: right; }
+.wm-rm-trip > span { display: inline-flex; align-items: center; gap: 5px; }
+.wm-rm-trip i { flex: none; display: grid; place-items: center; width: 14px; height: 14px; font-size: 10px; font-style: normal; }
+.wm-rm-trip [data-on=wait] i { box-sizing: border-box; width: 8px; height: 8px; margin: 3px; border: 1px solid var(--wm-color-border-strong); border-radius: 50%; }
+.wm-rm-trip [data-on=now] { color: var(--wm-color-success-text); font-weight: var(--wm-font-weight-caption-strong); }
+.wm-rm-trip [data-on=now] i { width: 8px; height: 8px; margin: 3px; border-radius: 50%; background: var(--wm-color-success); animation: wm-ss-breathe 1.6s ease-in-out infinite; }
+.wm-rm-trip [data-on=done] i { color: var(--wm-color-success); }
+.wm-rm-trip [data-on=bad] { color: var(--wm-color-danger-text); }
+.wm-rm-trip:is([data-held=round], [data-held=lost]) { color: var(--wm-color-warning-text); }
+@media (prefers-reduced-motion: reduce) { .wm-rm-trip [data-on=now] i { animation: none; } }
+/* 等谁定：回过的、还等着的，各占一行 */
+.wm-rm-ask { display: grid; gap: var(--wm-space-1); max-width: 100%; margin: 0; padding: var(--wm-space-1) var(--wm-space-2); font-size: var(--wm-font-size-body-sm); }
+.wm-rm-ask > div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-1) var(--wm-space-2); min-height: 32px; }
+.wm-rm-ask > div > span { min-width: 0; overflow-wrap: anywhere; }
+.wm-rm-ask .wm-matters { flex: 1 1 100%; }
+.wm-rm-ask:hover { box-shadow: none; }
+/* 单独聊的一段：收成一张 */
+.wm-rm-aside { flex: none; margin-left: 36px; max-width: 720px; border: 1px dashed var(--wm-color-border-strong); border-radius: var(--wm-radius-md); padding: var(--wm-space-1) var(--wm-space-3); font-size: var(--wm-font-size-body-sm); }
+.wm-rm-aside > header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-1) var(--wm-space-2); min-height: 32px; color: var(--wm-color-text-secondary); }
+.wm-rm-aside > header > span:not(.anticon) { flex: 1 1 12em; min-width: 0; }
+.wm-rm-aside > header b { color: var(--wm-color-text); }
+:is(.wm-rm-aside, .wm-rm-out, .wm-rm-strip > div) > p { margin: 0 0 var(--wm-space-1); overflow: hidden; color: var(--wm-color-text-secondary); text-overflow: ellipsis; white-space: nowrap; }
+.wm-rm-out { margin-bottom: var(--wm-space-1); }
+.wm-rm-aside > ul { display: grid; gap: var(--wm-space-2); margin: 0 0 var(--wm-space-2); padding: var(--wm-space-2) 0 0; border-top: 1px solid var(--wm-color-border); list-style: none; }
+.wm-rm-aside > ul > li > time { margin-left: var(--wm-space-2); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+.wm-rm-aside > ul .wm-told { margin: 0 !important; padding: 0; background: none; }
+/* 说一句：说给谁、写什么、现成的几句，三行都在底边 */
+.wm-rm-say { flex: none; display: grid; gap: var(--wm-space-2); padding: var(--wm-space-2) var(--wm-space-4) var(--wm-space-3); border-top: 1px solid var(--wm-color-border); }
+.wm-rm-to { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-1) var(--wm-space-2); color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-body-sm); }
+/* 说给谁：能说的都摆着，名字放不下的各自截断，选中的那一位写全 */
+.wm-rm-to > .wm-pick { flex: 0 1 auto; display: inline-flex; align-items: center; gap: var(--wm-space-1); min-width: 5em; max-width: 14em; padding-inline: var(--wm-space-3); font-size: var(--wm-font-size-body-sm); }
+.wm-rm-to > .wm-pick > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: inherit; }
+.wm-rm-to > .wm-pick > small { flex: none; color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
+.wm-rm-to > .wm-pick[aria-checked=true] { flex: none; max-width: 100%; }
+.wm-rm-to > .wm-pick[aria-checked=true] { background: var(--wm-color-primary-subtle); border-color: var(--wm-color-primary); color: var(--wm-color-primary); }
+.wm-rm-about { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-1) var(--wm-space-2); color: var(--wm-color-text); }
+.wm-rm-box { display: flex; align-items: flex-end; gap: var(--wm-space-2); }
+.wm-rm-box > .ant-btn { flex: none; }
+.wm-rm-ready { display: flex; flex-wrap: wrap; gap: var(--wm-space-2); }
+.wm-rm-ready > .ant-btn { padding-inline: var(--wm-space-2); }
+/* 旁边开着单独聊的，现成的话那边自己有一排；改主意要选的那几样只在这里有 */
+.wm-ss-two:has(> .wm-rm-talk) .wm-rm-ready:not([data-again]) { display: none; }
+.wm-rm-note { flex: none; margin: 0; padding: var(--wm-space-1) var(--wm-space-4); background: var(--wm-color-info-bg); color: var(--wm-color-info); font-size: var(--wm-font-size-body-sm); }
+.wm-rm-talk { overflow: hidden; }
+/* 旁边开着单独聊的：那边写着自己的一句说明，房间这边的先收起来，地方留给说过的话 */
+.wm-ss-two:has(> .wm-rm-talk) > .wm-box:not(.wm-rm-talk) > .wm-rm-note { display: none; }
+/* 单独聊的页头：「停下」「回到房间」一直在右上角，不掉到下一行 */
+.wm-ss-two > .wm-rm-talk > .wm-ss-head > .wm-ss-acts { grid-area: 1 / 4 / 3 / 5; flex-wrap: nowrap; align-self: center; justify-content: flex-end; margin-left: auto; }
+.wm-ss-two > .wm-rm-talk > .wm-ss-head .wm-session-origin { grid-column-end: 4; }
+.wm-rm-talk > .wm-ss-say > .ant-btn { padding-inline: var(--wm-space-2); }
+/* 单独聊的输入框上面：还等着他定的、还没进去的 */
+.wm-rm-strip { flex: none; display: grid; gap: var(--wm-space-2); max-height: 30vh; overflow: auto; margin: 0 var(--wm-space-4); padding: var(--wm-space-2) 0; border-top: 1px solid var(--wm-color-border); font-size: var(--wm-font-size-body-sm); }
+.wm-rm-strip > div { min-width: 0; }
+.wm-rm-talk > .wm-ss-say > .wm-rm-about { flex: 1 1 100%; font-size: var(--wm-font-size-body-sm); }

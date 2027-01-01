@@ -1,27 +1,45 @@
 /**
  * 一个会话停下来，它收尾说的那几句是哪一种：在等人回话（问的是哪一句），还是没有要他看的（回别的智能体的、定时说一声没有变化的、只应了一声的）。
- * 两样都不是，或者说不准，就是「出了成果」，照旧摆出来，不会漏掉。会话清单和全景都用这一处。
+ * 两样都不是，或者说不准，就是「出了成果」，照旧摆出来，不会漏掉。会话清单、全景和聊天室都用这一处。
  * 节点说得出它在等什么的（清单里的 waiting），以节点的为准。
+ * 纯函数：页面按相对路径引它、构建时打进包里；聊天室在服务端照它数还有几件在等（room-asks.ts）。
  */
+import { answersNothing } from './session-words.ts';
 
 /** 在问人的那句多半在最后几行：问完常常还补一两行依据 */
 const LAST = 4;
+/** 链接：[字](网址)。字里不许再有 [，网址最多两千字：很长一串 [ 也只从头看一遍（scripts/regex-linear-unit.mjs） */
+const LINK = /!?\[([^[\]\n]*)\]\((?:<[^>\n]{0,2000}>|[^)\n]{0,2000})\)/g;
+/** 一整段不换行的长话，照句子拆成几行看：认引号、认哪一句都要从头看一遍，一行太长就越看越慢 */
+const pieces = (line: string): readonly string[] => (line.length > 2000 ? line.match(/[^]{1,2000}(?:[。！!？?；;]|$)|[^]{1,2000}/gu)! : [line]);
 /** 一行一行的话：代码、表格、网址去掉，链接留字，强调的记号去掉。under：带横杠、圆点的几条列在第几行下面，自己成行的就是它自己 */
 function rowsOf(text: string): { lines: string[]; under: number[] } {
   const lines: string[] = [], under: number[] = []; let head = 0;
   for (const row of text
-    .replace(/```[\s\S]*?(?:```|$)/g, '\n').replace(/^\s*\|.*$/gm, '')
-    .replace(/!?\[([^\]\n]*)\]\((?:<[^>\n]*>|[^)\n]*)\)/g, '$1').replace(/https?:\/\/[^\s，。；、）)】」]+/g, '').replace(/\*\*|__|`/g, '').split('\n')) {
+    .replace(/```[\s\S]*?(?:```|$)/g, '\n').replace(/^[^\S\r\n\u2028\u2029]*\|.*$/gm, '')
+    .replace(LINK, '$1').replace(/https?:\/\/[^\s，。；、）)】」]+/g, '').replace(/\*\*|__|`/g, '').split('\n')) {
     const line = row.replace(/^\s*(?:[>#*+-]+\s*)*/, '').trim();
     if (!/[\p{L}\p{N}]/u.test(line)) continue;
-    if (!/^\s*(?:>\s*)*[*+•-]\s/.test(row)) head = lines.length;
-    under.push(head); lines.push(line);
+    const listed = /^\s*(?:>\s*)*[*+•-]\s/.test(row);
+    for (const part of pieces(line)) { if (!listed) head = lines.length; under.push(head); lines.push(part); }
   }
   return { lines, under };
 }
 const linesOf = (text: string): string[] => rowsOf(text).lines;
-/** 引号里的是别人的话、别处的字样：不算它在问 */
-const bare = (line: string): string => line.replace(/「[^」]*」|『[^』]*』|“[^”]*”/g, '「」');
+const SHUTS = new Map([['「', '」'], ['『', '』'], ['“', '”']]);
+/** 引号里的是别人的话、别处的字样：不算它在问。一种引号后面再没有关上的，就不再找它：一长串没关上的也只从头看一遍 */
+function bare(line: string): string {
+  const never = new Set<string>();
+  let out = '', from = 0;
+  for (let at = 0; at < line.length; at++) {
+    const shut = SHUTS.get(line[at]);
+    if (!shut || never.has(shut)) continue;
+    const end = line.indexOf(shut, at + 1);
+    if (end < 0) { never.add(shut); continue; }
+    out += `${line.slice(from, at)}「」`; at = end; from = end + 1;
+  }
+  return out + line.slice(from);
+}
 const sentences = (line: string): string[] => line.match(/[^。！!？?；;]+[。！!？?；;]*[)）」”』]*/g) ?? [];
 
 const HIM = '(?:你(?!们)|您|属主)', SOFT = '(?:本人|亲口|直接|先|再|来|也|就|的)*';
@@ -171,12 +189,12 @@ function headOver(rows: Rows, at: number, said = rows.lines[at], thin = false): 
 /** 写着回哪几个字的几处：在第几行、第几句。回了会怎样的，前后已经写过回那几个字的不另算。
  *  接着上一处、只换个情形说的（「不急就回「先不停」」），答的还是上一处那件；同一句里各说各的，是几件，各引自己那半句 */
 function toldIn(rows: Rows): (Reply & { at: number; n: number })[] {
-  const spots = rows.lines.flatMap((line, at) => [...line.matchAll(REPLY)].flatMap(({ 0: found, 1: words, 2: more, index }) => {
-    const all = sentences(line), open = index + found.indexOf(words) - 1; let n = 0, from = 0;
+  const spots = rows.lines.flatMap((line, at) => { const told = [...line.matchAll(REPLY)], all = told.length ? sentences(line) : []; return told.flatMap(({ 0: found, 1: words, 2: more, index }) => {
+    const open = index + found.indexOf(words) - 1; let n = 0, from = 0;
     for (; n < all.length - 1 && from + all[n].length <= open; n++) from += all[n].length;
-    const texts = [words, ...[...more.matchAll(/[「“"]([^」”"]*)[」”"]/g)].map(([, other]) => other)].map((text) => text.trim());
-    return OTHERS.test((all[n] ?? '').trim()) ? [] : [{ line, all, at, n, from, open, end: index + found.length, texts, or: /或|还是/.test(more.replace(/[「“"][^」”"]*[」”"]/g, '')), once: ONCE.test(line.slice(index + found.length)) }];
-  })).filter((s, _, all) => !s.once || !s.texts.every((text) => all.some((x) => !x.once && x.texts.includes(text))));
+    const texts = [words, ...[...more.matchAll(/[「“"]([^」”"]{1,16})[」”"]/g)].map(([, other]) => other)].map((text) => text.trim());
+    return OTHERS.test((all[n] ?? '').trim()) ? [] : [{ line, all, at, n, from, open, end: index + found.length, texts, or: /或|还是/.test(more.replace(/[「“"][^」”"]{1,16}[」”"]/g, '')), once: ONCE.test(line.slice(index + found.length)) }];
+  }); }).filter((s, _, all) => !s.once || !s.texts.every((text) => all.some((x) => !x.once && x.texts.includes(text))));
   const beside = (a?: typeof spots[number], b?: typeof spots[number]) => !!a && !!b && a.at === b.at && a.n === b.n;
   const cuts = spots.map((s, i) => (beside(spots[i - 1], s) ? spots[i - 1].end : s.from)), thin = spots.map((s, i) => THIN.test(bare(s.line.slice(cuts[i], s.open))));
   const goesOn = spots.map((s, i) => { const was = spots[i - 1]; return !!was && ((thin[i] && (s.at === was.at ? s.n - was.n <= 1 : s.at === was.at + 1 && !s.n)) || (beside(was, s) && /[？?]\s*$/.test(s.n ? s.all[s.n - 1] : rows.lines[s.at - 1] ?? '') && !SEVERAL.test(bare(s.line)))); });
@@ -395,3 +413,51 @@ export function quietOf(text: string, by?: 'person' | 'deputy' | 'agent' | 'plan
   if (all.length <= 24 && ACK.test(all)) return 'ack';
   return (by === 'plan' || (far && ROUNDS.test(lines[0].slice(0, 40)))) && SAME.test(head) && !WROTE.test(head) ? 'same' : undefined;
 }
+
+// —— 他怎么答的 ——
+
+/** 只写字：标题号、加粗、代码、链接、表格这些写法去掉 */
+export const plain = (text: string): string => text
+  .replace(/^[\s|:-]+$/gm, ' ')
+  .replace(/^\s*(?:#{1,6}|[>*+-])\s+/gm, '')
+  .replace(LINK, '$1')
+  .replace(/```\w*|\*\*|`/g, '')
+  .replace(/[\s|]+/g, ' ').trim();
+/** 引一句原话放进「」里：原话里自己的引号换成里层的 */
+export const inner = (text: string): string => plain(text).replace(/[「」]/g, (c) => (c === '「' ? '『' : '』'));
+/** 点了现成的回答，答的是哪一件：引它写着的那句，长的只引开头。发的时候照它写（todo-view.ts 的 replyText），认的时候照它比（下面的 stillOpen） */
+export const quoteOf = (text: string): string => { const what = inner(text); return what.length > 40 ? `${what.slice(0, 40)}…` : what; };
+
+/** 挂着的一件。part：写着好几件的，他回过其中几件，这是剩下的 */
+export interface Asked extends Pick<Ask, 'ask' | 'about' | 'replies'> { part?: true }
+/** 一段里写着好几件怎么回的，去掉回过的几件（keeps 为否的），还剩哪几件。都回过了的，没有了 */
+export function partLeft<T extends Asked>(a: T, keeps: (r: Reply) => boolean): T | undefined {
+  const all = a.replies ?? [], rest = all.filter(keeps);
+  if (rest.length === all.length) return a;
+  return rest.length ? { ...a, about: undefined, part: true, replies: rest, ask: [...new Set(rest.map((r) => r.says))].join(' ') } : undefined;
+}
+
+/** 他点的回答，一行答一件：「问的那句」：回的话（todo-view.ts 的 replyText）。不是这样写的，是他自己说的话 */
+const QUOTED = /^「([^」]+)」：(\S.*)$/;
+export const quotedIn = (text: string): (readonly [quote: string, words: string])[] | null => {
+  const all = text.trim().split('\n').flatMap((line) => { const found = QUOTED.exec(line.trim()); return found ? [[found[1], found[2].trim()] as const] : []; });
+  return all.length && all.length === text.trim().split('\n').length ? all : null;
+};
+/** 他说了这一句，还剩哪几件没答：自己说的，那以前的都算答过了；点的回答只答它引着的那一件，那一段里写着的别的几件还留着 */
+export function stillOpen<T extends Asked>(open: readonly T[], text: string): readonly T[] {
+  const all = quotedIn(text), from = (a: T, is: (said: string) => boolean) => (a.replies ?? []).filter((r) => !!r.says && is(r.says));
+  if (answersNothing(text)) return open;
+  if (!all) return [];
+  return all.reduce<readonly T[]>((left, [quote, words]) => {
+    const is = [(s: string) => quoteOf(s) === quote, (s: string) => same(quoteOf(s), quote)].find((like) => left.some((a) => like(a.ask) || from(a, like).length));
+    return is ? left.flatMap((a) => {
+      const mine = from(a, is);
+      if (!mine.length) return is(a.ask) ? [] : a;
+      // 引的那一句里写着两件的，看回的是哪几个字
+      const said = mine.filter((r) => r.text === words), gone = new Set((said.length ? said : mine).map(matterOf));
+      return partLeft(a, (r) => !gone.has(matterOf(r))) ?? [];
+    }) : left;
+  }, open);
+}
+/** 顺带提一句的摆这么久，明明白白问的摆两周：再旧的多半已经过去了 */
+export const stays = ({ kind }: Pick<Ask, 'kind'>): number => (kind === 'aside' ? 60 : 14 * 24) * 3_600_000;

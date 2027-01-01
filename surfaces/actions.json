@@ -282,6 +282,9 @@
       "GET /api/node-sessions/files  -> node-session.file-list  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "GET /api/node-sessions/file  -> node-session.file-read  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/node-sessions/pair  -> node-session.pair  admin  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "GET /api/node-sessions/rooms  -> node-session.room-list  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "GET /api/node-sessions/rooms/says  -> node-session.room-read  read  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
+      "POST /api/node-sessions/rooms/says  -> node-session.room-write  write  （状态码不代表授权：由服务判市场属主，并核节点登记和配对；节点也会拒绝）",
       "POST /api/skills/:slug/install  -> skill.install  admin",
       "GET /api/skills/:slug/verify  -> skill.verify  read",
       "POST /api/skills/:slug/install/:ledgerId/revoke  -> skill.install-revoke  admin",
@@ -1047,6 +1050,27 @@
           "owner"
         ],
         "why": "让哪个智能体能对他电脑上的窗口说话，只有属主本人定；智能体自己打不开，别的管理层也不行"
+      },
+      {
+        "action": "node-session.room-list",
+        "only": [
+          "owner"
+        ],
+        "why": "有哪几间房、谁在里面、哪几件等着他、最后说的是哪一句，只给属主本人看"
+      },
+      {
+        "action": "node-session.room-read",
+        "only": [
+          "owner"
+        ],
+        "why": "房里说过的话只给属主本人看：里面有他和各个会话说的，和它们互相交的活"
+      },
+      {
+        "action": "node-session.room-write",
+        "only": [
+          "owner"
+        ],
+        "why": "在房里说话、撤回、再送一遍只有属主本人能做：话以他本人的名义送进那个会话"
       },
       {
         "action": "node-session.file-list",

@@ -11,7 +11,7 @@ import { findNav } from '../nav';
 import { pageLink } from '../page-paths';
 import { safeLink } from '../bench-blocks/blocks-view';
 import { AS_PEER, AS_PROXY_SHORT } from '../seat-session';
-import { matterOf, mattersIn, type Reply as Answer } from '../closing-view';
+import { matterOf, mattersIn, type Reply as Answer } from '../../../server/src/closing-words';
 import { answer, letAskGo, letDrop, letOlderGo, reply } from '../todo-send';
 import { clickLines, clickTitle, dueText, olderCount, replyText, titleOf, type Todo } from '../todo-view';
 import DecisionCard from './DecisionCard';

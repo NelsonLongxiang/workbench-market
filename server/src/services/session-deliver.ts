@@ -17,6 +17,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Service } from '@deepseek-ai/cordis';
 import type { UserFailure, UserResult } from 'market-a2a-user-sdk/sdk/user';
 import { db } from '../db.ts';
+import { INTERRUPTED, wordsOf } from '../session-words.ts';
 import { fail, object, type JsonObject } from './node-delegate.ts';
 import type { NodeSessionService } from './node-sessions.ts';
 import type { Browser } from './owner-voice.ts';
@@ -36,7 +37,6 @@ const STALE_MS = 3 * 60_000;
 const JUST_REFUSED_MS = 45_000;
 /** 他自己说过、收掉了的那一句，还写明多久 */
 const TWICE_MS = 10 * 60_000;
-const INTERRUPTED = '[Request interrupted by user';
 
 interface Says {
   request_id: string; text: string; created_at: number; recalled_at: number | null; images: number; browser: string | null;
@@ -56,10 +56,6 @@ const unclear = (r: UserFailure & { why?: unknown }): boolean => r.status >= 500
 /** 明说没打进去的，那台说的是为什么 */
 const whyOf = (r: UserFailure & { why?: unknown }): string => String(r.why ?? r.code).slice(0, 40);
 
-const wordsOf = (event: JsonObject): { text: string; cut: boolean } => {
-  const blocks = (Array.isArray(event.content) ? event.content : []).filter((b) => object(b) && b.type === 'text') as JsonObject[];
-  return { text: blocks.map((b) => String(b.text ?? '')).join('\n').trim(), cut: blocks.some((b) => b.cut === true) };
-};
 /** 记录里这一条就是那句话。太长的只给了开头，开头一样就算 */
 const same = (event: JsonObject, said: string): boolean => { const { text, cut } = wordsOf(event), want = said.trim(); return !!text && (cut ? want.startsWith(text) : want === text); };
 /** 市场送进去的那一句，那台可能在后面添了几个字（写明从网页来的） */

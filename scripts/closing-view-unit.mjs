@@ -1,10 +1,10 @@
 /**
- * 一个会话收尾说的几句是哪一种（web/src/closing-view.ts）：在等人回话、问的是哪一句、能直接点哪几个回答；两次问的是不是同一件、收回了没有、别的会话替他答了没有；没有要他看的，是哪一种；说没说出了事。
+ * 一个会话收尾说的几句是哪一种（server/src/closing-words.ts）：在等人回话、问的是哪一句、能直接点哪几个回答；两次问的是不是同一件、收回了没有、别的会话替他答了没有；没有要他看的，是哪一种；说没说出了事。
  * 例句都是现编的，每一条规矩配一句该认的、一句差一点不该认的。
  *   node scripts/closing-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { askIn, askOf, asksToGoOn, forHim, haveOwn, isAbout, isIt, matterOf, mattersIn, quietOf, repliesTo, same, sameAsk, takesBack, troubled } from '../web/src/closing-view.ts';
+import { askIn, askOf, asksToGoOn, forHim, haveOwn, isAbout, isIt, matterOf, mattersIn, quietOf, repliesTo, same, sameAsk, takesBack, troubled } from '../server/src/closing-words.ts';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -272,6 +272,11 @@ test('再怪、再长的句子，也一下就看完有没有现成的回答', ()
   for (const [head, more] of [['', '你回复'], ['请回', '一句'], ['回「', '停'], ['', '两件事'], ['', '等你'], ['', '要你定'], ['', '我建议'], ['', '请你：'], ['', '可以回「停」'], ['1. ', '同意，'], ['', '请你到那台'], ['', '建议：在'], ['要你做的：', '先到二楼'], ['', '要你本人在'], ['', '这一步归你'], ['等你定的：\n', '1. 建议换\n'], ['等你定的：\n1. 换', '\n建议换']]) { can(head + more.repeat(1200)); can(`${(head + more.repeat(20) + '\n').repeat(60)}可以吗？`); }
   for (const more of ['两件，', '等你，', '等你的', '请你', '有两件', '都办了，', '1 件要']) can(`${more.repeat(2000)}：\n1. 换\n2. 拆`);
   assert.ok(performance.now() - began < 2500, `${Math.round(performance.now() - began)} 毫秒`);
+});
+test('一整段不换行的十六万字：照句子拆开看，长一倍只多花一倍的时间', () => {
+  const began = performance.now();
+  for (const more of ['回「好」，', '你看行不行，']) askIn(more.repeat(32_000).slice(0, 160_000), true);
+  assert.ok(performance.now() - began < 2000, `${Math.round(performance.now() - began)} 毫秒`);
 });
 
 console.log('三、以前问过的几件');

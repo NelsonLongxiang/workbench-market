@@ -42,6 +42,8 @@ globalThis.fetch = async (input, init) => {
       return json({ state: 'approved', token: String(scope) === 'session.owner-voice' ? voice : scope.includes('session.model') ? hands : scope.includes('session.files') ? files : delegate, scope });
     }
   }
+  // 队的名单（0.8.49 起），聊天室用；队里互相说的那本账还没有，照不认得的地址答
+  if (url.pathname === '/__dsh_a2a/user/teams' && given === delegate) return json({ ok: true, teams: [{ name: 'synthetic-team', label: '合成队', members: [{ handle: 'dsh/11223344', name: '合成成员', session, harness: 'dsh', joined: true, live: true }, { handle: 'synthetic-window/0123456789abcdef', name: '合成窗口', harness: 'claude-code', joined: true, live: false }] }] });
   // 看用着哪个模型、换一个（0.8.30 起）：只认他亲手办的那一份
   if (url.pathname === '/__dsh_a2a/user/session/model' && given === hands && (body.id ?? url.searchParams.get('id')) === session) {
     const efforts = [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }];

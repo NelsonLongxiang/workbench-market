@@ -138,6 +138,7 @@
                   { "id": "market.authored-pattern.time-limited", "surface": "market", "method": "LOCAL", "path": "time-limit.within", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.deliver-bound", "surface": "market", "method": "LOCAL", "path": "session_owner_says.carry", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.lets-bound", "surface": "market", "method": "LOCAL", "path": "session_lets.closed_at", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.node-sessions.rooms-bound", "surface": "market", "method": "LOCAL", "path": "room_says.session", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
@@ -282,6 +283,7 @@
                   { "id": "market.authored-pattern.time-limited", "surface": "market", "method": "LOCAL", "path": "time-limit.within", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.deliver-bound", "surface": "market", "method": "LOCAL", "path": "session_owner_says.carry", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.lets-bound", "surface": "market", "method": "LOCAL", "path": "session_lets.closed_at", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.node-sessions.rooms-bound", "surface": "market", "method": "LOCAL", "path": "room_says.session", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
@@ -414,6 +416,7 @@
                   { "id": "market.authored-pattern.time-limited", "surface": "market", "method": "LOCAL", "path": "time-limit.within", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.deliver-bound", "surface": "market", "method": "LOCAL", "path": "session_owner_says.carry", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.lets-bound", "surface": "market", "method": "LOCAL", "path": "session_lets.closed_at", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.node-sessions.rooms-bound", "surface": "market", "method": "LOCAL", "path": "room_says.session", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
@@ -559,6 +562,7 @@
                   { "id": "market.authored-pattern.time-limited", "surface": "market", "method": "LOCAL", "path": "time-limit.within", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.deliver-bound", "surface": "market", "method": "LOCAL", "path": "session_owner_says.carry", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.lets-bound", "surface": "market", "method": "LOCAL", "path": "session_lets.closed_at", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.node-sessions.rooms-bound", "surface": "market", "method": "LOCAL", "path": "room_says.session", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
@@ -706,6 +710,7 @@
                   { "id": "market.authored-pattern.time-limited", "surface": "market", "method": "LOCAL", "path": "time-limit.within", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.deliver-bound", "surface": "market", "method": "LOCAL", "path": "session_owner_says.carry", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.lets-bound", "surface": "market", "method": "LOCAL", "path": "session_lets.closed_at", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.node-sessions.rooms-bound", "surface": "market", "method": "LOCAL", "path": "room_says.session", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
@@ -867,6 +872,7 @@
                   { "id": "market.authored-pattern.time-limited", "surface": "market", "method": "LOCAL", "path": "time-limit.within", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.deliver-bound", "surface": "market", "method": "LOCAL", "path": "session_owner_says.carry", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.lets-bound", "surface": "market", "method": "LOCAL", "path": "session_lets.closed_at", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.node-sessions.rooms-bound", "surface": "market", "method": "LOCAL", "path": "room_says.session", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
@@ -1019,6 +1025,7 @@
                   { "id": "market.authored-pattern.time-limited", "surface": "market", "method": "LOCAL", "path": "time-limit.within", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.deliver-bound", "surface": "market", "method": "LOCAL", "path": "session_owner_says.carry", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.lets-bound", "surface": "market", "method": "LOCAL", "path": "session_lets.closed_at", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.node-sessions.rooms-bound", "surface": "market", "method": "LOCAL", "path": "room_says.session", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
@@ -1161,6 +1168,7 @@
                   { "id": "market.authored-pattern.time-limited", "surface": "market", "method": "LOCAL", "path": "time-limit.within", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.deliver-bound", "surface": "market", "method": "LOCAL", "path": "session_owner_says.carry", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.lets-bound", "surface": "market", "method": "LOCAL", "path": "session_lets.closed_at", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.node-sessions.rooms-bound", "surface": "market", "method": "LOCAL", "path": "room_says.session", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
@@ -1294,6 +1302,7 @@
                   { "id": "market.authored-pattern.time-limited", "surface": "market", "method": "LOCAL", "path": "time-limit.within", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.deliver-bound", "surface": "market", "method": "LOCAL", "path": "session_owner_says.carry", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.lets-bound", "surface": "market", "method": "LOCAL", "path": "session_lets.closed_at", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.node-sessions.rooms-bound", "surface": "market", "method": "LOCAL", "path": "room_says.session", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
@@ -1460,6 +1469,7 @@
                   { "id": "market.authored-pattern.time-limited", "surface": "market", "method": "LOCAL", "path": "time-limit.within", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.deliver-bound", "surface": "market", "method": "LOCAL", "path": "session_owner_says.carry", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.lets-bound", "surface": "market", "method": "LOCAL", "path": "session_lets.closed_at", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.node-sessions.rooms-bound", "surface": "market", "method": "LOCAL", "path": "room_says.session", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },
@@ -1618,6 +1628,7 @@
                   { "id": "market.authored-pattern.time-limited", "surface": "market", "method": "LOCAL", "path": "time-limit.within", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.deliver-bound", "surface": "market", "method": "LOCAL", "path": "session_owner_says.carry", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.node-sessions.lets-bound", "surface": "market", "method": "LOCAL", "path": "session_lets.closed_at", "verdict": "pass", "status": null, "reason": null },
+                  { "id": "market.node-sessions.rooms-bound", "surface": "market", "method": "LOCAL", "path": "room_says.session", "verdict": "pass", "status": null, "reason": null },
                   { "id": "market.decision-cards.by-person", "surface": "market", "method": "LOCAL", "path": "a2a_decision_cards.assignee_principal", "verdict": "pass", "status": null, "reason": null }
                 ]
               },

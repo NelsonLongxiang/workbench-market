@@ -11,7 +11,7 @@ export const isStartupProbeRequest = (req: IncomingMessage): boolean => internal
 type Row = { id: string; surface: 'market' | 'control'; method: string; path: string; verdict: 'pass' | 'fail' | 'warn' | 'skip'; status: number | null; reason: string | null };
 type State = { passed: boolean; failed: string[]; at: string | null; rows: Row[] };
 type Target = { port: number; surface: 'market' | 'control' };
-type Options = { market: Server; control?: Server; gatewayOn: boolean; nodeEnv?: string; loginGate?: 'enforce' | 'off'; appDataRead?: 'enforce' | 'warn'; sopRunWrite?: 'enforce' | 'warn'; benchViews?: boolean; portalForward?: () => { ok: boolean; reason: string | null }; portalSessionStrip?: () => { ok: boolean; reason: string | null }; portalFailure?: () => { ok: boolean; reason: string | null }; outbound?: () => Promise<{ ok: boolean; reason: string | null }> ; sessionSeal?: () => { ok: boolean; reason: string | null }; sessionRenewal?: () => { ok: boolean; reason: string | null }; sessionLegacyTtl?: boolean; timeLimit?: () => { ok: boolean; reason: string | null }; sessionDeliver?: () => { ok: boolean; reason: string | null }; sessionLets?: () => { ok: boolean; reason: string | null }; appendOnly?: () => { ok: boolean; reason: string | null; warn?: boolean }; decisionCardsByPerson?: () => { ok: boolean; reason: string | null } };
+type Options = { market: Server; control?: Server; gatewayOn: boolean; nodeEnv?: string; loginGate?: 'enforce' | 'off'; appDataRead?: 'enforce' | 'warn'; sopRunWrite?: 'enforce' | 'warn'; benchViews?: boolean; portalForward?: () => { ok: boolean; reason: string | null }; portalSessionStrip?: () => { ok: boolean; reason: string | null }; portalFailure?: () => { ok: boolean; reason: string | null }; outbound?: () => Promise<{ ok: boolean; reason: string | null }> ; sessionSeal?: () => { ok: boolean; reason: string | null }; sessionRenewal?: () => { ok: boolean; reason: string | null }; sessionLegacyTtl?: boolean; timeLimit?: () => { ok: boolean; reason: string | null }; sessionDeliver?: () => { ok: boolean; reason: string | null }; sessionLets?: () => { ok: boolean; reason: string | null }; rooms?: () => { ok: boolean; reason: string | null }; appendOnly?: () => { ok: boolean; reason: string | null; warn?: boolean }; decisionCardsByPerson?: () => { ok: boolean; reason: string | null } };
 /** Login-gate rows impersonate a remote anonymous browser behind a same-host proxy, so the local-CLI exemption cannot apply. */
 const REMOTE_ANON = { 'x-forwarded-for': '192.0.2.1', accept: 'text/html' };
 /** 别的站的网页，请求体写成纯文本：浏览器不先问（预检）就能发出来的那种 */
@@ -88,7 +88,7 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
     });
   }
 
-  async function execute({ market, control, gatewayOn, nodeEnv, loginGate = 'off', appDataRead = 'enforce', sopRunWrite = 'enforce', benchViews = false, portalForward, portalSessionStrip, portalFailure, outbound, sessionSeal, sessionRenewal, sessionLegacyTtl = false, timeLimit, sessionDeliver, sessionLets, appendOnly, decisionCardsByPerson }: Options): Promise<State> {
+  async function execute({ market, control, gatewayOn, nodeEnv, loginGate = 'off', appDataRead = 'enforce', sopRunWrite = 'enforce', benchViews = false, portalForward, portalSessionStrip, portalFailure, outbound, sessionSeal, sessionRenewal, sessionLegacyTtl = false, timeLimit, sessionDeliver, sessionLets, rooms, appendOnly, decisionCardsByPerson }: Options): Promise<State> {
     const [m, c] = await Promise.all([listener(market), listener(control)]);
     if (c) c.surface = 'control';
     const publicOrigin = marketPublicOrigin();
@@ -424,6 +424,14 @@ export function createStartupSecurityProbe({ timeoutMs = 1500, listenWaitMs = LI
       let g: { ok: boolean; reason: string | null };
       try { g = sessionLets(); } catch { g = { ok: false, reason: 'error' }; }
       const row: Row = { id: 'market.node-sessions.lets-bound', surface: 'market', method: 'LOCAL', path: 'session_lets.closed_at', verdict: g.ok ? 'pass' : 'fail', status: null, reason: g.ok ? null : g.reason };
+      state.rows.push(row);
+      log({ source: 'self-probe', ...row });
+    }
+    // 聊天室（services/rooms.ts）：不是从这间房起头的一轮，收尾进不了房间的记录；没送到的一句，只替说它的那个人、从他当时那个浏览器、半天以内再送。漏一样就拒绝启动
+    if (rooms) {
+      let g: { ok: boolean; reason: string | null };
+      try { g = rooms(); } catch { g = { ok: false, reason: 'error' }; }
+      const row: Row = { id: 'market.node-sessions.rooms-bound', surface: 'market', method: 'LOCAL', path: 'room_says.session', verdict: g.ok ? 'pass' : 'fail', status: null, reason: g.ok ? null : g.reason };
       state.rows.push(row);
       log({ source: 'self-probe', ...row });
     }

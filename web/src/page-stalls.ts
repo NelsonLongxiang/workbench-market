@@ -14,7 +14,7 @@ export type StallReport =
 export const OPEN_MS = 10_000, USE_MS = 300_000, USE_LEAST_MS = 30_000;
 export type Moment = 'shown' | 'lists' | 'settled';
 /** 会说一声的页，各说哪几个时刻（pageShown） */
-const TELLS: ReadonlyMap<string, readonly Moment[]> = new Map([['home', ['shown']], ['sessions', ['shown', 'lists', 'settled']]]);
+const TELLS: ReadonlyMap<string, readonly Moment[]> = new Map([['home', ['shown']], ['sessions', ['shown', 'lists', 'settled']], ['rooms', ['shown']]]);
 
 export function stallMeter({ now, after, drain, send }: {
   now: () => number;
@@ -79,7 +79,7 @@ export function stallMeter({ now, after, drain, send }: {
 
 let tell: ((which: string, what?: Moment) => void) | undefined;
 /** 页面自己说主要内容摆出来了，或者到了另一个时刻。放在 useEffect 里说：那时外壳已经记下换到了哪一页 */
-export const pageShown = (which: 'home' | 'sessions', what?: Moment): void => tell?.(which, what);
+export const pageShown = (which: 'home' | 'sessions' | 'rooms', what?: Moment): void => tell?.(which, what);
 
 /** 在浏览器里接上；返回「换到哪一页」 */
 export function watchStalls(send: (report: StallReport) => void) {

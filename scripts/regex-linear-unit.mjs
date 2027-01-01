@@ -15,7 +15,7 @@ import { OverTime, within } from '../server/src/time-limit.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), N = 24_000, LIMIT = 60;
 const ts = createRequire(new URL('../web/package.json', import.meta.url))('typescript');
-const CANDIDATES = [...' a0Z-_./,:;"\'<>()[]{}=+*?!@#$%&|~`^\\\t\n\r', '中', '，', '。', '\u0000', '\u00a0', 'é', ...'bcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXY123456789'];
+const CANDIDATES = [...' a0Z-_./,:;"\'<>()[]{}=+*?!@#$%&|~`^\\\t\n\r', '中', '，', '。', '「', '“', '：', '\u0000', '\u00a0', 'é', ...'bcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXY123456789'];
 
 /** 拆成节点：one（配一个字）、group（几个分支）、look（断言，不占字）、rep（重复）。够造样本就行 */
 export function parse(src, flags = '') {

@@ -5,10 +5,10 @@
  */
 import { splitElsewhereStale, groupCards, isMine, waitingSince, type AttentionItem } from './attention-view.ts';
 import { leftText } from './choice-view.ts';
-import { mattersIn, type Reply } from './closing-view.ts';
+import { mattersIn, quoteOf, type Reply } from '../../server/src/closing-words.ts';
 import type { Draft } from './cordis-shell/seat-conversation/drafts.ts';
 import type { Talks } from './home-view.ts';
-import { canReply, clockOf, letAsk, letNeed, needsOf, parts, placesOf, quoteOf, stillAsked, talkKey, type Click, type Handled, type Marks, type Need, type NodeList, type Row } from './sessions-view.ts';
+import { canReply, clockOf, letAsk, letNeed, needsOf, parts, placesOf, stillAsked, talkKey, type Click, type Handled, type Marks, type Need, type NodeList, type Row } from './sessions-view.ts';
 
 /** 智能体请他办的一件事（server/src/services/session-drafts.ts 核过长短、看不见的字、去处）。by：几点前；answers：能点的回答，按钮写 label，点了发 text */
 export interface TodoAsk { title: string; advice?: string; why?: string; by?: number; link?: string; steps?: string[]; answers?: { label: string; text: string }[] }

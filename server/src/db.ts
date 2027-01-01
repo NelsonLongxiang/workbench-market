@@ -2768,6 +2768,75 @@ CREATE TABLE IF NOT EXISTS session_lets (
 );
 `);
 
+// 聊天室（services/rooms.ts）。一间房就是一个节点上的一个队，名单只有 A2A-NET 那一份，不存在这里；这三张按节点＋队名认。
+// room_people：房里的人（市场账号）。chief 是负责人，一间房只有一位；没有行的，就是看着它的那位市场属主。
+// room_says：房里说过的话。kind：page 他在房里说的，net 网络上他们互相交的一件，back 那一件的回执，word 插进去以后它接着说的头一句，end 一轮的收尾。
+//   rev 每改一次就变大，页面只要上次以后变过的；re 回的是哪一句，aside 单独聊的（和哪一位）；session、seq、base 是它在哪个会话的记录里、说的时候记录到哪了；
+//   held 还没到它眼前（sending 正在送，step 插进去了，round 排在这一轮后面，click 要有人在那个窗口里点收，lost 那台没连上，no 送不进去、不再自己试），
+//   failed 为什么没送进去、没做完，net_seq 网络那本账上的先后，gone_at 撤回来了，
+//   moved_at 收尾里问他的，他在房间外面都答过了；moved 他在外面点的现成回答，答的是其中哪几件（那几行引的是这一次收尾自己的话；他自己打的字不留）。
+// room_reads：每间房看每个会话看到第几条、手上的一轮是谁起的头（room-rounds.ts 的 Reader）。时间由代码生成（毫秒）。
+db.exec(`
+CREATE TABLE IF NOT EXISTS room_people (
+  node TEXT NOT NULL CHECK (node <> ''),
+  team TEXT NOT NULL CHECK (team <> ''),
+  person TEXT NOT NULL CHECK (person <> ''),
+  role TEXT NOT NULL CHECK (role IN ('chief', 'member')),
+  added_by TEXT NOT NULL CHECK (added_by <> ''),
+  added_at INTEGER NOT NULL,
+  PRIMARY KEY (node, team, person)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_room_people_chief ON room_people (node, team) WHERE role = 'chief';
+CREATE TABLE IF NOT EXISTS room_says (
+  node TEXT NOT NULL CHECK (node <> ''),
+  team TEXT NOT NULL CHECK (team <> ''),
+  id TEXT NOT NULL CHECK (id <> ''),
+  rev INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('page', 'net', 'back', 'word', 'end')),
+  by_kind TEXT NOT NULL CHECK (by_kind IN ('person', 'agent', 'host')),
+  by_id TEXT NOT NULL DEFAULT '',
+  by_name TEXT NOT NULL DEFAULT '',
+  by_harness TEXT NOT NULL DEFAULT '',
+  to_id TEXT NOT NULL DEFAULT '',
+  to_name TEXT NOT NULL DEFAULT '',
+  to_harness TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL,
+  cut INTEGER NOT NULL DEFAULT 0,
+  re TEXT NOT NULL DEFAULT '',
+  aside TEXT NOT NULL DEFAULT '',
+  home TEXT NOT NULL DEFAULT '',
+  session TEXT NOT NULL DEFAULT '',
+  seq INTEGER,
+  base INTEGER,
+  browser TEXT NOT NULL DEFAULT '',
+  tries INTEGER NOT NULL DEFAULT 0,
+  held TEXT NOT NULL DEFAULT '' CHECK (held IN ('', 'sending', 'step', 'round', 'click', 'lost', 'no')),
+  held_at INTEGER,
+  got_at INTEGER,
+  done_at INTEGER,
+  failed TEXT NOT NULL DEFAULT '',
+  net_seq INTEGER,
+  moved TEXT NOT NULL DEFAULT '',
+  moved_at INTEGER,
+  gone_at INTEGER,
+  PRIMARY KEY (node, team, id)
+);
+CREATE INDEX IF NOT EXISTS idx_room_says_rev ON room_says (node, team, rev);
+CREATE INDEX IF NOT EXISTS idx_room_says_at ON room_says (node, team, at);
+CREATE INDEX IF NOT EXISTS idx_room_says_held ON room_says (held, held_at) WHERE held <> '';
+CREATE TABLE IF NOT EXISTS room_reads (
+  node TEXT NOT NULL CHECK (node <> ''),
+  team TEXT NOT NULL CHECK (team <> ''),
+  session TEXT NOT NULL CHECK (session <> ''),
+  seq INTEGER NOT NULL,
+  round TEXT NOT NULL DEFAULT '',
+  still INTEGER,
+  read_at INTEGER NOT NULL,
+  PRIMARY KEY (node, team, session)
+);
+`);
+
 // 会话「帮我盯」代办加轮记录（services/session-watches.ts）：先占名额（pending）再发往节点，
 // 结果不明（unknown）按占用算、不重送；明确拒绝（refused）释放名额但保留留痕。
 // 两个部分唯一索引在库层兜底：同一会话同时至多一条 pending；同一北京时间自然日每个序号（1..3）至多占一次。

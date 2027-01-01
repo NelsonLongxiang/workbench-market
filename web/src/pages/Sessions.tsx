@@ -46,7 +46,7 @@ import { prepareConversation, useConversation } from '../cordis-shell/use-conver
 import type { FileAsked } from '../cordis-shell/conversation-host';
 import { createDesk, keptIn } from '../cordis-shell/seat-conversation/drafts';
 import { nameOf, type Choice } from '../choice-view';
-import { DONE } from '../closing-view';
+import { DONE } from '../../../server/src/closing-words';
 import { hurry, onSent } from '../courier';
 import { buildMachineCards, createMachineHistoryGate, MACHINE_HISTORY_MIN_INTERVAL_MS, type MachineHistoryPoint, type MachineStat } from '../machine-panel-view';
 import { goalBook } from '../goal-book';

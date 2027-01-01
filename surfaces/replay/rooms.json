@@ -1,0 +1,531 @@
+{
+  "domain": "rooms",
+  "what": "聊天室（只给市场属主）。response 由 scripts/route-replay-test.mjs --record 写入，不手改。登录人、节点、队、会话都是合成的；哪些话进得了房间、没送到的怎么再送，在 scripts/rooms-test.mjs。",
+  "routes": ["GET /api/node-sessions/rooms", "GET /api/node-sessions/rooms/says", "POST /api/node-sessions/rooms/says"],
+  "scenarios": [
+    {
+      "name": "owner",
+      "what": "root-admin 持属主授予，alpha 是普通员工；登记了一个合成节点，上面有一个队：一位是节点自己的会话，一位是还没报上来的窗口。",
+      "env": { "MARKET_ALIAS_URLS": "https://market.example", "ADMIN_TOKEN": "replay-synthetic-admin", "MCP_GATEWAY": "on", "WM_SESSION_MODEL_PROVIDERS": "workshop" },
+      "clock": "2030-01-01T00:00:00Z",
+      "fixtures": ["identity-fake", "seat-sessions-fake"],
+      "seed": [
+        {
+          "table": "a2a_peers",
+          "row": { "id": "peer_f6d0", "root_url": "https://seat-session.synthetic.invalid", "zone": "fixture", "name": "合成节点", "status": "active", "key_fingerprint": "sha256:f6d036fb951b9d0ec1598853f5f9583146241eff5aaeb91d355d38f588ab0aad", "public_key": "MCowBQYDK2VwAyEAbjLBl0Hwr4JgYSrpn9E9ijiURyLgiWTdI5c49VKmFTs=", "registered_by": "seed", "registered_at": "2030-01-01T00:00:00Z", "updated_at": "2030-01-01T00:00:00Z" }
+        }
+      ],
+      "steps": [
+        {
+          "id": "pair-start",
+          "compare": "status",
+          "request": { "method": "POST", "path": "/api/teams/seat-session/pair", "json": { "action": "start", "peer_id": "peer_f6d0" } },
+          "save": { "pair_handle": "handle" },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "pair-poll",
+          "compare": "status",
+          "request": { "method": "POST", "path": "/api/teams/seat-session/pair", "json": { "action": "poll", "handle": "{{pair_handle}}" } },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "voice-start",
+          "compare": "status",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/pair",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "use": "voice", "action": "start", "node": "peer_f6d0" }
+          },
+          "save": { "voice_handle": "handle" },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "voice-poll",
+          "compare": "status",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/pair",
+            "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001", "content-type": "application/json" },
+            "json": { "use": "voice", "action": "poll", "handle": "{{voice_handle}}" }
+          },
+          "response": { "status": 200 }
+        },
+        {
+          "id": "agent",
+          "compare": "status",
+          "request": { "method": "POST", "path": "/api/mcp/sessions", "headers": { "x-admin-token": "replay-synthetic-admin", "content-type": "application/json" }, "json": { "name": "replay-drafter", "responsibility": "system" } },
+          "save": { "agent": "token", "agent_id": "id" },
+          "response": { "status": 201 }
+        },
+        {
+          "id": "rooms-anonymous",
+          "route": "GET /api/node-sessions/rooms",
+          "class": "unauthorized",
+          "what": "没登录：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/rooms?node=peer_f6d0", "headers": { "x-forwarded-for": "192.0.2.99" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "rooms-staff",
+          "route": "GET /api/node-sessions/rooms",
+          "class": "unauthorized",
+          "what": "普通员工：403",
+          "request": { "method": "GET", "path": "/api/node-sessions/rooms?node=peer_f6d0", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "115", "etag": "W/\"73-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 403, "code": "node_session_owner_required", "error": "只有市场属主能看各节点的会话" }
+          }
+        },
+        {
+          "id": "rooms-admin-token",
+          "route": "GET /api/node-sessions/rooms",
+          "class": "unauthorized",
+          "what": "管理口令不是属主本人：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/rooms?node=peer_f6d0", "headers": { "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "rooms-agent",
+          "route": "GET /api/node-sessions/rooms",
+          "class": "unauthorized",
+          "what": "智能体看不到房间：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/rooms?node=peer_f6d0", "headers": { "x-forwarded-for": "192.0.2.99", "authorization": "Bearer {{agent}}" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "rooms-bad-node",
+          "route": "GET /api/node-sessions/rooms",
+          "class": "invalid",
+          "what": "节点写法不对：400",
+          "request": { "method": "GET", "path": "/api/node-sessions/rooms?node=%20", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "51", "etag": "W/\"33-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node 写法不对", "code": "node_invalid" }
+          }
+        },
+        {
+          "id": "rooms",
+          "route": "GET /api/node-sessions/rooms",
+          "class": "normal",
+          "what": "这个节点上的几间房：谁在里面、负责人是谁",
+          "request": { "method": "GET", "path": "/api/node-sessions/rooms?node=peer_f6d0", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "426", "etag": "W/\"1aa-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "rooms": [
+                {
+                  "team": "synthetic-team",
+                  "name": "合成队",
+                  "chief": { "kind": "person", "id": "user:root-admin", "name": "Synthetic root-admin" },
+                  "members": [
+                    { "id": "dsh/11223344", "name": "合成成员", "harness": "dsh", "session": "session-11223344-0000-0000-0000-aabbccddeeff", "joined": true, "live": true },
+                    { "id": "synthetic-window/0123456789abcdef", "name": "合成窗口", "harness": "claude-code", "joined": true, "live": false }
+                  ],
+                  "asks": []
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "room-says-anonymous",
+          "route": "GET /api/node-sessions/rooms/says",
+          "class": "unauthorized",
+          "what": "没登录：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/rooms/says?node=peer_f6d0&team=synthetic-team", "headers": { "x-forwarded-for": "192.0.2.99" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "room-says-staff",
+          "route": "GET /api/node-sessions/rooms/says",
+          "class": "unauthorized",
+          "what": "普通员工：403",
+          "request": { "method": "GET", "path": "/api/node-sessions/rooms/says?node=peer_f6d0&team=synthetic-team", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "115", "etag": "W/\"73-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": false, "status": 403, "code": "node_session_owner_required", "error": "只有市场属主能看各节点的会话" }
+          }
+        },
+        {
+          "id": "room-says-agent",
+          "route": "GET /api/node-sessions/rooms/says",
+          "class": "unauthorized",
+          "what": "智能体看不到房里说过的：401",
+          "request": { "method": "GET", "path": "/api/node-sessions/rooms/says?node=peer_f6d0&team=synthetic-team", "headers": { "x-forwarded-for": "192.0.2.99", "authorization": "Bearer {{agent}}" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "node_session_login_required" }
+          }
+        },
+        {
+          "id": "room-says-both",
+          "route": "GET /api/node-sessions/rooms/says",
+          "class": "invalid",
+          "what": "since 和 before 一起给：400",
+          "request": { "method": "GET", "path": "/api/node-sessions/rooms/says?node=peer_f6d0&team=synthetic-team&since=1&before=2", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "67", "etag": "W/\"43-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "since 和 before 只能给一个", "code": "since_invalid" }
+          }
+        },
+        {
+          "id": "room-says-empty",
+          "route": "GET /api/node-sessions/rooms/says",
+          "class": "normal",
+          "what": "还没说过话的一间",
+          "request": { "method": "GET", "path": "/api/node-sessions/rooms/says?node=peer_f6d0&team=synthetic-team", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "39", "etag": "W/\"27-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "ok": true, "rev": 0, "says": [], "asks": [] }
+          }
+        },
+        {
+          "id": "room-say-anonymous",
+          "route": "POST /api/node-sessions/rooms/says",
+          "class": "unauthorized",
+          "what": "没登录：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/rooms/says",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "application/json", "origin": "https://market.example", "host": "market.example" },
+            "json": { "node": "peer_f6d0", "team": "synthetic-team", "action": "say", "to": "dsh/11223344", "text": "合成的一句", "request_id": "replay-room-0001", "own": true }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "room-say-staff",
+          "route": "POST /api/node-sessions/rooms/says",
+          "class": "unauthorized",
+          "what": "普通员工：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/rooms/says",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "application/json", "origin": "https://market.example", "host": "market.example", "cookie": "session_id=fake-internal-alpha-0001" },
+            "json": { "node": "peer_f6d0", "team": "synthetic-team", "action": "say", "to": "dsh/11223344", "text": "合成的一句", "request_id": "replay-room-0001", "own": true }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "content-length": "177", "etag": "W/\"b1-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "需要有效的 X-Admin-Token 或站内管理员登录（口令缺失或无效一律拒绝；网页上点侧栏底部自己的名字，可以输入管理员口令）" }
+          }
+        },
+        {
+          "id": "room-say-not-by-hand",
+          "route": "POST /api/node-sessions/rooms/says",
+          "class": "unauthorized",
+          "what": "拿着属主的登录、没写明是亲手发的：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/rooms/says",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "application/json", "origin": "https://market.example", "host": "market.example", "cookie": "session_id=fake-internal-admin-0001" },
+            "json": { "node": "peer_f6d0", "team": "synthetic-team", "action": "say", "to": "dsh/11223344", "text": "合成的一句", "request_id": "replay-room-0001" }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "101", "etag": "W/\"65-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "在房里说话只认市场属主本人在页面上亲手点", "code": "owner_voice_by_hand" }
+          }
+        },
+        {
+          "id": "room-say-no-page",
+          "route": "POST /api/node-sessions/rooms/says",
+          "class": "unauthorized",
+          "what": "标成本人、却不是从市场页面来的：403",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/rooms/says",
+            "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "application/json", "cookie": "session_id=fake-internal-admin-0001" },
+            "json": { "node": "peer_f6d0", "team": "synthetic-team", "action": "say", "to": "dsh/11223344", "text": "合成的一句", "request_id": "replay-room-0001", "own": true }
+          },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "86", "etag": "W/\"56-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": { "error": "本人的话只能从市场页面上发", "code": "owner_voice_page_required" }
+          }
+        },
+        {
+          "id": "room-say-empty",
+          "route": "POST /api/node-sessions/rooms/says",
+          "class": "invalid",
+          "what": "没写要说的话：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/rooms/says",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "application/json", "origin": "https://market.example", "host": "market.example", "cookie": "session_id=fake-internal-admin-0001" },
+            "json": { "node": "peer_f6d0", "team": "synthetic-team", "action": "say", "to": "dsh/11223344", "text": " ", "request_id": "replay-room-0001", "own": true }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "80", "etag": "W/\"50-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "要说的话须为 1 到 8000 字", "code": "node_session_text_invalid" }
+          }
+        },
+        {
+          "id": "room-say-bad-action",
+          "route": "POST /api/node-sessions/rooms/says",
+          "class": "invalid",
+          "what": "没有的做法：400",
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/rooms/says",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "application/json", "origin": "https://market.example", "host": "market.example", "cookie": "session_id=fake-internal-admin-0001" },
+            "json": { "node": "peer_f6d0", "team": "synthetic-team", "action": "shout", "to": "dsh/11223344", "text": "合成的一句", "request_id": "replay-room-0001", "own": true }
+          },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "53", "etag": "W/\"35-<指纹>\"", "x-powered-by": "Express" },
+            "body": { "error": "未知操作", "code": "room_action_invalid" }
+          }
+        },
+        {
+          "id": "room-say-command",
+          "route": "POST /api/node-sessions/rooms/says",
+          "class": "invalid",
+          "what": "「/goal」不在房里说：409",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] } },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/rooms/says",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "application/json", "origin": "https://market.example", "host": "market.example", "cookie": "session_id=fake-internal-admin-0001" },
+            "json": { "node": "peer_f6d0", "team": "synthetic-team", "action": "say", "to": "dsh/11223344", "text": "/goal resume", "request_id": "replay-room-0001", "own": true }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "126",
+              "etag": "W/\"7e-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": { "ok": false, "status": 409, "code": "room_command", "error": "「/goal」是命令，不在房里说：到它的会话页上发。" }
+          }
+        },
+        {
+          "id": "room-say-gone",
+          "route": "POST /api/node-sessions/rooms/says",
+          "class": "invalid",
+          "what": "房里没有这一位：404",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] } },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/rooms/says",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "application/json", "origin": "https://market.example", "host": "market.example", "cookie": "session_id=fake-internal-admin-0001" },
+            "json": { "node": "peer_f6d0", "team": "synthetic-team", "action": "say", "to": "dsh/00000000", "text": "合成的一句", "request_id": "replay-room-0001", "own": true }
+          },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "110",
+              "etag": "W/\"6e-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": { "ok": false, "status": 404, "code": "room_member_gone", "error": "房里没有这一位了，这句没有送出去" }
+          }
+        },
+        {
+          "id": "room-say-window",
+          "route": "POST /api/node-sessions/rooms/says",
+          "class": "invalid",
+          "what": "还没报上来是哪个会话的：409，一句都没送",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] } },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/rooms/says",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "application/json", "origin": "https://market.example", "host": "market.example", "cookie": "session_id=fake-internal-admin-0001" },
+            "json": { "node": "peer_f6d0", "team": "synthetic-team", "action": "say", "to": "synthetic-window/0123456789abcdef", "text": "合成的一句", "request_id": "replay-room-0001", "own": true }
+          },
+          "response": {
+            "status": 409,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "122",
+              "etag": "W/\"7a-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": { "ok": false, "status": 409, "code": "room_member_unknown", "error": "它还没报上来是哪个会话，这句没有送出去" }
+          }
+        },
+        {
+          "id": "room-say",
+          "route": "POST /api/node-sessions/rooms/says",
+          "class": "normal",
+          "what": "对房里的一位说一句：送到它的会话，记在房里",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] }, "said.at": 60000 },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/rooms/says",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "application/json", "origin": "https://market.example", "host": "market.example", "cookie": "session_id=fake-internal-admin-0001" },
+            "json": { "node": "peer_f6d0", "team": "synthetic-team", "action": "say", "to": "dsh/11223344", "text": "合成的一句", "request_id": "replay-room-0001", "own": true }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "281",
+              "etag": "W/\"119-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": {
+              "ok": true,
+              "said": {
+                "id": "replay-room-0001",
+                "at": 1893456000000,
+                "kind": "page",
+                "by": { "kind": "person", "id": "user:root-admin", "name": "Synthetic root-admin" },
+                "to": { "kind": "agent", "id": "dsh/11223344", "name": "合成成员", "harness": "dsh" },
+                "text": "合成的一句",
+                "trip": { "held": "step" }
+              }
+            }
+          }
+        },
+        {
+          "id": "room-recall",
+          "route": "POST /api/node-sessions/rooms/says",
+          "class": "normal",
+          "what": "已经送进去的撤不回",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] } },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/rooms/says",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "application/json", "origin": "https://market.example", "host": "market.example", "cookie": "session_id=fake-internal-admin-0001" },
+            "json": { "node": "peer_f6d0", "team": "synthetic-team", "action": "recall", "said": "replay-room-0001", "request_id": "replay-room-0002", "own": true }
+          },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "28",
+              "etag": "W/\"1c-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": { "ok": true, "recalled": false }
+          }
+        },
+        {
+          "id": "room-again-unknown",
+          "route": "POST /api/node-sessions/rooms/says",
+          "class": "invalid",
+          "what": "没说过的一句，再送一遍：404",
+          "vary": { "$cookies": { "wm_browser": ["value", "max-age"] } },
+          "request": {
+            "method": "POST",
+            "path": "/api/node-sessions/rooms/says",
+            "raw": true,
+            "headers": { "x-forwarded-for": "192.0.2.99", "content-type": "application/json", "origin": "https://market.example", "host": "market.example", "cookie": "session_id=fake-internal-admin-0001" },
+            "json": { "node": "peer_f6d0", "team": "synthetic-team", "action": "again", "said": "replay-room-none", "request_id": "replay-room-0003" }
+          },
+          "response": {
+            "status": 404,
+            "type": "application/json; charset=utf-8",
+            "headers": {
+              "cache-control": "private, no-store",
+              "content-length": "93",
+              "etag": "W/\"5d-<指纹>\"",
+              "set-cookie": ["wm_browser=<每个实例随机·43>; Max-Age=<约576000分>; Path=/api/node-sessions; Expires=<时间>; HttpOnly; SameSite=Strict"],
+              "x-powered-by": "Express"
+            },
+            "body": { "ok": false, "status": 404, "code": "room_said_unknown", "error": "房里没有你说的这一句" }
+          }
+        },
+        {
+          "id": "room-says",
+          "route": "GET /api/node-sessions/rooms/says",
+          "class": "normal",
+          "what": "房里说过的：谁说的、说给谁、到哪一步了",
+          "vary": { "rev": 60000, "says.0.at": 60000 },
+          "request": { "method": "GET", "path": "/api/node-sessions/rooms/says?node=peer_f6d0&team=synthetic-team", "headers": { "x-forwarded-for": "192.0.2.99", "cookie": "session_id=fake-internal-admin-0001" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "313", "etag": "W/\"139-<指纹>\"", "vary": "Origin", "x-powered-by": "Express" },
+            "body": {
+              "ok": true,
+              "rev": 1893456000000,
+              "says": [
+                {
+                  "id": "replay-room-0001",
+                  "at": 1893456000000,
+                  "kind": "page",
+                  "by": { "kind": "person", "id": "user:root-admin", "name": "Synthetic root-admin" },
+                  "to": { "kind": "agent", "id": "dsh/11223344", "name": "合成成员", "harness": "dsh" },
+                  "text": "合成的一句",
+                  "trip": { "held": "step" }
+                }
+              ],
+              "asks": []
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
