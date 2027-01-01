@@ -239,6 +239,59 @@ try {
   const orphanBig = snapDb.prepare('SELECT COUNT(*) AS n FROM bs_snapshot_rows WHERE snapshot_id NOT IN (SELECT id FROM bs_snapshots)').get().n;
   snapDb.close();
   ok('S9 大集清掉的快照，它的行也跟着清', orphanBig === 0, orphanBig);
+
+  // 写前快照（rollback: true）的名额：作废的先清掉再数，清的只是写前快照；它和别的快照各算各的
+  console.log('写前快照的名额');
+  {
+    db.prepare("INSERT INTO bench_views (slug, title, created_by, created_at) VALUES ('slots', '名额', 'tester', 1)").run(); // 停用、恢复要核台的登记
+    const slots = await benchStore('slots');
+    const cell = (name) => slots.defineDataset({ name, columns: [{ name: 'id', type: 'integer' }, { name: 'v', type: 'integer' }], key: ['id'] }, ctx());
+    const plain = (name, v) => slots.upsert(name, [{ id: 1, v }], ctx()), withPoint = (name, v) => slots.upsert(name, [{ id: 1, v }], ctx({ rollback: true }));
+    const valueOf = async (name) => (await slots.query({ dataset: name, sort: [{ col: 'id' }] })).rows.map((x) => x.v).join();
+    const kinds = async (name) => (await slots.snapshots(name)).map((x) => (x.reason === 'before-write' ? (x.rollback_ready ? '能退' : '作废') : x.reason)).join();
+    const peek = (sql) => { const d = new DatabaseSync(join(DATA, 'bench-stores', 'slots.sqlite'), { readOnly: true }); try { return d.prepare(sql).all(); } finally { d.close(); } };
+    const points = () => peek("SELECT id, dataset FROM bs_snapshots WHERE reason = 'before-write' ORDER BY id");
+    await cell('t1'); await plain('t1', 0);
+    const byHand = await slots.snapshot('t1', ctx());
+    const made = [];
+    for (let v = 1; v <= 6; v++) made.push((await withPoint('t1', v)).snapshot_id);
+    ok('S10 同一个数据集带 rollback 连写六次都写得进：写前快照留着最近一份、退得回去，手工留的那一份还在', await kinds('t1') === '能退,manual' && (await slots.snapshots('t1'))[1].id === byHand.id && await valueOf('t1') === '6', await slots.snapshots('t1'));
+    const gone = await refused(() => slots.restore(made[0], ctx({ note: '退回第一次' })));
+    await slots.restore(made[5], ctx({ note: '退回最近一次' }));
+    ok('S10 退回的是最近一次写之前的样子；更早那几次的号，说得出为什么没有了', await valueOf('t1') === '5' && gone?.code === 'not_found' && /写前快照就作废/.test(gone.message), { v: await valueOf('t1'), gone });
+    for (let i = 0; i < BENCH_LIMITS.snapshots + 1; i++) { await plain('t1', 100 + i); await slots.snapshot('t1', ctx()); }
+    const five = (await slots.snapshots('t1')).filter((x) => x.reason === 'manual').map((x) => x.id);
+    const beyond = await withPoint('t1', 200), kept5 = (await slots.snapshots('t1')).filter((x) => x.reason === 'manual').map((x) => x.id);
+    ok('S11 别的快照留满了 5 份：照样能带 rollback 写，那 5 份一份不少', five.length === BENCH_LIMITS.snapshots && Number.isInteger(beyond.snapshot_id) && JSON.stringify(kept5) === JSON.stringify(five) && await kinds('t1') === '能退' + ',manual'.repeat(5), await slots.snapshots('t1'));
+    await slots.snapshot('t1', ctx());
+    ok('S11 再手工留一份：清掉的是最旧的那份手工快照，还退得回去的写前快照不被挤掉', await kinds('t1') === 'manual,能退' + ',manual'.repeat(4) && !(await slots.snapshots('t1')).some((x) => x.id === five.at(-1)), await slots.snapshots('t1'));
+    await plain('t1', 300);
+    for (let i = 2; i <= 9; i++) { await cell(`t${i}`); await plain(`t${i}`, 0); await withPoint(`t${i}`, 1); }
+    await cell('t10'); await plain('t10', 0);
+    const eight = JSON.stringify(points());
+    const ninth = await refused(() => withPoint('t10', 1));
+    ok('S12 每台 8 个数据集都还退得回去：第九个不收，写明是哪 8 个、怎么腾；整批没写，一份没清', points().length === 8 && ninth?.code === 'limit' && /现在留着的是 t2、t3、t4、t5、t6、t7、t8、t9。/.test(ninth.message) && /去掉 rollback/.test(ninth.message) && await valueOf('t10') === '0' && JSON.stringify(points()) === eight, { ninth, points: points() });
+    const again = await withPoint('t5', 2);
+    ok('S12 满着的时候，已经占着一格的那个照样能再写：换成新的一份，还是 8 份', Number.isInteger(again.snapshot_id) && points().length === 8 && await kinds('t5') === '能退' && await valueOf('t5') === '2', points());
+    await plain('t3', 2);
+    const freed = await withPoint('t10', 1);
+    ok('S12 其中一个再写一次（不带 rollback 也行），就腾出一格', Number.isInteger(freed.snapshot_id) && !points().some((x) => x.dataset === 't3') && await kinds('t10') === '能退', points());
+    for (const i of [2, 4, 5, 6]) await plain(`t${i}`, 9);
+    const half = JSON.stringify(points()), clash = await refused(() => slots.append('t7', [{ id: 2, v: 1 }, { id: 1, v: 1 }], ctx({ rollback: true })));
+    ok('S13 这一批没写成：清掉的、换掉的全回来，原来退得回去的还退得回去', clash?.code === 'conflict' && JSON.stringify(points()) === half && await kinds('t7') === '能退' && await valueOf('t7') === '1', { clash, points: points() });
+    const fenceOf = (name) => slots.datasetFence(name), move = async (name, action) => slots.datasetLifecycle({ expected: await fenceOf(name), operationId: `slots-${name}-${action}`, action, reason: '合成退役', ...ctx() }, captureBenchStorageFence());
+    await move('t8', 'retire'); await move('t8', 'restore');
+    ok('S14 退役再恢复的：写前快照已经作废，恢复了也退不回去', await kinds('t8') === '作废' && (await refused(async () => slots.restore((await slots.snapshots('t8'))[0].id, ctx({ note: '退回' }))))?.code === 'conflict', await slots.snapshots('t8'));
+    await slots.dropDataset('t9', ctx(), 1);
+    await cell('t9'); await plain('t9', 0);
+    await withPoint('t1', 400);
+    ok('S14 再写一批，把作废的都清掉：退役恢复过的、删掉重建的也清；还退得回去的留着', points().map((x) => x.dataset).join() === 't7,t10,t1' && await kinds('t8') === '', points());
+    await slots.dropDataset('t9', ctx(), 1);
+    await slots.dropDataset('t10', ctx(), 1); await withPoint('t1', 500);
+    const bin = (await slots.droppedDatasets()).find((x) => x.name === 't10'); await slots.undropDataset('t10', bin.snapshot_id, ctx());
+    ok('S14 删掉的数据集：写前快照清了，删前那份还在，照样找得回来', !points().some((x) => x.dataset === 't10') && await valueOf('t10') === '1', { points: points(), bin });
+    ok('S14 清掉的写前快照，它的行也跟着清', peek('SELECT COUNT(*) AS n FROM bs_snapshot_rows WHERE snapshot_id NOT IN (SELECT id FROM bs_snapshots)')[0].n === 0);
+  }
   // —— 改列定义 ——
   console.log('改列定义');
   e = await refused(() => s.defineDataset({ name: 'runs', columns: cols.map((c) => (c.name === 'done' ? { ...c, type: 'text' } : c)), key: ['id'] }, ctx()));
@@ -607,7 +660,7 @@ try {
     e = await refused(() => benchStore(slug));
     ok(`I3 台的标识不合规被拒：${JSON.stringify(slug).slice(0, 20)}`, e?.code === 'invalid');
   }
-  ok('I3 数据目录外和上一层没有多出文件', readdirSync(join(DATA, 'bench-stores')).filter((f) => f.endsWith('.sqlite')).sort().join() === 'demo.sqlite,nearly-same.sqlite,other.sqlite,used-before.sqlite' && !existsSync(join(DATA, 'demo.sqlite')));
+  ok('I3 数据目录外和上一层没有多出文件', readdirSync(join(DATA, 'bench-stores')).filter((f) => f.endsWith('.sqlite')).sort().join() === 'demo.sqlite,nearly-same.sqlite,other.sqlite,slots.sqlite,used-before.sqlite' && !existsSync(join(DATA, 'demo.sqlite')));
   ok('I4 问一句有没有，不会把库建出来', benchStoreExists('never') === false && !existsSync(join(DATA, 'bench-stores', 'never.sqlite')));
   const copy = join(DATA, 'demo-backup.sqlite');
   await s.backupTo(copy);
