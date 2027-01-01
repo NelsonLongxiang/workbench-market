@@ -1,6 +1,6 @@
 /**
  * 各台机器上设了哪些定时：一行写什么、晚没晚、是不是刚被停下、怎么排、哪几条要提醒他，都在这里，页面（会话页的「定时」、全景）只管画。
- * 多久跑一次的说法照 DSH 自己「自动化任务」里写的来，同一条在两处读到的是同一句；认不准的写「自定义」，原样的写法放在后面，不猜。
+ * 多久跑一次的说法照 DSH 自己「自动化任务」里写的来，同一条在两处读到的是同一句；智能体自己写的规则，它那边只说「自定义」，这里说得出来的都说出来。认不出来的只写「自定义」，不猜，也不把原样的写法摆给人看。
  * 时刻都按那台自己的钟算（now 是它答的那一刻几点），这个浏览器的钟快了慢了都不算晚。
  */
 import { waited } from './attention-view.ts';
@@ -42,6 +42,19 @@ const field = (text: string, min: number, max: number): number[] | null => {
 };
 const weekdays = (cron: readonly number[]): string => list(runs(cron.map((d) => d || 7).sort((a, b) => a - b))
   .map((run) => (run.length > 2 ? `周${dayName(run[0])}至周${dayName(run.at(-1)!)}` : list(run.map((d) => `周${dayName(d)}`)))));
+/** 几点跑。everyHour、everyMinute：写明了每小时、每分钟都算的。头一样：自己说得清多久一次，前面不用再写「每天」 */
+function clocks(hour: readonly number[], minute: readonly number[], everyHour: boolean, everyMinute: boolean): readonly [boolean, string] {
+  const step = evenly(minute, 0, 59) ?? 0, hours = evenly(hour, 0, 23) ?? 0, sharp = minute.length === 1 && !minute[0], every = everyMinute ? 1 : step > 1 ? step : 0;
+  const span = hour.length > 1 && hour.at(-1)! - hour[0] === hour.length - 1 ? `${two(hour[0])} 至 ${two(hour.at(-1)!)}` : list(hour.map(two));
+  const times = hour.flatMap((h) => minute.map((m) => `${two(h)}:${two(m)}`));
+  return everyHour
+    ? every === 1 ? [true, '每分钟'] : every ? [true, `每 ${every} 分钟`] : sharp ? [true, '每小时'] : [false, `每小时的第 ${list(minute)} 分钟`]
+    : every === 1 ? [false, `${span} 点的每分钟`] : every ? [false, `${span} 点内每 ${every} 分钟`] : sharp && hours > 1 ? [true, `每 ${hours} 小时`]
+      : [false, times.length < 7 ? list(times) : `${span} 点的第 ${list(minute)} 分钟`];
+}
+const monthsText = (month: readonly number[]): string => (month.length % 12 ? `（${list(month.map((m) => `${'一 二 三 四 五 六 七 八 九 十 十一 十二'.split(' ')[m - 1]}月`))}）` : '');
+/** 哪几天、几点，连成一句 */
+const sayDays = (day: string, months: string, [often, time]: readonly [boolean, string]): string => (often && day === '每天' && !months ? time : `${day}${months} ${time}`);
 /** 五格 cron 说成一句话；认不出来的没有 */
 function cronText(expression: string): string | null {
   const parts = expression.trim().split(/\s+/);
@@ -52,34 +65,65 @@ function cronText(expression: string): string | null {
   // 几号和周几都写了：哪一格是 * 开头的，两样都要对上；都不是的，对上一样就跑
   const both = /^\*/.test(parts[2]) || /^\*/.test(parts[4]), onDates = `每月 ${list(date)} 日`;
   const day = (both ? allDates && allDays : allDates || allDays) ? '每天' : allDates ? weekdays(days) : allDays ? onDates : `${onDates}${both ? '且' : '或'}${weekdays(days)}`;
-  const months = month.length === 12 ? '' : `（${list(month.map((m) => `${'一 二 三 四 五 六 七 八 九 十 十一 十二'.split(' ')[m - 1]}月`))}）`;
-  const star = (i: number, all: number[], full: number): boolean => parts[i].startsWith('*') && all.length === full, step = evenly(minute, 0, 59) ?? 0, hours = evenly(hour, 0, 23) ?? 0, sharp = minute.length === 1 && !minute[0];
-  const every = star(0, minute, 60) ? 1 : step > 1 ? step : 0;
-  const span = hour.length > 1 && hour.at(-1)! - hour[0] === hour.length - 1 ? `${two(hour[0])} 至 ${two(hour.at(-1)!)}` : list(hour.map(two));
-  const times = hour.flatMap((h) => minute.map((m) => `${two(h)}:${two(m)}`));
-  /** 自己说得清多久一次的，前面不用再写「每天」 */
-  const [often, time] = star(1, hour, 24)
-    ? every === 1 ? [true, '每分钟'] : every ? [true, `每 ${every} 分钟`] : sharp ? [true, '每小时'] : [false, `每小时的第 ${list(minute)} 分钟`]
-    : every === 1 ? [false, `${span} 点的每分钟`] : every ? [false, `${span} 点内每 ${every} 分钟`] : sharp && hours > 1 ? [true, `每 ${hours} 小时`]
-      : [false, times.length < 7 ? list(times) : `${span} 点的第 ${list(minute)} 分钟`];
-  return often && day === '每天' && !months ? time : `${day}${months} ${time}`;
+  const star = (i: number, all: number[], full: number): boolean => parts[i].startsWith('*') && all.length === full;
+  return sayDays(day, monthsText(month), clocks(hour, minute, star(1, hour, 24), star(0, minute, 60)));
 }
-/** 日历规则：DSH 的表单能选出来的那几种；别的没有 */
+
+const ONCE = '仅一次', OWN = '自定义', CODES = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+/** 第几个：倒着数的只认最后一个 */
+const nthText = (n: number): string | null => (n === -1 ? '最后一个' : n > 0 && n < 6 ? `第 ${n} 个` : null);
+/** 日历规则（DTSTART 一行、RRULE 一行）说成一句话；认不出来的没有。几点几分、周几、几号没写的照头一次那天的；几秒不说 */
 function calendarText(text: string, there: (own: string, zone?: string) => string): string | null {
-  const [, zone = 'UTC', h, m, s] = /^DTSTART(?:;TZID=([^:]+))?:\d{8}T(\d{2})(\d{2})(\d{2})Z?$/m.exec(text) ?? [], by = new Map((lineOf(text) ?? '').split(';').map((x) => x.split('=') as [string, string])), of = by.get('FREQ');
-  if (!h || !of) return null;
-  if (of === 'DAILY' && by.get('COUNT') === '1' && by.size === 2) return ONCE;
-  const only = (...names: string[]): boolean => [...by.keys()].every((k) => k === 'FREQ' || k === 'INTERVAL' || names.includes(k)), n = Number(by.get('INTERVAL') ?? 1), first = by.get('BYSETPOS') ?? '1';
-  if (!Number.isSafeInteger(n) || n < 1 || first !== '1') return null;
-  if ((of === 'MINUTELY' || of === 'HOURLY') && only()) return `每 ${n} ${of === 'HOURLY' ? '小时' : '分钟'}`;
-  const hour = by.get('BYHOUR'), minute = by.get('BYMINUTE'), clock = clockText(`${two(Number(hour ?? h))}:${two(Number(minute ?? m))}:${s}`);
-  if (of === 'DAILY' && s === '00' && only('BYHOUR', 'BYMINUTE', 'BYSETPOS') && (by.size - Number(by.has('INTERVAL')) === 1 || [hour, minute].every((x) => /^\d{1,2}$/.test(x ?? '')))) return there(`${n === 1 ? '每天' : `每 ${n} 天`} ${clock}`, zone);
-  const days = (by.get('BYDAY') ?? '').split(',').map((d) => ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'].indexOf(d) + 1);
-  if (of === 'WEEKLY' && only('BYDAY') && days.every(Boolean)) return there(`${n === 1 ? '每周' : `每 ${n} 周的周`}${list(days.map(dayName))} ${clock}`, zone);
-  const date = by.has('BYSETPOS') && /^(\d{1,2}),-1$/.exec(by.get('BYMONTHDAY') ?? '')?.[1];
-  return of === 'MONTHLY' && only('BYMONTHDAY', 'BYSETPOS') && date ? there(`${n === 1 ? '每月' : `每 ${n} 个月的`} ${date} 日 ${clock}，不足该日则月末`, zone) : null;
+  const start = /^DTSTART(?:;TZID=([^:]+))?:(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})\d{2}Z?$/m.exec(text), line = /^RRULE:(.+)$/m.exec(text)?.[1].trim();
+  if (!start || !line) return null;
+  const [, zone = 'UTC'] = start, [year, month, date, h, m] = start.slice(2).map(Number), by = new Map(line.split(';').map((x) => x.split('=') as [string, string])), of = by.get('FREQ'), n = Number(by.get('INTERVAL') ?? 1);
+  if (!Number.isSafeInteger(n) || n < 1 || [...by.keys()].some((k) => !/^(FREQ|INTERVAL|COUNT|UNTIL|WKST|BY(SECOND|MINUTE|HOUR|DAY|MONTHDAY|MONTH|SETPOS))$/.test(k))) return null;
+  if (by.get('COUNT') === '1') return ONCE;
+  const stops = by.has('COUNT') ? `，共 ${by.get('COUNT')} 次` : by.has('UNTIL') ? untilText(by.get('UNTIL')!, zone) : '';
+  if (stops === null) return null;
+  if (of === 'MINUTELY' || of === 'HOURLY') return [...by.keys()].some((k) => k.startsWith('BY')) ? null : `每 ${n} ${of === 'HOURLY' ? '小时' : '分钟'}${stops}`;
+  const some = (key: string, min: number, max: number, or: readonly number[] = []): readonly number[] | null => {
+    const all = by.get(key)?.split(',');
+    return !all ? or : all.every((x) => /^[+-]?\d{1,2}$/.test(x) && Number(x) >= min && Number(x) <= max) ? [...new Set(all.map(Number))].sort((x, y) => x - y) : null;
+  };
+  const hour = some('BYHOUR', 0, 23, [h]), minute = some('BYMINUTE', 0, 59, [m]), months = some('BYMONTH', 1, 12), dates = some('BYMONTHDAY', -1, 31), pos = some('BYSETPOS', -1, 5);
+  const days = (by.get('BYDAY')?.split(',') ?? []).map((d) => { const [, nth = 0, code = ''] = /^([+-]?\d{1,2})?([A-Z]{2})$/.exec(d) ?? []; return { nth: Number(nth), day: CODES.indexOf(code) + 1 }; });
+  if (!hour || !minute || !months || !dates || !pos || dates.includes(0) || pos.length > 1 || pos[0] === 0 || days.some((d) => !d.day) || (n > 1 && months.length)) return null;
+  const day = dayText(of, n, { days, dates, months, pos: pos[0], once: hour.length * minute.length === 1, year, month, date });
+  return day === null ? null : there(sayDays(day[0], of === 'YEARLY' ? '' : monthsText(months), clocks(hour, minute, hour.length === 24, minute.length === 60)) + day[1], zone) + stops;
 }
-const ONCE = '仅一次', lineOf = (rule: string): string | undefined => /^RRULE:(.+)$/m.exec(rule)?.[1].trim();
+/** 到哪一刻为止：写的是世界时，照这条定时自己的时区说 */
+function untilText(until: string, zone: string): string | null {
+  const at = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})\d{2}Z$/.exec(until)?.slice(1).map(Number);
+  try { return at ? `，到 ${new Date(Date.UTC(at[0], at[1] - 1, at[2], at[3], at[4])).toLocaleString('sv-SE', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' })} 为止` : null; } catch { return null; }
+}
+interface Days { readonly days: readonly { nth: number; day: number }[]; readonly dates: readonly number[]; readonly months: readonly number[]; readonly pos?: number; readonly once: boolean; readonly year: number; readonly month: number; readonly date: number }
+/** 哪几天，和跟在时刻后面的一句。once：一天只跑一次 */
+function dayText(of: string | undefined, n: number, { days, dates, months, pos, once, year, month, date }: Days): readonly [string, string] | null {
+  const plain = days.every((d) => !d.nth), names = (all: readonly { day: number }[]): string => list([...all].sort((x, y) => x.day - y.day).map((d) => dayName(d.day)));
+  // 一个周期里只有一次的，挑第几个都一样
+  const idle = (size: number): boolean => pos === undefined || (size === 1 && once && Math.abs(pos) === 1);
+  if (of === 'DAILY' || of === 'WEEKLY') {
+    const on = days.length || of === 'DAILY' ? days : [{ day: new Date(Date.UTC(year, month - 1, date)).getUTCDay() || 7 }];
+    if (!plain || dates.length || !idle(of === 'DAILY' ? 1 : on.length) || (of === 'DAILY' && n > 1 && on.length)) return null;
+    return [on.length ? `${n === 1 ? '每周' : `每 ${n} 周的周`}${names(on)}` : n === 1 ? '每天' : `每 ${n} 天`, ''];
+  }
+  if (of === 'YEARLY' && !days.length && pos === undefined && n === 1 && !dates.includes(-1) && (months.length || !dates.length)) return [`每年 ${list(months.length ? months : [month])} 月 ${list(dates.length ? dates : [date])} 日`, ''];
+  if (of !== 'MONTHLY') return null;
+  const own = n === 1 ? '每月' : `每 ${n} 个月的`, last = dates.includes(-1), named = dates.filter((d) => d > 0);
+  if (!days.length) {
+    if (last && named.length === 1 && pos === 1 && once) return [`${own} ${named[0]} 日`, '，不足该日则月末'];
+    return pos !== undefined ? null : [[named.length || !last ? `${own} ${list(named.length ? named : [date])} 日` : own, last && '最后一天'].filter(Boolean).join(named.length ? '和' : ''), ''];
+  }
+  if (dates.length) return null;
+  if (plain) {
+    // 这几个周几里的第几个：只说得清一个周几的，和周一至周五一起的
+    const nth = pos !== undefined && once ? nthText(pos) : null, what = days.length === 1 ? `周${dayName(days[0].day)}` : names(days) === '一、二、三、四、五' ? '工作日（周一至周五）' : null;
+    return nth && what ? [`${own}${nth}${what}`, ''] : null;
+  }
+  const each = days.map((d) => { const nth = nthText(d.nth); return nth && `${nth}周${dayName(d.day)}`; });
+  return pos === undefined && each.every(Boolean) ? [`${own}${list(each as string[])}`, ''] : null;
+}
 /** 09:00:00.000 写成 09:00，带秒的留着秒 */
 const clockText = (time: string): string => time.replace(/\.\d+$/, '').replace(/^(\d+:\d+):00$/, '$1');
 /** 多久跑一次，一句话。here：这个浏览器在哪个时区，那条定时不照这个时区走的，写明是哪个 */
@@ -88,10 +132,10 @@ export function ruleText({ kind, seconds = 0, time, zone, days, expression = '' 
   if (kind === 'at' || kind === 'after') return ONCE;
   if (kind === 'daily' && time) return there(`每天 ${clockText(time)}`);
   if (kind === 'weekly' && time && days?.length) return there(`每周${list(days.map(dayName))} ${clockText(time)}`);
-  if (kind === 'cron') return there(cronText(expression) ?? `自定义 · ${expression}`);
+  if (kind === 'cron') { const own = cronText(expression); return own === null ? OWN : there(own); }
   const unit = ([[86_400, '天'], [3_600, '小时'], [60, '分钟'], [1, '秒']] as const).find(([n]) => seconds % n === 0);
   if (kind === 'every' && seconds && unit) return `每 ${seconds / unit[0]} ${unit[1]}`;
-  return calendarText(expression, there) ?? ['自定义', lineOf(expression)].filter(Boolean).join(' · ');
+  return calendarText(expression, there) ?? OWN;
 }
 
 /** 该跑没跑，晚了多久：过了 15 分钟、也过了它自己的一个周期（一天以上的照一天）才算。正在跑的、送不进去的不算在这里 */

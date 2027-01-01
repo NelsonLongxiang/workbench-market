@@ -43,11 +43,29 @@ await test('日历规则：表单选得出来的那几种', () => {
   calendar([['FREQ=DAILY', '每天 01:30（UTC）']], 'DTSTART:20260501T013000Z');
   calendar([['FREQ=DAILY;COUNT=1', '仅一次'], ['FREQ=HOURLY;INTERVAL=2', '每 2 小时']], 'DTSTART;TZID=America/New_York:20260501T013000');
 });
-await test('认不准的写「自定义」，后面跟着原样的写法，不猜', () => {
-  cron([['0 9 L * *', '自定义 · 0 9 L * *'], ['0 9 * *', '自定义 · 0 9 * *'], ['0 9 * * 1 2027', '自定义 · 0 9 * * 1 2027'], ['0 24 * * *', '自定义 · 0 24 * * *'], ['*/0 * * * *', '自定义 · */0 * * * *'], ['0 9 * * MON', '自定义 · 0 9 * * MON'], ['9-5 * * * *', '自定义 · 9-5 * * * *']]);
-  calendar([['FREQ=DAILY;COUNT=4', '自定义 · FREQ=DAILY;COUNT=4'], ['FREQ=DAILY;BYHOUR=8', '自定义 · FREQ=DAILY;BYHOUR=8'], ['FREQ=DAILY;BYHOUR=8;BYMINUTE=5;BYSETPOS=2', '自定义 · FREQ=DAILY;BYHOUR=8;BYMINUTE=5;BYSETPOS=2'], ['FREQ=WEEKLY;BYDAY=1MO', '自定义 · FREQ=WEEKLY;BYDAY=1MO'], ['FREQ=YEARLY', '自定义 · FREQ=YEARLY']]);
-  calendar([['FREQ=DAILY', '自定义 · FREQ=DAILY']], 'DTSTART;TZID=Asia/Shanghai:20260501T090020');
-  says([[{ kind: 'moon' }, '自定义'], [{ kind: 'every' }, '自定义'], [{ kind: 'weekly', time: '09:00:00.000', days: [] }, '自定义'], [{ kind: 'rrule', expression: '看不懂的' }, '自定义']]);
+await test('日历规则：智能体自己写的，那边的表单选不出来，这里照样说得出来', () => {
+  calendar([['FREQ=DAILY;BYHOUR=10,17;BYMINUTE=0', '每天 10:00、17:00'], ['FREQ=DAILY;BYMINUTE=0;BYHOUR=17,9,10', '每天 09:00、10:00、17:00'], ['FREQ=DAILY;BYHOUR=8', '每天 08:00'], ['FREQ=DAILY;BYHOUR=9,10,11,12,13,14,15,16,17,18;BYMINUTE=0,30', '每天 09 至 18 点内每 30 分钟'],
+    [`FREQ=DAILY;BYHOUR=${[...Array(24).keys()]};BYMINUTE=0`, '每小时'], ['FREQ=DAILY;BYHOUR=0,2,4,6,8,10,12,14,16,18,20,22;BYMINUTE=0', '每 2 小时'], ['FREQ=DAILY;INTERVAL=2;BYHOUR=9,21;BYMINUTE=30;BYSECOND=0', '每 2 天 09:30、21:30'], ['FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1', '每周一、二、三、四、五 09:00'], ['FREQ=DAILY;BYMONTH=1,4', '每天（一月、四月） 09:00'],
+    ['FREQ=WEEKLY', '每周五 09:00'], ['FREQ=WEEKLY;BYDAY=TH,MO;BYHOUR=9,15;BYMINUTE=0', '每周一、四 09:00、15:00'], ['FREQ=MONTHLY', '每月 1 日 09:00'], ['FREQ=MONTHLY;BYMONTHDAY=15,1', '每月 1、15 日 09:00'], ['FREQ=MONTHLY;BYMONTHDAY=-1;BYHOUR=18;BYMINUTE=0', '每月最后一天 18:00'], ['FREQ=MONTHLY;BYMONTHDAY=15,-1', '每月 15 日和最后一天 09:00'],
+    ['FREQ=MONTHLY;BYDAY=1MO,-1FR', '每月第 1 个周一、最后一个周五 09:00'], ['FREQ=MONTHLY;BYDAY=MO;BYSETPOS=2', '每月第 2 个周一 09:00'], ['FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1', '每月最后一个工作日（周一至周五） 09:00'], ['FREQ=YEARLY', '每年 5 月 1 日 09:00'], ['FREQ=YEARLY;BYMONTH=1,7;BYMONTHDAY=5', '每年 1、7 月 5 日 09:00']]);
+  calendar([['FREQ=WEEKLY', '每周日 09:00']], 'DTSTART;TZID=Asia/Shanghai:20260503T090000');
+  // 几秒不说
+  calendar([['FREQ=DAILY', '每天 09:00']], 'DTSTART;TZID=Asia/Shanghai:20260501T090020');
+});
+await test('日历规则：有个头的，写明共几次，或者到哪一刻；那一刻照它自己的时区说', () => {
+  calendar([['FREQ=DAILY;COUNT=4', '每天 09:00，共 4 次'], ['FREQ=MINUTELY;INTERVAL=5;COUNT=3', '每 5 分钟，共 3 次'], ['FREQ=WEEKLY;BYDAY=MO;COUNT=1', '仅一次'], ['FREQ=DAILY;BYHOUR=10,17;BYMINUTE=0;UNTIL=20260630T160000Z', '每天 10:00、17:00，到 2026-07-01 00:00 为止']]);
+  calendar([['FREQ=DAILY;UNTIL=20260630T160000Z', '每天 09:00（America/New_York），到 2026-06-30 12:00 为止']], 'DTSTART;TZID=America/New_York:20260501T090000');
+});
+await test('认不出来的只写「自定义」：不猜，也不把原样的写法摆给人看', () => {
+  const own = (all) => all.map((x) => [x, '自定义']);
+  cron(own(['0 9 L * *', '0 9 * *', '0 9 * * 1 2027', '0 24 * * *', '*/0 * * * *', '0 9 * * MON', '9-5 * * * *']));
+  cron(own(['0 9 L * *']), 'UTC');
+  // 一个月里挑的、一年里数第几周的、倒着数第几天的、对不上数的：说不准的都不说
+  calendar(own(['FREQ=DAILY;BYHOUR=8,9;BYMINUTE=5;BYSETPOS=2', 'FREQ=DAILY;BYHOUR=8;BYMINUTE=5;BYSETPOS=2', 'FREQ=DAILY;INTERVAL=2;BYDAY=MO', 'FREQ=DAILY;INTERVAL=2;BYMONTH=1', 'FREQ=WEEKLY;BYDAY=1MO', 'FREQ=WEEKLY;BYDAY=MO,WE;BYSETPOS=1', 'FREQ=WEEKLY;BYDAY=周一',
+    'FREQ=MONTHLY;BYDAY=MO', 'FREQ=MONTHLY;BYDAY=MO,WE;BYSETPOS=1', 'FREQ=MONTHLY;BYDAY=MO;BYSETPOS=1;BYHOUR=9,10', 'FREQ=MONTHLY;BYDAY=1MO;BYMONTHDAY=3', 'FREQ=MONTHLY;BYDAY=-2FR', 'FREQ=MONTHLY;BYMONTHDAY=-2', 'FREQ=MONTHLY;BYMONTHDAY=5,-1;BYSETPOS=1;BYHOUR=9,10', 'FREQ=MONTHLY;BYMONTHDAY=1,2;BYSETPOS=1', 'FREQ=MONTHLY;BYMONTHDAY=0',
+    'FREQ=YEARLY;BYWEEKNO=3', 'FREQ=YEARLY;BYMONTHDAY=5', 'FREQ=YEARLY;INTERVAL=2', 'FREQ=YEARLY;BYDAY=1MO', 'FREQ=HOURLY;BYMINUTE=5', 'FREQ=DAILY;BYHOUR=24', 'FREQ=DAILY;BYHOUR=', 'FREQ=DAILY;INTERVAL=0', 'FREQ=DAILY;UNTIL=20260630', 'FREQ=SECONDLY', 'INTERVAL=2']));
+  calendar(own(['FREQ=DAILY;UNTIL=20260630T160000Z']), 'DTSTART;TZID=Nowhere/Land:20260501T090000');
+  says([[{ kind: 'moon' }, '自定义'], [{ kind: 'every' }, '自定义'], [{ kind: 'weekly', time: '09:00:00.000', days: [] }, '自定义'], [{ kind: 'rrule', expression: '看不懂的' }, '自定义'], [{ kind: 'rrule', expression: 'RRULE:FREQ=DAILY' }, '自定义'], [{ kind: 'cron' }, '自定义']]);
 });
 
 console.log('二、晚没晚、停没停、送不送得到');
