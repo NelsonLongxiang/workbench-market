@@ -48,13 +48,19 @@ function blockOf(raw: unknown, chars: number, sized: boolean): JsonObject | null
   return id && name ? { type, id, name, arguments: text, ...cut } : null;
 }
 
-function eventOf(raw: JsonObject, chars: number, sized: boolean): JsonObject | null {
+/** 人在窗口里打给程序的命令：/model、!ls，点名叫的技能也算。不是对会话说的话，既没在问它，也没在答它：来历改写成 command。A2A-NET 0.8.49 起照打的样子给，
+ *  写着 command 这个记号（更早的带着程序的标记）；宿主和那台的上报程序只换了一处的没有记号，照开头认，只认 Claude Code 的窗口：一开头是路径（/home/甲.md）、中文的，是话 */
+const COMMAND = /^(?:\/[\w:.-]+(?:\s|$)|!\s*[\w.~/-])/;
+
+/** typed：这是 Claude Code 的窗口，没写记号的也可能是命令 */
+function eventOf(raw: JsonObject, chars: number, sized: boolean, typed: boolean): JsonObject | null {
   const data = object(raw.data) ? raw.data : {}, message = object(data.message) ? data.message : {};
   const content = raw.type === 'user/message' ? data.content : message.content;
   const blocks = Array.isArray(content) && content.length <= MAX_BLOCKS ? content.map((block) => blockOf(block, chars, sized)) : [null];
   const call = raw.type === 'tool/result' ? label(message.toolCallId, 300) : undefined;
   if (call === null || blocks.includes(null)) return null;
-  const source = raw.type === 'user/message' && object(data.source) ? data.source : {}, from = label(source.kind, 64), speaker = speakerOf(source.speaker);
+  const source = raw.type === 'user/message' && object(data.source) ? data.source : {}, kind = label(source.kind, 64), speaker = speakerOf(source.speaker);
+  const from = kind === 'user' && (source.command === true || (typed && blocks.length === 1 && COMMAND.test(String(blocks[0]!.text ?? '')))) ? 'command' : kind;
   // 替他说的，宿主在前面多写了一段（谁替他说的、哪些事还要他本人点头）：正文只留原话
   if (speaker?.via !== undefined && blocks.length > 1 && blocks[0]!.type === 'text') speaker.note = String(blocks.shift()!.text).trim();
   return {
@@ -156,8 +162,9 @@ function goalOf(raw: unknown): JsonObject | undefined {
 
 /** said：只要两边说的话。节点该照办，多给了也不交出去：看得到席位会话的不止属主。
  *  steps：节点只给说的话时，会写上每一句后面又调了几个工具；这个数、它此刻在不在干活、目标写着什么、还在排着的几句，也只给属主。
- *  files：它交出来的文件也给，没给全的字写明一共多长，只给属主本人的会话页 */
-export function sessionPage(answer: JsonObject, { before, chars = 500, skip }: PageAsked, { said = false, steps = false, files = false } = {}): UserResult<JsonObject> {
+ *  files：它交出来的文件也给，没给全的字写明一共多长，只给属主本人的会话页
+ *  typed：是 Claude Code 的窗口，打在里面的命令另算 */
+export function sessionPage(answer: JsonObject, { before, chars = 500, skip }: PageAsked, { said = false, steps = false, files = false, typed = false } = {}): UserResult<JsonObject> {
   const refused = fail(502, 'seat_session_node_response', '节点返回了无效会话页');
   const old = 'entries' in answer, page = old ? older(answer, before) : answer;
   if (!Array.isArray(page.events) || page.events.length > MAX_EVENTS) return refused;
@@ -173,7 +180,7 @@ export function sessionPage(answer: JsonObject, { before, chars = 500, skip }: P
     }
     // 往后的节点多给出来的种类，这里还不认识：跳过它，不因为它打不开整个会话
     if (!TYPES.has(raw.type)) continue;
-    const event = eventOf(raw, chars, files || skip !== undefined);
+    const event = eventOf(raw, chars, files || skip !== undefined, typed);
     if (!event) return refused;
     if (said) {
       if (event.type === 'tool/result') continue;

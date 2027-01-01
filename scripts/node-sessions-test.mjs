@@ -733,6 +733,23 @@ try {
     assert.deepEqual(by.map((e) => [e.speaker, e.content.map((b) => b.text)]), [[{ kind: 'owner', name: '合成属主', via: '合成代办', note }, [asked]], [{ kind: 'owner', name: '合成属主', via: '', note }, [asked]], [{ kind: 'owner', name: '合成属主', via: '' }, [asked]], [{ kind: 'owner', name: '合成属主' }, [lead.text, asked]]]);
     one.page = PAGE;
   });
+  await check('打给 Claude Code 程序的命令另算一种，不当成他对会话说的话；以路径、中文开头的是话；别家的窗口、节点自己的会话、不是人打的，一样都不改', async () => {
+    const put = (...rows) => { one.page = { events: rows.map(([content, source], seq) => ({ type: 'user/message', seq, data: { source: { kind: 'user', ...source }, content: [content].flat().map((c) => (typeof c === 'string' ? words(c) : c)) } })) }; };
+    const from = async (id = other) => (await srv.call('GET', at('peer_01', id), owner)).json.events.map((e) => e.from);
+    const commands = ['/model', '/compact 只留结论', '/pack:a-b.c 甲\n乙', '/goal\n把三层货架对一遍', '!ls 甲 乙', '! ./run.sh', '!~/x'], talk = ['/合成目录/甲.md 看一下', '/home/甲.md 看一下', '/home/', '/', '/ 开头的', '/清点 甲', '!重要：先停', '！ls', '看 /model', '1/2 做完了', ''];
+    put(...[...commands, ...talk].map((text) => [text]));
+    assert.deepEqual(await from(), [...commands.map(() => 'command'), ...talk.map(() => 'user')]);
+    for (const id of [session, 'codex:abc', 'antigravity:abc']) assert.deepEqual(new Set(await from(id)), new Set(['user']), id);
+    put(['/model', { kind: 'host' }], ['/model', { kind: 'peer' }], ['/model', { kind: undefined }], [['/model', { type: 'image' }]], [['/model', '第二段']]);
+    assert.deepEqual(await from(), ['host', 'peer', undefined, 'user', 'user']);
+    // 写着记号的照记号，哪一家的窗口都算，照开头认不出的也算；记号只认 true，别的来历带着也不算
+    put(['/清点 甲', { command: true }], ['/合成目录/甲.md', { command: true }], [['!ls', '第二段'], { command: true }], ['/model', { command: 'true' }], ['/model', { command: 1 }], ['/model', { kind: 'host', command: true }], ['/model', { kind: 'peer', command: true }]);
+    assert.deepEqual(await from('codex:abc'), ['command', 'command', 'command', 'user', 'user', 'host', 'peer']);
+    // 从网页设目标，也是打一条命令进去：写着是谁发的，照给
+    put(['/goal 把三层货架对一遍', { speaker: { kind: 'owner', name: '合成属主' } }]);
+    assert.deepEqual((await srv.call('GET', at('peer_01', other), owner)).json.events.map((e) => [e.from, e.speaker, e.content[0].text]), [['command', { kind: 'owner', name: '合成属主' }, '/goal 把三层货架对一遍']]);
+    one.page = PAGE;
+  });
 
   // —— 别的电脑上开着的窗口：他亲手说的，打进那个窗口 ——
   const CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36', into = (over = {}, action = 'queue') => mine({ session: other, ...over }, action);
@@ -1632,6 +1649,8 @@ try {
     assert.deepEqual(whole.json.messages.slice(1), [{ seq: 1500, at: '2026-09-21T14:13:21.000Z', by: 'session', text: said, calls: [{ tool: 'bash', input: '{"command":"ls"}' }] }, { seq: 4_000_000_000, by: 'tool', text: '长'.repeat(30), failed: true, cut: true }]);
     for (const [got2, name] of [[got, '说的话'], [whole, '过程']]) assert(!got2.text.includes('合成想法') && !got2.text.includes(one.token), name);
     assert.equal((await read({ session: other })).status, 200, '别的机器报来的，看得了就读得了');
+    one.page = { events: [{ type: 'user/message', seq: 7, data: { source: { kind: 'user' }, content: [words('/model')] } }] };
+    assert.deepEqual((await read({ session: other })).json.messages, [{ seq: 7, by: 'command', text: '/model' }], '人打给程序的命令，不写成人在对它说话'); one.page = PAGE;
     const key = 'Zx9'.repeat(8), plainWords = '密码已经换好，令牌在保险库里；token 用完了三千个，接口 https://a.invalid/x?page=2，口令：见纸条', hide = [`dshod_${key}`, `ghp_${key}`, `github_pat_${key}`, `sk-${key}`, `Bearer ${key}`, ['eyJhbGciOi' + 'JIUzI1NiJ9', 'eyJzdWIi' + 'OiIxMjM0NSJ9', key].join('.'), `-----BEGIN ${'PRIVATE'} KEY-----\n${key}\n-----END ${'PRIVATE'} KEY-----`];
     one.page = { events: [...hide.map((s, seq) => ({ type: 'assistant/message', seq, data: { message: { role: 'assistant', content: [words(`前面 ${s} 后面`)] } } })), ...[`密码：${key}`, `"password": "${key}"`, `API_KEY=${key}`].map((s, i) => ({ type: 'user/message', seq: 20 + i, data: { source: { kind: 'a2a-owner-proxy' }, content: [words(s)] } })), { type: 'user/message', seq: 30, data: { source: { kind: 'user', speaker: { kind: 'owner', id: 'x', name: '合成属主' } }, content: [words(plainWords)] } }, { type: 'assistant/message', seq: 31, data: { message: { role: 'assistant', content: [{ type: 'tool-call', id: 'c', name: 'bash', arguments: `{"command":"curl -H 'authorization: Bearer ${key}'"}` }] } } }] };
     const masked = await read({ limit: 50 }), texts = masked.json.messages.map((m) => m.text), call = (await read({ limit: 50, steps: true })).json.messages.at(-1);
@@ -1941,10 +1960,12 @@ try {
     one.picks = { ...KINDS, made: { current: undefined } }; assert.deepEqual(told(await swapAway()), [502, 'node_session_node_response'], '没说现在是哪个，不当成换成了');
   });
   await check('窗口没换成的照实说：为什么、要对的短码原样给，多带的不给；不让这个浏览器来的、要他先去点的，都不当成那一份委托没了', async () => {
-    for (const [status, code, more] of [[409, 'window', { why: 'dialog' }], [409, 'window', { why: 'draft' }], [409, 'browser-asks', { confirm: 'KQXD' }], [409, 'browser-refused', {}], [409, 'model-unavailable', {}], [400, 'effort', {}], [503, 'model-unconfirmed', {}], [504, 'machine-silent', {}], [409, 'ambiguous-session', {}]]) {
+    for (const [status, code, more] of [[409, 'window', { why: 'dialog' }], [409, 'window', { why: 'draft' }], [409, 'browser-asks', { confirm: 'KQXD' }], [409, 'browser-refused', {}], [409, 'model-unavailable', {}], [400, 'effort', {}], [503, 'model-unconfirmed', {}], [504, 'machine-silent', {}], [409, 'ambiguous-session', {}], [409, 'no-model', { why: 'no-entry' }], [409, 'no-model', { why: 'older' }]]) {
       one.picks = [status, { ok: false, code, error: '合成报错', ...more, secret: '不该交出去' }]; const before = one.requests.length, { json } = await swapAway();
       assert.deepEqual([json.code, json.why, json.confirm, 'secret' in json, askedModel(before).length, await voiceOn()], [code, more.why, more.confirm, false, 1, true], code);
     }
+    one.picks = [409, { ok: false, code: 'no-model', error: '合成报错', why: 'no-entry' }]; assert.deepEqual([told(await lookAt(AWAY)), (await lookAt(AWAY)).json.why], [[409, 'no-model'], 'no-entry'], '看有哪些的时候也一样');
+    for (const why of ['else', 7, ['older'], undefined]) { one.picks = [409, { ok: false, code: 'no-model', error: '合成报错', why }]; assert.equal((await swapAway()).json.why, undefined, '没见过的原因不往外递'); }
     one.picks = KINDS;
   });
   await check('0.8.48 以前的那台不许拿本人的话那一份来换窗口的模型：看和换都写明那台还没升级；那一份还好好的，他接着说话照样送到', async () => {

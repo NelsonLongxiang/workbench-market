@@ -41,6 +41,8 @@ const PUMP = { provider: 'workshop', id: 'pump-3', name: 'Pump 3', efforts: [LOW
 const THERE = { provider: 'annex', id: 'pump-3', name: 'Annex pump', efforts: [] };
 const USES = { provider: 'workshop', model: 'pump-3', effort: 'low' };
 
+const HERE = '现在就要换：去它自己的窗口里打 /model，模型和思考等级都在那里选。', OLDER = `要等那台电脑升级，才能从这里换。${HERE}`, NO_ENTRY = `现在还不能从这里换。${HERE}`;
+
 console.log('一、有哪些、换成哪一个');
 await test('读有哪些：按节点和会话问；读不到的照代号写，服务端给了中文的照原话，其余的写那台没应答', async () => {
   start([200, { ok: true, current: USES, models: [PUMP] }]);
@@ -54,6 +56,8 @@ await test('读有哪些：按节点和会话问；读不到的照代号写，�
   assert.equal(await said(no(502, 'whatever')), '那台没应答，稍后再试。');
   assert.equal(await said([200, { ok: true }]), '那台没应答，稍后再试。', '没有清单的不算读到');
   assert.equal(await said(no(401, 'node_session_login_required')), '登录过期了，重新登录后再看。');
+  const unable = async (why) => { start([409, { ok: false, code: 'no-model', error: 'synthetic', why }]); return (await readModels('peer_a', '1', live())).text; };
+  assert.deepEqual([await unable('older'), await unable('no-entry'), await unable()], [OLDER, NO_ENTRY, NO_ENTRY], '清单上还写着能换，点开才知道不能的：照那台说的写为什么、去哪换');
 });
 const HAND = { own: true, time_zone: 'Asia/Shanghai' }, MADE = { current: { ...USES, effort: 'high' }, was: USES, from: { effort: 'turn' } }, DONE = [200, { ok: true, ...MADE }];
 const change = async (turns, to = { provider: 'workshop', model: 'pump-3', effort: 'high' }, waits = undefined) => { let over; void changeModel('peer_a', 's1', to, HAND, live(), waits).then((r) => { over = r; }); for (let i = 0; i < turns && !over; i++) await later(3_000); await settle(); return over; };
@@ -80,6 +84,7 @@ await test('明说了没换的，只送一次，写为什么', async () => {
     ['那台现在用不了这个模型。', '这个模型没有这一档。', '没叫醒它，多半是那台内存不够，过一会儿再点。', '它已经归档了，换不了。', '它没接进网络，要到那台的 DSH 里换。', '那台没换成，原因记在它的日志里。', '那台上找不到这个会话了。'].map((x) => `模型没有换：${x}`));
   assert.equal(await said(403, 'session_model_provider', '这里不能换成这一家的模型。'), '模型没有换：这里不能换成这一家的模型。');
   assert.equal(await said(409, 'something-new'), '模型没有换：那台没有接，稍后再点。');
+  start([409, { ok: false, code: 'no-model', error: 'synthetic', why: 'older' }]); assert.equal((await change(1)).text, `模型没有换：${OLDER}`);
   start(no(409, 'model-unavailable')); assert.equal('unsure' in await change(0), false, '明说了的，不写成说不准');
   start([200, { ok: true }]); assert.equal((await change(0)).ok, false, '答了好，却没说现在是哪个，不算换成了');
 });
@@ -114,11 +119,13 @@ await test('点之前写明几时起算、还动到什么、多花多少：节�
   assert.deepEqual([afterText(true, []), afterText(true, ['new']), afterText(true, ['open']), afterText(true, ['open', 'new']), afterText(true)], [`只换这一个会话。${COST}`, `换了以后，这台电脑以后新开的会话也用它。${COST}`,
     `换了以后，这台电脑上别的开着的会话也跟着换。${COST}`, `换了以后，这台电脑以后新开的会话也用它，这台电脑上别的开着的会话也跟着换。${COST}`, COST]);
 });
-await test('换好了写什么：闲着的，现在就用；它在忙的，模型从下一步、思考等级从下一轮，只写真换了的那一样；节点自己的会话照旧', () => {
+await test('换好了写什么：闲着的，现在就用；它在忙的，模型从下一步、思考等级最晚从下一轮，只写真换了的那一样；节点自己的会话照旧', () => {
   const was = { provider: 'cc', model: 'opus', name: 'Opus 9.1', effort: 'low' }, both = { model: 'next', effort: 'turn' }, text = (current, from, before = was) => changedText({ current: { ...was, ...current }, was: before, from }, [], true);
   assert.deepEqual([text({ effort: 'high' }), text({ model: 'fable', name: 'Fable 9.0' })], ['换好了，现在用 Opus 9.1 · high。', '换好了，现在用 Fable 9.0 · low。']);
-  assert.deepEqual([text({ model: 'fable', name: 'Fable 9.0', effort: 'high' }, both), text({ model: 'fable', name: 'Fable 9.0' }, both), text({ effort: 'high' }, both), text({}, both)], ['换好了，换成 Fable 9.0 · high：模型从它的下一步起，思考等级从下一轮起，用新的。',
-    '换好了，换成 Fable 9.0 · low：从它的下一步起用新的。', '换好了，换成 Opus 9.1 · high：从它的下一轮起用新的。', '换好了，现在用 Opus 9.1 · low。']);
+  assert.deepEqual([text({ model: 'fable', name: 'Fable 9.0', effort: 'high' }, both), text({ model: 'fable', name: 'Fable 9.0' }, both), text({ effort: 'high' }, both), text({}, both)], ['换好了，换成 Fable 9.0 · high：模型从它的下一步起，思考等级最晚从下一轮起，用新的。',
+    '换好了，换成 Fable 9.0 · low：从它的下一步起用新的。', '换好了，换成 Opus 9.1 · high：最晚从它的下一轮起用新的。', '换好了，现在用 Opus 9.1 · low。']);
+  const kinds = [{ provider: 'cc', id: 'fable', name: 'Fable', efforts: [LOW, HIGH], defaultEffort: 'low' }], bare = { provider: 'cc', model: 'fable', name: 'Fable 9.0' };
+  assert.deepEqual([changedText({ current: bare, was }, kinds, true), changedText({ current: bare, was }, kinds, false)], ['换好了，现在用 Fable 9.0。', '换好了，现在用 Fable 9.0 · Low。从它下一次请求起生效，这台以后新开的会话也用它。'], '窗口没说在用哪一档的，不替它写成默认那一档');
   assert.equal(changedText({ current: USES, was: USES, from: both }, [PUMP], false), '换好了，现在用 Pump 3 · Low。从它下一次请求起生效，这台以后新开的会话也用它。');
 });
 await test('交给官方组件的目录：一家一组，不能选档的不给档；现在用的不在里面，单独添上；没选过的不替它说是哪个', () => {
@@ -135,6 +142,9 @@ await test('交给官方组件的目录：一家一组，不能选档的不给�
   const its = (more) => named({ provider: 'claude-code', model: 'opus', ...more }), plain = [['Claude Code', 'Opus', 'Fable']];
   assert.deepEqual([its({ name: 'Opus 9.1' }), its({ name: '9.1 trial' }), its({ name: 'Opus' }), its({})], [[['Claude Code', 'Opus 9.1', 'Fable']], [['Claude Code', 'Opus（9.1 trial）', 'Fable']], plain, plain]);
   assert.deepEqual([its({ model: 'old-7', name: 'Old 7.2' }), its({ provider: 'annex', name: 'Opus 9.1' })], [[['Claude Code', 'Opus', 'Fable', 'Old 7.2']], [...plain, ['annex', 'Opus 9.1']]], '不在清单里的单独添上；别家同一个编号的，不改这一家的名字');
+  // 在用的那个没说是哪一档：窗口的不给默认档，写着的不会错，点哪一档都算数；别的几个照旧，说了的照旧，节点自己的会话没选过就是默认那一档
+  const falls = (current, far) => catalogOf({ current, models: kinds }, far).groups.flatMap((g) => g.models.map((m) => [m.id, m.reasoning.efforts.length, m.reasoning.defaultEffort])), uses = { provider: 'claude-code', model: 'opus', name: 'Opus 9.1' };
+  assert.deepEqual([falls(uses, true), falls({ ...uses, effort: 'low' }, true), falls(uses, false), falls(undefined, true)], [[['opus', 1, undefined], ['fable', 1, 'low']], ...Array(3).fill([['opus', 1, 'low'], ['fable', 1, 'low']])]);
   assert.deepEqual([nextOf(USES), nextOf({ provider: 'workshop', model: 'pump-3-mini' }), nextOf()], [{ next: { provider: 'workshop', model: 'pump-3', reasoningEffort: 'low' } }, { next: { provider: 'workshop', model: 'pump-3-mini' } }, {}]);
 });
 await test('只点了模型的，思考等级还是它现在这一档；那个模型没有这一档、不分档的，不知道现在是哪一档的，不带', () => {
@@ -260,6 +270,7 @@ await test('窗口里写着的是全的编号，或者刚换完只有名字：�
   const w = there(), at = () => Date.now(); w.models.hear({ model: 'cc-opus-9-1', effort: 'low' }, at()); await settle(); assert.equal(w.reads.length, 0);
   await w.load(); w.models.hear({ model: 'cc-opus-9-1', effort: 'low' }, at()); await settle(); assert.equal(w.reads.length, 1, '目录就是那时候拿的');
   w.models.hear({ model: 'Opus 9.1', effort: 'low' }, at()); await settle(); assert.equal(w.reads.length, 1, '名字对得上');
+  w.models.hear({ model: 'Opus 9.1' }, at()); await settle(); assert.deepEqual([w.reads.length, shown(w.models.face.getSnapshot())], [1, 'opus low'], '没写哪一档，是它还没说，不是换了');
   w.models.hear({ model: 'cc-opus-9-1', effort: 'high' }, at()); w.models.hear({ model: 'cc-opus-9-1', effort: 'high' }, at()); await settle(); assert.equal(w.reads.length, 2, '那边换了等级');
   w.models.hear({ model: 'cc-fable-9-0', effort: 'high' }, at()); await settle(); assert.equal(w.reads.length, 3, '那边又换了模型');
   await w.models.remote.selectModel({ provider: 'claude-code', model: 'opus', reasoningEffort: 'low' }); mock.timers.tick(1); w.models.hear({ model: 'cc-fable-9-0', effort: 'high' }, at()); await settle(); assert.equal(w.reads.length, 4, '在这里换过以后，那边又换了回去：问过一遍的也再问');

@@ -7,7 +7,7 @@ import type { Waits } from './cordis-shell/conversation-datasource.ts';
 import { denied, inChinese, insist, unasked, untouched, type Sent } from './node-session.ts';
 import { call, requestId, type SessionProblem, type SessionResult } from './seat-session.ts';
 import { unsure } from './session-open.ts';
-import { harnessText } from './sessions-view.ts';
+import { harnessText, noModel } from './sessions-view.ts';
 
 const MODEL = '/api/node-sessions/model';
 
@@ -19,7 +19,7 @@ export interface ModelPick { provider: string; model: string; effort?: string }
 export interface Offered { provider: string; id: string; name: string; efforts: { id: string; name: string }[]; defaultEffort?: string }
 /** current：没有的，还没选过也没跑过，跟着那台的默认走；missed：能换的一个都没列出来，那台说没应答的是哪几家；touches：换了还会动到什么，那台以后新开的会话（new）、别的开着的窗口（open），空的就只有这一个 */
 export interface Models { current?: Uses; models: Offered[]; missed?: string[]; touches?: readonly string[] }
-/** 换成了。was：换之前是哪个；from：它在忙的时候换的，几时起用新的（模型从下一步，思考等级从下一轮） */
+/** 换成了。was：换之前是哪个；from：它在忙的时候换的，几时起用新的（模型从下一步，思考等级最晚从下一轮） */
 export interface Changed { current: Uses; was?: Uses; from?: { model?: string; effort?: string } }
 
 /** 照那台给的代号写清楚；没写在这里的，服务端给了中文就照原话 */
@@ -42,7 +42,7 @@ const CHANGING = new Map([
 ]);
 const no = (text: string): SessionProblem => ({ ok: false, unavailable: false, text });
 const reason = ({ status, body }: Sent, words: ReadonlyMap<string, string>, otherwise: string): string =>
-  denied(body)?.text ?? words.get(String(body?.code ?? '')) ?? (status === 0 ? '连不上市场。' : inChinese(body) ?? otherwise);
+  denied(body)?.text ?? (body?.code === 'no-model' ? noModel(String(body.why ?? '')).join('') : words.get(String(body?.code ?? ''))) ?? (status === 0 ? '连不上市场。' : inChinese(body) ?? otherwise);
 
 export async function readModels(node: string, session: string, signal: AbortSignal): Promise<SessionResult<Models>> {
   const r = await call(`${MODEL}?${new URLSearchParams({ node, session })}`, signal);
@@ -67,6 +67,11 @@ function spoken(id: string): string {
   return kind ? `${kind[0].toUpperCase()}${kind.slice(1)} ${version}.${more}` : id;
 }
 const find = (models: readonly Offered[], { provider, model }: Uses): Offered | undefined => models.find((m) => m.id === model && (provider === undefined || m.provider === provider));
+/** 别的电脑上的窗口，那台没说它在用哪一档的（刚在那边换过模型、还没答过一句）：不当成那个模型的默认那一档，写着的不会错，点哪一档都算数。节点自己的会话，没选过的就是默认那一档 */
+const plainly = (models: readonly Offered[], current: Uses | undefined, far: boolean): readonly Offered[] => {
+  const row = far && current && !current.effort && find(models, current);
+  return row ? models.map((m) => (m === row ? { ...m, defaultEffort: undefined } : m)) : models;
+};
 /** 写出来的样子：「模型 · 哪一档」。那台说了叫什么的照它写，清单里有的写它的名字，没有的照编号认 */
 export function usesText(uses: Uses, models: readonly Offered[] = []): string {
   const row = find(models, uses), effort = uses.effort ?? row?.defaultEffort;
@@ -80,9 +85,9 @@ export function afterText(far: boolean, touches?: readonly string[]): string {
 }
 /** 换成了，写在输入框上面的那一句。它在忙的时候换的，还没起用：几时起，只写真换了的那一样 */
 export function changedText({ current, was, from }: Changed, models: readonly Offered[], far: boolean): string {
-  const now = usesText(current, models), model = !!from?.model && was?.model !== current.model, effort = !!from?.effort && was?.effort !== current.effort;
+  const now = usesText(current, plainly(models, current, far)), model = !!from?.model && was?.model !== current.model, effort = !!from?.effort && was?.effort !== current.effort;
   if (!far) return `换好了，现在用 ${now}。从它下一次请求起生效，这台以后新开的会话也用它。`;
-  const when = model && effort ? '模型从它的下一步起，思考等级从下一轮起，' : model ? '从它的下一步起' : effort ? '从它的下一轮起' : '';
+  const when = model && effort ? '模型从它的下一步起，思考等级最晚从下一轮起，' : model ? '从它的下一步起' : effort ? '最晚从它的下一轮起' : '';
   return when ? `换好了，换成 ${now}：${when}用新的。` : `换好了，现在用 ${now}。`;
 }
 /** 清单里那一行叫什么。是它在用的那一个，写出是哪一版 */
@@ -92,14 +97,14 @@ function rowName({ provider, id, name }: Offered, current?: Uses): string {
 }
 
 /** 官方组件要的目录：一家一组。它现在用的不在能换的里面（别家的、下架的），单独添上，写得出它是哪个；换走以后就没有了 */
-export function catalogOf({ current, models }: Models) {
+export function catalogOf({ current, models }: Models, far = false) {
   const groups = new Map<string, { id: string; name: string; models: { id: string; name: string; reasoning?: { efforts: Offered['efforts']; defaultEffort?: string } }[] }>();
   const put = (provider: string, { id, name, efforts, defaultEffort }: Omit<Offered, 'provider'>) => {
     const group = groups.get(provider) ?? { id: provider, name: harnessText(provider), models: [] };
     groups.set(provider, group);
     group.models.push({ id, name, ...(efforts.length ? { reasoning: { efforts, ...(defaultEffort ? { defaultEffort } : {}) } } : {}) });
   };
-  for (const row of models) put(row.provider, { ...row, name: rowName(row, current) });
+  for (const row of plainly(models, current, far)) put(row.provider, { ...row, name: rowName(row, current) });
   if (current && !find(models, current)) put(current.provider ?? '', { id: current.model, name: current.name ?? spoken(current.model), efforts: [] });
   // 没选过的，那台不说默认是哪个：给一个谁都对不上的，它就不写名字，请人来选
   return { default: { provider: '', model: '' }, routableProviders: [...groups.keys()], groups: [...groups.values()], failures: [] };

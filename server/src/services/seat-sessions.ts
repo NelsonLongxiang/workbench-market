@@ -47,7 +47,7 @@ export async function actOnSession(client: SessionClient, id: string, op: Sessio
   if (op.kind === 'read') {
     const result = await client.read(id, op.page);
     if (!result.ok) return nodeFailure(result, secret);
-    return still() ?? sessionPage(result as unknown as JsonObject, op.page, op);
+    return still() ?? sessionPage(result as unknown as JsonObject, op.page, { ...op, typed: id.startsWith('claude-code:') });
   }
   if (op.kind === 'stop') {
     const result = await client.stop(id, { requestId: op.requestId });
