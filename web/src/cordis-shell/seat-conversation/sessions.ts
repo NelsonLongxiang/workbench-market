@@ -10,10 +10,11 @@
 import { choiceIn } from '../../asked-view.ts';
 import type { Choice } from '../../choice-view.ts';
 import type { GoalBook } from '../../goal-book.ts';
+import { SAME_FOR, type Try, type TryBook } from '../../last-try.ts';
 import { byHand, newerIn, requestId as anyId, type PageAsk, type QueuedFrom, type QueuedMessage, type SessionBlock, type SessionEvent, type SessionPage, type SessionResult } from '../../seat-session.ts';
 import { goalAsked, goalIn, goalSaid, type GoalSaid } from '../../session-goal.ts';
 import { noImages } from '../../session-images.ts';
-import { answered, bareWords, goalOpen, putText, saidIn, SOON, taskOf, unanswered, wordsIn, type GoalNow, type Plan, type TaskSaid } from '../../sessions-view.ts';
+import { answered, bareWords, goalOpen, putText, saidIn, SOON, taskOf, triedText, UNALLOWED, unanswered, UNSURE, UNSURE_GOAL, wordsIn, type GoalNow, type Plan, type TaskSaid } from '../../sessions-view.ts';
 import type { Shelf, Unseen } from '../../unseen.ts';
 import { partial, wholeReader, type Rest } from '../../whole-words.ts';
 import type { ConversationDataSource, ConversationPage, Waits } from '../conversation-datasource.ts';
@@ -69,6 +70,8 @@ export interface RecallNotice {
 }
 /** 画着的一段话没给全：还差多少，是哪几条（开头一模一样的几条，写着的是同一份） */
 export interface CutText extends Rest { readonly seqs: readonly number[] }
+/** 框里这一句上次没送到的那一行；there：后来在会话里见到它了 */
+export interface Past { readonly text?: string; readonly there?: true }
 export type SeatResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: SeatFailure };
 
 /** 要他去那台电脑上点「允许」的是哪一样：说一句，撤回一句，换模型 */
@@ -196,8 +199,16 @@ export interface Spot { readonly text: string; readonly time: number; readonly s
 /** 往前读这么多段、这么久还没见到的，不找了；时刻差出这么多的，只是字一样，不是那一句 */
 const SEEKS = 20, SEEK_MS = 20_000, APART = 30 * 60_000;
 
-/** 送到了，那台答的是这条命令现在办不了 */
-const REFUSED = 'seat/command-refused';
+/** 送到了，那台答的是这条命令现在办不了；没收到准信，可能送到了 */
+const REFUSED = 'seat/command-refused', UNKNOWN = 'seat/unsure';
+/** 短的一句（「继续」）会反复说：离点的那一下 APART 以内的才认是它 */
+const SHORT = 20;
+const linesOf = (text: string): string[] => text.split('\n').map(flat).filter(Boolean);
+/** 会话里的一句（words）是不是框里的那一句（mine）：一字不差，长的开头一样，或者和别的几句并成一件、它占着其中连着的几行 */
+const tells = (words: string, mine: string): boolean => {
+  const all = flat(words), whole = flat(mine), lines = linesOf(words), mines = linesOf(mine);
+  return all === whole || (whole.length >= HEAD && all.includes(whole.slice(0, HEAD))) || lines.some((_, i) => mines.every((line, k) => lines[i + k] === line));
+};
 /** 那台说不出目标走到哪（旧版），记录里看得出还没做完的 */
 const UNFINISHED: GoalNow = { line: '它的目标还没做完，现在停着', act: 'resume' };
 /** 目标的命令办成了，别的电脑上的窗口要等那台自己报：这么久还没变的，就照清单写 */
@@ -215,6 +226,8 @@ export function createSeatSessions<Scope>(options: {
   plan?: (text: string) => Plan | undefined;
   /** 在这里立的、改的目标记在哪 */
   goals?: GoalBook;
+  /** 点了发送没送到的那一句，为什么，记在哪 */
+  tried?: TryBook;
   /** 它自己写的「当前任务」，读到了更新的一份、或者没有了就说一声 */
   onTask?: (task: TaskSaid | undefined) => void;
   /** 它停下来让人选了、有人理了、过了时间，都说一声；手上这一段看不出来就不说 */
@@ -548,26 +561,51 @@ export function createSeatSessions<Scope>(options: {
       patch({ pendingSubmissions: listed().map((said) => pendingSubmissions.find((m) => m.requestId === said.id) ?? asSent(said, sentImagePreviews.get(said.id))), queuedItems: nextQueued, missed: missed(), receipt: clearReceipt ? null : receipt, goalReceipt: clearReceipt ? false : goalReceipt });
     });
   };
+  /** from 那一件以后两边说的话，从最新的往前读，每句只要开头。far：读了几页还没接上；没读成的是 null */
+  async function saidSince(from: number): Promise<{ events: SessionEvent[]; far: boolean } | null> {
+    const mine = epoch, events: SessionEvent[] = [], words = { limit: PAGE, chars: 300, said: true };
+    let ask: PageAsk = { ...words, ...(from < 0 ? {} : { after: from }) }, far = true;
+    for (let left = 4; far && left; left--) {
+      const page = await datasource.readPage(ask, abort.signal);
+      if (disposed || mine !== epoch || page.problem) return null;
+      events.unshift(...page.events);
+      far = page.next !== undefined && (page.events[0]?.seq ?? Infinity) > from;
+      ask = { ...words, before: page.next };
+    }
+    return { events, far };
+  }
   /** 说的时候到手上这一页，中间隔着一段：回头把那一段里两边说的话找一遍，找到的就是收下了。隔得太远的看不出来，不再提；没读成的下一次再找 */
   async function lookBack(): Promise<void> {
-    const asked = [...waiting.values()].filter((said) => !said.known), mine = epoch, found: SessionEvent[] = [];
+    const asked = [...waiting.values()].filter((said) => !said.known);
     if (looking || !asked.length) return;
     looking = true;
     try {
-      const from = Math.min(...asked.map((said) => said.after)), words = { limit: PAGE, chars: 300, said: true };
-      let ask: PageAsk = { ...words, ...(from < 0 ? {} : { after: from }) }, far = true;
-      for (let left = 4; far && left; left--) {
-        const page = await datasource.readPage(ask, abort.signal);
-        if (disposed || mine !== epoch || page.problem) return;
-        found.unshift(...page.events);
-        far = page.next !== undefined && (page.events[0]?.seq ?? Infinity) > from;
-        ask = { ...words, before: page.next };
-      }
-      settle(found);
+      const got = await saidSince(Math.min(...asked.map((said) => said.after)));
+      if (!got) return;
+      const { events, far } = got;
+      settle(events);
       for (const said of asked) if (far) waiting.delete(said.id); else said.known = true;
       if (far) keep();
       draw(); retire();
     } finally { looking = false; }
+  }
+  /** 没送到的那一句（now），这几件里有没有它：点了以后才有的、他本人说的。认作了别的一句的不算。点的时候记录还没读到的（after 是 -1），一样的话可能早说过，看是几时说的 */
+  const landed = ({ text, at, as }: Try, after: number, events: readonly SessionEvent[] = held): boolean => events.some((e) => {
+    const said = e.seq > after && e.type === 'user/message' ? saidIn(e) : null, id = sentAs.get(e.seq), gap = (e.time ?? NaN) - at;
+    return said?.by === 'person' && (id === undefined || id === as?.id) && (flat(text).length < SHORT ? Math.abs(gap) < APART : after >= 0 || gap > -APART) && tells(said.text, text);
+  });
+  /** 他说的几句里有只给了开头的：它可能藏在后半截里，不能说没有 */
+  const clipped = (after: number, events: readonly SessionEvent[] = held): boolean => events.some((e) => e.seq > after && e.type === 'user/message' && partial(e));
+  /** 点的时候到手上这一段，中间隔着的找过了没有（sifted）；写过「已经送到了」的那句，框里换了字就不再记 */
+  let sifting = '', sifted = '', arrived = false;
+  async function sift(was: Try, after: number, key: string): Promise<void> {
+    sifting = key;
+    const got = await saidSince(after);
+    if (disposed || sifting !== key) return;
+    if (!got) { sifting = ''; return; }
+    if (landed(was, after, got.events)) options.tried?.keep({ ...was, there: true });
+    else if (!got.far && !clipped(after, got.events)) sifted = key;
+    patch({});
   }
   /** 目标的原话不在手上这一段里：往前找，最多翻三页，还没有就不找了；记着的那一句比这一段还早的，也看看后来换过没有。只有开头的，再把那一条取全。没读成的过半分钟再试。
    *  DSH 的写在宿主插的那几条里，要翻普通的页，写目标的那一块自己会去问；别的电脑上的窗口写在他说的头一句里，只翻两边说的话 */
@@ -761,7 +799,7 @@ export function createSeatSessions<Scope>(options: {
     const result = await run();
     if (!result.ok) {
       if (result.unavailable && !disposed) withdraw();
-      return { ok: false, error: { code: result.answered ? REFUSED : 'seat/action-failed', message: result.text } };
+      return { ok: false, error: { code: result.answered ? REFUSED : result.unsure ? UNKNOWN : 'seat/action-failed', message: result.text } };
     }
     return { ok: true, value: { accepted: true, text: result.data, ...(result.decision ? { decision: true } : {}), ...(result.queued ? { queued: true } : {}), ...(result.resumed ? { resumed: true } : {}), ...(result.requestId ? { requestId: result.requestId } : {}) } };
   }
@@ -798,53 +836,37 @@ export function createSeatSessions<Scope>(options: {
       return { requestId, abandon: () => { begun.delete(requestId); } };
     },
     async prompt(content: ReadonlyArray<{ type: string; text?: string; receiptId?: string }>, mode: 'queue' | 'steer', _signal?: AbortSignal, requestId = newId()): Promise<SeatResult<{ accepted: true }>> {
-      const accepted = begun.get(requestId)?.onAccept;
+      const typed = begun.has(requestId), accepted = begun.get(requestId)?.onAccept;
       begun.delete(requestId);
-      const texts: string[] = [];
+      const isText = (part: { type: string; text?: string }) => part.type === 'text' && typeof part.text === 'string';
+      const text = content.map((part) => (isText(part) ? part.text : '')).join(''), others = content.filter((part) => !isText(part));
+      const clicked = Date.now(), hand = byHand(snapshot.getSnapshot().voice), before = typed ? options.tried?.of(text) : undefined, open = before?.there ? undefined : before;
+      // 上次没准信的同一句：拿原来的编号、照原来的送法再送，那台认得出，不会送两遍。目标的命令不能：那台会照当时的答复回，不真的去办
+      const last = hand.own && !others.length && open?.as && !open.images && clicked - open.as.at < SAME_FOR ? open.as : undefined;
+      // 到会话里去认它，从哪一件以后找：上次那一下还没准信的，从那时算起
+      const now = held.at(-1)?.seq ?? -1, since = open && (open.as || open.end === 'unsure') ? Math.min(open.after, now) : now, after = last ? since : now;
+      /** 字还在框里，为什么没送到跟着它记下。点的是页面上现成的一句，框里的不是它，不记 */
+      const note = (why: string, more: Pick<Try, 'end' | 'as' | 'there'> = {}) => { if (typed && text.trim()) options.tried?.keep({ text: text.trim(), why, at: clicked, after: since, ...(others.length ? { images: others.length } : {}), ...more }); };
+      const refuse = (code: string, message: string): SeatResult<never> => { patch({ unsent: message, promptAttempted: true }); note(message); return { ok: false, error: { code, message } }; };
       const stagedImages: { readonly receiptId: string; readonly draft: StagedDraftImage }[] = [];
-      const badAttachment = () => unsupported(snapshot.getSnapshot().canImages ? '这种附件，只能发 PNG、JPEG、WebP 图片' : '图片或附件，只能发纯文字');
-      for (const part of content) {
-        if (part.type === 'text' && typeof part.text === 'string') {
-          texts.push(part.text);
-        } else if (part.type === 'file' && typeof part.receiptId === 'string') {
-          const draft = options.resolveDraftImage?.(part.receiptId);
-          if (!draft) {
-            const refused = badAttachment();
-            patch({ unsent: refused.ok ? null : refused.error.message, promptAttempted: true });
-            return refused;
-          }
-          stagedImages.push({ receiptId: part.receiptId, draft });
-        } else {
-          const refused = badAttachment();
-          patch({ unsent: refused.ok ? null : refused.error.message, promptAttempted: true });
-          return refused;
-        }
+      for (const { type, receiptId } of others) {
+        const draft = type === 'file' && typeof receiptId === 'string' ? options.resolveDraftImage?.(receiptId) : undefined;
+        if (!draft) return refuse('seat/unsupported', `席位会话接口不支持${snapshot.getSnapshot().canImages ? '这种附件，只能发 PNG、JPEG、WebP 图片' : '图片或附件，只能发纯文字'}`);
+        stagedImages.push({ receiptId: receiptId!, draft });
       }
       const was = standing?.goal, chosen = !standing || standing.picks ? options.sendMode?.() : undefined;
-      const how = chosen ?? (standing?.straight ? 'steer' : mode);
+      const how = last?.how ?? chosen ?? (standing?.straight ? 'steer' : mode), sendId = last?.id ?? requestId;
       const placement: Unseen['placement'] = !chosen && !snapshot.getSnapshot().running ? 'transcript' : how === 'steer' ? 'steering' : 'queued';
-      const text = texts.join('');
-      const after = held.at(-1)?.seq ?? -1;
-      const hand = byHand(snapshot.getSnapshot().voice);
       // 目标只认他本人的话：代办的只送这一句
       const plan = hand.own ? options.plan?.(text) : undefined;
       let uploadedIds: string[] | undefined;
       if (stagedImages.length > 0) {
         if (!snapshot.getSnapshot().canImages || !datasource.uploadImage) {
-          const no = noImages(sessionId);
-          patch({ unsent: no, promptAttempted: true });
-          return { ok: false, error: { code: 'seat/no-images', message: no } };
+          return refuse('seat/no-images', noImages(sessionId));
         }
-        if (!hand.own) {
-          const msg = '只有属主本人在页面上亲手点才能发图，字和图都留在输入框。';
-          patch({ unsent: msg, promptAttempted: true });
-          return { ok: false, error: { code: 'seat/owner-required', message: msg } };
-        }
-        if (plan) {
-          const msg = '命令不能和图片一起发，请先去掉图片再发命令。';
-          patch({ unsent: msg, promptAttempted: true });
-          return { ok: false, error: { code: 'seat/command-with-images', message: msg } };
-        }
+        if (!hand.own) return refuse('seat/owner-required', '只有属主本人在页面上亲手点才能发图，字和图都留在输入框。');
+        if (plan) return refuse('seat/command-with-images', '命令不能和图片一起发，请先去掉图片再发命令。');
+        note('图还没传完，这一页就关了。');
         // 逐张传给节点：任一张断了或失败立刻中止，不发消息，字和图全留在输入框
         const ids: string[] = [];
         for (let i = 0; i < stagedImages.length; i++) {
@@ -852,24 +874,32 @@ export function createSeatSessions<Scope>(options: {
           if (disposed) return { ok: false, error: { code: 'seat/closed', message: '会话已关闭' } };
           if (!up.ok) {
             if (up.unavailable) withdraw();
-            patch({ unsent: up.text, promptAttempted: true });
-            return { ok: false, error: { code: 'seat/image-upload-failed', message: up.text } };
+            return refuse('seat/image-upload-failed', up.text);
           }
           ids.push(up.data.image);
         }
         uploadedIds = ids;
       }
-      const asks = asking('say');
-      const say = (words: string, rid?: string, imgs?: readonly string[]) => act(() => datasource.send(words, how, abort.signal, hand, asks, rid, imgs));
-      let result = await say(plan?.command ?? text, plan ? undefined : requestId, plan ? undefined : uploadedIds), told: string | undefined;
+      // 先记成「没收到准信」再送：路上这一页关了、刷新了，打开还写着。等他去点「允许」的时候关了的，写去点哪里
+      const goal = goalAsked(text) !== undefined, as = hand.own && !goal ? { as: { id: sendId, how, at: last?.at ?? clicked } } : {}, asks = asking('say');
+      const going = () => note(goal ? UNSURE_GOAL : UNSURE, { end: 'unsure', ...as });
+      const waits: Waits = { stop: asks.stop, confirm(code) { asks.confirm(code); if (disposed) return; if (code === null) going(); else note(UNALLOWED, as); } };
+      going();
+      const say = (words: string, rid?: string, imgs?: readonly string[]) => act(() => datasource.send(words, how, abort.signal, hand, waits, rid, imgs));
+      let result = await say(plan?.command ?? text, plan ? undefined : sendId, plan ? undefined : uploadedIds), told: string | undefined;
       // 目标那一下有了答复，再原样说这一句：办成了、那台说办不了，都照样说。没送到的到此为止，字还留着
       if (plan && !disposed && (result.ok || result.error.code === REFUSED)) {
         told = result.ok ? plan.done : plan.refused;
-        result = await say(text, requestId, uploadedIds);
+        result = await say(text, sendId, uploadedIds);
       }
-      if (disposed) return result;
+      if (disposed) {
+        if (result.ok) note('', { there: true });
+        return result;
+      }
       patch({ unsent: result.ok ? null : result.error.message, promptAttempted: true, receipt: told ?? null, goalReceipt: false });
       if (!result.ok) {
+        const { code, message } = result.error;
+        note(message, code === UNKNOWN ? { end: 'unsure', ...as } : code === REFUSED ? { end: 'answered' } : {});
         // 本人的话没送成：那台可能不认了。再读一遍，输入框上面照现状写
         if (hand.own) void refresh(true);
         return result;
@@ -877,7 +907,7 @@ export function createSeatSessions<Scope>(options: {
       halted = heldUp = 0;
       // 目标的命令，那一行先写那台的答复。光打「/goal」是问一声，答复另写一行，留着给他看
       const decided = !!result.value.decision, rules = decided && !told && !!goalAsked(text);
-      const wireId = result.value.requestId ?? requestId;
+      const wireId = result.value.requestId ?? sendId;
       let previews: SentImagePreview[] | undefined;
       if (stagedImages.length > 0) {
         previews = stagedImages.map(({ draft }) => {
@@ -890,6 +920,7 @@ export function createSeatSessions<Scope>(options: {
         for (const { receiptId } of stagedImages) options.dropDraftImage?.(receiptId);
       }
       accepted?.();
+      if (typed) options.tried?.drop();
       receiptFor = decided || told ? null : wireId;
       // 又说了一句：上次没收下的那几句不再提
       drop();
@@ -902,13 +933,13 @@ export function createSeatSessions<Scope>(options: {
       // 发的工夫里定时重读可能已经读到它了：那就不用再写一条
       settle();
       keep();
-      const waits = waiting.has(wireId), mq = useMarketQueue();
+      const still = waiting.has(wireId), mq = useMarketQueue();
       patch({
-        ...(waits && (!mq || finalPlacement !== 'queued') ? { pendingSubmissions: [...snapshot.getSnapshot().pendingSubmissions, asSent(mine, previews)] } : {}),
+        ...(still && (!mq || finalPlacement !== 'queued') ? { pendingSubmissions: [...snapshot.getSnapshot().pendingSubmissions, asSent(mine, previews)] } : {}),
         queuedItems: buildQueuedItems(),
         missed: null, empty: false, parked: 0, recallNotice: null,
         // 目标怎么样了先写。排在那台队里的那一条自己写着「排着」；打进窗口的，几时看得到只有那台说得清，照写。窗口空着、前面还有话的，那一条自己写着正在送
-        receipt: told ?? (decided || (waits && (result.value.queued ? !standing?.sends : placement !== 'queued')) ? result.value.text : null),
+        receipt: told ?? (decided || (still && (result.value.queued ? !standing?.sends : placement !== 'queued')) ? result.value.text : null),
         goalReceipt: rules,
       });
       if (rules) await rule(goalIn(text), null, was); else await refresh();
@@ -985,6 +1016,8 @@ export function createSeatSessions<Scope>(options: {
       };
       const doneRecalled = () => {
         removeLocal();
+        // 撤回来的字放回框里：它不是「已经送到了」的那一句了
+        if (options.tried?.of(item.text)) options.tried.drop();
         const hasFiles = !!savedFiles?.length, draft = readDraft().trimEnd();
         if (snapshot.getSnapshot().shut !== null && (item.text || hasFiles)) {
           // 这里没有输入框：原文先放进草稿里，它再打开就看得到；图存不住
@@ -1095,8 +1128,31 @@ export function createSeatSessions<Scope>(options: {
     giveUp: (): void => { for (const quit of knocking) quit.abort(); },
     /** 没收下的那几句他拿回去了 */
     forget(): void { drop(); keep(); patch({ missed: null }); },
-    /** 开会话时先写好的第一句没说成，字已经放进输入框：原因和在这里说没发成的写在一处 */
-    fail(why: string | null): void { if (!disposed) patch({ unsent: why || null }); },
+    /** 开会话时先写好的第一句（words）没说成，字已经放进输入框：原因和在这里说没发成的写在一处，也一样记下。unsure：可能送到了 */
+    fail(why: string | null, words = '', unsure = false): void {
+      if (disposed) return;
+      patch({ unsent: why || null });
+      if (why && words.trim()) options.tried?.keep({ text: words.trim(), why, at: Date.now(), after: held.at(-1)?.seq ?? -1, ...(unsure ? { end: 'unsure' as const } : {}) });
+    },
+    /** 框里的这一句（box）上次没送到：写什么；没有是 null。staged：这会儿框里添着几张图 */
+    past(box: string, staged = 0): Past | null {
+      const { tried } = options;
+      if (!tried || disposed) return null;
+      const was = tried.of(box), { openState } = snapshot.getSnapshot();
+      if (!was) { if (arrived) tried.drop(); arrived = false; return null; }
+      // 记录还没读到：先不写，免得写了「没送到」又改口。读不出来的照记着的写
+      if (!asked) return openState === 'error' ? { text: triedText(was, false, staged) } : null;
+      // 手上最后一件比那时的还早：那边的记录换过，从头看
+      const after = was.after > (held.at(-1)?.seq ?? -1) ? -1 : was.after, key = `${epoch} ${was.at}`;
+      if (was.there || landed(was, after) || (was.as && serverQueued?.some((q) => q.said === was.as!.id && !q.lost))) {
+        if (!was.there) tried.keep({ ...was, there: true });
+        arrived = true;
+        return { there: true };
+      }
+      const near = covers(after);
+      if (was.end === 'unsure' && !near && sifting !== key) void sift(was, after, key);
+      return { text: triedText(was, near ? !clipped(after) : sifted === key, staged) };
+    },
     /** 在输入框上面写一句，留到下一次发 */
     note(words: string): void { if (!disposed) { receiptFor = null; patch({ receipt: words, goalReceipt: false }); } },
     setChoice(choice: Choice | null): void { if (!disposed) patch({ choice }); },

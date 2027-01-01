@@ -29,6 +29,7 @@ import { IDENTITY_DOWN_TEXT, isIdentityUnavailable } from './identity-status';
 import { RECENT_KEY } from './recent-view';
 import { ROWS_KEY } from './bench-blocks/page-rows';
 import { GOALS_KEY } from './goal-book';
+import { TRIED_KEY } from './last-try';
 import { OPEN_KEY } from './open-draft';
 import { UNSEEN_KEY } from './unseen';
 import type { BindMode, SopBinding } from './sop-binding-view';
@@ -134,7 +135,7 @@ export function typeLabel(types: WorkbenchType[], key: string): WorkbenchType | 
  *  普通 <a href> 不带 X-Admin-Token，控制面上会 403。 */
 /** 退出：注销市场会话（站内账号、飞书登录的都是市场会话）。Odoo 已下线（2026-11-17），不再顺带撤 Odoo 会话。 */
 export async function logoutCurrentSession(): Promise<{ ok: boolean; message?: string }> {
-  try { for (const key of [RECENT_KEY, ROWS_KEY, UNSEEN_KEY, OPEN_KEY, GOALS_KEY]) localStorage.removeItem(key); } catch { /* 浏览器不让存：本来就没记 */ } // 「最近打开」、表格选过的每页几行、对会话说了还没看到的几句、开新会话写到一半的、给会话立的目标，不留给下一个用这台电脑的人
+  try { for (const key of [RECENT_KEY, ROWS_KEY, UNSEEN_KEY, TRIED_KEY, OPEN_KEY, GOALS_KEY]) localStorage.removeItem(key); } catch { /* 浏览器不让存：本来就没记 */ } // 「最近打开」、表格选过的每页几行、对会话说了还没看到的几句、没送到的那句和为什么、开新会话写到一半的、给会话立的目标，不留给下一个用这台电脑的人
   try {
     const r = await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     const body = await r.json().catch(() => null);

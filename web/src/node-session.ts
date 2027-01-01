@@ -6,9 +6,10 @@ import { actionResult, call, notWoken, ownProblem, pageOf, pageQuery, requestId,
 import { noImages, uploadSessionImage, type UploadedSessionImage } from './session-images.ts';
 import type { MachineHistoryPoint, MachineStat } from './machine-panel-view.ts';
 import type { SessionChannel, Waits } from './cordis-shell/conversation-datasource.ts';
+import { SAME_FOR } from './last-try.ts';
 import type { Timers } from './schedule-view.ts';
 import { goalAsked } from './session-goal.ts';
-import { heldIn, noRecallText, noStopText, tailOf, wordsIn, type NodeList, type NodeRow, type SessionRow, type SessionWatch, type Tail } from './sessions-view.ts';
+import { heldIn, noRecallText, noStopText, tailOf, UNSURE, UNSURE_GOAL, wordsIn, type NodeList, type NodeRow, type SessionRow, type SessionWatch, type Tail } from './sessions-view.ts';
 import type { Placed } from './todo-view.ts';
 import { indexedReport } from '../../server/src/session-sources.ts';
 
@@ -55,9 +56,11 @@ const unstoppable = (why: unknown): string => noStopText(String(why)) ?? untouch
 const halted = ({ stopped, why, command, resumed }: Record<string, unknown>): SessionResult<string> => (stopped === true
   ? { ok: true, data: `停下了。${command === 'ended' ? '正在跑的命令也停了。' : command === 'goes-on' ? '正在跑的那条命令没停，还在后台跑着。' : ''}${resumed ? '前面排着的话，它马上接着看了。' : ''}`, ...(resumed ? { resumed: true } : {}) }
   : { ok: true, data: why === 'helpers' ? '它手上没有一轮可停，在等后台的帮手做完。' : '它没在干活，没有要停的。' });
-const UNSURE = '没收到结果，不知道送到没有。先看看会话里有没有这句话；没有就再点一次，同一句不会送两遍。', AGAIN = '看一眼它的状态，还在干活就再点一次。';
+const AGAIN = '看一眼它的状态，还在干活就再点一次。';
 const codeOf = (body: Record<string, unknown> | null): string => String(body?.code ?? body?.error ?? '');
 const said = (text: string, unavailable = false): SessionProblem => ({ ok: false, text, unavailable });
+/** 没收到准信：可能办了，也可能没有 */
+const maybe = (text: string): SessionProblem => ({ ...said(text), unsure: true });
 /** 服务端给人看的那一句；只有代号的没有 */
 export const inChinese = (body: Record<string, unknown> | null): string | undefined => ([body?.message, body?.error].find((t) => typeof t === 'string' && /[^\x00-\x7f]/.test(t)) as string | undefined)?.slice(0, 300);
 /** 还没轮到会话本身就停下的：是谁、市场和那个节点通不通。看、说、开会话都一样。unavailable：不许看了，已经显示的也要清掉 */
@@ -75,11 +78,14 @@ export function denied(body: Record<string, unknown> | null): SessionProblem | n
 /** unavailable：不许看了、会话没了，已经显示的也要清掉。doing：办的是哪一样，说一句，停下这一轮，一条目标的命令，还是光问一声目标写着什么（ask）；不写就是在看 */
 export function problem(status: number, body: Record<string, unknown> | null, doing?: 'say' | 'stop' | 'goal' | 'ask'): SessionProblem {
   const code = codeOf(body), no = denied(body), stop = doing === 'stop';
-  const unsure = stop ? `没收到那台的答复，不知道停了没有。${AGAIN}` : doing === 'goal' ? '没收到那台的答复，不知道办成没有。看一眼它的目标变了没有，没变就再试一次。' : doing === 'ask' ? '没收到那台的答复。' : UNSURE;
+  const unsure = stop ? `没收到那台的答复，不知道停了没有。${AGAIN}` : doing === 'goal' ? UNSURE_GOAL : doing === 'ask' ? '没收到那台的答复。' : UNSURE;
   // 说一句的，再发就是代办；目标的事代办也不行，别叫他再点
   if (no) return (doing === 'goal' || doing === 'ask') && no.unheard ? { ...no, text: '这台现在不认你本人的话，目标没动。' } : no;
   if (code === 'session_draft_gone') return { ...said(String(body?.error)), gone: true };
-  if (status === 0) return said(doing ? unsure : '连不上市场，稍后会再试。');
+  if (code === 'image-lost') return said('图没有送到那台电脑上，这句没有送过去。再点一次发送。');
+  // 说不准办了没有的，和「自己再送几次」认的是同几种
+  if (doing && lostIn({ status, body })) return maybe(unsure);
+  if (status === 0 || (!code && lostIn({ status, body }))) return said('连不上市场，稍后会再试。');
   // 首页上点的没有地方等：写明去点哪个框，点完再来
   if (code === 'browser-asks') return said(`第一次从这个浏览器对它说话，这句没有送过去。去那台电脑的屏幕上点「允许」（短码 ${String(body?.confirm ?? '看那边的框')}），再点一次。`);
   if (code === 'image-gone') return said('刚才传的图已过期，再点一次发送会重新上传。');
@@ -87,10 +93,9 @@ export function problem(status: number, body: Record<string, unknown> | null, do
     const why = String(body?.why ?? '');
     return said(why === 'size' ? '单张图片不能超过 5 MB。' : why === 'type' ? '只支持 PNG、JPEG、WebP 图片。' : why === 'number' ? '一句话最多发 4 张图。' : '图片参数不对，请重试。');
   }
-  if (code === 'window') return said(untouched(body?.why, stop ? 'stop' : 'say') ?? (stop ? '没有停它，去那边看一眼。' : '没有打进它的窗口，去那边看一眼。'));
+  if (code === 'window') return (body?.why === 'unsent' ? maybe : said)(untouched(body?.why, stop ? 'stop' : 'say') ?? (stop ? '没有停它，去那边看一眼。' : '没有打进它的窗口，去那边看一眼。'));
   if (code === 'no-stop') return said(unstoppable(body?.why));
   if (code === 'stop-unconfirmed') return said(`按了停，还没看到它停下来。${AGAIN}`);
-  if (doing && (code === 'machine-silent' || code === 'node-unavailable')) return said(unsure);
   if (REFUSED[code]) return said(REFUSED[code]);
   if (status === 404) return said('节点上找不到这个会话了。', true);
   return said(inChinese(body) ?? (stop ? '没有停成，稍后再试。' : doing ? '节点没有接这句话，稍后再试。' : '这个节点没应答，稍后会再试。'));
@@ -185,8 +190,8 @@ export async function getThose(node: string, session: string, signal: AbortSigna
   return failed && !failed.ok ? failed : { ok: true, data: new Map(seqs.map((seq, i) => { const r = all[i]; return [seq, r.ok ? r.data.events.find((e) => e.seq === seq) : undefined]; })) };
 }
 
-/** 几毫秒再问一次他在那台电脑上点「允许」没有、最多等多久（那边的框五分钟没人点就收起来了）；没应答的送几次；一个编号那台记多久 */
-const ASK_EVERY = 3_000, ASK_FOR = 5 * 60_000, TRIES = 3, SAME_FOR = 9 * 60_000;
+/** 几毫秒再问一次他在那台电脑上点「允许」没有、最多等多久（那边的框五分钟没人点就收起来了）；没应答的送几次 */
+const ASK_EVERY = 3_000, ASK_FOR = 5 * 60_000, TRIES = 3;
 /** 歇这么多毫秒；不用等了的马上回来 */
 export const pause = (ms: number, stop: AbortSignal) => new Promise<void>((go) => { if (stop.aborted) return go(); const t = setTimeout(go, ms); stop.addEventListener('abort', () => { clearTimeout(t); go(); }, { once: true }); });
 export type Sent = Awaited<ReturnType<typeof call>>;
@@ -210,8 +215,8 @@ export async function insist(send: () => Promise<Sent>, signal: AbortSignal, wai
 }
 /** 没等到他点的，为什么没再等 */
 export const unasked = (waits: Waits): string => (waits.stop.aborted ? '没有再等，' : '五分钟没有等到你在那台电脑上点「允许」，');
-/** 没收到答复：可能送到了，也可能没有。别的答复都是明说的 */
-const lostIn = ({ status }: { status: number }): boolean => status === 0 || status === 502 || status === 504;
+/** 说不准办了没有：没收到答复；市场正在重启、它自己出了错（没写代号的 5xx）；那台没应答，或者答的看不出收没收下（502、504）。别的答复都是明说的 */
+const lostIn = ({ status, body }: Sent): boolean => status === 0 || status === 502 || status === 504 || (status >= 500 && !body?.code);
 const WHEN = new Map([['step', '送到了。它在忙，手上这一步完了就看到。'], ['turn', '送到了。它在忙，手上这一轮完了就看到。'], ['click', '送到那个窗口了，它先扣着：要你在那边点一下，它才收。'], 
   ['box-step', '送到那台了，先替你留着：它窗口里那个框点掉了，马上给它。'], ['box-turn', '送到那台了，排在后面：它窗口里那个框点掉了、手上这一轮也完了，就看到。']]);
 /** 排着的那句几时看得到：那台说了（until）就照它说的，窗口里弹着框的（box），都要等框点掉。没说的是旧版程序，照是哪一家写：从网页上开的、Antigravity 要等这一轮做完，开在窗口里的 Claude Code 是手上这一步 */
@@ -247,12 +252,12 @@ export function sessionChannel(node: string, session: string, web = false, box =
       // 目标又办过一条：上一条没准信的不能再拿旧编号送，那台会照当时的答复回，不真的去办
       else if (last?.id === id || (goal && last && goalAsked(last.text) !== undefined)) doubts.delete(place);
       if (asked && r.body?.code === 'browser-asks') return said(`${unasked(waits!)}${goal ? '目标没动。' : '这句没有送过去，字还在。'}`);
-      if (taken) return { ok: false, text: UNSURE, unavailable: false, gone: true };
-      if (indexedReport(session) && r.body?.code === 'window' && r.body.why === 'unsent') return said('没有收到客户端确认。请先去原会话核对，避免重复发送。');
+      if (taken) return { ...maybe(UNSURE), gone: true };
+      if (indexedReport(session) && r.body?.code === 'window' && r.body.why === 'unsent') return maybe('没有收到客户端确认。请先去原会话核对，避免重复发送。');
       if (codeOf(r.body) === 'no-images') return said(noImages(session));
       if (r.status !== 200 || r.body?.ok !== true) return notWoken(wire, r.body, goal && 'goal') ?? problem(r.status, r.body, wire.action === 'stop' ? 'stop' : goal ?? 'say');
       if (wire.action === 'stop' && inWindow) return halted(r.body);
-      const sent = actionResult(wire, r.body, '已叫醒它，正在处理这句话。') ?? { ok: false, text: '节点没说清结果。先看看会话里有没有这句话。', unavailable: false };
+      const sent = actionResult(wire, r.body, '已叫醒它，正在处理这句话。') ?? maybe('节点没说清结果。先看看会话里有没有这句话。');
       if (!sent.ok) return sent;
       return { ...sent, ...(action.action !== 'stop' && action.requestId ? { requestId: id } : {}), ...(sent.queued ? { data: whenSeen(r.body.until, session.split(':')[0], web, box()) } : {}) };
     },

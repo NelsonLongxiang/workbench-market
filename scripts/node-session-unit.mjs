@@ -45,6 +45,8 @@ const ids = () => sent.map((x) => x.request_id), same = (list) => new Set(list).
 const STEERED = [200, { ok: true, delivered: 'steered', window: true, replayed: false }], QUEUED = [200, { ok: true, delivered: 'queued', window: true, replayed: false }];
 const WOKE = [200, { ok: true, delivered: 'queued', woken: true, replayed: false }], ASKS = [409, { code: 'browser-asks', confirm: 'KQXD', error: 'synthetic' }], SILENT = [504, { code: 'machine-silent', error: 'synthetic' }];
 const no = (status, code, more = {}) => [status, { code, error: 'synthetic', ...more }];
+/** 答是答了，看不出收没收下：市场正在重启（网关答的没有代号）、它自己出了错，那台答的不成样子、代号没见过 */
+const VAGUE = [[502, null], [504, null], [500, { error: 'internal' }], no(502, 'node_session_node_response', { error: '节点返回了无效操作结果' }), no(502, 'failed'), no(504, 'synthetic-odd')];
 const UNSURE = /^没收到结果，不知道送到没有。.*同一句不会送两遍/;
 /** 每个例子用自己的会话：不知道送到没有的那一句，按会话记着 */
 let n = 0;
@@ -61,10 +63,10 @@ await test('有了答复的，再说同一句换一个编号；带着他亲手�
 });
 await test('DSH 的会话没收到答复：不自己再送；他再点同一句，用原来的编号；关掉窗口再开也认得', async () => {
   const id = fresh(DSH);
-  for (const lost of ['断', SILENT, no(502, 'node-unavailable')]) {
+  for (const lost of ['断', SILENT, no(502, 'node-unavailable'), ...VAGUE]) {
     start(lost);
     const got = await done(sessionChannel('peer_a', id).act(say('接着做'), live()));
-    assert.equal(sent.length, 1, '不自己再送'); assert.match(got.text, UNSURE);
+    assert.equal(sent.length, 1, '不自己再送'); assert.match(got.text, UNSURE); assert.equal(got.unsure, true);
     replies = [WOKE];
     assert.equal((await done(sessionChannel('peer_a', id).act(say('接着做'), live()))).ok, true);
     assert.equal(sent.length, 2); assert(same(ids()), ids().join());
@@ -174,17 +176,17 @@ await test('没停成的写明为什么、去哪停，不说成一句话没送�
   start(no(409, 'ambiguous-session')); assert.match((await stop()).text, /^有两台电脑都报了这个会话/);
   start(no(503, 'audit')); assert.equal((await stop()).text, '没有停成，稍后再试。');
   // 没应答的，拿同一个编号再问两次：那台记着，不会按第二下
-  for (const lost of ['断', SILENT]) { start(lost); assert.equal((await stop()).text, '没收到那台的答复，不知道停了没有。看一眼它的状态，还在干活就再点一次。'); assert.equal(sent.length, 3); assert(same(ids())); }
+  for (const lost of ['断', SILENT, ...VAGUE]) { start(lost); assert.equal((await stop()).text, '没收到那台的答复，不知道停了没有。看一眼它的状态，还在干活就再点一次。'); assert.equal(sent.length, 3); assert(same(ids())); }
 });
 await test('没应答自己再送，每次隔三秒，还是同一个编号；三次都没有，写明不知道送到没有', async () => {
-  for (const lost of ['断', SILENT, no(502, 'node-unavailable')]) {
+  for (const lost of ['断', SILENT, no(502, 'node-unavailable'), ...VAGUE]) {
     start(lost, lost, STEERED);
     const going = sessionChannel('peer_a', fresh(WINDOW)).act(say('接着做', 'steer'), live());
     await later(2_900); assert.equal(sent.length, 1); await later(200); assert.equal(sent.length, 2, '三秒到了');
     assert.equal((await done(going, 1)).ok, true); assert.equal(sent.length, 3); assert(same(ids()));
     const id = fresh(WINDOW); start(lost);
     const gone = await done(sessionChannel('peer_a', id).act(say('接着做', 'steer'), live()), 9);
-    assert.equal(sent.length, 3); assert.match(gone.text, UNSURE);
+    assert.equal(sent.length, 3); assert.match(gone.text, UNSURE); assert.equal(gone.unsure, true);
     replies = [STEERED]; await done(sessionChannel('peer_a', id).act(say('接着做', 'steer'), live()));
     assert(same(ids()), '他再点，还是那一句');
   }
@@ -230,16 +232,22 @@ await test('明说没打进去的，写明为什么，不自己再送；再点�
   for (const [answer, words] of [...Object.entries(said).map(([why, w]) => [no(409, 'window', { why }), w]), [no(409, 'window'), /去那边看一眼/], [no(403, 'browser-refused'), /点了「不允许」.*十分钟后/], [no(422, 'command'), /开头的是命令/], [no(503, 'audit'), /稍后再试/]]) {
     const id = fresh(WINDOW); start(answer);
     const got = await done(sessionChannel('peer_a', id).act(say('接着做', 'steer'), live(), waits()), 9);
-    assert.deepEqual([got.ok, sent.length], [false, 1], JSON.stringify(answer)); assert.match(got.text, words);
+    assert.deepEqual([got.ok, sent.length, got.unsure ?? false], [false, 1, answer[1].why === 'unsent'], JSON.stringify(answer)); assert.match(got.text, words);
     assert.equal(/没有送过去/.test(got.text), !['unsent', undefined].includes(answer[1].why) || answer[1].code !== 'window' && answer[1].code !== 'audit', JSON.stringify(answer));
     await done(sessionChannel('peer_a', id).act(say('接着做', 'steer'), live(), waits()), 9);
     assert.equal(new Set(ids()).size, 2);
   }
+  // 图没到那台的，一个字都没打进去：自己再送几次，还不成就写明没送过去，不说「不知道」
+  start(no(502, 'image-lost')); const lost = await done(sessionChannel('peer_a', fresh(WINDOW)).act(say('接着做', 'steer'), live(), waits()), 9);
+  assert.deepEqual([lost, sent.length, same(ids())], [{ ok: false, text: '图没有送到那台电脑上，这句没有送过去。再点一次发送。', unavailable: false }, 3, true]);
+  // 答是答了，没说清是哪一种：说不准的那一类，不说没送到
+  start([200, { ok: true, delivered: 'synthetic-odd', window: true }]); const odd = await done(sessionChannel('peer_a', fresh(WINDOW)).act(say('接着做', 'steer'), live(), waits()), 9);
+  assert.deepEqual([odd.ok, odd.unsure, sent.length], [false, true, 1]); assert.match(odd.text, /没说清结果。先看看会话里有没有这句话/);
 });
 await test('发的是智能体拟的那份：没收到答复，再送时草稿已经收走了，多半是送到了；不说没发，他再点还是同一个编号', async () => {
   const id = fresh(WINDOW), gone = [409, { code: 'session_draft_gone', error: '这一份刚被收回，这一下没有发出去。' }]; start('断', gone);
   const got = await done(sessionChannel('peer_a', id).act({ ...say('接着做', 'steer'), draft: 'd1' }, live(), waits()), 9);
-  assert.deepEqual([got.ok, got.gone, sent.length], [false, true, 2]); assert.match(got.text, UNSURE);
+  assert.deepEqual([got.ok, got.gone, got.unsure, sent.length], [false, true, true, 2]); assert.match(got.text, UNSURE);
   replies = [STEERED]; await done(sessionChannel('peer_a', id).act(say('接着做', 'steer'), live(), waits()));
   assert(same(ids()));
   start(gone); assert.match((await done(sessionChannel('peer_a', fresh(WINDOW)).act({ ...say('接着做', 'steer'), draft: 'd1' }, live(), waits()))).text, /没有发出去/, '头一次就收走了的，照实写');
@@ -320,7 +328,7 @@ await test('窗口会话 /goal 命令：办成回 decision，办不了照实写�
 });
 await test('目标的命令没办成：没收到答复的写先看目标变了没有；没等到他点「允许」、没叫醒的写目标没动。都不说「字还在」', async () => {
   const LOST = '没收到那台的答复，不知道办成没有。看一眼它的目标变了没有，没变就再试一次。';
-  for (const lost of ['断', SILENT, no(502, 'node-unavailable')]) { start(lost); assert.equal((await done(sessionChannel('peer_a', fresh(DSH)).act(say('/goal pause'), live()))).text, LOST); assert.equal(sent.length, 1); }
+  for (const lost of ['断', SILENT, no(502, 'node-unavailable'), ...VAGUE]) { start(lost); assert.equal((await done(sessionChannel('peer_a', fresh(DSH)).act(say('/goal pause'), live()))).text, LOST); assert.equal(sent.length, 1); }
   start('断'); assert.equal((await done(sessionChannel('peer_a', fresh(WINDOW)).act(say('/goal 排十二台'), live(), waits()), 9)).text, LOST); assert(same(ids()), '窗口的自己多送几次，还是同一个编号');
   start(ASKS); const w = waits(), going = sessionChannel('peer_a', fresh(WINDOW)).act(say('/goal 排十二台'), live(), w);
   await later(3_000); w.quit(); assert.equal((await done(going)).text, '没有再等，目标没动。');
@@ -343,7 +351,7 @@ await test('一条目标的命令没收到答复：再点同一条还用原来�
     assert.equal(ids().at(-1) === ids()[0], reused, JSON.stringify(between.map(([words]) => words)));
   }
   // 光问一声「/goal」的什么都没动：没收到答复的，下次是新的一问，免得那台拿上回的答复来回；先前那条没准信的，还是那一条
-  const ask = fresh(DSH); start('断'); assert.deepEqual(await done(sessionChannel('peer_a', ask).act(say('/goal'), live())), { ok: false, text: '没收到那台的答复。', unavailable: false });
+  const ask = fresh(DSH); start('断'); assert.deepEqual(await done(sessionChannel('peer_a', ask).act(say('/goal'), live())), { ok: false, text: '没收到那台的答复。', unavailable: false, unsure: true });
   replies = [DONE]; await done(sessionChannel('peer_a', ask).act(say('/goal'), live())); assert.notEqual(ids()[1], ids()[0], '再问一次是新的一问');
   const both = fresh(DSH); start('断'); await done(sessionChannel('peer_a', both).act(say('/goal pause'), live()));
   for (const answer of [DONE, '断']) { replies = [answer]; await done(sessionChannel('peer_a', both).act(say('/目标'), live())); }

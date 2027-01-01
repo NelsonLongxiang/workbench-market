@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, Button, Input, Select, Skeleton } from 'antd';
 import { openDraft, type OpenDraft } from '../open-draft';
-import { requestId, type SessionResult } from '../seat-session';
+import { requestId, type SessionProblem, type SessionResult } from '../seat-session';
 import { asksFirst, getOffer, newIn, openSession, OPENERS, pathParts, shutIn, spotsIn, startSession, takeUp, type Offer, type Shut } from '../session-open';
 import { addPhrase, inPlace, muteText, placesOf, siteOf, type NodeList, type Row } from '../sessions-view';
 import { unseenIn } from '../unseen';
@@ -16,7 +16,7 @@ import RelTime from './RelTime';
 import SessionOrigin, { HarnessLabel } from './SessionOrigin';
 
 /** 开好了去哪个会话。words、why：先写好的第一句没说成，字放进它的输入框，写明为什么 */
-export interface Landing { node: string; id: string; words?: string; why?: string }
+export interface Landing { node: string; id: string; words?: string; why?: SessionProblem }
 
 /** 各台一起问，最多等这么久就先画出来；慢的那台后到，接在后面 */
 const PATIENCE = 3_000;

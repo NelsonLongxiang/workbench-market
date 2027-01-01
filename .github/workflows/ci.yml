@@ -319,6 +319,10 @@ jobs:
         env:
           PYTHON: python
         run: node scripts/sessions-browser.mjs scripts/session-lets-browser.py
+      - name: 会话页·没送到的那一句，为什么一直写着 浏览器回归（刷新、换个标签页都还在·等他点「允许」时关了页·没收到准信的先在会话里找·其实送到了的不再发一遍·带着图的·两档桌面深浅；假节点）
+        env:
+          PYTHON: python
+        run: node scripts/sessions-browser.mjs scripts/session-tried-browser.py
       - name: 会话页「定时」和全景上要看一眼的定时浏览器回归（一台一组只看·该跑没跑的、刚停的摆上面·知道了、撤回、下一次再提醒·点一条打开会话·没开通、没读成各怎么写·两档桌面深浅；假节点）
         env:
           PYTHON: python

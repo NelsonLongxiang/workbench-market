@@ -11,6 +11,7 @@ import * as recent from '../web/src/recent-view.ts';
 import * as unseen from '../web/src/unseen.ts';
 import * as openDraft from '../web/src/open-draft.ts';
 import * as goalBook from '../web/src/goal-book.ts';
+import * as lastTry from '../web/src/last-try.ts';
 import * as pageRows from '../web/src/bench-blocks/page-rows.ts';
 
 let pass = 0, fail = 0;
@@ -51,7 +52,7 @@ const apiSource = readFileSync(new URL('../web/src/api.ts', import.meta.url), 'u
 function apiFixture(status = 200, source = apiSource) {
   let reads = 0, writes = 0, pending = true, sent = null;
   const events = new EventTarget();
-  const modules = { './attention-view': attention, './identity-status': identity, './recent-view': recent, './bench-blocks/page-rows': pageRows, './unseen': unseen, './open-draft': openDraft, './goal-book': goalBook,
+  const modules = { './attention-view': attention, './identity-status': identity, './recent-view': recent, './bench-blocks/page-rows': pageRows, './unseen': unseen, './open-draft': openDraft, './goal-book': goalBook, './last-try': lastTry,
     './admin-token': { getAdminToken: () => 'synthetic-memory-only', loginRequired: () => false, redirectToLogin() { throw new Error('unexpected redirect'); } } };
   class Clock extends Date { static now() { return 0; } } // Cache cannot expire to hide a missing invalidation.
   const exports = {};

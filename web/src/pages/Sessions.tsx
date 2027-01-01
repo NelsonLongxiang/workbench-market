@@ -50,11 +50,12 @@ import { DONE } from '../../../server/src/closing-words';
 import { hurry } from '../courier';
 import { buildMachineCards, createMachineHistoryGate, MACHINE_HISTORY_MIN_INTERVAL_MS, type MachineHistoryPoint, type MachineStat } from '../machine-panel-view';
 import { goalBook } from '../goal-book';
+import { tryBook } from '../last-try';
 import { decideDraft, getMachinesHistory, setSessionWatch } from '../node-session';
 import { askFor, opening as handsAsked, toOpen } from '../open-hands';
 import { noteSaid } from '../owner-asks';
 import { pageShown } from '../page-stalls';
-import { AS_PEER, byHand, type SessionResult } from '../seat-session';
+import { AS_PEER, byHand, type SessionProblem, type SessionResult } from '../seat-session';
 import { canGoal, goalChoices, goalSteps } from '../session-goal';
 import { changeModel, readModels } from '../session-model';
 import { cleanRenameInput, RENAME_NAME_MAX, renameSession } from '../session-rename';
@@ -155,7 +156,7 @@ export default function Sessions() {
   }, []);
   useEffect(() => { setFile((f) => (f?.row === row?.key ? f : null)); }, [row?.key]);
   /** 清单上点的「就按这个」「改」、窗口最上面点的回答（was 是上一次点的，换掉它）、开新会话时先写好没说成的第一句（why 是为什么）：打开那个会话，窗口好了就放进输入框，由他自己点「发出」 */
-  const [ready, setReady] = useState<{ id: string; words: string; was?: string; why?: string } | null>(null);
+  const [ready, setReady] = useState<{ id: string; words: string; was?: string; why?: SessionProblem } | null>(null);
   const goTo = useCallback((to: Landing, at: Record<string, string> = { node: to.node, s: to.id }) => { setUndo(null); setReady(to.words ? { id: to.id, words: to.words, why: to.why } : null); setParams(at, { replace: true }); }, [setParams]);
   const pick = useCallback((r: Row, words?: string) => goTo({ node: r.node, id: r.id, words }, sessionParams(r)), [goTo]);
   /** 刚开好的，清单里还没有它；刚接上的，清单上还写着没开着；刚批过一步的，它还没接着做：勤着再读那一台，读到能对它说话了、过了一阵（till）就停 */
@@ -345,7 +346,7 @@ function List({ lists, rows, look, sift, onSift, reading, clear, picked, onPick,
 }
 
 /** onOpened：把关掉的接上了；onTaken：批了一步，清单勤着读几遍；why：放进输入框的那句为什么没说成。me：是谁在看；onActed：对它说了、停了；onStopped：停成了。自己停的，没答完也不放进「等你」；onReset：打开「重置」的小窗，这里重置不了的没有；renewed：刚重置过，记录换了，是第几次；onChoice：窗口里看到它停下来让他选、有人选了、过了时间；onTold：说成了一句，那以前让他选的就算回过了；onAsleep：话没送到，没叫醒它，asleep：那以后它还没动过；onDrafted：一份草稿发了、不用了；onLetGo：没答完的、它在等回话的不用管了；onSaid：说成了一句，它问过的几件哪几件算答过了；words：点的、要放进输入框的一句，was 是它要换掉的那句，放好了说一声（onPlaced）；fold：「当前任务」收没收起，没点过的看窗口高矮；host：它所在的节点，给了市场哪几样委托；onOpenHands：要开通哪一样；onHostAgain：那台没让换，给没给委托再读一遍；onFile：点了它写着的一个文件；hold：窗口好了，把「眼前那一句留在原处」放在这里 */
-interface Acts { me: string; aiming: GoalOpened | null; onAim: (to: GoalOpened | null) => void; host?: NodeRow; onOpenHands: (what: Purpose) => void; onReset?: () => void; renewed: number; onFile: (r: Row, file: FileAsked) => void; hold: MutableRefObject<() => void>; onHostAgain: () => void; onOpened: (to: Landing) => void; onTaken: () => void; why?: string; onRead: OnRead; onActed: () => void; onRenamed: (name: string) => void; onWatched: (watch: SessionWatch | null) => void; onLets: (to: Row['lets']) => void; onStopped: () => void; onChoice: (r: Row, choice: Choice | null) => void; onTold: (at: number) => void; onSaid: (r: Row, text: string) => void; asleep: boolean; onAsleep: (on: boolean) => void; drafts: Drafts | null; onDrafted: () => void; words?: string; was?: string; onPlaced: () => void; fold?: boolean; onFold: (fold: boolean) => void }
+interface Acts { me: string; aiming: GoalOpened | null; onAim: (to: GoalOpened | null) => void; host?: NodeRow; onOpenHands: (what: Purpose) => void; onReset?: () => void; renewed: number; onFile: (r: Row, file: FileAsked) => void; hold: MutableRefObject<() => void>; onHostAgain: () => void; onOpened: (to: Landing) => void; onTaken: () => void; why?: SessionProblem; onRead: OnRead; onActed: () => void; onRenamed: (name: string) => void; onWatched: (watch: SessionWatch | null) => void; onLets: (to: Row['lets']) => void; onStopped: () => void; onChoice: (r: Row, choice: Choice | null) => void; onTold: (at: number) => void; onSaid: (r: Row, text: string) => void; asleep: boolean; onAsleep: (on: boolean) => void; drafts: Drafts | null; onDrafted: () => void; words?: string; was?: string; onPlaced: () => void; fold?: boolean; onFold: (fold: boolean) => void }
 /** 去那台的 DSH：平常就是一个链接。刚才从这里没叫醒它的（asleep）先问一句，开不开由他定。first：开之前先办的，没办成就不开 */
 function ToDsh({ row, asleep, first, children, ...button }: { row: Row; asleep?: boolean; first?: () => Promise<boolean>; children: ReactNode; size?: 'small'; 'data-testid'?: string }) {
   const to = siteOf(row), go = () => window.open(to.href, '_blank', 'noopener,noreferrer');
@@ -538,12 +539,12 @@ function Conversation({ row, me, aiming, onAim, host, renewed, onOpenHands, onHo
   useEffect(() => { if (drafts?.asked) desk.set(drafts.list.filter((d) => d.session === row.id && d.text), drafts.asked); }, [desk, drafts, row.id]);
   const low = useLow();
   /** 在这里立的、改的目标，写了一半的，都记在这个浏览器里 */
-  const [book] = useState(() => goalBook(me, row.key));
+  const [book] = useState(() => goalBook(me, row.key)), [tried] = useState(() => tryBook(me, row.key));
   /** 办成了：清单也马上再读。等窗口先记下几时办成的，再去问，问回来的才算是以后的 */
   const done = (r: SessionResult<string>) => { if (r.ok) { slept.current(false); saidAt.current = Date.now(); setTimeout(() => (r.decision && slow ? taken : acted).current(), 0); } return r; };
   /** 读的那一半和聊天室右边那一栏是同一份（components/SessionWindow.tsx）；这里加上说话、停、换模型、开文件 */
   const it: SessionWindow = useSessionWindow({ row, me, asleep, onRead, onActed }, (source) => ({
-    desk, goals: book, onAim: () => aim.current({}), onChoice: (choice) => onChoice(latest.current, choice), onChoose: (words, was) => choose.current?.(words, was), files, onFile: (file) => onFile(latest.current, file), canRecall: latest.current.can.includes('recall'), cannotRecall: noRecallText(latest.current.cannot?.recall), onRecalled: () => (slow ? taken : acted).current(), images: latest.current.can.includes('image'),
+    desk, goals: book, tried, onAim: () => aim.current({}), onChoice: (choice) => onChoice(latest.current, choice), onChoose: (words, was) => choose.current?.(words, was), files, onFile: (file) => onFile(latest.current, file), canRecall: latest.current.can.includes('recall'), cannotRecall: noRecallText(latest.current.cannot?.recall), onRecalled: () => (slow ? taken : acted).current(), images: latest.current.can.includes('image'),
     // 没成的，多半是刚收回了、那边换不了了：马上再读一遍，那一处照现状摆
     models: {
       far: !row.site,
