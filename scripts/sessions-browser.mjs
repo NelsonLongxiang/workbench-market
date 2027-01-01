@@ -828,8 +828,10 @@ async function start(i) {
   }
 }
 try {
-  // 清单按地址排。端口有的机器顺着给、有的随机给：没开通的那台先占一个，顺着给的也让它排在最前，走查不许当作头一台就有会话
-  for (const s of [nodes.丙.server, nodes.甲.server, nodes.乙.server, ctl]) { s.listen(0, '127.0.0.1'); await once(s, 'listening'); }
+  // 几台按地址排，端口有的电脑顺着给、有的随机给：开起来的先后每次打乱，走查不许当作头一台就有会话，也不许当作第几台是谁。NODES=乙甲丙 定住这一次的先后
+  const turns = process.env.NODES ? [...process.env.NODES] : Object.keys(nodes).map((name) => [Math.random(), name]).sort(([a], [b]) => a - b).map(([, name]) => name);
+  for (const s of [...turns.map((name) => nodes[name].server), ctl]) { s.listen(0, '127.0.0.1'); await once(s, 'listening'); }
+  console.log(`节点照这个先后开：${turns.join('')}`);
   const base = await startWithEnvironmentRetry(start);
   const send = async (headers, path, body, method = body ? 'POST' : 'GET') => {
     const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...headers }, body: body && JSON.stringify(body) }), text = await r.text();

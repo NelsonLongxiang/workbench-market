@@ -1,12 +1,13 @@
 /**
- * 会话页「定时」：靠右打开的一格。各台机器上设了哪些定时，多久跑一次、上次下次几点、送进哪个会话；该跑没跑的、刚被停下的在最上面，点「知道了」收走。
- * 只看，不在这里开关，也不显示定时要说的那段话。说法和判断在 web/src/schedule-view.ts。
+ * 会话页「定时」：靠右打开的一格，看哪些在跑、哪些该跑没跑。从上往下：要看一眼的（该跑没跑、刚被停下，点「知道了」收走）；到点也送不到的；在用的，各台合在一起，照下次几点排；
+ * 最下面每台一行，停着的、已结束的收在里头，点了才摊开。多半的定时是停着的，摆在前头就把在跑的挤没了。
+ * 只看，不在这里开关，也不显示定时要说的那段话。说法、判断和排法在 web/src/schedule-view.ts。
  */
 import type { ReactNode } from 'react';
 import { App, Button } from 'antd';
 import { ClockCircleOutlined, CloseOutlined, ReloadOutlined } from '@ant-design/icons';
 import Sign from '../../components/Sign';
-import { inTurn, noted, noticesOf, timerLine, type Notice, type Schedule, type Timed } from '../../schedule-view';
+import { laidOut, noted, noticesOf, timerLine, type Notice, type Place, type Schedule, type Timed, type Timer } from '../../schedule-view';
 import { clockOf, forget, withSeen, type Marks } from '../../sessions-view';
 import { doneWithUndo } from '../../undo-message';
 import type { TimersNow } from '../../use-schedules';
@@ -23,12 +24,12 @@ export function ScheduleButton({ timers, marks, open, onToggle }: { timers: Time
 
 interface Acts { readonly picked?: string; readonly opens: (node: string, session: string) => (() => void) | undefined }
 export default function SchedulePanel({ timers: { all: known, busy, again }, marks, change, onClose, ...acts }: Acts & { timers: TimersNow; marks: Marks; change: (to: (m: Marks) => Marks) => void; onClose: () => void }) {
-  const { message } = App.useApp(), all = known ?? [], notices = noticesOf(all, marks.seen), fresh = new Set(notices.map((n) => n.key));
-  const total = all.reduce((n, of) => n + (of.timers?.total ?? 0), 0);
+  const { message } = App.useApp(), all = known ?? [], notices = noticesOf(all, marks.seen), { shut, on, places } = laidOut(all, new Set(notices.map((n) => n.key))), blind = all.filter((of) => !of.timers).length;
+  const rows = (list: readonly Timer[]) => <ul>{list.map(({ of, s }) => <TimerRow key={`${of.node} ${s.id}`} of={of} s={s} where={of.where} {...acts} />)}</ul>;
   const told = (n: Notice) => { const it = noted(n); change((m) => withSeen(m, it)); doneWithUndo(message, '知道了，收起来了', () => change((m) => forget(m, it))); };
   return <aside className="wm-box wm-mp" aria-label="定时" data-testid="schedules">
     <header className="wm-mp-head">
-      <h2>定时{total > 0 && <span className="wm-sec-n">{total}</span>}</h2>
+      <h2>定时</h2>
       <div className="wm-mp-head-acts">
         <Button size="small" icon={<ReloadOutlined />} loading={busy} onClick={again} data-testid="schedules-refresh">刷新</Button>
         <Button size="small" icon={<CloseOutlined />} onClick={onClose} data-testid="schedules-close">关闭</Button>
@@ -38,7 +39,11 @@ export default function SchedulePanel({ timers: { all: known, busy, again }, mar
       {notices.length > 0 && <Part name="要看一眼" n={notices.length} data-testid="schedules-notices">
         <ul>{notices.map((n) => <TimerRow key={n.key} of={n.of} s={n.s} where={n.of.where} fresh {...acts}><Button size="small" onClick={() => told(n)} data-testid="schedule-told">知道了</Button></TimerRow>)}</ul>
       </Part>}
-      {all.map((of) => <Machine key={of.node} of={of} fresh={fresh} {...acts} />)}
+      {shut.length > 0 && <Part name="到点也送不到" n={shut.length} data-testid="schedules-shut">{rows(shut)}</Part>}
+      {blind < all.length && <Part name="在用的" n={on.length} more={blind ? `有 ${blind} 台看不到，见最下面` : on.length > 1 ? '下次几点近的在前' : undefined} data-testid="schedules-on">
+        {on.length ? rows(on) : <p className="wm-ss-quiet">{notices.length + shut.length ? '除了上面的，没有别的在用的。' : '没有在用的定时。'}</p>}
+      </Part>}
+      {all.length > 0 && <Part name="各台机器" data-testid="schedules-places">{places.map((p) => <Machine key={p.of.node} {...p} {...acts} />)}</Part>}
       {!all.length && <p className="wm-ss-quiet" role="status">{known ? '还没有接通的机器。' : '正在读…'}</p>}
     </div>
   </aside>;
@@ -49,18 +54,16 @@ const Part = ({ name, n, more, children, ...rest }: { name: string; n?: number; 
   {children}
 </section>;
 
-/** 一台：在用的、停着的，到头了的折起来。在「要看一眼」里摆着的，这里不再摆一遍 */
-function Machine({ of, fresh, ...acts }: Acts & { of: Timed; fresh: ReadonlySet<string> }) {
-  const { timers, problem, at } = of;
-  if (!timers) return <Part name={of.where} data-testid="schedules-machine"><p className="wm-ss-quiet" role={problem ? undefined : 'status'}>{problem ?? '正在读…'}</p></Part>;
-  const { on, paused, ended } = inTurn(timers.schedules, timers.now), rest = timers.total - timers.schedules.length, up = (s: Schedule) => fresh.has(`timer ${of.node} ${s.id}`), rows = (list: readonly Schedule[]) => list.filter((s) => !up(s)).map((s) => <TimerRow key={s.id} of={of} s={s} {...acts} />);
-  return <Part name={of.where} n={timers.total} more={[on.length && `${on.length} 条在用`, paused.length && `${paused.length} 条停着`].filter(Boolean).join('，')} data-testid="schedules-machine">
-    {problem && at && <p className="wm-ss-quiet" role="status">{problem}下面是 {clockOf(at)} 读到的。</p>}
-    {!timers.total && !timers.unread && <p className="wm-ss-quiet">没有设定时。</p>}
-    <ul>{rows([...on, ...paused])}</ul>
-    {ended.length > 0 && <details><summary className="wm-ss-part">已结束的 {ended.length} 条</summary><ul>{rows(ended)}</ul></details>}
-    {(rest > 0 || !!timers.unread) && <p className="wm-ss-quiet">{[rest > 0 && `还有 ${rest} 条没列出来`, timers.unread && `有 ${timers.unread} 条读不懂`].filter(Boolean).join('，')}，要去那台上看。</p>}
-  </Part>;
+/** 一台收成一行：几条在用、几条停着；停着的、已结束的点了才摊开。没读成的、看不到的，写明为什么 */
+function Machine({ of, on, shut, paused, ended, ...acts }: Acts & Place) {
+  const { timers, problem, at, where } = of, more = timers ? timers.total - timers.schedules.length : 0, kept = [...paused, ...ended];
+  const counts = [on && `${on} 条在用`, shut && `${shut} 条送不到`, paused.length && `${paused.length} 条停着`, ended.length && `${ended.length} 条已结束`].filter(Boolean).join('，'), head = <><b>{where}</b> <span className="wm-ss-quiet">{counts}</span></>;
+  const notes = !timers ? [problem ?? '正在读…'] : [problem && at && `${problem}下面是 ${clockOf(at)} 读到的。`, !timers.total && !timers.unread && '没有设定时。',
+    (more > 0 || timers.unread) && `${[more > 0 && `还有 ${more} 条没列出来`, timers.unread && `有 ${timers.unread} 条读不懂`].filter(Boolean).join('，')}，要去那台上看。`];
+  return <section className="wm-tm-place" aria-label={where} data-testid="schedules-machine">
+    {kept.length ? <details><summary>{head}</summary><ul>{kept.map((s) => <TimerRow key={s.id} of={of} s={s} {...acts} />)}</ul></details> : <div>{head}</div>}
+    {notes.map((note) => note && <p key={note} className="wm-ss-quiet" role={timers || problem ? undefined : 'status'}>{note}</p>)}
+  </section>;
 }
 
 /** 一条。送进的那个会话在清单里的，点一下就在中间打开它 */

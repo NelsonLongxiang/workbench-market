@@ -107,12 +107,14 @@ export const shutOut = ({ status, archived, target }: Schedule): boolean => stat
 
 /** 一台读到的。timers 没有的还没读到；problem：本来就看不到，或者这一次没读成（timers 还是上次的），写着为什么；at：几时读到的，照这个浏览器的钟 */
 export interface Timed { readonly node: string; readonly where: string; readonly timers?: Timers; readonly at?: number; readonly problem?: string }
+/** 一条记在他名下的号：点过「知道了」的照它认 */
+const keyOf = (of: Timed, s: Schedule): string => `timer ${of.node} ${s.id}`;
 /** 要提醒他的只有两种：该跑没跑（late）、刚被停下（paused）。at：该跑的那一刻、停下的那一刻 */
 export interface Notice { readonly key: string; readonly of: Timed; readonly s: Schedule; readonly kind: 'late' | 'paused'; readonly at: number }
 const noticeOf = (s: Schedule, now: number): Pick<Notice, 'kind' | 'at'> | null => (lateBy(s, now) ? { kind: 'late', at: s.next_at! } : justPaused(s, now) ? { kind: 'paused', at: s.updated_at! } : null);
 /** 一件只提醒一次：同一次该跑的、同一回停下的，点过「知道了」就不再说；下一次又晚了、又停了，是另一件 */
 export const noticesOf = (all: readonly Timed[], seen: Marks['seen']): Notice[] => all.flatMap((of) => (of.timers?.schedules ?? []).flatMap((s): Notice[] => {
-  const it = noticeOf(s, of.timers!.now), key = `timer ${of.node} ${s.id}`;
+  const it = noticeOf(s, of.timers!.now), key = keyOf(of, s);
   return it && (seen[key] ?? 0) < it.at ? [{ key, of, s, ...it }] : [];
 })).sort((a, b) => Number(a.kind === 'paused') - Number(b.kind === 'paused') || b.at - a.at);
 /** 「知道了」：记到这会儿。那台的钟快一点的，记到它写的那一刻 */
@@ -126,11 +128,24 @@ export function timerLine(s: Schedule, now: number, here: string, fresh = false)
   const sign: Badge | undefined = s.running ? { text: '在跑', tone: 'working', state: 'working' } : late ? { text: `晚了 ${waited(new Date(now - late).toISOString(), now)}`, tone: 'broken', state: 'stopped' }
     : shutOut(s) ? { text: '送不到', tone: 'broken', state: 'stopped' } : s.status === 'paused' ? { text: '已暂停', tone: fresh ? 'waiting' : 'plain', state: 'other' } : s.status === 'ended' ? { text: '已结束', tone: 'plain', state: 'other' } : undefined;
   const goes = s.status === 'paused' ? (s.updated_at ? `${clockOf(s.updated_at, now)} 停的或改的，谁停的没有记录` : '几时停的、谁停的，都没有记录') : s.running || !next ? '' : late ? `该在 ${next} 跑` : `下次 ${next}`;
-  return { sign, when: [ruleText(s.rule, here), goes, last && `上次 ${last}`].filter(Boolean).join(' · '),
+  // 清单照下次几点排，这一句就摆在最前头
+  return { sign, when: [goes, ruleText(s.rule, here), last && `上次 ${last}`].filter(Boolean).join(' · '),
     into: s.target === 'new' ? '每次新开一个会话' : s.session_name ? `送进 ${s.session_name}${s.archived ? '，它已经归档了' : ''}` : s.target === 'new_once' && !s.session ? '头一次跑的时候新开一个会话，以后都送进那一个' : '送进哪个会话，那台没说' };
 }
-/** 在用的照下次几时排，前头是晚了的、在跑的；停着的、结束了的照几时动过，新的在前 */
-export function inTurn(all: readonly Schedule[], now: number): { on: readonly Schedule[]; paused: readonly Schedule[]; ended: readonly Schedule[] } {
-  const of = (status: Schedule['status']) => all.filter((s) => s.status === status), newest = (a: Schedule, b: Schedule) => (b.updated_at ?? 0) - (a.updated_at ?? 0), first = (s: Schedule) => (lateBy(s, now) || shutOut(s) ? 0 : s.running ? 1 : 2);
-  return { on: of('active').sort((a, b) => first(a) - first(b) || (a.next_at ?? Infinity) - (b.next_at ?? Infinity)), paused: of('paused').sort(newest), ended: of('ended').sort(newest) };
+/** 一条，和它在哪一台 */
+export interface Timer { readonly of: Timed; readonly s: Schedule }
+/** 一台收成的一行，照那台全部的算。on、shut：几条在用、几条到点也送不到；停着的、已结束的，照几时动过，新的在前 */
+export interface Place { readonly of: Timed; readonly on: number; readonly shut: number; readonly paused: readonly Schedule[]; readonly ended: readonly Schedule[] }
+/** 几台的合在一起怎么摆。up：已经摆在「要看一眼」里的，在用的里头不再摆一遍；每台那一行说的是那台一共有几条，不减。
+ *  shut：到点也送不到的；on：在用的，先是晚了的、正在跑的，别的照下次几点，近的在前；places：每台一行，停着的、已结束的收在里头 */
+export function laidOut(all: readonly Timed[], up: ReadonlySet<string>): { shut: readonly Timer[]; on: readonly Timer[]; places: readonly Place[] } {
+  const active = all.flatMap((of) => (of.timers?.schedules ?? []).filter((s) => s.status === 'active' && !up.has(keyOf(of, s))).map((s): Timer => ({ of, s })));
+  const first = ({ of, s }: Timer) => (lateBy(s, of.timers!.now) ? 0 : s.running ? 1 : 2), next = ({ s }: Timer) => s.next_at ?? Number.MAX_SAFE_INTEGER;
+  return {
+    shut: active.filter(({ s }) => shutOut(s)).sort((a, b) => next(a) - next(b)), on: active.filter(({ s }) => !shutOut(s)).sort((a, b) => first(a) - first(b) || next(a) - next(b)),
+    places: all.map((of): Place => {
+      const list = of.timers?.schedules ?? [], kept = (status: Schedule['status']) => list.filter((s) => s.status === status).sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0));
+      return { of, on: list.filter((s) => s.status === 'active' && !shutOut(s)).length, shut: list.filter(shutOut).length, paused: kept('paused'), ended: kept('ended') };
+    }),
+  };
 }
