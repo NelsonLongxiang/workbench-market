@@ -1889,6 +1889,14 @@ button.wm-ss-row { cursor: pointer; }
   .wm-ss-acts { grid-area: 1 / 4 / 2 / 6; }
   .wm-ss-head > .wm-ss-n { grid-area: 2 / 5; }
 }
+/* 右边开着一格，中间就窄了：按钮收紧、单独占一行，再放不下就折下去。名字看得见，哪个按钮都不切掉 */
+.wm-ss-two:has(> :is(.wm-fp, .wm-mp)) .wm-ss-acts { flex-wrap: wrap; }
+@media (min-width: 992px) and (max-width: 1439px) {
+  .wm-ss-two:has(> :is(.wm-fp, .wm-mp)) .wm-ss-acts { grid-area: 3 / 1 / 4 / -1; justify-content: flex-start; gap: var(--wm-space-1); margin-left: 0; }
+  .wm-ss-two:has(> :is(.wm-fp, .wm-mp)) .wm-ss-acts .ant-btn { padding-inline: var(--wm-space-1); }
+  .wm-ss-two:has(> :is(.wm-fp, .wm-mp)) .wm-ss-acts .wm-ss-wide { display: none; }
+  .wm-ss-two:has(> :is(.wm-fp, .wm-mp)) .wm-ss-head > .wm-ss-n { grid-area: 1 / 4 / 2 / 5; }
+}
 /* 窄双栏：按钮和字都收紧，「停下这一轮」只写「停下」。页头那几个按钮不摆图标，和几张小卡还排得成一行，不占下面的地方 */
 @media (min-width: 992px) and (max-width: 1199px) {
   .wm-ss > .wm-top > .wm-top-actions { gap: var(--wm-space-1); }
@@ -2077,6 +2085,14 @@ button.wm-ss-row { cursor: pointer; }
 .wm-tm-name b { min-width: 0; overflow-wrap: anywhere; font-weight: var(--wm-font-weight-body-strong); }
 .wm-tm-name .wm-ss-sign { flex: none; }
 .wm-tm-when { -webkit-line-clamp: none; }
+/* 每台收成一行；停着的收在里头，点了才摊开。没有收着的，名字和有箭头的对齐 */
+.wm-tm-place { padding: 0 var(--wm-space-3); border-top: 1px solid var(--wm-color-border); }
+.wm-tm-place :is(summary, div:not([class])) { padding: var(--wm-space-2) 0; }
+.wm-tm-place > div:not([class]) { padding-left: 1em; }
+.wm-tm-place summary { cursor: pointer; }
+.wm-tm-place b { margin-right: var(--wm-space-2); font-weight: var(--wm-font-weight-body-strong); }
+.wm-tm-place ul { margin-inline: calc(-1 * var(--wm-space-3)); }
+.wm-tm-place > p { margin: 0; padding: 0 0 var(--wm-space-2) 1em; }
 .wm-mp-overview { flex: none; max-height: 148px; overflow-y: auto; border-bottom: 1px solid var(--wm-color-border); background: var(--wm-color-table-header-bg); }
 .wm-mp-overview ul { list-style: none; margin: 0; padding: var(--wm-space-1); display: flex; flex-direction: column; gap: 2px; }
 .wm-mp-ov-row { width: 100%; min-height: 36px; display: flex; align-items: center; gap: var(--wm-space-2); padding: 4px var(--wm-space-2); border: 1px solid transparent; border-radius: var(--wm-radius-md); background: transparent; color: var(--wm-color-text); text-align: left; font: inherit; cursor: pointer; }
