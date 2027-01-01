@@ -145,6 +145,8 @@
       "GET /api/knowledge-tree/state  <- <anonymous>",
       "GET /api/knowledge-tree/tree  <- <anonymous>",
       "GET /api/knowledge-tree/rings  <- <anonymous>",
+      "GET /api/knowledge-tree/trail  <- <anonymous>",
+      "POST /api/knowledge-tree/trail  <- <anonymous>",
       "GET /api/knowledge-tree/meta  <- <anonymous>",
       "GET /api/knowledge-tree/preview  <- <anonymous>",
       "POST /api/knowledge-tree/branches  <- <anonymous>",

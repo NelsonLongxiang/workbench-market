@@ -297,6 +297,9 @@ export const knowledgeTreeApi = {
     '/api/knowledge-tree/branches',
     { method: 'POST', body: JSON.stringify(payload) },
   ),
+  /** 他点开了哪根枝、哪一片，或者搜到了哪几根枝：记进知识树的流水。记不上不打扰他 */
+  looked: (at: { domain_id: number } | { knowledge_id: number } | { found: number[] }): void =>
+    void kreq('/api/knowledge-tree/trail', { method: 'POST', body: JSON.stringify(at) }).catch(() => undefined),
   addKnowledge: (payload: { domain_id: number; term: string; definition: string }) =>
     kreq<{ ok: true; entry: KnowledgeEntry; real_rings: RealRingsFormula; real_rings_added: number }>('/api/knowledge-tree/knowledge', { method: 'POST', body: JSON.stringify(payload) }),
   withdrawDomain: (domainId: number) =>

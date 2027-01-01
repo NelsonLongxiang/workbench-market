@@ -637,8 +637,8 @@ const REMOTE_ALLOW_PREFIX = [
   /^\/api\/knowledge\/remember$/,
   // 经验库的「项目 → 部门」对照：管理层、属主改（他们大多不是管理员；系统管理员、管理口令反而不行）。路由内认人、核同源、按拍板类问判定；只此一条路径
   /^\/api\/knowledge\/project-depts$/,
-  // 知识树全团队共养：提交待审分叉、撤回自己提的、补写与修改词条/领域名、撤回及本人 5 分钟内撤销恢复（路由内认人、核同源、按统一判定放行；审批/锁定/退回留底/元领域维护仍走管理门）
-  /^\/api\/knowledge-tree\/(branches|proposals(\/[1-9]\d{0,15}\/withdraw)?|knowledge|(domains|knowledge)\/[1-9]\d{0,15}(\/(withdraw|restore))?)$/,
+  // 知识树全团队共养：提交待审分叉、撤回自己提的、补写与修改词条/领域名、撤回及本人 5 分钟内撤销恢复、记一行自己点开了哪一处（路由内认人、核同源、按统一判定放行；审批/锁定/退回留底/元领域维护仍走管理门）
+  /^\/api\/knowledge-tree\/(branches|trail|proposals(\/[1-9]\d{0,15}\/withdraw)?|knowledge|(domains|knowledge)\/[1-9]\d{0,15}(\/(withdraw|restore))?)$/,
   // 领域的定规范：持本领域 area-spec 授予的人多半不是管理员。路由内认人、核同源、按对象判（routes/areas.ts 的 specSetter）；只此两条子路径
   /^\/api\/areas\/[a-z][a-z0-9-]{0,47}\/specs(\/activate)?$/,
   // 只为领域负责人和属主放行这三条路径；路由内强制登录的人、同源及当前范围。
@@ -4411,7 +4411,7 @@ async function mcpInvokeTool(sess: McpSess | null, toolName: string, args: any, 
       : OWNER_LESSON_TOOLS.has(toolName)
       ? svc<OwnerLessonService>('ownerLessons').call(toolName, args ?? {}, sess)
       : KNOWLEDGE_TREE_TOOLS.has(toolName)
-      ? await callKnowledgeTreeTool(toolName, args ?? {}, sess)
+      ? await callKnowledgeTreeTool(toolName, args ?? {}, sess, channel)
       : up
       ? await upstreamRpc(up.upstream, 'tools/call', { name: up.remoteTool, arguments: args ?? {} }, 2, sess ? `mcp/${sess.name}` : undefined)
       : await callTool(toolName, args ?? {}, sess ? `mcp:${sess.name}` : 'anonymous', origin);

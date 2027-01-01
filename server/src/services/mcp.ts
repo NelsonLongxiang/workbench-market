@@ -44,6 +44,7 @@ export function inAccessRequestTx<T>(fn: () => T): T {
 export class McpService extends Service {
   constructor(ctx: any) {
     super(ctx, 'mcp');
+    void this.recallClients();
   }
 
   sessionByToken(sha: string) {
@@ -81,6 +82,51 @@ export class McpService extends Service {
   callerName({ id, name, seat = '' }: { id: number; name: string; seat?: string }): string {
     const row = db.prepare('SELECT display_name FROM mcp_sessions WHERE id = ?').get(id) as { display_name: string } | undefined;
     return rosterSeatName(seat) || row?.display_name || name;
+  }
+  /** 登记认出来的是谁。shared：没起名字、也不是席位的登记，几个会话可能合用它，单凭登记认不出是哪一个 */
+  callerIs(id: number): { registered: string; shared: boolean } | undefined {
+    const row = db.prepare('SELECT name, display_name FROM mcp_sessions WHERE id = ?').get(id) as { name: string; display_name: string } | undefined;
+    return row && { registered: row.display_name || row.name, shared: !row.display_name && !seatOfSubject(id) };
+  }
+
+  // ── 一个登记都从哪些客户端来过：知识树的流水靠它写「是哪一家」。只是对方自己报的，不当身份用 ──
+  /** 这个登记的一种客户端（agent 是请求头里的 User-Agent）自报叫什么，没报是空的。一个登记只留最近五十种。记不上不挡住它接进来 */
+  clientSeen(id: number, agent: string, client: { name: string; version: string }, now = Date.now()): void {
+    try {
+      db.prepare(`INSERT INTO mcp_clients (session_id, agent, name, version, seen_at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (session_id, agent, name) DO UPDATE SET version = excluded.version, seen_at = excluded.seen_at`).run(id, agent, client.name, client.version, now);
+      db.prepare('DELETE FROM mcp_clients WHERE session_id = ? AND seen_at < (SELECT seen_at FROM mcp_clients WHERE session_id = ? ORDER BY seen_at DESC LIMIT 1 OFFSET 49)').run(id, id);
+    } catch (e) { console.error(JSON.stringify({ source: 'mcp-clients', event: 'failed', error: String((e as Error)?.message ?? e).slice(0, 200) })); }
+  }
+  /** 这个登记、这种请求头的客户端都自报过什么名字。读不出来当没报过，不挡住它这次要办的事 */
+  clientsOf(id: number, agent: string): string[] {
+    try {
+      return (db.prepare('SELECT name FROM mcp_clients WHERE session_id = ? AND agent = ?').all(id, agent) as { name: string }[]).map((r) => r.name);
+    } catch { return []; }
+  }
+  /** 这张表刚有的时候，照最近七天审计里的 initialize 补一遍：早就连着的客户端，市场换了容器也不会再报一次名字。一段一段往回翻，不挡别的请求 */
+  private async recallClients(): Promise<void> {
+    try {
+      if (db.prepare('SELECT 1 AS n FROM mcp_clients LIMIT 1').get()) return;
+      const since = sqlTime(Date.now() - 7 * 24 * 60 * 60_000), found = new Map<string, [number, string, string, string, number]>();
+      const first = (db.prepare('SELECT MIN(id) AS id FROM mcp_calls').get() as { id: number | null }).id ?? 0;
+      const page = db.prepare(`SELECT s.id AS session, c.at, c.client_info, c.transport_id FROM mcp_calls c JOIN mcp_sessions s ON s.name = c.session_name
+        WHERE c.id < ? AND c.id >= ? AND c.method = 'initialize' AND c.at >= ? ORDER BY c.id DESC`);
+      for (let hi = ((db.prepare('SELECT MAX(id) AS id FROM mcp_calls').get() as { id: number | null }).id ?? 0) + 1; hi > first; await new Promise((go) => setImmediate(go))) {
+        const lo = Math.max(first, hi - CALLS_STEP);
+        for (const r of page.all(hi, lo, since) as { session: number; at: string; client_info: string; transport_id: string }[]) {
+          const agent = /^ua:(.*)\|[^|]*$/s.exec(r.transport_id)?.[1] ?? '', client = JSON.parse(r.client_info || '{}') as { name?: string; version?: string };
+          const key = JSON.stringify([r.session, agent, client.name ?? '']);
+          if (!found.has(key)) found.set(key, [r.session, agent, client.name ?? '', client.version ?? '', Date.parse(`${r.at.replace(' ', 'T')}Z`)]);
+        }
+        hi = lo;
+        if ((db.prepare('SELECT at FROM mcp_calls WHERE id >= ? ORDER BY id LIMIT 1').get(hi) as { at: string }).at < since) break;
+      }
+      if (!found.size) return;
+      const put = db.prepare('INSERT INTO mcp_clients (session_id, agent, name, version, seen_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (session_id, agent, name) DO NOTHING');
+      inAccessRequestTx(() => { for (const row of found.values()) put.run(...row); });
+      console.log(JSON.stringify({ source: 'mcp-clients', event: 'recalled', clients: found.size }));
+    } catch (e) { console.error(JSON.stringify({ source: 'mcp-clients', event: 'recall-failed', error: String((e as Error)?.message ?? e).slice(0, 200) })); }
   }
   sessionById(id: number) {
     return db.prepare('SELECT id, grants FROM mcp_sessions WHERE id = ?').get(id);  // #379：grants 用于识别会话已持有的旧授权

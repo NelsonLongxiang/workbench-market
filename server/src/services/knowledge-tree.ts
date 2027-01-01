@@ -24,6 +24,7 @@ import {
   type EntryLinks, type LinkView,
 } from '../knowledge-tree-links.ts';
 import { amountText, nearest, prepare, type AmountChange, type DiffPiece, type Known } from '../knowledge-tree-diff.ts';
+import type { KnowledgeTrailService, Touch } from './knowledge-trail.ts';
 
 export const KNOWLEDGE_TREE_BENCH = 'knowledge-tree';
 /** 非管理员本人撤回后的自助撤销窗口：5 分钟 */
@@ -263,6 +264,9 @@ export interface GrowthEvent {
 export interface KnowledgeTreeActor {
   by: string;
   name: string;
+  /** 是哪一家（person、dsh、claude-code……）、它自己报的名字：只记进流水，不参与判断 */
+  harness?: string;
+  said?: string;
 }
 
 export interface KnowledgeTreeRefusal {
@@ -881,6 +885,21 @@ const TEXT_ONLY = { before_domain_id: 0, after_domain_id: 0, before_links: null,
 const movedBy = (r: Pick<KnowledgeRevision, 'before_domain_id' | 'after_domain_id'>): boolean =>
   r.before_domain_id > 0 && r.after_domain_id > 0 && r.before_domain_id !== r.after_domain_id;
 
+// ── 树上的一件，在流水（knowledge-trail.ts）里是哪一行。当场记的和以后补的都照这几条来，source 对得上就不会有第二行 ──
+const wrote = (k: Pick<KnowledgeEntry, 'id' | 'domain_id'>, at: number): Touch => ({ act: 'write', at, leaves: [k.id], branches: [k.domain_id], source: `entry:${k.id}` });
+const revised = (r: KnowledgeRevision): Touch => ({
+  act: r.target_kind === 'domain' ? 'rename' : movedBy(r) ? 'move' : 'change', at: r.created_at,
+  leaves: r.target_kind === 'knowledge' ? [r.target_id] : [], branches: movedBy(r) ? [r.before_domain_id, r.after_domain_id] : [r.domain_id], source: `revision:${r.id}`,
+});
+const under = (p: BranchProposal): number[] => (p.parent_id ? [p.parent_id] : []);
+const proposed = (p: BranchProposal): Touch => ({ act: 'propose', at: p.proposed_at, leaves: p.initial_knowledge.flatMap((k) => k.knowledge_id ?? []), branches: under(p), proposal: p.id, source: `proposal:${p.id}` });
+const settled = (p: BranchProposal): Touch => ({ act: p.status === 'withdrawn' ? 'recall' : 'decline', at: p.decided_at, branches: under(p), proposal: p.id, source: `proposal:${p.id}:settled` });
+/** leaves 是跟着这根枝一起写上的几片；迁进来的几片各有自己的一行 move */
+const grew = (d: DomainNode, leaves: number[], proposal = 0): Touch => ({ act: 'grow', at: d.created_at, leaves, branches: [d.id], proposal, source: `domain:${d.id}` });
+const turned = (act: 'withdraw' | 'restore', at: number, leaf: number, branch: number): Touch => ({
+  act, at, leaves: leaf ? [leaf] : [], branches: [branch], source: `${leaf ? `entry:${leaf}` : `domain:${branch}`}:${act}:${at}`,
+});
+
 function revisionRow(r: Omit<KnowledgeRevision, 'id'>): Record<string, unknown> {
   return {
     ...r,
@@ -1087,6 +1106,12 @@ export class KnowledgeTreeService extends Service {
     const run = this.writeChain.then(fn, fn);
     this.writeChain = run.then(() => undefined, () => undefined);
     return run;
+  }
+
+  /** 办成的这一步记进流水；记不上不影响这一步 */
+  private told(actor: KnowledgeTreeActor, ...touches: Touch[]): void {
+    const trail = this.ctx.get('knowledgeTrail') as KnowledgeTrailService | undefined;
+    for (const t of touches) trail?.note(actor, t);
   }
 
   /** 供单测模拟重启：清空内存初始化态，强制下次访问重新走启动核账 */
@@ -1852,6 +1877,7 @@ export class KnowledgeTreeService extends Service {
         );
         fresh.forEach((k, idx) => knowledge.push({ ...k, id: knowRes.ids?.[idx] ?? 0 }));
       }
+      const written = knowledge.filter((k) => k.version === 1 && k.updated_at === domain.created_at).map((k) => k.id);
       if (internalOpts?.failAfter === 'knowledge') throw new Error('SIMULATED_CRASH_AFTER_KNOWLEDGE');
       if (arriving.list.length > 0) knowledge.push(...await this.moveInto(s, domain, arriving.list, actor, now, { ...internalOpts, resuming }));
 
@@ -1904,6 +1930,7 @@ export class KnowledgeTreeService extends Service {
       );
       const state = await this.getState();
       const realRingsAdded = Math.max(0, Number(BigInt(state.real_rings.rings_total) - BigInt(beforeReal.rings_total)));
+      this.told(approvedBy ?? actor, grew(domain, written, internalOpts?.approval?.proposalId));
       return { ok: true as const, domain, knowledge, growth_event: growthEvent, state, real_rings_added: realRingsAdded };
     } catch (e) {
       if (isBenchLimitError(e)) return refuse(507, 'storage_full', '知识树台库已满了，无法继续写入');
@@ -1924,7 +1951,10 @@ export class KnowledgeTreeService extends Service {
       why, actor_by: actor.by, actor_name: actor.name, created_at: now, request_id: '', reverted_from_revision_id: 0,
       ...TEXT_ONLY, before_domain_id: k.domain_id, after_domain_id: home.id,
     }));
-    if (rows.length) await s.append('knowledge_revisions', rows, { actor: actor.by, at: now, idemKey: idem('ktree-rev-move-in'), note: `${rows.length} 条词条迁入领域 #${home.id}` });
+    if (rows.length) {
+      const res = await s.append('knowledge_revisions', rows, { actor: actor.by, at: now, idemKey: idem('ktree-rev-move-in'), note: `${rows.length} 条词条迁入领域 #${home.id}` });
+      this.told(actor, ...rows.map((r, i) => revised(asRevision({ ...r, id: res.ids?.[i] }))));
+    }
     if (opts.failAfter === 'move') throw new Error('SIMULATED_CRASH_AFTER_MOVE');
     const moved = list.map((k) => ({ ...k, domain_id: home.id, version: k.version + 1, updated_by: actor.by, updated_by_name: actor.name, updated_at: now }));
     await s.upsert('knowledge_entries', moved.map(knowledgeRow), { actor: actor.by, at: now, idemKey: idem('ktree-move-in'), note: `${list.length} 条词条迁入领域「${home.name}」` });
@@ -2002,6 +2032,7 @@ export class KnowledgeTreeService extends Service {
           real_rings: afterReal,
           real_rings_added: Math.max(0, Number(BigInt(afterReal.rings_total) - BigInt(beforeReal.rings_total))),
         };
+        this.told(actor, wrote(entry, now));
         if (reqId || opts?.enforceRateLimit) {
           await this.recordWriteOp(s, actor.by, reqId || idem('ktree-op'), 'write_create', digest, 'knowledge', entry.id, { real_rings_added: out.real_rings_added }, now);
         }
@@ -2106,6 +2137,7 @@ export class KnowledgeTreeService extends Service {
       const remainingKnowledgeCount = activeKnowledge.filter((k) => k.domain_id !== domainId).length;
       await this.syncVars(s, newMaxDepth, newFormula, remaining.length, remainingKnowledgeCount, actor.by, now);
       const state = await this.getState();
+      this.told(actor, turned('withdraw', now, 0, domainId));
       return { ok: true as const, domain: withdrawn, replaced_breaker: replacedBreaker, rollback_event: rollbackEvent, state };
     });
   }
@@ -2179,6 +2211,7 @@ export class KnowledgeTreeService extends Service {
 
       await this.reconcile(s, actor.by, now);
       const state = await this.getState();
+      this.told(actor, turned('restore', now, 0, domainId));
       return { ok: true as const, domain: restored, growth_event: growthEvent, state };
     });
   }
@@ -2211,6 +2244,7 @@ export class KnowledgeTreeService extends Service {
       };
       await s.upsert('knowledge_entries', [knowledgeRow(withdrawn)], { actor: actor.by, at: now, idemKey: idem('ktree-withdraw-entry'), note: `撤回知识词条「${target.term}」` });
       await this.syncVars(s, maxDepth, depthFormula(maxDepth), activeDomains.length, activeKnowledge.length - 1, actor.by, now);
+      this.told(actor, turned('withdraw', now, entryId, target.domain_id));
       return { ok: true as const, entry: withdrawn };
     });
   }
@@ -2260,6 +2294,7 @@ export class KnowledgeTreeService extends Service {
       };
       await s.upsert('knowledge_entries', [knowledgeRow(restored)], { actor: actor.by, at: now, idemKey: idem('ktree-restore-entry'), note: `恢复知识词条「${target.term}」` });
       await this.syncVars(s, maxDepth, depthFormula(maxDepth), activeDomains.length, activeKnowledge.length + 1, actor.by, now);
+      this.told(actor, turned('restore', now, entryId, target.domain_id));
       return { ok: true as const, entry: restored };
     });
   }
@@ -2655,6 +2690,7 @@ export class KnowledgeTreeService extends Service {
           note: `更新词条「${finalTerm}」（v${nextVersion}）`,
         });
 
+        this.told(actor, revised(revision));
         const out = { ok: true as const, entry: updated, revision };
         if (reqId || opts?.enforceRateLimit) {
           await this.recordWriteOp(s, actor.by, reqId || idem('ktree-op'), 'write_update_entry', digest, 'knowledge', updated.id, { revision_id: revision.id }, now);
@@ -2764,6 +2800,7 @@ export class KnowledgeTreeService extends Service {
           note: `领域改名「${target.name}」→「${nameCheck.value}」（v${nextVersion}）`,
         });
 
+        this.told(actor, revised(revision));
         const out = { ok: true as const, domain: updated, revision };
         if (reqId || opts?.enforceRateLimit) {
           await this.recordWriteOp(s, actor.by, reqId || idem('ktree-op'), 'write_rename_domain', digest, 'domain', updated.id, { revision_id: revision.id }, now);
@@ -2886,6 +2923,7 @@ export class KnowledgeTreeService extends Service {
           updated_at: now,
         };
         await s.upsert('knowledge_entries', [knowledgeRow(updated)], { actor: actor.by, at: now, idemKey: idem('ktree-revert-entry-row'), note: `退回词条「${updated.term}」（v${nextVersion}）` });
+        this.told(actor, revised(newRev));
         return { ok: true as const, revision: newRev, entry: updated };
       }
 
@@ -2926,6 +2964,7 @@ export class KnowledgeTreeService extends Service {
         updated_at: now,
       };
       await s.upsert('domains', [domainRow(updated)], { actor: actor.by, at: now, idemKey: idem('ktree-revert-domain-row'), note: `退回领域名「${updated.name}」（v${nextVersion}）` });
+      this.told(actor, revised(newRev));
       return { ok: true as const, revision: newRev, domain: updated };
     });
   }
@@ -3032,6 +3071,7 @@ export class KnowledgeTreeService extends Service {
         const metaMap = new Map(meta.map((m) => [m.id, m]));
         const idx = this.buildReachableIndex(meta, domains, knowledge);
         const enriched = this.enrichProposal(prop, metaMap, idx, comparable(idx));
+        this.told(actor, proposed(prop));
         const out = { ok: true as const, proposal: enriched };
         if (requestId || opts?.enforceRateLimit) {
           await this.recordWriteOp(s, actor.by, requestId || idem('ktree-op'), 'propose_branch', digest, 'proposal', prop.id, {}, now);
@@ -3191,6 +3231,7 @@ export class KnowledgeTreeService extends Service {
         idemKey: idem('ktree-reject-prop'),
         note: `不同意待审分叉 #${prop.id}「${prop.name}」`,
       });
+      this.told(actor, settled(decided));
       return { ok: true as const, proposal: decided };
     });
   }
@@ -3217,8 +3258,75 @@ export class KnowledgeTreeService extends Service {
       }
       const gone: BranchProposal = { ...prop, status: 'withdrawn', decided_by: actor.by, decided_by_name: actor.name, decided_at: now, reject_reason: '提请人自己撤回' };
       await s.upsert('branch_proposals', [proposalRow(gone)], { actor: actor.by, at: now, idemKey: idem('ktree-withdraw-prop'), note: `提请人撤回待审分叉 #${prop.id}「${prop.name}」` });
+      this.told(actor, settled(gone));
       return { ok: true as const, proposal: gone };
     });
+  }
+
+  /** 网页上他点开了哪根枝、哪一片，或者搜到了哪几根枝：照树上有的认，树上没有的编号不算。三样填一样，填错了是 null */
+  async opened(ask: Record<string, unknown>): Promise<Omit<Touch, 'at'> | null> {
+    const keys = Object.keys(ask), [key] = keys, want = ask[key], id = Number(want);
+    if (keys.length !== 1 || !(key === 'found' ? Array.isArray(want) : (key === 'domain_id' || key === 'knowledge_id') && Number.isSafeInteger(want) && id > 0)) return null;
+    const s = await this.store();
+    const [domains, knowledge] = await Promise.all([this.allDomains(s), this.allKnowledge(s)]);
+    const { activeDomains, activeKnowledge } = this.computeActiveState(domains, knowledge);
+    if (key === 'found') return { act: 'search', branches: activeDomains.flatMap((d) => (want as unknown[]).includes(d.id) ? d.id : []) };
+    if (key === 'knowledge_id') {
+      const k = activeKnowledge.find((x) => x.id === id);
+      return k ? { act: 'look', leaves: [k.id], branches: [k.domain_id], total: 1 } : { act: 'look' };
+    }
+    return activeDomains.some((d) => d.id === id) ? { act: 'branch', leaves: activeKnowledge.flatMap((k) => k.domain_id === id ? k.id : []), branches: [id] } : { act: 'branch' };
+  }
+
+  /** 每一片是几点写上的。库里只留着最近改动的时刻；写入记录里有每次新添了几片、几点，编号又是一片接一片给的，从最后一片往回数就对得上。
+   *  对不上、数不到的，只认没改过的那几片（改动的时刻就是写上的时刻），再核一遍先后；还是不知道的就不在里面，不编 */
+  private async writtenAt(s: BenchStore, knowledge: readonly KnowledgeEntry[]): Promise<Map<number, number>> {
+    const logged = new Map<number, number>(), last = knowledge.reduce((n, k) => Math.max(n, k.id), 0);
+    let id = last;
+    for (const w of await s.datasetWrites('knowledge_entries', { actor: '', benchAdmin: false }, 500)) {
+      if (w.op === 'append') for (let i = 0; i < w.rows; i++) logged.set(id--, w.at);
+    }
+    if (knowledge.some((k) => (logged.get(k.id) ?? 0) > k.updated_at)) logged.clear();
+    const out = new Map<number, number>();
+    let bound = Infinity;
+    for (const k of [...knowledge].sort((a, b) => b.id - a.id)) {
+      const at = logged.get(k.id) ?? (k.version === 1 ? k.updated_at : 0);
+      if (at > 0 && at <= bound) { out.set(k.id, at); bound = at; }
+    }
+    return out;
+  }
+
+  /** 这个时刻以来树上办成的写、改、挪、提请，一件一行，谁和几点都照树上记着的：给流水补以前的用。unknown 是有几片说不出几点写上的 */
+  async writtenSince(since: number): Promise<{ rows: [KnowledgeTreeActor, Touch][]; unknown: number }> {
+    const s = await this.store();
+    const [domains, knowledge, revisions, proposals] = await Promise.all([this.allDomains(s), this.allKnowledge(s), this.allRevisions(s), this.allProposals(s)]);
+    const born = await this.writtenAt(s, knowledge);
+    const first = new Map<number, number>(); // 后来挪过的那几片，写上的时候在哪根枝
+    for (const r of revisions) if (r.target_kind === 'knowledge' && movedBy(r) && !first.has(r.target_id)) first.set(r.target_id, r.before_domain_id);
+    const called = new Map<string, string>(); // 撤回那一格只记了是谁、没记名字：照树上别处记着的认
+    for (const r of revisions) called.set(r.actor_by, r.actor_name);
+    for (const x of [...knowledge, ...domains]) called.set(x.created_by, x.created_by_name).set(x.updated_by, x.updated_by_name);
+    const rows: [KnowledgeTreeActor, Touch][] = [];
+    const add = (by: string, name: string | undefined, touch: Touch) => { if (touch.at >= since) rows.push([{ by, name: name ?? '', harness: by.startsWith('user:') ? 'person' : '' }, touch]); };
+    const along = new Map<string, number[]>(); // 和哪根枝同一刻、同一位写上的
+    for (const k of knowledge) {
+      const at = born.get(k.id), home = first.get(k.id) ?? k.domain_id, branch = domains.find((d) => d.id === home);
+      if (k.status === 'withdrawn') add(k.withdrawn_by, called.get(k.withdrawn_by), turned('withdraw', k.withdrawn_at, k.id, k.domain_id));
+      if (at === undefined) continue;
+      if (branch?.created_at === at && branch.created_by === k.created_by) along.set(String(home), [...along.get(String(home)) ?? [], k.id]);
+      else add(k.created_by, k.created_by_name, wrote({ id: k.id, domain_id: home }, at));
+    }
+    for (const d of domains) {
+      const from = proposals.find((p) => p.created_domain_id === d.id);
+      add(d.approved_by || d.created_by, d.approved_by_name || d.created_by_name, grew(d, along.get(String(d.id)) ?? [], from?.id));
+      if (d.status === 'withdrawn') add(d.withdrawn_by, called.get(d.withdrawn_by), turned('withdraw', d.withdrawn_at, 0, d.id));
+    }
+    for (const r of revisions) add(r.actor_by, r.actor_name, revised(r));
+    for (const p of proposals) {
+      add(p.proposed_by, p.proposed_by_name, proposed(p));
+      if (p.status === 'rejected' || p.status === 'withdrawn') add(p.decided_by, p.decided_by_name, settled(p));
+    }
+    return { rows: rows.sort((a, b) => a[1].at - b[1].at), unknown: knowledge.length - born.size };
   }
 
   // ── MCP 写入与分叉提议入口（复用上述同一套服务逻辑，不露内部会话编号） ──

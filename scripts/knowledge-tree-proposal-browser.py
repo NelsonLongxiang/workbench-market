@@ -50,7 +50,7 @@ def walk(p):
         ctx.add_init_script('window.__WM_KT_FORCE_NO_WEBGL__ = true;' + (f"sessionStorage.setItem('wm-admin-token', {json.dumps(cfg['adminToken'])});" if admin else ''))
         pg = ctx.new_page(); pg.errors, pg.sent = [], []
         pg.on('pageerror', lambda e: pg.errors.append(str(e)))
-        pg.on('request', lambda r: pg.sent.append((r.url.split('/api/knowledge-tree')[1], r.post_data_json)) if r.method == 'POST' and '/api/knowledge-tree/' in r.url else None)
+        pg.on('request', lambda r: pg.sent.append((r.url.split('/api/knowledge-tree')[1], r.post_data_json)) if r.method == 'POST' and '/api/knowledge-tree/' in r.url and not r.url.endswith('/trail') else None)
         return pg
     dialog, toasts = lambda pg: pg.locator('.ant-modal-content:visible'), lambda pg: ' '.join(pg.locator('.ant-message-notice').all_inner_texts())
     # 下拉落定了才念（动画的类都摘了），见 knowledge-tree-move-browser.py

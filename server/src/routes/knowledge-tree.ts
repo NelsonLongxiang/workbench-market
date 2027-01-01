@@ -25,6 +25,8 @@
  *   POST  /api/knowledge-tree/domains/:id/restore      恢复已撤回领域（本人 5 分钟内可撤销，管理员随时）
  *   POST  /api/knowledge-tree/knowledge/:id/restore    恢复已撤回词条（本人 5 分钟内可撤销，管理员随时；父领域锁定拒）
  *   PUT   /api/knowledge-tree/meta                     系统/管理员维护元领域与元领域知识
+ *   GET   /api/knowledge-tree/trail                    流水：读和写在同一条线上，一行一个动作（管得了元领域的人看）；填 since/until 取一段，填 after 只要新的
+ *   POST  /api/knowledge-tree/trail                    记一行：他在网页上点开了哪根枝、哪一片，或者搜到了哪几根（搜的字不收）
  *
  * 认人与判权（照 routes/knowledge.ts 口径）：
  *   跨站 403；没登录（anonymous / local-page）401；其余一律走 actorResolver → migrateOnSight → judge()，
@@ -37,6 +39,7 @@ import { originIsThisSurface } from '../surfaces.ts';
 import { actorResolver, migrateOnSight } from '../judgment-compare.ts';
 import { judge, type JudgedActor } from '../judgment.ts';
 import type { PrincipalService } from '../services/principal.ts';
+import { trailAsk, type KnowledgeTrailService } from '../services/knowledge-trail.ts';
 import type { KnowledgeTreeActor, KnowledgeTreeRefusal, KnowledgeTreeService } from '../services/knowledge-tree.ts';
 
 export type KnowledgeTreeRouteDeps = {
@@ -47,6 +50,7 @@ export type KnowledgeTreeRouteDeps = {
 
 const JUDGMENT_DOWN = { error: 'knowledge_tree_judgment_unavailable', message: '暂时判不了谁能访问知识树，稍后再试' };
 const ktree = () => svc<KnowledgeTreeService>('knowledgeTree');
+const trail = () => svc<KnowledgeTrailService>('knowledgeTrail');
 const principals = () => svc<PrincipalService>('principals');
 
 /** 供「关注」提供方复用的同一处审批可见性判断（与 /proposals/:id/approve 走同一个 knowledge-tree.meta-manage 判定） */
@@ -74,7 +78,7 @@ function parsePosInt(raw: string | undefined): number {
 function displayOf(actor: JudgedActor): KnowledgeTreeActor {
   if (actor.type === 'principal') {
     const p = principals().get(actor.id);
-    return { by: actor.id, name: p?.display_name || actor.id };
+    return { by: actor.id, name: p?.display_name || actor.id, harness: actor.kind === 'person' ? 'person' : '' };
   }
   if (actor.name === 'local-cli') return { by: 'cli', name: '本机命令行' };
   if (actor.name === 'admin-token') return { by: 'admin-token', name: '管理员' };
@@ -186,6 +190,23 @@ export function registerKnowledgeTreeRoutes(app: HttpService, deps: KnowledgeTre
     const c = await decide(req, res, 'knowledge-tree.read', 'read');
     if (!c) return;
     res.json(await ktree().getRings());
+  }));
+
+  app.get('/api/knowledge-tree/trail', { action: 'knowledge-tree.meta-manage', kind: 'admin', unauthenticated: 401 }, wrap(async (req, res) => {
+    const c = await decide(req, res, 'knowledge-tree.meta-manage', 'admin');
+    if (!c) return;
+    const ask = trailAsk(req.query, 1000);
+    if (typeof ask === 'string') return void res.status(400).json({ error: 'knowledge_tree_trail_invalid', message: ask });
+    res.json(await trail().lines(ask));
+  }));
+
+  app.post('/api/knowledge-tree/trail', { action: 'knowledge-tree.read', kind: 'read', unauthenticated: 401 }, wrap(async (req, res) => {
+    const c = await decide(req, res, 'knowledge-tree.read', 'read');
+    if (!c) return;
+    const touch = await ktree().opened(bodyOf(req));
+    if (!touch) return void res.status(400).json({ error: 'knowledge_tree_trail_invalid', message: 'domain_id、knowledge_id、found 填一样' });
+    trail().note(c.display, { ...touch, at: Date.now() });
+    res.json({ ok: true });
   }));
 
   app.get('/api/knowledge-tree/meta', { action: 'knowledge-tree.read', kind: 'read', unauthenticated: 401 }, wrap(async (req, res) => {

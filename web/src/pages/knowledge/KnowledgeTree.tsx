@@ -168,6 +168,17 @@ export default function KnowledgeTree() {
   }, [entry?.id, entry?.domain_id]);
   // 抽屉已经开着、顺着「已被取代」「另见」点到另一条时，也滚到那条（刚打开的由 afterOpenChange 滚）
   useEffect(() => { if (drawerShown.current) targetEntry.current?.scrollIntoView({ block: 'nearest' }); }, [entry?.id, selectedId]);
+  // 点到一片叶子就是读了一次；点开一根枝在 openNode 里记
+  useEffect(() => { if (entry) knowledgeTreeApi.looked({ knowledge_id: entry.id }); }, [entry?.id]);
+  // 搜：停下来不打了才算一次，只报命中了哪几根枝，搜的字不报
+  const found = useRef({ q: '', told: '' });
+  useEffect(() => {
+    const q = query.trim(), ids = tree?.matched_ids;
+    if (!q) found.current.told = '';
+    if (!q || !ids || found.current.q !== query || found.current.told === q) return;
+    const t = window.setTimeout(() => { found.current.told = q; knowledgeTreeApi.looked({ found: ids }); }, 1200);
+    return () => window.clearTimeout(t);
+  }, [tree, query]);
   const clearEntry = () => {
     if (entryId === null) return;
     const next = new URLSearchParams(searchParams);
@@ -270,6 +281,7 @@ export default function KnowledgeTree() {
         knowledgeTreeApi.getRings(),
       ]);
       setState(s);
+      found.current.q = opts ? '' : query;
       setTree(t);
       setRings(r);
     } catch (e) {
@@ -342,6 +354,7 @@ export default function KnowledgeTree() {
   }, [message]);
 
   const openNode = (nodeId: number) => {
+    knowledgeTreeApi.looked({ domain_id: nodeId });
     setSelectedId(nodeId);
     setDrawerOpen(true);
     setDrawerMetaExpanded(false);
