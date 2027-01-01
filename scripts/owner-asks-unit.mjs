@@ -41,8 +41,9 @@ test('问了就挂上：后来定时的、别的会话叫它做了别的，又�
   const others = [other(1, at(9), '三号泵停了吗'), it(2, at(9, 5), '你那边今晚停不停？'), timer(3, at(10)), it(4, at(10, 1), '八台都正常。')];
   assert.deepEqual(follow(see(...others), others.slice(1), true), see(...others));
 });
-test('叫它说说做到哪、先别动，不是答；按了停、宿主塞进来的几样，不是他说的话', () => {
+test('叫它说说做到哪、先别动，不是答；按了停、宿主塞进来的几样、他打给程序的命令，不是他说的话', () => {
   const asked = [he(1, at(9), '看一下三号泵'), it(2, at(9, 5), STOP)];
+  for (const more of [{}, { speaker: { kind: 'owner', name: '甲' } }]) { const typed = { ...he(3, at(10), '/goal 停三号泵'), from: 'command', ...more }; assert.deepEqual([open(see(...asked, typed)), settles(typed)], [[STOP], false]); }
   for (const text of [PHRASES[2], PHRASES[3], `${PHRASES[3]}。`, '[Request interrupted by user for tool use]', '<system-reminder>context: 41% used</system-reminder>']) assert.deepEqual([open(see(...asked, he(3, at(10), text))), settles(he(3, at(10), text))], [[STOP], false], text);
   for (const text of ['停', PHRASES[0], PHRASES[1], '先别动四号，三号停']) assert.deepEqual([open(see(...asked, he(3, at(10), text))), settles(he(3, at(10), text))], [[], true], text);
   assert.ok(!settles(other(3, at(10), '停')) && !settles(it(3, at(10), '停')), '别的会话说的、它自己说的');

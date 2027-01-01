@@ -100,7 +100,7 @@ const NOT_TYPED = ['off', 'window', 'exited', 'dialog', 'draft', 'view', 'closed
 export const CANNOT = ['no-entry', 'no-server', 'older', 'off', 'window', 'access', 'exited', 'dialog', 'ambiguous', 'lost'];
 /** 文件读不出来（0.8.40 起）：那台电脑的屏幕上正问让不让读这个文件夹。那台的定时看不了（0.8.37 起）：没装、装的版本不对 */
 const REASONS = new Map<string, readonly string[]>([
-  ['not-live', NOT_WOKEN], ['window', NOT_TYPED], ['no-stop', CANNOT], ['no-recall', CANNOT],
+  ['not-live', NOT_WOKEN], ['window', NOT_TYPED], ['no-stop', CANNOT], ['no-recall', CANNOT], ['no-model', CANNOT],
   ['unreadable', ['asks']], ['no-schedules', ['absent', 'version']], ['images', ['type', 'size', 'form', 'number']],
 ]);
 /** 文件在会话的文件夹外面，要他再点一样才给看（0.8.39 起） */

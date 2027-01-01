@@ -8,18 +8,19 @@
   · 在它的窗口里：那几件摆在最上面，看得到它那时说的；点了回答只放进输入框；他自己说了一句，以前问的都算答过，马上收走；
   · 一张单子列着几件、每件各有建议的，一件一个按钮，字一样也只勾一件；要他亲手办的写「我弄好了」，窗口里那排现成的话也跟着换；
   · 列着的几件里，有几件它另外记着、各有自己一张的：不摆两遍，单子上只剩别的那几件；
+  · 他在那个窗口里打给程序的命令（/usage、!ls）：不算答了它问的那一件，也不算一句没人答的话，折成一行，写着打了什么；
   · 昨天以前问的、没写期限的收成一行「早先没答的 N 件」，不算进件数；点开才列，在原处能答；「都不用管了」一下全收，点错了能撤回；
   · 他在别处答了的、它自己说不用定了的，也跟着撤；「不用管了」只收那一件，点错了能撤回，刷新也不回来；
   · 别的电脑上的一次只看一个，读不到的过一分钟再试；
   · 两档桌面视口：上面摆着几件，下面又有选项、四行「当前任务」或者长草稿，对话至少还露着三行，「发出」看得见；点得中，不横着滚，浅色深色都看得清；
-  · 普通员工：一次都不去问，浏览器里也什么都不记。"""
-import json, re, sys, time, traceback, urllib.parse, urllib.request
+  · 普通员工：一次都不去问，浏览器里也什么都不记。ASKS_SHOT_DIR 写了就存图。"""
+import json, os, re, sys, time, traceback, urllib.parse, urllib.request
 from playwright.sync_api import sync_playwright
 from theme_look import pale as pale_in_both
 
 cfg = json.load(open(sys.argv[1]))
 M = cfg['base']
-SMALL = open('scripts/lib/mouse-targets.js', encoding='utf-8').read()
+SMALL, SHOTS = open('scripts/lib/mouse-targets.js', encoding='utf-8').read(), os.environ.get('ASKS_SHOT_DIR', '')
 ok = fail = 0
 def check(n, c, x=''):
     global ok, fail
@@ -154,6 +155,19 @@ def walk(p):
     notes(*OWN); pg = page(cfg['owner']); home(pg); cards = lambda: sorted(title(pg, WALL)); up = until(pg, lambda: cards() == sorted([*OWN, THREE[2]]), 9000); shown = [cards(), item(pg, WALL).get_by_test_id('todo-matters').count(), len(set(total(pg)))]
     notes(); look(pg); left = until(pg, lambda: cards() == [THREE[2]]); pg.reload(); land(pg); look(pg)
     check('列着三件、有两件它另外记着的：一件只摆一张，单子上只剩第三件；记着的那两件收走了，列着的也不再冒出来', up and shown[1:] == [0, 1] and left and not pg.errors, [shown, left, cards(), pg.errors]); pg.context.close(); ctl(away=None)
+
+    # —— 他在那个窗口里打给程序的命令：不算答了，也不算没人答 ——
+    SPEC, LS = '图上的垫片规格改不改？', '!ls ' + ' '.join(f'图纸/{i}号柜' for i in range(40)); talk((FAR, 'they', '垫片那张图核一下。', 'user'), (FAR, 'it', f'核过了，别的都对。\n\n{SPEC}'))
+    spoke = lambda: ctl(away={'can': ['read', 'say'], 'mtimeMs': time.time() * 1000 + clock[0]}, heard=True); spoke(); pg = page(cfg['owner']); home(pg); up = until(pg, lambda: title(pg, WALL) == [SPEC], 9000); was = total(pg)
+    talk((FAR, 'they', '/usage', {'kind': 'user', 'command': True}), (FAR, 'they', '这一周还剩六成。', 'host'), (FAR, 'they', LS, 'user'), (FAR, 'they', '底座.dwg', 'host')); spoke(); look(pg); look(pg)
+    check('他在那个窗口里打了两条给程序的命令，一条写着记号、一条没写：它问的那一件还在，几处的数不变，不多出一件没答的', up and title(pg, WALL) == [SPEC] and total(pg) == was, [up, title(pg, WALL), was, total(pg)])
+    item(pg, WALL).get_by_role('link', name='去回话', exact=True).click(); owed(pg).first.wait_for(); aside(FAR, '归档好了。'); spoke(); look(pg); told = lambda: [' '.join(t.split()) for t in pg.locator('.wm-ss-chat [data-context-source]').all_inner_texts()]; until(pg, lambda: told() != [])
+    if SHOTS: os.makedirs(SHOTS, exist_ok=True); pg.screenshot(path=os.path.join(SHOTS, 'typed-1366.png'))
+    typed = told(); left = pg.get_by_test_id('seat-conversation-left').count(); mine = ' '.join(pg.locator('[data-chat-flow-kind=user]').all_inner_texts()); pg.locator('.wm-ss-chat [data-context-source]').last.click(); whole = pg.locator('[data-context-injection-body]').last; whole.wait_for(); said = whole.inner_text()
+    fits = pg.locator('.wm-ss-chat [data-context-source]').last.evaluate('(e) => [e.getBoundingClientRect().right <= e.parentElement.getBoundingClientRect().right + 1, e.scrollWidth > e.clientWidth]')
+    check('在它的窗口里折成一行，写着打了什么，点开看得到程序答的；不画成他说的话，也不写「这句还没有回答」；它问的那一件还摆在上面', typed[-1:] == ['在窗口里打的 ' + f'/usage、{LS}'[:120]] and '/usage' not in mine and '垫片' in mine and left == 0 and [x in said for x in ('/usage', '这一周还剩六成。', LS, '底座.dwg')] == [True] * 4 and [t.startswith(SPEC) for t in owed(pg).all_inner_texts()] == [True] and not pg.errors, [typed, left, mine[-200:], said, owed(pg).all_inner_texts(), pg.errors])
+    check('打的很长：那一行放得下，后面的省掉，不伸出去', fits == [True, True], fits)
+    pg.context.close(); ctl(away=None); talk((FAR, 'they', '改。', 'user'), (FAR, 'it', '改好了。'))
 
     # —— 读得省：别的电脑上的一次一个，读不到的过一分钟再试 ——
     talk((105, 'they', '第七章译到哪了？', 'user'), (105, 'it', '第七章译完了。\n\n图上的英文标注留不留？'), (105, 'they', relay('第八章的原稿到了。'), 'a2a-relay'), (105, 'it', '第八章的原稿存好了。')); ctl(mute=105, away={}, heard=True); pg = page(cfg['owner']); late, go = [], []

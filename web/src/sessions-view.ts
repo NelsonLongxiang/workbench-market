@@ -426,7 +426,7 @@ const NO_RECALL = new Map([
 /** 撤不了排着的话的原因；没写原因的老节点返回 undefined（只收起按钮，不多说） */
 export const noRecallText = (why: string | undefined): string | undefined => NO_RECALL.get(why ?? '');
 /** 别的电脑上的窗口，这会儿不能从这里换模型：为什么、去哪换。没写原因的，是那台还没升级 */
-const noModel = (why = 'older'): readonly string[] => (why === 'dialog' ? ['它的窗口里弹着一道题，或者一个要你点的框。先答了它，就能从这里换。']
+export const noModel = (why = 'older'): readonly string[] => (why === 'dialog' ? ['它的窗口里弹着一道题，或者一个要你点的框。先答了它，就能从这里换。']
   : [why === 'older' ? '要等那台电脑升级，才能从这里换。' : '现在还不能从这里换。', '现在就要换：去它自己的窗口里打 /model，模型和思考等级都在那里选。']);
 /** 「发出」旁边，它在用哪个模型的那一处。pick：在这里就能换；open：那台还没开通，旁边放一个按钮；why：换不了，点开写着为什么、去哪换；title：只写着。null 是还不知道，先不摆。hands：节点自己的会话，那台开通了没有 */
 export type ModelWay = 'pick' | 'open' | { readonly why: readonly string[] } | { readonly title: string } | null;
@@ -1068,8 +1068,10 @@ const SPEAKS = new Set(['user', 'user-question-reply', 'a2a-owner-proxy', 'a2a-r
  *  节点没写来历的（旧版本），或者写成了人说的，照开头这几个字认 */
 const NOTE = /^(<system-reminder>|<goal_[a-z]+>|<(local-)?command-|Time sampled while preparing turn \d|This is an automatically generated checkpoint |background job \S+ \(|You are repeating the exact same tool call |Repeated tool call detected:|⚙️ (定时注入|事件提醒) · 第 \d|\[(A2A (nudge|cancel|note|reconciliation reminder|reconciliation notice|receipt delivery blocked)\]|model changed: |SCHEDULE CHANGE\]|superagent health\]|Request interrupted by user|原地重置生成的历史交接记录))/;
 
-/** 「用户」那一侧的一件事是谁说的；系统自己塞给会话的提示不是谁说的话，是 null */
-export const spoken = (text: string, from?: string, speaker?: SessionEvent['speaker']): Said | null => (!speaker && ((from && !SPEAKS.has(from)) || NOTE.test(text)) ? null : saidBy(text, from, speaker));
+/** 人在窗口里打给程序的命令（/model、!ls），服务端认出来的（server/src/services/session-page.ts） */
+export const TYPED = 'command';
+/** 「用户」那一侧的一件事是谁说的；系统自己塞给会话的提示、打给程序的命令，都不是对它说的话，是 null */
+export const spoken = (text: string, from?: string, speaker?: SessionEvent['speaker']): Said | null => (from === TYPED || (!speaker && ((from && !SPEAKS.has(from)) || NOTE.test(text))) ? null : saidBy(text, from, speaker));
 export const saidIn = (e: SessionEvent): Said | null => spoken(wordsIn(e), e.from, e.speaker);
 
 /** A2A-NET 0.8.26 以前的节点会把换行压成空格：没有换行的只认行内写法（加粗、代码、链接），免得一整段变成一个大标题 */

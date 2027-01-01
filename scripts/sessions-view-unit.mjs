@@ -490,10 +490,10 @@ test('说没说完：写了字、又没有接着调工具的才算；只读了�
 });
 test('人问的它答了没有：从最后往回看，中间隔着提示、别人的话、它做的事都不算答；它答完了的、人自己按停的就到头；一样都没见到是说不准', () => {
   const ask = they(`[来源：属主授权的运维 CLI · ${MARKET} · 合成属主 · queue]\n三号泵停不停`, 3), note = they('[SCHEDULE CHANGE] 改了', 8), relay = { ...they('[A2A direct] (task t) 已验证来源 http://a.example:1 from "甲" (routed to 乙) sent:\n\n到了没', 7), from: 'a2a-relay' };
-  const deputy = they('总调度安排（非属主本人）：接着做', 5), timer = { ...they('看一眼甲表', 5), from: 'schedule' }, stop = they('[Request interrupted by user for tool use]', 6);
-  for (const after of [[], [note], [relay], [deputy, timer], [it([words('先看看'), use], 4)], [it([use], 4)], [{ ...it('先看看', 4), steps: 3 }]]) assert.equal(unanswered([it('上一件好了', 1), ask, ...after]), ask, JSON.stringify(after));
-  for (const after of [[it('停', 4)], [stop], [it('停', 4), relay], [it('停', 4), note]]) assert.equal(unanswered([ask, ...after]), undefined, JSON.stringify(after));
-  for (const none of [[], [note], [relay, deputy, timer], [it([use], 4)]]) assert.equal(unanswered(none), null, JSON.stringify(none));
+  const deputy = they('总调度安排（非属主本人）：接着做', 5), timer = { ...they('看一眼甲表', 5), from: 'schedule' }, stop = they('[Request interrupted by user for tool use]', 6), typed = { ...they('/usage', 8), from: 'command' };
+  for (const after of [[], [note], [typed], [relay], [deputy, timer], [it([words('先看看'), use], 4)], [it([use], 4)], [{ ...it('先看看', 4), steps: 3 }]]) assert.equal(unanswered([it('上一件好了', 1), ask, ...after]), ask, JSON.stringify(after));
+  for (const after of [[it('停', 4)], [stop], [it('停', 4), relay], [it('停', 4), note], [it('停', 4), typed]]) assert.equal(unanswered([ask, ...after]), undefined, JSON.stringify(after));
+  for (const none of [[], [note], [typed], [relay, deputy, timer], [it([use], 4)]]) assert.equal(unanswered(none), null, JSON.stringify(none));
   assert.deepEqual([tailOf([it('上一件好了', 1), ask, note]), tailOf([ask, it('停', 4)]), tailOf([relay])].map((t) => t.tail), [{ said: { text: '上一件好了', at: 1 }, left: { ask: '三号泵停不停', at: 3 }, spoke: 3 }, { said: { text: '停', at: 4 }, spoke: 3 }, { said: undefined }]);
 });
 test('没答完就停了的进「等你」，写着问的是哪句话的时刻；它后来又说过话、又在干活、还不到一分钟的不算；「不用管了」以后不再提，又问了再提', () => {
@@ -812,6 +812,8 @@ test('节点写了来历的先照来历：不是谁在说话的（宿主、目�
   for (const from of ['user', 'user-question-reply', 'a2a-owner-proxy', 'a2a-relay']) assert.equal(say('接着做第二步', from).text, '接着做第二步', from);
   assert.equal(say('[Request interrupted by user]', 'user'), null);
   assert.equal(say('<command-name>/compact</command-name>', 'user'), null);
+  // 人在窗口里打给程序的命令，服务端认出来的：在那边打的、从网页设目标打进去的，都不是对它说的话
+  assert.deepEqual([say('/model', 'command'), say('/goal 把三层货架对一遍', 'command', { kind: 'owner', name: '甲' })], [null, null]);
 });
 test('宿主和插件自己塞的，节点没写来历（旧版本）也认得出，不写成有人在说话：报时、换模型、改定时、压缩摘要、目标轮次、后台任务、防重复、定时注入、交接记录、对账、健康自检', () => {
   const host = [

@@ -1574,6 +1574,7 @@ body .wm-dsh-conversation [data-chat-flow] [data-clock] { opacity: 1; gap: var(-
 .wm-dsh-conversation button[aria-label="回到最新"] { gap: var(--wm-space-1); width: auto; padding: 0 var(--wm-space-3); border: 1px solid var(--wm-color-border); border-radius: var(--wm-radius-md); font: inherit; font-size: var(--wm-font-size-body-sm); }
 .wm-dsh-conversation button[aria-label="回到最新"]::after { content: "回到最新"; }
 /* 系统提示折成一行，点开看原文 */
+.wm-dsh-conversation [data-context-source] { flex: 0 1 auto; }
 .wm-dsh-conversation [data-context-injection-body] { max-height: 40vh; font: 400 var(--wm-font-size-caption) / var(--wm-line-height-caption) var(--wm-font-sans); }
 .wm-chat-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .wm-chat-more { display: block; min-width: 32px; min-height: 32px; margin: 0 calc(-1 * var(--wm-space-2)) calc(-1 * var(--wm-space-1)); padding: 0 var(--wm-space-2); border: 0; background: none; color: var(--wm-color-primary); cursor: pointer; font: inherit; font-size: var(--wm-font-size-body-sm); }

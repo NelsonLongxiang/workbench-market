@@ -144,7 +144,7 @@ def walk(p):
     THERE = '现在就要换：去它自己的窗口里打 /model，模型和思考等级都在那里选。'
     ABLE = ['read', 'say', 'steer', 'queue', 'stop']
     def window(*can, **more): ctl(away={'state': 'idle', 'can': [*ABLE, *can], **more})
-    def holds(kind, effort, writes=None): ctl(uses=[C4, {'provider': 'claude-code', 'model': kind, 'name': f'{kind.capitalize()} 9.1', 'effort': effort, 'writes': writes or f'claude-{kind}-9-1'}])
+    def holds(kind, effort, writes=None): ctl(uses=[C4, {'provider': 'claude-code', 'model': kind, 'name': f'{kind.capitalize()} 9.1', **({'effort': effort} if effort else {}), 'writes': writes or f'claude-{kind}-9-1'}])
     why, line, quit = lambda pg: pg.get_by_test_id('seat-conversation-model-why'), lambda pg: pg.get_by_test_id('seat-conversation-confirm'), lambda pg: line(pg).get_by_role('button', name='不等了')
     def look(pg):
         """开着会话页，数一数为模型问过市场几次"""
@@ -173,6 +173,8 @@ def walk(p):
     check('它在忙的时候换模型：点一下就换，不再问「允许」；写明从它的下一步起用新的，思考等级没变就不提', done and note(pg) == '换好了，换成 Fable 9.1 · high：从它的下一步起用新的。' and len(got) == 1, [note(pg), label(pg), got])
     looks = []; pg.on('request', lambda r: r.method == 'GET' and '/api/node-sessions/model' in r.url and looks.append(r.url)); ticks(pg, 16_000); calm = [label(pg), len(looks)]; holds('fable', 'high'); ticks(pg, 16_000); pg.wait_for_timeout(300); calm += [label(pg), len(looks)]
     check('刚换完，窗口里只写着名字：和写着的一样，不去多问；它答过一句、写成全的编号，还是这一个', calm[:2] == ['Fable 9.1 high', 0] and calm[2] == 'Fable 9.1 high' and calm[3] <= 1, calm)
+    holds('opus', None); ticks(pg, 16_000); bare = until(pg, lambda: label(pg) == 'Opus 9.1 默认'); n = len(changes()); pick(pg, '思考等级', 'medium'); done = until(pg, lambda: label(pg) == 'Opus 9.1 medium'); got = sent()
+    check('在那边刚换了模型、还没说在用哪一档的：写「默认」，不写成默认的是哪一档；点的正是那一档，也真的去换', bare and done and len(got) == 1 and got[0]['effort'] == 'medium', [bare, label(pg), note(pg), got])
     holds('sonnet', 'max'); ticks(pg, 16_000); far = until(pg, lambda: label(pg) == 'Sonnet 9.1 max')
     check('在它自己的窗口里换过的，这里跟着改', far, [label(pg)])
     window('model'); ticks(pg, 31_000); ctl(refusals=[[409, 'window', {'why': 'draft'}]]); pick(pg, '模型', 'Opus'); no = until(pg, lambda: note(pg) == '那个窗口里有你打了一半没发的字，先去发掉或删掉。没有换。'); pg.wait_for_timeout(400)

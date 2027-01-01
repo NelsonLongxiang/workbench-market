@@ -8,7 +8,7 @@
  * 事件形状照 `dsh-v0.2.2-rc.5` 的 `SessionEventMap`；上游包的类型不引进来（`api-session-controller` 会带进 DSH 运行时）。
  */
 import type { SessionBlock, SessionEvent } from '../../seat-session.ts';
-import { answered, saidIn, spoken, unanswered, wordsIn } from '../../sessions-view.ts';
+import { answered, saidIn, spoken, TYPED, unanswered, wordsIn } from '../../sessions-view.ts';
 import { leftOf } from '../../whole-words.ts';
 
 export interface SeatSessionEvent {
@@ -68,8 +68,11 @@ const isInput = (e: SessionEvent) => e.type === 'user/message';
 /** 更早的读不到了（那台把记录裁短过，备份又找不到），节点在断开的地方放这么一句。自己占一行，不跟着哪一轮折进去，话写在外面，不用点开就看得到 */
 const LOST = '更早的内容在备份里';
 const isLost = (e: SessionEvent) => isInput(e) && !saidIn(e) && inputText(e).startsWith(LOST);
-/** 折成一行的系统提示，外面写什么 */
-const noteLabel = (text: string): string => (text.startsWith(LOST) ? text.split(/[。：:\n]/)[0] : '');
+/** 折成一行的几条提示，外面写什么：读不到更早的那一句；他在窗口里打过哪几条命令；别的写有几条，只有一条的不写 */
+function noteLabel(notes: readonly SessionEvent[]): string {
+  const lost = notes.map((e) => inputText(e)).find((text) => text.startsWith(LOST)), typed = [...new Set(notes.flatMap((e) => (e.from === TYPED ? [inputText(e).split('\n')[0]] : [])))].join('、');
+  return lost ? lost.split(/[。：:\n]/)[0] : typed ? `在窗口里打的 ${typed.slice(0, 120)}` : notes.length > 1 ? `${notes.length} 条` : '';
+}
 /** 到现在只有系统塞的提示：没人说话，它也没动 */
 const onlyNotes = (events: readonly SessionEvent[]) => events.every((e) => isInput(e) && !saidIn(e));
 
@@ -253,7 +256,7 @@ export function eventDrawer(sessionId: string, whole = false): (held: readonly S
       const imageBlocks = e.content.filter((b) => b.type === 'image');
       if (imageBlocks.length > 0) {
         const text = inputText(e, false, 'image'), said = inputSaid(e, whole);
-        const source = said ? { kind: 'user', who: said.who, origin: said.origin, rpcId } : { kind: noteLabel(text) };
+        const source = said ? { kind: 'user', who: said.who, origin: said.origin, rpcId } : { kind: noteLabel([e]) };
         const textOut = said?.text ?? text;
         const images = imageBlocks.map((_, idx) => {
           const prev = previews?.[idx];
@@ -271,7 +274,7 @@ export function eventDrawer(sessionId: string, whole = false): (held: readonly S
       } else {
         const text = inputText(e), said = inputSaid(e, whole);
         // 没人在说话的（系统塞的提示）不写来历：消息列表折成一行，点开看原文
-        const source = said ? { kind: 'user', who: said.who, origin: said.origin, rpcId } : { kind: noteLabel(text) };
+        const source = said ? { kind: 'user', who: said.who, origin: said.origin, rpcId } : { kind: noteLabel([e]) };
         put(2, 'user/message', { id, role: 'user', content: [{ type: 'text', text: said?.text ?? text }], source, turn, ...(opens ? { step } : {}) }, append);
         if (said) put(3, QUIET, { turn });
       }
@@ -290,7 +293,7 @@ export function eventDrawer(sessionId: string, whole = false): (held: readonly S
       for (const e of from < 0 ? events : events.slice(0, from)) { drawn.delete(e); closed.delete(e); }
       if (from < 0) return [];
       if (idle) return kept(drawn, events[0], { notes: events.length }, () => [entry(events[0], 2, 'user/message',
-        { id: idOf(events[0]), role: 'user', content: [{ type: 'text', text: events.map((x) => inputText(x)).join('\n\n') }], source: { kind: events.map((e) => noteLabel(inputText(e))).find(Boolean) ?? (events.length > 1 ? `${events.length} 条` : '') } }, append)]);
+        { id: idOf(events[0]), role: 'user', content: [{ type: 'text', text: events.map((x) => inputText(x)).join('\n\n') }], source: { kind: noteLabel(events) } }, append)]);
       const last = events.at(-1)!, opening = events.findIndex((e) => !isInput(e)), turn = FIRST_TURN + n - zero;
       const kind = ends.get(last.seq) ?? (rest || n < turns.length - 1 ? endOf(last) : undefined);
       const time = events.reduce<number | undefined>((t, e) => e.time ?? t, undefined);

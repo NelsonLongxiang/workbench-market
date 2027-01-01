@@ -33,7 +33,7 @@ export function createModels({ read, change, far = false }: ModelAccess, note: (
   /** 为它重新问过一次的那个：问了还对不上，不一直问 */
   let asked = '';
   const again = () => { for (const on of [...listening]) on(); };
-  const hold = (now: Models) => { known = now; face.set(nextOf(now.current)); after.set(afterText(far, now.touches)); if (now.current) shown(now.current); return { ok: true as const, value: catalogOf(now) }; };
+  const hold = (now: Models) => { known = now; face.set(nextOf(now.current)); after.set(afterText(far, now.touches)); if (now.current) shown(now.current); return { ok: true as const, value: catalogOf(now, far) }; };
 
   return {
     face: face as Observable<unknown>,
@@ -84,7 +84,8 @@ export function createModels({ read, change, far = false }: ModelAccess, note: (
       // 目录还没拿到的，拿来的就是这时候的，不用为同一句再问。窗口里写的是全的编号（刚换完的那一小段是名字），和清单上的对不上，每换一次问一遍
       if (!known) { asked = key; return; }
       const { current } = known;
-      if (current && (current.model === model || current.name === model) && current.effort === said.effort) { asked = ''; return; }
+      // 没写哪一档的，是它还没说，不是换了
+      if (current && (current.model === model || current.name === model) && (!effort || current.effort === effort)) { asked = ''; return; }
       const to = heardIn(known, said);
       if (to) { hold({ ...known, current: to }); mine = true; again(); } else if (asked !== key) { asked = key; again(); }
     },

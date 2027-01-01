@@ -1026,6 +1026,21 @@ await test('更早的读不到了：那一句自己占一行，话写在外面�
 const unsaid = (s) => s.all().filter((n) => n.kind === 'wm-left' && n.anchorSeq === s.snap().left).map((n) => n.data.ask ?? '');
 /** 清单说它歇下了；再读过一遍才算停 */
 const rests = async (s, n) => { s.stands(false, T0 + n * 1000); await frame(); return unsaid(s); };
+await test('他在窗口里打给程序的命令：折成一行，外面就写着打了什么，点开看程序答的；不画成他说的话，没人答也不写「还没有回答」。做到一半打的，还在那一轮里', async () => {
+  const typed = (seq, n, text) => said(seq, text, { ...at(n), from: 'command' }), told = (seq, n, text) => said(seq, text, { ...at(n), from: 'host' });
+  const s = await give(await open(), [said(1, '甲', at(0)), answer(2, '好', at(1)), typed(3, 100, '/model'), told(4, 101, '换成了 Opus 9.1'), typed(5, 200, '/usage'), told(6, 201, '用了一半'), typed(7, 202, '/usage')]);
+  s.stands(false, T0 + 900_000); await frame();
+  assert.deepEqual([s.texts(), unsaid(s), s.turns().length], [['user:甲', 'assistant-step:好'], [], 1], '停在末尾的先不画，也不是一句没人答的话');
+  await give(s, [...s.datasource.log, said(8, '乙', at(2000)), answer(9, '在', { ...at(2001), calls: [['a', 'bash', { command: 'ls' }]] }), typed(10, 2002, '!ls 甲\n乙'), result(11, 'a', '好', at(2003)), answer(12, '做完了', at(2004))]);
+  const rows = s.rows().filter((n) => n.kind === 'context');
+  assert.deepEqual(rows.map((n) => n.data.source.kind), ['在窗口里打的 /model、/usage', '在窗口里打的 !ls 甲']);
+  assert.deepEqual([s.texts()[2], s.texts().filter((t) => t.startsWith('user:')), s.turns().length], ['context:/model\n\n换成了 Opus 9.1\n\n/usage\n\n用了一半\n\n/usage', ['user:甲', 'user:乙'], 2]);
+  await s.close();
+  // 整个会话只有命令的（刚清空过），照样有一行；很长的只写开头
+  const fresh = await give(await open(), [typed(1, 0, `/goal ${'长'.repeat(300)}`)]);
+  assert.deepEqual(fresh.rows().filter((n) => n.kind === 'context').map((n) => n.data.source.kind), [`在窗口里打的 /goal ${'长'.repeat(114)}`]);
+  await fresh.close();
+});
 await test('人问的它没答完就停了：停的地方写一行；又干起来、又说了话就不写了，已经画着的不重画', async () => {
   const s = await give(await open(), WORK.slice(0, 10)), more = async (...log) => { await give(s, [...s.datasource.log, ...log]); assert.equal(s.seat.binding.eventSource.getSnapshot().change.kind, 'append'); return unsaid(s); };
   assert.deepEqual([unsaid(s), s.snap().left], [[], null], '不知道停没停的（席位会话的抽屉），不替它说');
