@@ -575,6 +575,7 @@ const answers = (name) => ({
     const all = [...ticks, ...[...clocks].flatMap(([session, n]) => Array.from({ length: n }, (_, k) => ({ id: `synthetic-clock-${k}`, title: '合成定时', status: 'active', kind: 'daily', time: '09:00:00.000', timeZone: 'Asia/Shanghai', target: 'session', session })))];
     return [200, { ok: true, now: new Date(Date.now() + ahead).toISOString(), total: all.length, schedules: all, ...ticksAlso }];
   },
+  '/__dsh_a2a/user/teams': () => (name === '甲' && teams ? [200, { ok: true, teams }] : (res) => { res.writeHead(404); res.end(); }),
   '/__dsh_a2a/user/session/files': ({ query, by }) => {
     const { no, folder, full, bytes, mtimeMs, sealed, entries } = placeOf(query, by), at = { ok: true, id: query.id, folder, path: query.path };
     return no ?? [200, entries ? { ...at, kind: 'folder', entries } : { ...at, kind: 'file', bytes: bytes.length, mtimeMs, absolutePath: full, version: `${mtimeMs}-${bytes.length}`, ...(sealed ? { sealed } : {}) }];
@@ -672,10 +673,10 @@ Object.assign(nodes.甲, { version: '0.8.30', pairs: onAsk, front: itsPage }); n
  *  files: { 全路径: 怎么给 } 会话的文件，写成 null 的拿走；给过一次，甲节点自己的会话就都写着能看文件,
  *  asks: 甲节点给委托，是等他在那台自己的页面上点（true），还是一要就给, uses: [会话号, 用着哪个] 在它自己那边换过（空的是没选过）, touches: 别的电脑上的窗口换模型还动到什么, refusals: 接下来几次换模型、重置那台怎么不成,
  *  reset: [会话号, 怎么答] 重置时要特别答的几样（看上面 resets，空的照常）, queue: [会话号, 几句] 排着没读的话, blocked: [会话号, 他的话卡在哪, 卡了几毫秒] 那台说得出排着的话为什么没进去（空的就是不卡了）, timers: [会话号, 几个] 挂着的定时, ticks: [{ 照那台给的写，几时的几样（next、last、due、updated）写成离这会儿几毫秒 }, …] 甲节点上摆着的几条定时, ticksAlso: 它答定时的时候另写的（一共几条、几条看不懂）, noTicks: [状态码, 答复] 定时读不成时那台怎么答（空的是读得成）, version: 甲节点换成哪一版, unlisted: [哪几家没应答] 能换的一个都列不出来（null 是都好）,
- *  org: 甲节点的名片上写着有哪些队、各有谁（只给核得过签名的邻居），清单上那一行自己的地址写在 team,
+ *  org: 甲节点的名片上写着有哪些队、各有谁（只给核得过签名的邻居），清单上那一行自己的地址写在 team, teams: 甲节点给得出的名单（A2A-NET 0.8.49 起；空的是还没有这个地址）,
  *  lets: 甲节点认不认得「某某可以对他说话」, letsReplies: 接下来几次开关那台怎么答, slips: 关的时候它排着的几句来不及撤, door: [会话号, 那台上此刻开着的那一条（空的是关掉）] 在那台自己的页面上动过的,
  *  agent: [第几个智能体, 工具, 参数] }，会话号写整个的也行；回向甲节点要过的委托（wanted）、节点收到过的说和停（by：用第几份委托来的）、乙节点被读过的会话（第二样：是不是清单去看它停在哪；跟着它往后看问没问过他的那几次，一次要一百件，不算）、智能体那一下的结果、收到过的开会话、批一步、换模型和重置（made）、甲节点被要过的文件（looked：是什么还是内容、路径、写在哪一条、用第几份委托） */
-let agents = [];
+let agents = [], teams = null;
 const numbered = (n) => (typeof n === 'number' ? dsh(n) : n);
 const ctl = createServer(async (req, res) => {
   let text = '';
@@ -711,6 +712,7 @@ const ctl = createServer(async (req, res) => {
   ticksAlso = ask.ticksAlso ?? ticksAlso; if (ask.noTicks !== undefined) noTicks = ask.noTicks;
   if (ask.version) nodes.甲.version = ask.version;
   if (ask.org) nodes.甲.org = ask.org;
+  if (ask.teams !== undefined) teams = ask.teams;
   if (ask.queue) held.set(numbered(ask.queue[0]), ask.queue[1].map((text) => ({ ...they(text, Date.now() + ahead, 'user') })));
   for (const [path, file] of Object.entries(ask.files ?? {})) if (file) disk.set(path, file); else disk.delete(path);
   if (ask.unlisted !== undefined) unlisted = ask.unlisted ?? undefined;

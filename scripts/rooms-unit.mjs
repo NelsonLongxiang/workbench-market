@@ -30,7 +30,7 @@ test('空着的时候说的一句：到了、做完了，收尾就是回它的',
 });
 test('还在干活：看着像收尾的那一句先不算，下一次从它起再看；后面接着调了工具的就不是', () => {
   const says = [mine('a', '对一遍')], one = see([he(1, '对一遍', 'a'), it(2, '对完了')], { says, now: working });
-  assert.deepEqual([one.ends, one.reader], [[], { seq: 1, round: { mine: ['a'], net: [] } }]);
+  assert.deepEqual([one.ends, one.reader], [[], { seq: 1, round: { mine: ['a'], net: [], from: 1 } }]);
   const got = [{ ...says[0], got: true }], more = see([it(2, '对完了', 2), it(5, '真对完了')], { from: one.reader, says: got });
   assert.deepEqual([texts(more.ends), more.reader], [['真对完了'], { seq: 5, round: null }]);
   assert.deepEqual(texts(see([it(2, '对完了')], { from: one.reader, says: got }).ends), ['对完了']);
@@ -115,12 +115,59 @@ test('有人停了这一轮：没有收尾；停之前那半句不当收尾；�
   const r = see([he(1, '对一遍', 'a'), it(2, '我先看'), host(3, '[Request interrupted by user for tool use]', 'user'), it(4, '别处的')], { says: [mine('a', '对一遍')] });
   assert.deepEqual([r.ends, r.over], [[], [{ mine: ['a'], why: 'stopped', at: NOW + 3 }]]);
 });
+test('他从市场停了这一轮：停的那一刻开着的才算，写没做完；停之前那半句照常摆，不当收尾', () => {
+  const says = [mine('a', '对一遍')], halts = [{ seq: 2, at: NOW + 50 }], stopped = [{ mine: ['a'], why: 'stopped', at: NOW + 50 }], half = [he(1, '对一遍', 'a'), it(2, '对了前三行')];
+  const r = see(half, { says, halts });
+  assert.deepEqual([texts(r.ends), r.firsts.map((x) => [x.text, x.mine]), r.over, r.stuck, r.reader.round], [[], [['对了前三行', ['a']]], stopped, undefined, null]);
+  // 说完就停，它一个字还没说
+  const at_once = see([he(1, '对一遍', 'a')], { says, halts: [{ seq: 1, at: NOW + 50 }] });
+  assert.deepEqual([at_once.over, at_once.firsts, ids(at_once.got)], [stopped, [], ['a']]);
+  // 那台还没说歇下：下一次再认，那时许已经往后看过了
+  const going = see([...half, it(3, '第四行', 1)], { says, halts, now: working }), got = [{ ...says[0], got: true }];
+  assert.deepEqual([going.over, see([], { from: going.reader, says: got, halts }).over], [[], stopped]);
+  for (const now of [{ state: 'stopped', why: 'interrupted' }, { state: 'stopped', why: 'limit' }]) assert.deepEqual([see(half, { says, halts, now }).over, see(half, { says, halts, now }).stuck], [stopped, undefined]);
+});
+test('停过的不连累别的几轮：停以前就完了的照旧是回执；停以后又说的、别处又起的头，照旧等它收尾', () => {
+  const says = [mine('a', '先看甲'), mine('b', '再看乙')], done = [he(1, '先看甲', 'a'), it(2, '甲看了')], at = NOW + 50, over = (r) => r.over.map((x) => [x.mine, x.why, x.at]);
+  // 房里那一轮早完了，停的是他在别处起的那一轮
+  const before = see([...done, he(3, '顺手看看库存'), it(4, '看了一半')], { says: says.slice(0, 1), halts: [{ seq: 4, at }] });
+  assert.deepEqual([texts(before.ends), before.firsts, before.over], [['甲看了'], [], []]);
+  // 停了第一轮，接着又说一句：后一句照常有收尾
+  const after = see([...done, he(3, '再看乙', 'b'), it(4, '乙看了')], { says, halts: [{ seq: 2, at }] });
+  assert.deepEqual([texts(after.ends), after.ends[0].mine, texts(after.firsts), over(after)], [['乙看了'], ['b'], ['甲看了'], [[['a'], 'stopped', at]]]);
+  // 后一轮里他又插了一句，它先回了半句：还是照常有收尾
+  const steered = see([...done, he(3, '再看乙', 'b'), it(4, '在看乙', 1), he(5, '也看丙', 'c'), it(6, '丙也看', 1), it(7, '都看了')], { says: [...says, mine('c', '也看丙')], halts: [{ seq: 2, at }] });
+  assert.deepEqual([texts(steered.ends), steered.ends[0]?.mine, over(steered)], [['都看了'], ['b', 'c'], [[['a'], 'stopped', at]]]);
+  // 停下以后自己又动起来的（目标、排着的别处的话）：前一轮还是停了的
+  for (const next of [host(3, '<goal_round>2</goal_round>', 'goal'), host(3, '[Request interrupted by user]', 'user')]) assert.deepEqual([see([...done, next, it(4, '又做了些', 1)], { says: says.slice(0, 1), halts: [{ seq: 2, at }], now: working }).over, texts(see([...done, next, it(4, '别处的')], { says: says.slice(0, 1), halts: [{ seq: 2, at }] }).ends)], [[{ mine: ['a'], why: 'stopped', at }], []]);
+  // 一前一后停了两轮，一口气看：各算各的
+  assert.deepEqual(over(see([...done, he(3, '再看乙', 'b'), it(4, '乙看了一半')], { says, halts: [{ seq: 2, at }, { seq: 4, at: at + 9 }] })), [[['a'], 'stopped', at], [['b'], 'stopped', at + 9]]);
+  // 那台答得慢，只知道停在 since 和 seq 之间：中间没有另起一轮的，照旧写停了；又起了一轮的说不准，哪一轮都不写，后一轮照常有收尾
+  const wide = (events, since, seq) => { const r = see(events, { says, halts: [{ since, seq, at }] }); return [over(r), r.ends.at(-1)?.mine ?? null]; };
+  assert.deepEqual([wide(done, 1, 2), wide([...done, he(3, '再看乙', 'b'), it(4, '乙看了')], 2, 2), wide([...done, he(3, '再看乙', 'b'), it(4, '乙看了')], 2, 4), wide(done, 0, 2)],
+    [[[[['a'], 'stopped', at]], null], [[[['a'], 'stopped', at]], ['b']], [[], ['b']], [[], ['a']]]);
+  // 中间进来的那一句，看着像插进手上这一轮的也一样：许是停了以后才轮到它。他的、网络送来的、他在别处说的，都分不出；停之前就进来了的分得出
+  const half = [he(1, '先看甲', 'a'), it(2, '甲看了一半', 1)];
+  for (const [next, whose] of [[he(3, '再看乙', 'b'), ['a', 'b']], [net(3, 't1'), ['a']], [he(3, '顺手看看库存'), ['a']]]) {
+    const wider = (since, seq) => { const r = see([...half, next, it(4, '都看了')], { says, tasks: ['t1'], halts: [{ since, seq, at }] }); return [over(r), texts(r.ends)]; };
+    assert.deepEqual([wider(2, 4), wider(2, 3), wider(3, 4)], [[[], ['都看了']], [[], ['都看了']], [[[whose, 'stopped', at]], []]], whose.join());
+    assert.deepEqual(over(see([...half, next, it(4, '又看了些', 1)], { says, tasks: ['t1'], halts: [{ seq: 4, at }] })), [[whose, 'stopped', at]], '按准了的照旧');
+  }
+  // 随着来的报时、压缩后的摘要不算话：照旧写停了
+  assert.deepEqual(over(see([...half, host(3, '<system-reminder>10:00</system-reminder>'), it(4, '又看了些', 1)], { says, halts: [{ since: 2, seq: 4, at }] })), [[['a'], 'stopped', at]]);
+  // 别处正忙着的那一轮被停了，他才说的：不是这一句停了
+  const later = see([he(5, '先看甲', 'a'), it(6, '甲看了')], { from: { seq: 4, round: { mine: [], net: [] } }, says: says.slice(0, 1), halts: [{ seq: 4, at }] });
+  assert.deepEqual([texts(later.ends), later.over], [['甲看了'], []]);
+  // 网络交给它的那件：停了没有他的话要写，那半句也不当回执
+  const task = see([net(1, 't1'), it(2, '对了一半')], { tasks: ['t1'], halts: [{ seq: 2, at }] });
+  assert.deepEqual([task.ends, task.firsts.map((x) => x.net), task.over], [[], [[{ task: 't1' }]], []]);
+});
 test('停在半路：写明为什么，接着做了照样等它收尾', () => {
   const says = [mine('a', '对一遍')], one = see([he(1, '对一遍', 'a'), it(2, '在对', 2)], { says, now: { state: 'stopped', why: 'limit' } });
-  assert.deepEqual([one.stuck, one.over, one.reader.round], [{ mine: ['a'], why: 'limit' }, [], { mine: ['a'], net: [] }]);
+  assert.deepEqual([one.stuck, one.over, one.reader.round], [{ mine: ['a'], why: 'limit' }, [], { mine: ['a'], net: [], from: 1 }]);
   // 停得再久也还等着
   const later = see([], { from: one.reader, now: { state: 'stopped', why: 'limit' }, at: NOW + 3_600_000 });
-  assert.deepEqual([later.stuck?.why, later.over, later.reader.round], ['limit', [], { mine: ['a'], net: [] }]);
+  assert.deepEqual([later.stuck?.why, later.over, later.reader.round], ['limit', [], { mine: ['a'], net: [], from: 1 }]);
   const done = see([host(3, 'background job j-1 (exit 0)', 'tool-jobs'), it(4, '对完了')], { from: later.reader });
   assert.deepEqual([texts(done.ends), done.stuck], [['对完了'], undefined]);
   // 弹着框、在干活的不是停了
@@ -128,7 +175,7 @@ test('停在半路：写明为什么，接着做了照样等它收尾', () => {
 });
 test('做完了一句话也没留：停稳二十秒才算，刚送到、还没动起来的不算', () => {
   const says = [mine('a', '对一遍')], one = see([he(1, '对一遍', 'a')], { says, at: NOW }), from = one.reader;
-  assert.deepEqual([one.over, from], [[], { seq: 1, round: { mine: ['a'], net: [] }, still: NOW }]);
+  assert.deepEqual([one.over, from], [[], { seq: 1, round: { mine: ['a'], net: [], from: 1 }, still: NOW }]);
   assert.deepEqual([see([], { from, at: NOW + REST - 1 }).over, see([], { from, at: NOW + REST - 1 }).reader], [[], from]);
   assert.deepEqual([see([], { from, at: NOW + REST }).over, see([], { from, at: NOW + REST }).reader], [[{ mine: ['a'], why: 'quiet', at: NOW }], { seq: 1, round: null }]);
   // 中间动过的，重新算起

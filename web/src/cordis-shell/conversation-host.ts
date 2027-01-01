@@ -19,12 +19,12 @@ import { createSeatConversationDataSource, type ConversationDataSource } from '.
 import { constant, freshContext, given, plugin, putIcons, wording } from './dsh-plugins.ts';
 import { loadDshUiRenderer } from './dsh-ui-renderer-loader.ts';
 import './dsh-theme.css';
-import { AnswerText, copyPath, CutContext, DraftLine, FILE_OFF_HINT, FileNoticeContext, FileNoticeToast, FileOpenContext, FoundText, ImageDraftTray, ImagePickButton, Left, LongText, ModelAfter, ModelLine, QueueLine, SayLine, TaskAnswer, Untimed, UserMessageImages, Who, type FileNotice, type FileWritten, type ModelSeat } from './seat-conversation/ChatParts.tsx';
+import { AnswerText, copyPath, CutContext, DraftLine, FILE_OFF_HINT, FileHintContext, FileNoticeContext, FileNoticeToast, FileOpenContext, FoundText, ImageDraftTray, ImagePickButton, Left, LongText, ModelAfter, ModelLine, QueueLine, SayLine, TaskAnswer, Untimed, UserMessageImages, Who, type FileNotice, type FileWritten, type ModelSeat } from './seat-conversation/ChatParts.tsx';
 import { ChoiceLine, type Choose } from './seat-conversation/ChoiceCard.tsx';
 import type { Desk } from './seat-conversation/drafts.ts';
 import { fromHere, LEFT_ROW, QUIET_ROW, seqOfRow } from './seat-conversation/events.ts';
 import { createModels, type ModelAccess } from './seat-conversation/models.ts';
-import { createSeatSessions, store, type Observable, type SeatSnapshot, type StagedDraftImage, type Standing } from './seat-conversation/sessions.ts';
+import { createSeatSessions, store, type Observable, type SeatSnapshot, type Spot, type StagedDraftImage, type Standing } from './seat-conversation/sessions.ts';
 import { stayPut } from './seat-conversation/stay-put.ts';
 import type { Choice } from '../choice-view.ts';
 import type { GoalBook } from '../goal-book.ts';
@@ -75,6 +75,9 @@ export interface ConversationOptions {
   readonly onRecalled?: () => void;
   /** 这个会话此刻能不能发图（严格按节点报的 can.image） */
   readonly images?: boolean;
+  /** 只给看（聊天室右边那一栏）：排着的几句一个按钮也不摆；fileHint：不在这里开文件，悬停写去哪开 */
+  readonly looking?: boolean;
+  readonly fileHint?: string;
 }
 
 export interface MountedConversation {
@@ -106,6 +109,8 @@ export interface MountedConversation {
   readonly setImages: (can: boolean) => void;
   /** 窗口就要变宽变窄了：眼前那一句留在原来的高度 */
   readonly hold: () => void;
+  /** 翻到那一句，露在最上面，那一轮收着的步骤展开：他说的停在那一句，它说的停在那一轮的开头。没翻到是 false */
+  readonly reveal: (spot: Spot, signal: AbortSignal) => Promise<boolean>;
   /** 先写好的第一句没说成，字放进了输入框（edit）：写明为什么 */
   readonly setUnsent: (why: string) => void;
   /** 窗口里现在的样子：它没做完的目标（goal）和目标的原话（aim）、那台把他从这里说的话当成谁说的（voice） */
@@ -173,7 +178,7 @@ export const prepare = (): Promise<unknown> => packages(TASKS);
 export const mountSeatConversation = (container: HTMLElement, target: SeatTarget): Promise<MountedConversation> =>
   mountConversation(container, { id: target.seat_id, name: '席位', datasource: createSeatConversationDataSource(target) });
 
-export async function mountConversation(container: HTMLElement, { id, name, datasource: source, standing, confirmStop, plan, desk, goals, onAim, onTask, onChoice, onChoose, slow, shelf, models: access, onFile, files, canRecall, cannotRecall, onRecalled, images: imagesAllowed }: ConversationOptions): Promise<MountedConversation> {
+export async function mountConversation(container: HTMLElement, { id, name, datasource: source, standing, confirmStop, plan, desk, goals, onAim, onTask, onChoice, onChoose, slow, shelf, models: access, onFile, files, canRecall, cannotRecall, onRecalled, images: imagesAllowed, looking, fileHint = FILE_OFF_HINT }: ConversationOptions): Promise<MountedConversation> {
   const { renderer, locale, uiSession, contextMenu, conversation, chat, tool, cards } = await packages(onTask ? TASKS : ANSWERS);
 
   const { root, fibers, use, dispose: undo } = freshContext();
@@ -418,8 +423,8 @@ export async function mountConversation(container: HTMLElement, { id, name, data
             const syncTitles = () => {
               for (const btn of rootEl.querySelectorAll('button[class*=fileLink]')) {
                 if (!can) {
-                  if (btn.getAttribute('title') !== FILE_OFF_HINT) btn.setAttribute('title', FILE_OFF_HINT);
-                } else if (btn.getAttribute('title') === FILE_OFF_HINT) {
+                  if (btn.getAttribute('title') !== fileHint) btn.setAttribute('title', fileHint);
+                } else if (btn.getAttribute('title') === fileHint) {
                   btn.removeAttribute('title');
                 }
               }
@@ -430,10 +435,10 @@ export async function mountConversation(container: HTMLElement, { id, name, data
             return () => obs.disconnect();
           }, [can]);
           return React.createElement(CutContext.Provider, { value: cuts }, React.createElement(FileOpenContext.Provider, { value: can ? tell : undefined },
-            React.createElement(FileNoticeContext.Provider, { value: showFileNotice },
+            React.createElement(FileHintContext.Provider, { value: fileHint }, React.createElement(FileNoticeContext.Provider, { value: showFileNotice },
               React.createElement('div', { ref: frameRef, 'data-testid': 'seat-conversation-frame', 'data-files-off': can ? undefined : '1' },
                 renderSlot('main', {}, { entryKey: 'conversation' }),
-                React.createElement(FileNoticeToast, { notice, onClose: clearFileNotice })))));
+                React.createElement(FileNoticeToast, { notice, onClose: clearFileNotice }))))));
         };
         ctx.slots.register({ name: 'root', children: { main: { kind: 'keyed', scope: 'root' } } }, Frame);
         /** 上游留好的插口；同一个口登记了两份，priority 小的那份画出来 */
@@ -447,6 +452,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
           if (restoredFiles?.length) void intakeImages(restoredFiles);
         };
         put('conversation.input.dock', { id: 'wm.queue', order: 12, inject: () => ({
+          looking,
           recall: (said: string) => seat!.recall(said, read, (words: string) => { write(words); focus(); }, (restoredFiles) => intakeImages(restoredFiles)),
           putDraft,
           again: (said: string) => seat!.again(said),
@@ -510,6 +516,28 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     const r = await seat!.binding.session.cancel();
     return r.ok ? { ok: true, text: r.value.text } : { ok: false, text: r.error.message };
   };
+  /** 刚画出来的那一行可能还没进页面：一拍一拍等它 */
+  const beat = () => new Promise<void>((go) => { setTimeout(go, 16); });
+  let looked: ReturnType<typeof setTimeout> | undefined;
+  const reveal = async (spot: Spot, signal: AbortSignal): Promise<boolean> => {
+    const seq = await seat!.seek(spot, signal), off = () => disposed || signal.aborted;
+    const drawn = () => [...container.querySelectorAll<HTMLElement>('[data-chat-node-key]')].find((row) => seqOfRow(row.dataset.chatNodeKey ?? '', id) === seq);
+    for (let left = 120; seq !== undefined && !off() && !drawn() && left; left--) await beat();
+    const its = seq === undefined || off() ? undefined : drawn(), turn = its?.dataset.chatTurn;
+    if (!its) return false;
+    const round = turn === undefined ? [] : [...container.querySelectorAll<HTMLElement>(`[data-chat-turn="${CSS.escape(turn)}"]`)];
+    const at = (spot.seq === undefined ? undefined : round.find((row) => row.getClientRects().length && row.clientHeight)) ?? its, box = container.querySelector('[data-conversation-scroll]')!;
+    still.release();
+    box.scrollTop += at.getBoundingClientRect().top - box.getBoundingClientRect().top - 12;
+    // 做完的那一轮，步骤是收着的：照浏览器「在页面里查找」翻到收着的一段那样叫它展开。展开的工夫里，这一句按在原处
+    clicked = at; still.hold();
+    round.find((row) => row.hasAttribute('hidden'))?.dispatchEvent(new Event('beforematch'));
+    clearTimeout(looked);
+    for (const was of container.querySelectorAll('[data-wm-looked]')) was.removeAttribute('data-wm-looked');
+    at.setAttribute('data-wm-looked', '');
+    looked = setTimeout(() => at.removeAttribute('data-wm-looked'), 1_600);
+    return true;
+  };
   await refresh();
   if (!disposed) desk?.open({
     read, focus, typing: () => typing, subscribe: (on) => input.state.subscribe(on),
@@ -530,6 +558,7 @@ export async function mountConversation(container: HTMLElement, { id, name, data
     setRecall: (can, cannot) => seat!.setRecall(can, cannot),
     setImages: (can) => { canImages.set(can); seat!.setImages(can); },
     hold: () => still.hold(),
+    reveal,
     setUnsent: (why) => seat!.fail(why),
     state: seat!.binding.session,
     copy: writeClipboard,

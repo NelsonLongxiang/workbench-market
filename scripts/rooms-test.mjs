@@ -85,8 +85,8 @@ const answers = (on) => ({
     if (n >= 0) t.queue.splice(n, 1);
     return [200, { ok: true, id: t.id, ...(n >= 0 ? { recalled: true } : { recalled: false, why: 'read' }) }];
   },
-  // keeps：点下去的时候它刚好做完了，那台说没有在做的可停
-  [U + '/session/stop']: async ({ body }) => { const t = talks.get(body.id); if (!t.keeps) t.now = { state: 'idle' }; return [200, { ok: true, id: body.id, stopped: !t.keeps }]; },
+  // keeps：点下去的时候它刚好做完了，那台说没有在做的可停；early：停的时候，问它记录走到哪的那一趟还没答完
+  [U + '/session/stop']: async ({ body }) => { const t = talks.get(body.id); t.early = !!t.slow; if (!t.keeps) t.now = { state: 'idle' }; return [200, { ok: true, id: body.id, stopped: !t.keeps }]; },
   // 另外两个节点还没升级：不认得这两个地址
   ...(on !== 'one' ? {} : {
     [U + '/teams']: async () => [200, { ok: true, teams }],
@@ -115,6 +115,8 @@ const win = talk({ far: true }), winRoom = team('窗口', member('窗口那位',
 const lost = talk({ far: true }), lostRoom = team('没连上', member('没连上那位', lost));
 const halted = talk({ far: true }), haltedRoom = team('停过', member('停过那位', halted));
 const cut = talk(), cutRoom = team('停在半路', member('停在半路那位', cut));
+const quick = talk(), quickRoom = team('说完就停', member('说完就停那位', quick)), alone = talk();
+const tardy = talk({ far: true, queues: true }), tardyRoom = team('答得慢', member('答得慢那位', tardy));
 const back = talk(), backRoom = team('断过一阵', member('断过一阵那位', back));
 const mute = talk({ now: { state: 'working' } }), muteRoom = team('收下了没动静', member('没动静那位', mute));
 const line = talk({ far: true, queues: true, now: { state: 'working' } }), lineRoom = team('排队', member('排队那位', line));
@@ -181,6 +183,8 @@ try {
   /** 页面该去再送的几句：和排着的话问的是同一个地址 */
   const held = async (room, from = his) => { const r = await from.go('GET', '/api/node-sessions/held'); assert.equal(r.status, 200, r.text); return (r.json.rooms ?? []).filter((x) => x.team === room).map((x) => x.said); };
   const row = (id) => srv.db.prepare('SELECT * FROM room_says WHERE id = ?').get(id);
+  /** 这一会儿问它的记录，那台都答得慢 */
+  const slowly = (t, ms) => { const wait = sleep(ms).then(() => { if (t.slow === wait) t.slow = undefined; }); t.slow = wait; };
   const set = (id, what) => { for (const [k, v] of Object.entries(what)) srv.db.prepare(`UPDATE room_says SET ${k} = ? WHERE id = ?`).run(v, id); };
   const rooms = async (from = his, node = 'peer_01') => { const r = await from.go('GET', `${ROOMS}?node=${node}`); listedAt = Date.now(); return r.json; };
 
@@ -351,6 +355,38 @@ try {
       const four = await say(cutRoom, '再看一眼'); await look(cutRoom); await stop('stop-cut-3'); ends(cut, '看完了，要不要存档？');
       page = await look(cutRoom);
       assert.deepEqual([of(page, four), texts(page, 'end'), page.asks.length, of(page, one)], [[undefined, 'number'], ['看完了，要不要存档？'], 1, ['stopped', 'number']]);
+    }),
+
+    check('说完就去会话页停下，房间还没来得及读：一样写没做完；停的是别处起的头的一轮，房里早做完的那一件照旧有回执；先看一眼记录走到哪了再停，那台答得慢就不等，没有房间看着的不多问', async () => {
+      const stop = async (id, t = quick) => { const r = await his.go('POST', '/api/node-sessions/messages', { node: 'peer_01', session: t.id, action: 'stop', request_id: id }); assert.equal(r.status, 200, r.text); }, of = (page, { id }) => { const { trip } = page.says.find((s) => s.id === id); return [trip.failed, typeof trip.done_at]; };
+      const one = await say(quickRoom, '说完就停的一句'); slowly(quick, 200); await stop('stop-quick-1');
+      assert.equal(quick.early, false, '停在前、看在后的，停了以后才来的分不开');
+      alone.now = { state: 'working' }; await stop('stop-alone-1', alone);
+      assert.deepEqual([tries(alone, '/session/stop').length, tries(alone, '/session').length], [1, 0], '没有房间看着的，停它不多问一趟');
+      assert.deepEqual(of(await look(quickRoom), one), ['stopped', 'number']);
+      // 他回到房间以前就读过了：看着的是别的页面，也不用等他回来
+      const two = await say(quickRoom, '这一件早做完了'); ends(quick, '早做完了，放在柜里。'); hears(quick, '顺手看看库存'); tells(quick, '看了一半'); quick.now = { state: 'working' }; await stop('stop-quick-2');
+      const over = () => srv.db.prepare('SELECT done_at FROM room_says WHERE id = ?').get(two.id).done_at !== null;
+      for (let n = 0; n < 50 && !over(); n++) await sleep(100);
+      assert.ok(over(), '停了以后自己接着读');
+      const page = await look(quickRoom);
+      assert.deepEqual([of(page, two), texts(page, 'end'), texts(page, 'word')], [[undefined, 'number'], ['早做完了，放在柜里。'], []]);
+      const three = await say(quickRoom, '从头再来一遍'); await look(quickRoom); slowly(quick, 900); await stop('stop-quick-3');
+      assert.equal(quick.early, true, '那台答得慢，他点的停不跟着等');
+      await quick.slow;
+      assert.deepEqual(of(await look(quickRoom), three), ['stopped', 'number'], '答得再慢，中间没有另起一轮的，还是这一轮停了');
+    }),
+
+    check('那台答得慢，停先去了，排着的下一句接着就进去了：晚答的那个位置已经在下一句后面，不把下一句写成停了，它照常有回执', async () => {
+      const one = await say(tardyRoom, '先看甲'); await look(tardyRoom); tells(tardy, '甲看了一半', 1);
+      const two = await say(tardyRoom, '再看乙'); assert.equal(tardy.queue.length, 1);
+      slowly(tardy, 1_500); const wait = tardy.slow, stopping = his.go('POST', '/api/node-sessions/messages', { node: 'peer_01', session: tardy.id, action: 'stop', request_id: 'stop-tardy-1' });
+      for (let n = 0; n < 140 && !tries(tardy, '/session/stop').length; n++) await sleep(10);
+      assert.equal(tardy.early, true); tardy.queue.shift(); hears(tardy, '再看乙', { speaker: { kind: 'owner', id: 'user:root-admin', name: 'x' }, request_id: two.id }); tells(tardy, '乙在看', 1); tardy.now = { state: 'working' };
+      assert.equal((await stopping).status, 200); await wait; await sleep(200); ends(tardy, '乙看完了。');
+      askAt.set(tardyRoom, Date.now()); // 停了以后市场自己读过一趟，隔两秒才再去读
+      const page = await look(tardyRoom), of = ({ id }) => { const { trip } = page.says.find((s) => s.id === id); return [trip.failed, typeof trip.done_at]; };
+      assert.deepEqual([of(one), of(two), texts(page, 'end')], [[undefined, 'number'], [undefined, 'number'], ['乙看完了。']]);
     }),
 
     check('刚才读不到的那一位，歇二十秒才再读；话送得进去了就马上接着读', async () => {

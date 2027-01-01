@@ -1,13 +1,14 @@
 /**
- * 「聊天室」里的一句句：谁说给谁、走到哪了、哪一句是回执、等谁定，单独聊的收成一张。房间中间那一栏和单独聊的那一格用同一套。怎么算、写什么字在 web/src/room-view.ts。
+ * 「聊天室」里的一句句：谁说给谁、走到哪了、哪一句是回执、等谁定；每一轮都能点「看它怎么做的」，右边翻到那里。怎么算、写什么字在 web/src/room-view.ts。
  * 人打的字照原样摆；智能体写的按它的写法排版，只当文字显示，里面的链接和按钮都不算数。
  */
 import { memo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from 'antd';
-import { CheckOutlined, CloseOutlined, CommentOutlined, DesktopOutlined, UndoOutlined } from '@ant-design/icons';
+import { CheckOutlined, CloseOutlined, CommentOutlined, DesktopOutlined, EyeOutlined, UndoOutlined } from '@ant-design/icons';
 import { matterOf, mattersIn, type Reply } from '../../../server/src/closing-words';
-import { answered, headOf, idOf, quoteHead, takesBack, undelivered, waitText, wayOf, whoText, type Act, type Answer, type Member, type Said, type Who } from '../room-view';
+import type { Spot } from '../cordis-shell/seat-conversation/sessions';
+import { answered, headOf, idOf, quoteHead, spotOf, takesBack, undelivered, waitText, wayOf, whoText, type Act, type Answer, type Member, type Said, type Who } from '../room-view';
 import { whyNot } from '../rooms-api';
 import { clockOf, HARNESS_ORDER } from '../sessions-view';
 import { replyText } from '../todo-view';
@@ -17,10 +18,10 @@ import { HarnessLabel } from './SessionOrigin';
 import Sign from './Sign';
 import { Matters } from './TodoList';
 
-/** 一句话旁边能点的几样。by：点了以后办到哪，写在那个按钮旁边；it：名单上的那一位此刻怎样 */
+/** 一句话旁边能点的几样。by：点了以后办到哪，写在那个按钮旁边；it：名单上的那一位此刻怎样；onHow：右边翻到谁的哪一轮 */
 export interface Acts {
   readonly me: string; readonly chief: string; readonly now: number; readonly says: readonly Said[]; readonly by: ByHand; readonly it: (id: string) => Member | undefined;
-  readonly onLook: (id: string) => void; readonly onTalk?: (id: string) => void; readonly onAct: (at: string, act: Act, said: Said) => void;
+  readonly onLook: (id: string) => void; readonly onHow: (who: string, spot: Spot) => void; readonly onAct: (at: string, act: Act, said: Said) => void;
   readonly onSettle: (said: Said, picked: readonly Reply[]) => void; readonly onUndo: (at: string, answer: Answer) => void; readonly onType: (said: Said) => void;
 }
 
@@ -31,19 +32,23 @@ export const Face = ({ who }: { who: Who }) => (who.kind === 'person' ? <span cl
 
 /** 说的什么。排版一段话最费工夫，字没变就不重排 */
 const Words = memo(({ person, text }: { person: boolean; text: string }) => (person ? <p className="wm-rm-plain">{text}</p> : <Told text={text} />));
+const fullOf = (who: Who): string | undefined => (who.kind === 'agent' ? who.full : undefined);
 
 export function SaidRow({ said, acts }: { said: Said; acts: Acts }) {
-  const { me, chief, onLook } = acts, mine = idOf(said.by) === me, person = said.by.kind === 'person';
+  const { me, chief, onLook, onHow } = acts, { by } = said, mine = idOf(by) === me, person = by.kind === 'person', how = by.kind === 'agent' && acts.it(by.id)?.home ? spotOf(said, acts.says) : undefined;
   return <article className={mine ? 'wm-rm-said mine' : 'wm-rm-said'} data-said={said.id} data-chat-node-key={said.id} data-testid="room-said">
-    {!mine && <Face who={said.by} />}
+    {!mine && <Face who={by} />}
     <div className="wm-rm-body">
       <p className="wm-rm-who">
-        {!mine && <b>{whoText(said.by, me)}</b>}
-        {person && idOf(said.by) !== chief && <span className="wm-rm-tag">同事</span>}
+        {!mine && <b title={fullOf(by)}>{whoText(by, me)}</b>}
+        {person && idOf(by) !== chief && <span className="wm-rm-tag">同事</span>}
         {said.receipt && <span className="wm-rm-tag done"><CheckOutlined />回执</span>}
-        {said.to && <span>{mine ? '说给' : '→'} {said.to.name}</span>}
-        {said.re && <button type="button" className="wm-rm-re" onClick={() => onLook(said.re!)}>回{quoteHead(said.reText!)}</button>}
+        {said.to && <span title={fullOf(said.to)}>{mine ? '说给' : '→'} {said.to.name}</span>}
         <time className="wm-num">{clockOf(said.at, acts.now)}</time>
+        {(said.re || how) && <span className="wm-rm-links">
+          {said.re && <button type="button" className="wm-rm-re" onClick={() => onLook(said.re!)}>回{quoteHead(said.reText!)}</button>}
+          {how && <button type="button" className="wm-rm-re" onClick={() => onHow(idOf(by), how)} data-testid="room-do-how">看它怎么做的</button>}
+        </span>}
       </p>
       <div className={mine ? 'wm-told wm-rm-words mine' : 'wm-told wm-rm-words'}><Words person={person} text={said.text} />{said.cut && <p className="wm-ss-quiet">后面还有，这里只读到开头。</p>}</div>
       {said.ask && <AskLine said={said} acts={acts} />}
@@ -53,16 +58,16 @@ export function SaidRow({ said, acts }: { said: Said; acts: Acts }) {
 }
 
 const BUTTONS: Record<Exclude<Act, 'see'>, { readonly icon?: ReactNode; readonly text: string }> = {
-  back: { icon: <UndoOutlined />, text: '撤回' }, again: { text: '再送一次' }, quit: { text: '不等了' }, talk: { icon: <CommentOutlined />, text: '点进去看，单独聊' },
+  back: { icon: <UndoOutlined />, text: '撤回' }, again: { text: '再送一次' }, quit: { text: '不等了' }, how: { icon: <EyeOutlined />, text: '看它怎么做的' },
 };
 /** 说给它的这一句走到哪了：已收到、在工作、回执；还没进去的写为什么、接下来会怎样 */
-export function TripLine({ said, acts: { now, by, it, onAct, onTalk } }: { said: Said; acts: Acts }) {
-  const member = it(said.to!.id), { steps, text, acts } = wayOf(said, member, now, whyNot), at = `${said.id} trip`;
+export function TripLine({ said, acts: { now, by, says, it, onAct, onHow } }: { said: Said; acts: Acts }) {
+  const told = says.some((s) => s.receipt && s.re === said.id && spotOf(s, says)), member = it(said.to!.id), { steps, text, acts } = wayOf(said, member, now, whyNot, told), at = `${said.id} trip`;
   return <div className="wm-rm-trip" data-held={steps ? undefined : said.trip!.held} data-testid="room-trip">
     {text && <span>{text}</span>}
     {steps?.map((s) => <span key={s.key} data-on={s.on}><i aria-hidden="true">{s.on === 'done' && <CheckOutlined />}{s.on === 'bad' && <CloseOutlined />}</i>{s.text}</span>)}
     {acts.map((act) => (act === 'see' ? member?.home && <Link key={act} to={member.home.to}><Button size="small">到它的会话页去</Button></Link>
-      : (act !== 'talk' || onTalk) && <Button key={act} size="small" icon={BUTTONS[act].icon} disabled={act !== 'quit' && by.busy} onClick={() => (act === 'talk' ? onTalk!(said.to!.id) : onAct(at, act, said))} data-testid={`room-do-${act}`}>{BUTTONS[act].text}</Button>))}
+      : <Button key={act} size="small" icon={BUTTONS[act].icon} disabled={act !== 'quit' && act !== 'how' && by.busy} onClick={() => (act === 'how' ? onHow(said.to!.id, spotOf(said, says)!) : onAct(at, act, said))} data-testid={`room-do-${act}`}>{BUTTONS[act].text}</Button>))}
     <Doing by={by} at={at}>正在办…</Doing>
   </div>;
 }
@@ -95,16 +100,15 @@ export function AskLine({ said, acts }: { said: Said; acts: Acts }) {
   </div>;
 }
 
-/** 单独聊的一段：房里收成一张，点开看全部。收着的时候，还等着他定的、还没进去的照样露在外面 */
+/** 以前点进去单独聊的一段：收成一张，点开看全部。收着的时候，还等着他定的、还没进去的照样露在外面 */
 export function Aside({ withId, says, acts }: { withId: string; says: readonly Said[]; acts: Acts }) {
-  const [open, setOpen] = useState(false), { me, now, it, onTalk } = acts, member = it(withId), person = says.find((s) => s.by.kind === 'person')?.by, last = says.at(-1)!, name = member?.who.name ?? says.find((s) => s.by.kind === 'agent')?.by.name ?? says.find((s) => s.to)?.to?.name;
+  const [open, setOpen] = useState(false), { me, now } = acts, member = acts.it(withId), person = says.find((s) => s.by.kind === 'person')?.by, last = says.at(-1)!, name = member?.who.name ?? says.find((s) => s.by.kind === 'agent')?.by.name ?? says.find((s) => s.to)?.to?.name;
   const out = (s: Said) => !!s.ask?.left || !!s.ask?.answers.some((a) => takesBack(a, acts.says)) || undelivered(s);
   const line = (s: Said) => <>{s.ask && <AskLine said={s} acts={acts} />}{s.trip && s.to && <TripLine said={s} acts={acts} />}</>;
   return <section className="wm-rm-aside" data-said={says.map((s) => s.id).join(' ')} data-chat-node-key={says[0].id} data-testid="room-aside">
     <header>
       <CommentOutlined /><span>单独聊：<b>{person && `${whoText(person, me)}和 `}{name ?? '一位已经离开的智能体'}</b> · {says.length} 句 · <span className="wm-num">{clockOf(says[0].at, now)}{says.length > 1 && `–${clockOf(last.at, now).slice(-5)}`}</span></span>
       <Button size="small" onClick={() => setOpen(!open)} aria-expanded={open} data-testid="room-aside-open">{open ? '收起' : '看全部'}</Button>
-      {member?.home && onTalk && <Button size="small" onClick={() => onTalk(withId)}>接着聊</Button>}
     </header>
     {open ? <ul>{says.map((s) => <li key={s.id}><b>{whoText(s.by, me)}</b><time className="wm-num">{clockOf(s.at, now)}</time><div className="wm-told wm-rm-words"><Words person={s.by.kind === 'person'} text={s.text} /></div>{line(s)}</li>)}</ul>
       : <>{!out(last) && <p>{whoText(last.by, me)}：{headOf(last.text, 60)}</p>}{says.filter(out).map((s) => <div key={s.id} className="wm-rm-out"><p>{whoText(s.by, me)}：{headOf(s.ask?.ask ?? s.text, 60)}</p>{line(s)}</div>)}</>}
