@@ -4,7 +4,7 @@
  *   node scripts/closing-view-unit.mjs
  */
 import assert from 'node:assert/strict';
-import { askIn, askOf, asksToGoOn, forHim, haveOwn, isAbout, isIt, matterOf, mattersIn, quietOf, repliesTo, same, sameAsk, takesBack, troubled } from '../server/src/closing-words.ts';
+import { askIn, askOf, asksToGoOn, backFrom, forHim, haveOwn, isAbout, isIt, matterOf, mattersIn, quietOf, repliesTo, same, sameAsk, takesBack, troubled } from '../server/src/closing-words.ts';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -323,8 +323,21 @@ test('前后两次问的是不是同一件：只写着「选哪家？」「同�
   assert.deepEqual([sameAsk(stop('三'), three), sameAsk(stop('四'), three), sameAsk(stop('三'), stop('四')), sameAsk(stop('三'), stop('三'))], [true, false, false, true]);
 });
 test('它自己收回的：不用定了、照他选的办了、他选过了、替他定了；说的是万一、以后的不算', () => {
-  for (const line of ['上条要你定的停机那件不用定了，备件已经到了。', '停机那件不用你管了。', '照你选的今晚停办了。', '你选了今晚停，这件就结了。', '停机时间你昨晚定了。', '停机这件我替你定了：今晚停。', '这件事办完了。', '停机的建议我收回。']) assert.deepEqual(takesBack(`五台都看过了。\n${line}`), [line]);
-  for (const line of ['如果不用你定了，我就收掉。', '你定了以后，我再动。', '等你点头了我就发。', '不用你定的事都收掉了。', '你还没定的那件放着。', '他说过「不用你定了」。']) assert.deepEqual(takesBack(line), [], line);
+  for (const line of ['上条要你定的停机那件不用定了，备件已经到了。', '停机那件不用你管了。', '照你选的今晚停办了。', '你选了今晚停，这件就结了。', '停机时间你昨晚定了。', '停机这件我替你定了：今晚停。', '这件事办完了。', '停机的建议我收回。', '冷却塔重启那一问撤回，已办完。', '4 个旧柜子那一问已定，留在原处。', '「这几张图不在「9 张不重画」里面，也得翻一遍，请属主定」这一问撤回，不用定了。']) assert.deepEqual(takesBack(`五台都看过了。\n${line}`), [line]);
+  for (const line of ['如果不用你定了，我就收掉。', '你定了以后，我再动。', '等你点头了我就发。', '不用你定的事都收掉了。', '你还没定的那件放着。', '他说过「不用你定了」。', '那一问还没撤回。', '那一问要撤回吗？', '等那一问撤回了再说。', '那一问未定。', '冷却塔那一问照旧等你定。']) assert.deepEqual(takesBack(line), [], line);
+});
+test('收回的是哪一件：「某某那一问」前面写的就是；对不上的、两件都像的不收；引号里套着引号的那句，不当成又问了一件', () => {
+  const tower = { ask: '冷却塔今晚要不要重启？' }, racks = { ask: '留还是搬？', about: '库房里 4 个旧柜子空着。' }, fan = { ask: '冷却塔的风机今晚要不要重启？' };
+  for (const [text, open, gone] of [
+    ['冷却塔重启那一问撤回，已办完。', [tower, racks], [tower]], ['4 个旧柜子那一问已定，留在原处。', [tower, racks], [racks]], ['6 个旧柜子那一问已定，留在原处。', [tower, racks], []],
+    ['巡检表那一问撤回，已办完。', [tower, racks], []], ['那一问撤回，已办完。', [tower, racks], []], ['冷却塔重启那一问撤回。', [tower, fan], []], ['冷却塔巡检完了，都正常。', [tower], []],
+  ]) assert.deepEqual(backFrom(`都看过了。\n${text}`, open), gone, text);
+  const nested = '这几张图不在「9 张不重画」里面，也得翻一遍，请属主定', back = `「${nested}」这一问撤回，不用定了。`;
+  assert.deepEqual([askIn(back), backFrom(back, [{ ask: nested }]).length, askIn(nested)?.ask, askIn('「旧图要不要重画？').ask], [undefined, 1, nested, '「旧图要不要重画？'], '没关上的引号照旧不算引号');
+});
+test('说的是功能怎么用、已经点过头的那几样：有「你选中」「你点头…的那几款」，也不是在问他', () => {
+  for (const line of ['右边：你选中那一行的明细，和「台账」页看到的一样，点哪行就换成哪行。', '你点头用旧价的那 7 款，单独标了「旧价」，没算进总数。', '上线后我先走一遍，再叫你看。']) assert.equal(askIn(`都做完了。\n${line}`), undefined, line);
+  for (const line of ['你选哪一行？', '你选中哪家，我就订哪家。', '你选好了告诉我，我就下单。', '你点头我就发。', '用旧价的那 7 款，等你点头。', '那 7 款用不用旧价，请你定。']) assert.ok(askIn(`都做完了。\n${line}`), line);
 });
 test('别的会话替他答了：代定的、照它推荐办的、说属主已经批了的；请人替他定的、还要等他点头的都不算', () => {
   for (const line of ['停泵那件，属主已经批了，今晚停。', '你标等你定的两件，照你的推荐办。', '你 13:38 问的那件我来定：先停。', '停机窗口代定为今晚 20:00。', '不用再等属主，直接停。', '停机这一条已经定了。', '这件属主昨晚点头了。', '分工已经定了，不用再去问属主。', '替属主定了：今晚停。']) assert.ok(forHim(`五台都看过了。\n${line}`), line);

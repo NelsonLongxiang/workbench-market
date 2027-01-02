@@ -27,15 +27,23 @@ function rowsOf(text: string): { lines: string[]; under: number[] } {
 }
 const linesOf = (text: string): string[] => rowsOf(text).lines;
 const SHUTS = new Map([['「', '」'], ['『', '』'], ['“', '”']]);
-/** 引号里的是别人的话、别处的字样：不算它在问。一种引号后面再没有关上的，就不再找它：一长串没关上的也只从头看一遍 */
+/** 每个引号在哪里关上：「还有「一层」的」成对地认；里外对不齐的，照后面头一个关上的算。从头只看一遍 */
+function shutsOf(line: string): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const [open, shut] of SHUTS) {
+    const up: number[] = []; let next = -1;
+    for (let at = 0; at < line.length; at++) if (line[at] === open) up.push(at); else if (line[at] === shut && up.length) out.set(up.pop()!, at);
+    for (let at = line.length - 1; at >= 0; at--) if (line[at] === shut) next = at; else if (line[at] === open && next >= 0 && !out.has(at)) out.set(at, next);
+  }
+  return out;
+}
+/** 引号里的是别人的话、别处的字样：不算它在问 */
 function bare(line: string): string {
-  const never = new Set<string>();
+  const shuts = shutsOf(line);
   let out = '', from = 0;
   for (let at = 0; at < line.length; at++) {
-    const shut = SHUTS.get(line[at]);
-    if (!shut || never.has(shut)) continue;
-    const end = line.indexOf(shut, at + 1);
-    if (end < 0) { never.add(shut); continue; }
+    const end = shuts.get(at);
+    if (end === undefined) continue;
     out += `${line.slice(from, at)}「」`; at = end; from = end + 1;
   }
   return out + line.slice(from);
@@ -53,7 +61,7 @@ const WAITS = [
   new RegExp(`(?:^|[\\s，,、：:（(—-])请${HIM}?在.{1,60}?(?:授权|上传|登录|确认|回复|勾选)`),
   new RegExp(`(?:^|[\\s，,、：:（(—-])请${HIM}(?:本人|亲自)?${WHEN}(?:到|去)[^。；;]{1,60}?(?:${SIT}|${POWER})`),
   new RegExp(`(?:需要|需|须|等|待|由|要|还缺|还差)${HIM}(?:在.{1,12}?)?${SOFT}${DO}`),
-  new RegExp(`${HIM}(?:可以|可|直接|先)*(?:选[^了过定择]|定顺序|挑|回一句|回我|回复(?:[：:]|「|我)|告诉我(?![过了的])|点头|拍板|说一声)`),
+  new RegExp(`${HIM}(?:可以|可|直接|先)*(?:选(?:[^了过定择中]|中(?=哪|谁))|定顺序|挑|回一句|回我|回复(?:[：:]|「|我)|告诉我(?![过了的])|点头|拍板|说一声)`),
   new RegExp(`${HIM}(?:先)?(?:确认|点头|同意|批准|拍板|回复?)\\s*(?:「」)?\\s*(?:之?前|之?后|以后|了)?[，,]?\\s*我?(?:再|才|就|不)`),
   /(?:^|[\s，,、：:])(?:回|回复|说)\s*「」\s*(?:之?后)?[，,]?\s*我?(?:再|才|就)/,
   /(?:^|[\s，,、：:])告诉我一[句声][，,]?\s*我(?:再|才|就|照|按)/,
@@ -63,6 +71,8 @@ const SETTLED = new RegExp(`${HIM}(?:现在|目前|暂时|眼下|这次|这边|�
 /** 说的正是不用他：「不用你定」「无需等待属主决定」「现在没有要你定的事」「没有别的等你拍板」「等你定的：无」「要你点头的两件都办完了」。这几个字先去掉再看，同一句里另有在问他的照样认得出 */
 const WANT = `(?:需要|需|须|等|待|由|要|让)${HIM}`, NIL = '(?:这会儿|现在|目前|眼下|暂时|仍|都|还|已经?)*(?:没有|[暂尚]?无|0 ?[件条项个])(?:了|呢)?(?=$|[\\s。！!；;，,、（(])';
 const NONE = new RegExp([
+  // 「你点头用旧价的那 7 款」：说的是哪几款，他早点过头了
+  `${HIM}(?:点头|批准)[^。；;，,：:！!？?]{0,20}的[那这] ?[一二两三四五六七八九十几\\d]+ ?[\u4e00-\u9fff]`,
   `(?:不|无|没|未|别)(?:再|需|用|必|替|劳|等|待|要|须)*${HIM}`,
   `(?:没有?|无)(?:什么|任何|别的|其[他它余]的?|另外|新增?的?|更多|剩下?的?|[一哪几]?[件条项个]|事情?|东西|人|会话|卡片?|真正?|卡在|停在|正?在|是|还){0,5}${WANT}`,
   `不(?:算|是)(?:真正?的?|在)?${WANT}`, `不(?:会|再)[^。；，,]{0,8}(?:当成|当作|列进|列成|列入|算作)${WANT}`,
@@ -368,7 +378,23 @@ export const isAbout = (ask: string, line: string): boolean => { const { n, shar
 const BACK = new RegExp(`不用(?:${HIM})?(?:本人|再|来|去)*(?:定|管|点|回|答|做|选|批|动手)了|(?:照|按)${HIM}(?:刚才|昨晚|今早|后来)?(?:选|定|说|回|批|点)的|${HIM}(?:已经?|刚才?|昨晚|今早|都|也)*(?:选|定|回|答|点头|同意|批|拍板)了|替${HIM}(?:定|同意|批|答)了|(?:这|那)件(?:事)?(?:就|算|也)*(?:结|办完|了结)了|(?:建议|这件|那件)[^。；;，,]{0,6}收回`);
 /** 说的是万一、以后的，不算 */
 const UNLESS = new RegExp(`(?:如果|要是|若|万一|等|能|只要)[^。；;，,]{0,16}(?:不用|${HIM})|${HIM}(?:定|选|点头|同意|批|回|答)了(?:以后|之后|再|就|才|后|，?我)`);
-export const takesBack = (text: string): string[] => linesOf(text).filter((line) => sentences(bare(line)).some((s) => BACK.test(s) && !UNLESS.test(s)));
+/** 平常话里说的是哪一问：「重启那一问撤回，已办完」「4 个旧柜子那一问已定」。前面写的就是那一件 */
+const THAT = /(?:这|那|上)(?:一|个)?[问件条项题](?:事情?)?/, GONE = new RegExp(`${THAT.source}[^。；;，,？?]{0,6}(?<![不没未别])(?:撤回|撤掉|收回|撤了|已经?[定办][完好了]?(?![在成])|[办问]完了|有结果了)`);
+const gone = (s: string): boolean => (BACK.test(s) && !UNLESS.test(s)) || (GONE.test(s) && !/[？?]|(?:如果|要是|若|万一|等|能|只要|还没|要不要)[^。；;，,]{0,24}[问件条项题]/.test(s));
+export const takesBack = (text: string): string[] => linesOf(text).filter((line) => sentences(bare(line)).some(gone));
+/** 收回的是等着的哪几件。写的像那一件的，就是它；只写了「某某那一问」的，那几个字只在一件里有才算。对不上、两件都像的，一件都不收：别把真在等的收没了 */
+export function backFrom<T extends Pick<Ask, 'ask' | 'about'>>(text: string, open: readonly T[]): readonly T[] {
+  const has = (a: T, topic: string): boolean => {
+    const all = `${a.about ?? ''} ${a.ask}`, { n, share } = alike(topic, all), of = (t: string): string[] => t.match(/\d+/g) ?? [];
+    return n >= 2 && n / Math.max(1, pairs(topic).size) >= .6 && share >= .6 && !apart(topic, all) && of(topic).every((d) => of(all).includes(d));
+  };
+  return takesBack(text).flatMap((line) => {
+    const like = open.filter((a) => isAbout(a.ask, line));
+    if (like.length) return like;
+    const [, topic = ''] = new RegExp(`^(.{2,40}?)(?:的|是)?${THAT.source}`).exec(line) ?? [], named = topic ? open.filter((a) => has(a, topic)) : [];
+    return named.length === 1 ? named : [];
+  });
+}
 /** 别的会话替他答了：「代定」「你问的二选一我定」「你标等你定的两件，照你的推荐办」「这一条已经定了，不用再等属主」「属主已经批了」。请它替属主定的，是在问，不算 */
 const FOR_HIM = /(?<![不别没未能请你您])(?:代定|替(?:属主|他)(?:定|答|批|回))|[你您][^。；;\n]{0,30}(?:问|标|提|列)[^。；;\n]{0,30}(?:我来?定|我接)|[照按](?:你的?)?(?:建议|推荐)|不用再?(?:去|来)?(?:等|问|找)属主|(?:这|那)一?[件条项]事?(?:已经?定了|不用再?等)|属主[^。；;，,\n]{0,16}(?:批|定|同意|点头|答|回)[了过]/;
 /** 还要等属主点头、说的是万一的，还没有谁答：「等属主同意了再停」「属主点头以后照你的建议办」。「不用再问属主」的不算在内 */
