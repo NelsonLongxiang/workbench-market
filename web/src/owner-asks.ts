@@ -5,7 +5,7 @@
  */
 import { answersNothing } from '../../server/src/session-words.ts';
 import { taskIn } from '../../server/src/task-lines.ts';
-import { askIn, forHim, isAbout, quotedIn, sameAsk, stays, stillOpen, takesBack } from '../../server/src/closing-words.ts';
+import { askIn, backFrom, forHim, isAbout, quotedIn, sameAsk, stays, stillOpen } from '../../server/src/closing-words.ts';
 import { alone, answerable, answered, drafted, far, goesOn, isClosed, noteReplied, reportedChat, resting, saidIn, stillAsks, wordsIn, type Asked, type Asks, type By, type Handled, type Marks, type Row } from './sessions-view.ts';
 import type { SessionEvent } from './seat-session.ts';
 
@@ -70,8 +70,8 @@ export function follow(was: Followed, events: readonly SessionEvent[], dsh: bool
     }
     if (!answered(e) || !e.time) continue;
     closed = true;
-    const words = wordsIn(e), back = takesBack(taskIn(words)?.rest ?? words), one = askAt(e, (dsh || !!lets) && !!by && by !== 'person' && by !== 'plan');
-    open = open.filter((a) => !back.some((line) => isAbout(a.ask, line)));
+    const words = wordsIn(e), back = backFrom(taskIn(words)?.rest ?? words, open), one = askAt(e, (dsh || !!lets) && !!by && by !== 'person' && by !== 'plan');
+    open = open.filter((a) => !back.includes(a));
     // 又问了一遍的，只留这一次；列全了的那张单子顶掉以前零散问的；顺带提一句的，有新的就不留
     if (one) open = [...open.filter((a) => one.kind !== 'list' && a.kind !== 'aside' && !sameAsk(a, one)), one];
   }

@@ -3,7 +3,7 @@
  * 认问句、认回答和会话页、全景是同一份（closing-words.ts）；房间清单上写的件数、打开以后摆着的那几件，都是在这里数出来的。
  * 纯函数。哪几次收尾、哪几句回答由 services/rooms.ts 给。
  */
-import { askIn, isAbout, quotedIn, sameAsk, stays, stillOpen, takesBack, type Ask, type Asked } from './closing-words.ts';
+import { askIn, backFrom, quotedIn, sameAsk, stays, stillOpen, type Ask, type Asked } from './closing-words.ts';
 import { taskIn } from './task-lines.ts';
 
 /** 一次收尾。by：哪个会话说的；agents：这一轮是别的智能体交给它做的，话里的「你」是那个智能体，写明属主的才算在问他；cut：只有开头；
@@ -36,8 +36,8 @@ export function waitingIn(closings: readonly Closing[], answers: readonly Answer
   let open: readonly Waiting[] = [];
   for (const x of [...closings, ...answers].sort((a, b) => a.at - b.at)) {
     if ('re' in x) { open = open.flatMap((a) => (a.id === x.re ? stillOpen([a], x.text) : a)); continue; }
-    const back = takesBack(wordsOf(x)), one = leftOf(x);
-    open = open.filter((a) => a.by !== x.by || !(back.some((line) => isAbout(a.ask, line)) || (one && (one.kind === 'list' || a.kind === 'aside' || sameAsk(a, one)))));
+    const back = backFrom(wordsOf(x), open.filter((a) => a.by === x.by)), one = leftOf(x);
+    open = open.filter((a) => a.by !== x.by || !(back.includes(a) || (one && (one.kind === 'list' || a.kind === 'aside' || sameAsk(a, one)))));
     if (one) open = [...open, { ...one, id: x.id, by: x.by, at: x.at }];
   }
   return open.filter((a) => now - a.at < stays(a));
