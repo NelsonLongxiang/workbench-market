@@ -1,6 +1,6 @@
 {
   "domain": "knowledge-tree",
-  "what": "知识树：/api/knowledge-tree 的 23 条路由。response 由 scripts/route-replay-test.mjs --record 写入，不手改。节点、词条、元领域与主体均为合成数据。",
+  "what": "知识树：/api/knowledge-tree 的 25 条路由。response 由 scripts/route-replay-test.mjs --record 写入，不手改。节点、词条、元领域与主体均为合成数据。",
   "routes": [
     "GET /api/knowledge-tree/state",
     "GET /api/knowledge-tree/tree",
@@ -25,7 +25,9 @@
     "POST /api/knowledge-tree/knowledge/:id/withdraw",
     "POST /api/knowledge-tree/domains/:id/restore",
     "POST /api/knowledge-tree/knowledge/:id/restore",
-    "PUT /api/knowledge-tree/meta"
+    "PUT /api/knowledge-tree/meta",
+    "GET /api/knowledge-tree/trail",
+    "POST /api/knowledge-tree/trail"
   ],
   "exempt": [
     { "route": "GET /api/knowledge-tree/state", "class": "invalid", "why": "这条路由不读查询串、路径参数和请求体，没有会被拒的输入", "shown_by": "open/state-member" },
@@ -1607,6 +1609,172 @@
                 "see_also": [],
                 "aliases": []
               }
+            }
+          }
+        },
+        {
+          "id": "trail-look-unauth",
+          "route": "POST /api/knowledge-tree/trail",
+          "class": "unauthorized",
+          "what": "匿名报「点开了一片」：401",
+          "request": { "method": "POST", "path": "/api/knowledge-tree/trail", "headers": { "x-forwarded-for": "192.0.2.64" }, "json": { "knowledge_id": 2 } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "72", "etag": "W/\"48-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required", "message": "请先登录后再访问知识树" }
+          }
+        },
+        {
+          "id": "trail-look-invalid",
+          "route": "POST /api/knowledge-tree/trail",
+          "class": "invalid",
+          "what": "带着搜的字来报：400，不收",
+          "request": { "method": "POST", "path": "/api/knowledge-tree/trail", "headers": { "x-forwarded-for": "192.0.2.64", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": { "q": "合成搜索词" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "95", "etag": "W/\"5f-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "knowledge_tree_trail_invalid", "message": "domain_id、knowledge_id、found 填一样" }
+          }
+        },
+        {
+          "id": "trail-look-member",
+          "route": "POST /api/knowledge-tree/trail",
+          "class": "normal",
+          "what": "他点开了一片叶子：记一行",
+          "request": { "method": "POST", "path": "/api/knowledge-tree/trail", "headers": { "x-forwarded-for": "192.0.2.64", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" }, "json": { "knowledge_id": 2 } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "11", "etag": "W/\"b-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "ok": true }
+          }
+        },
+        {
+          "id": "trail-unauth",
+          "route": "GET /api/knowledge-tree/trail",
+          "class": "unauthorized",
+          "what": "匿名看流水：401",
+          "request": { "method": "GET", "path": "/api/knowledge-tree/trail", "headers": { "x-forwarded-for": "192.0.2.64" } },
+          "response": {
+            "status": 401,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "72", "etag": "W/\"48-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "login_required", "message": "请先登录后再访问知识树" }
+          }
+        },
+        {
+          "id": "trail-member-denied",
+          "route": "GET /api/knowledge-tree/trail",
+          "class": "unauthorized",
+          "what": "普通员工看流水：403",
+          "request": { "method": "GET", "path": "/api/knowledge-tree/trail", "headers": { "x-forwarded-for": "192.0.2.64", "sec-fetch-site": "same-origin", "cookie": "session_id=fake-internal-alpha-0001" } },
+          "response": {
+            "status": 403,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "85", "etag": "W/\"55-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "knowledge_tree_meta_admin_only", "message": "该操作仅限管理员执行" }
+          }
+        },
+        {
+          "id": "trail-invalid",
+          "route": "GET /api/knowledge-tree/trail",
+          "class": "invalid",
+          "what": "时刻写错了：400，说得出怎么写",
+          "request": { "method": "GET", "path": "/api/knowledge-tree/trail?since=yesterday", "headers": { "x-forwarded-for": "192.0.2.64", "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 400,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "135", "etag": "W/\"87-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": { "error": "knowledge_tree_trail_invalid", "message": "since 要是毫秒数，或者写明时区的时间（YYYY-MM-DDThh:mm:ss+08:00）" }
+          }
+        },
+        {
+          "id": "trail-admin",
+          "route": "GET /api/knowledge-tree/trail",
+          "class": "normal",
+          "what": "管理员看流水：照先后，一页两行，后面还有",
+          "vary": { "lines.0.at": 60000, "lines.0.last_at": 60000, "lines.1.at": 60000, "lines.1.last_at": 60000, "next": "random" },
+          "request": { "method": "GET", "path": "/api/knowledge-tree/trail?limit=2", "headers": { "x-forwarded-for": "192.0.2.64", "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "494", "etag": "W/\"1ee-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "lines": [
+                {
+                  "id": 1,
+                  "seq": 1,
+                  "at": 1893456000000,
+                  "last_at": 1893456000000,
+                  "times": 1,
+                  "who": "41e3ecd65e87",
+                  "name": "管理员",
+                  "registered": "管理员",
+                  "said": "",
+                  "harness": "",
+                  "act": "grow",
+                  "leaves": [1],
+                  "branches": [1],
+                  "total": 2
+                },
+                {
+                  "id": 2,
+                  "seq": 2,
+                  "at": 1893456000000,
+                  "last_at": 1893456000000,
+                  "times": 1,
+                  "who": "a05bd80d3d8c",
+                  "name": "Synthetic alpha",
+                  "registered": "Synthetic alpha",
+                  "said": "",
+                  "harness": "person",
+                  "act": "write",
+                  "leaves": [2],
+                  "branches": [1],
+                  "total": 2
+                }
+              ],
+              "seq": 16,
+              "more": true,
+              "next": "<每个实例随机·string·15>"
+            }
+          }
+        },
+        {
+          "id": "trail-admin-after",
+          "route": "GET /api/knowledge-tree/trail",
+          "class": "normal",
+          "what": "照 seq 往后追：最新一行是他刚点开的那一片",
+          "vary": { "lines.0.at": 60000, "lines.0.last_at": 60000 },
+          "request": { "method": "GET", "path": "/api/knowledge-tree/trail?after=15&limit=50", "headers": { "x-forwarded-for": "192.0.2.64", "x-admin-token": "replay-synthetic-admin" } },
+          "response": {
+            "status": 200,
+            "type": "application/json; charset=utf-8",
+            "headers": { "cache-control": "private, no-store", "content-length": "274", "etag": "W/\"112-<指纹>\"", "vary": "Origin, Cookie, X-Admin-Token", "x-powered-by": "Express" },
+            "body": {
+              "lines": [
+                {
+                  "id": 16,
+                  "seq": 16,
+                  "at": 1893456000000,
+                  "last_at": 1893456000000,
+                  "times": 1,
+                  "who": "a05bd80d3d8c",
+                  "name": "Synthetic alpha",
+                  "registered": "Synthetic alpha",
+                  "said": "",
+                  "harness": "person",
+                  "act": "look",
+                  "leaves": [2],
+                  "branches": [1],
+                  "total": 1
+                }
+              ],
+              "seq": 16,
+              "more": false,
+              "next": null
             }
           }
         }

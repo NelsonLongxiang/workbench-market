@@ -8,6 +8,7 @@
  * 命令后面写了别的脚本，就用同一个实例跑那一个：
  *   node scripts/knowledge-tree-front-browser.mjs scripts/knowledge-tree-move-browser.py       （挪枝、已被取代、别名）
  *   node scripts/knowledge-tree-front-browser.mjs scripts/knowledge-tree-proposal-browser.py   （提请新枝：迁入、逐字对照、撤回）
+ *   node scripts/knowledge-tree-front-browser.mjs scripts/knowledge-tree-trail-browser.py      （流水：点开一处算一次读）
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';

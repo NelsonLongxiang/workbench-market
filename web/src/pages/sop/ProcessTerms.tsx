@@ -17,7 +17,12 @@ export default function ProcessTerms({ method }: { method?: string }) {
     setFailed(false);
     // 现有接口返回有效领域，搜索仅标记命中项。方法名留在本页比对。
     knowledgeTreeApi.getTree(method ? {} : { q: '流程', meta_domain_id: ontology })
-      .then(tree => { if (live) setEntries(references(tree, method)); })
+      .then(tree => {
+        if (!live) return;
+        const shown = references(tree, method);
+        setEntries(shown);
+        for (const e of shown) knowledgeTreeApi.looked({ knowledge_id: e.id });
+      })
       .catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
   }, [open, attempt, method]);

@@ -14,7 +14,9 @@ import { BENCH_TOOL_DEFS } from '../bench-mcp-tools.ts';
 
 const BENCH_READ_TOOLS = new Set(BENCH_TOOL_DEFS.filter(tool => tool.category === 'read').map(tool => tool.name));
 import { addMcpListStream, calling, STREAM_OPENS } from '../mcp-tool-list-bus.ts';
-import { rememberClientInfo, withRequest } from '../mcp-transport-registry.ts';
+import { svc } from '../context.ts';
+import { agentOf, clientOf, rememberClientInfo, withRequest } from '../mcp-transport-registry.ts';
+import type { McpService } from '../services/mcp.ts';
 
 /** tools/call 没放行时的唯一应答。开头保留 JSON-RPC 的标准说法，已有的客户端按它认 */
 const MCP_CALL_REFUSED = 'Method not found: tools/call。没有这个工具，或本会话没有调它的授权（按台授权的工具还要看是不是给了这个台）。'
@@ -78,6 +80,7 @@ export function registerMcpProtocolRoutes(app: HttpService, deps: McpProtocolDep
         // #1462：客户端自报的 clientInfo 只在这一句里有。记在这条连接名下，后面同一条连接的每个调用都带上它，
         // 这样几个客户端共用一个会话身份时也能分开。
         rememberClientInfo(req, msg.params?.clientInfo);
+        if (sess) svc<McpService>('mcp').clientSeen(sess.id, agentOf(req), clientOf(msg.params?.clientInfo));
         audit('initialize', '', true, '', Date.now() - t0, msg.params);
         const rest = mcpRestInfo(mcpPublicOrigin(req));
         return res.json({

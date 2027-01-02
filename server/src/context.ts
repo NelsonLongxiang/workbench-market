@@ -58,6 +58,7 @@ import { SetupWizardService } from './services/setup-wizard.ts';
 import { RelationProposalService } from './services/relation-proposal.ts';
 import { KnowledgeService } from './services/knowledge.ts';
 import { KnowledgeTreeService } from './services/knowledge-tree.ts';
+import { KnowledgeTrailService } from './services/knowledge-trail.ts';
 import { OwnerChoiceService } from './services/owner-choices.ts';
 import { OwnerLessonService } from './services/owner-lessons.ts';
 import { WorkItemService } from './services/work-item.ts';
@@ -135,6 +136,7 @@ await Promise.all([
   RelationProposalService,
   KnowledgeService,
   KnowledgeTreeService,
+  KnowledgeTrailService,
   BindingService,
   ChangeRequestService,
   TaskCenterService,

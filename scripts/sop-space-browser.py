@@ -243,7 +243,9 @@ with sync_playwright() as p:
     assets_writes = []
     delayed = []
     pg.route('**/assets/AssetResults-*.js', lambda route: delayed.append(route), times=1)
-    pg.on('request', lambda r: assets_writes.append(r.method) if r.method != 'GET' and '/api/' in r.url else None)
+    # 看过哪一片词条记一行流水，不算业务写
+    looked = []
+    pg.on('request', lambda r: (looked.append(r.post_data_json) if r.url.endswith('/api/knowledge-tree/trail') else assets_writes.append(r.method)) if r.method != 'GET' and '/api/' in r.url else None)
     def show_assets(trigger, rows, scene):
         trigger.click()
         expect(assets.get_by_test_id('asset-row')).to_have_count(rows)
@@ -301,6 +303,7 @@ with sync_playwright() as p:
         expect(node('business.mount')).to_have_attribute('aria-pressed', 'true')
         flow.get_by_test_id('process-method').click()
         expect(dialog).to_contain_text('依次核对各项要求')
+        check(f'{width} 点方法名看了解释，流水里记的是那一片', looked[-1:] == [{'knowledge_id': 56}])
         dialog.get_by_role('link', name='打开知识树').click()
         target = pg.get_by_test_id('kt-flow-56')
         expect(target).to_be_in_viewport()

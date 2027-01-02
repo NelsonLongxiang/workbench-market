@@ -2837,6 +2837,39 @@ CREATE TABLE IF NOT EXISTS room_reads (
 );
 `);
 
+// knowledge_trail：知识树的流水（services/knowledge-trail.ts），读和写在同一条线上，一行一个动作，留 90 天。seq 每变一次就变大，页面只要上次以后变过的；
+//   by_id、by_name 是登记认出来的，said 是它自己报的名字，harness 是哪一家；leaves、branches 是编号的 JSON，搜的原话不在里面；
+//   source 是树上的哪一件（entry:12、revision:30……），一件只有一行，读的没有。时间由代码生成（毫秒）。
+// mcp_clients：一个登记都从哪些客户端来过。名字只在 initialize 那一句里有，市场换了容器客户端也不再说第二遍，所以落库。agent 是请求头里的 User-Agent。
+db.exec(`
+CREATE TABLE IF NOT EXISTS knowledge_trail (
+  id INTEGER PRIMARY KEY,
+  seq INTEGER NOT NULL UNIQUE,
+  at INTEGER NOT NULL,
+  last_at INTEGER NOT NULL,
+  times INTEGER NOT NULL DEFAULT 1,
+  by_id TEXT NOT NULL,
+  by_name TEXT NOT NULL,
+  said TEXT NOT NULL,
+  harness TEXT NOT NULL,
+  act TEXT NOT NULL,
+  leaves TEXT NOT NULL,
+  branches TEXT NOT NULL,
+  total INTEGER NOT NULL,
+  proposal INTEGER NOT NULL DEFAULT 0,
+  source TEXT UNIQUE
+);
+CREATE INDEX IF NOT EXISTS idx_knowledge_trail_at ON knowledge_trail (at, id);
+CREATE TABLE IF NOT EXISTS mcp_clients (
+  session_id INTEGER NOT NULL,
+  agent TEXT NOT NULL,
+  name TEXT NOT NULL,
+  version TEXT NOT NULL,
+  seen_at INTEGER NOT NULL,
+  PRIMARY KEY (session_id, agent, name)
+);
+`);
+
 // 会话「帮我盯」代办加轮记录（services/session-watches.ts）：先占名额（pending）再发往节点，
 // 结果不明（unknown）按占用算、不重送；明确拒绝（refused）释放名额但保留留痕。
 // 两个部分唯一索引在库层兜底：同一会话同时至多一条 pending；同一北京时间自然日每个序号（1..3）至多占一次。

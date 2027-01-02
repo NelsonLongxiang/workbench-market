@@ -7,7 +7,8 @@
  *   2. 技能正文里写的所有工具调用例子（`knowledge_tree_* {...}`、`access_info {...}`）逐个抽出在隔离实例上真跑，都要成功；
  *   3. 技能「应答怎么看」点名的真实行为（409 带最新内容和 version 可再写、锁着拒改、已有同名给编号、已被 #N 取代、待审与没同意原因、
  *      提请的应答里说很像、撤回以后只写编号重提）逐条打出来核对；
- *   4. 「收拢散落的词条」那几个例子跑完，真的挪过去了、标上了、搜旧名找得到；提请里写了编号的，同意之前原地不动。
+ *   4. 「收拢散落的词条」那几个例子跑完，真的挪过去了、标上了、搜旧名找得到；提请里写了编号的，同意之前原地不动；
+ *   5. 「报上名字」「谁查过、谁改过」：没报名字的提醒一句，报了的流水里写着是自己报的；流水只有绑在管理员名下的登记看得到，例子用那一个跑。
  *
  *   node scripts/skill-knowledge-tree-examples-test.mjs
  */
@@ -114,7 +115,15 @@ try {
     db.prepare('UPDATE mcp_sessions SET is_system = 0, responsible_principal = ? WHERE id = ?').run('user:alpha', memberSess.id);
     db.close();
   }
-  ok('（准备）创建零授权会话与普通成员会话', Boolean(bareSess?.token && memberSess?.token));
+  await fetch(`${base}/api/auth/viewer`, { headers: { cookie: `session_id=${SESSIONS.admin}` } });
+  const bossSess = (await call('POST', '/api/mcp/sessions', { name: 'kt-skill-boss', display_name: '管理员的助手' }, AT)).json;
+  const sharedSess = (await call('POST', '/api/mcp/sessions', { name: 'kt-skill-shared' }, AT)).json;
+  if (bossSess?.id) {
+    const db = new DatabaseSync(join(data, 'workbench-market.db'), { timeout: 5000 });
+    db.prepare('UPDATE mcp_sessions SET is_system = 0, responsible_principal = ? WHERE id = ?').run('user:root-admin', bossSess.id);
+    db.close();
+  }
+  ok('（准备）创建零授权会话、普通成员会话、管理员名下的会话', Boolean(bareSess?.token && memberSess?.token && bossSess?.token && sharedSess?.token));
 
   console.log('一、免申请读技能（158-乙 第 3 项核查）');
   const anonRead = await rpc('', 'skill_read', { slug: 'wm-knowledge-tree' });
@@ -151,7 +160,7 @@ try {
     try { args = JSON.parse(ex.rawArgs); } catch (e) { ok(`第 ${ex.n} 个例子（${ex.tool}）是合法 JSON`, false, e.message); continue; }
     if (args.request_id === '…') args.request_id = `skill-ex-${ex.n}`;
     if (ex.tool === 'access_info' && args.tool === '工具名') args.tool = 'knowledge_tree_write';
-    const r = await rpc(bareSess.token, ex.tool, args);
+    const r = await rpc(args.trail ? bossSess.token : bareSess.token, ex.tool, args);
     ok(`第 ${ex.n} 个例子（${ex.tool} ${JSON.stringify(args).slice(0, 72)}）跑通`, !r.isError && !r.rpcError && r.payload !== null, r.rpcError ?? r.text.slice(0, 180));
     if (ex.tool === 'knowledge_tree_propose_branch' && !proposedId) proposedId = r.payload?.proposal_id ?? null;
   }
@@ -168,6 +177,16 @@ try {
   ok('挪过去的那条编号没变、到了新枝；标成被取代的排在取代它的后面，写着以哪条为准', settled?.version === 3 && settled?.superseded_by === 2 && found.map((x) => x.id).join() === '2,1' && found[1]?.domain_id === 2 && String(found[1]?.note ?? '').includes('已被 #2「策略组」取代'), [settled, found]);
   const byOld = await search('旧名');
   ok('记了别名以后，搜旧名找得到那一条', byOld[0]?.id === 3 && byOld[0]?.matched_alias === '旧名', byOld);
+
+  // 「报上名字」「谁查过、谁改过」
+  const mute = (await rpc(sharedSess.token, 'knowledge_tree_get', { knowledge_id: 2 })).payload, named = (await rpc(sharedSess.token, 'knowledge_tree_get', { knowledge_id: 2, i_am: '盘点席' })).payload;
+  const book = (await rpc(bossSess.token, 'knowledge_tree_get', { trail: {} })).payload, last2 = book?.lines?.slice(-2) ?? [];
+  ok('没报名字的应答里有 i_am_hint，报了就没有；流水里写着哪个是自己报的、哪个是登记认出来的', typeof mute?.i_am_hint === 'string' && named && !('i_am_hint' in named)
+    && last2[0]?.said === '' && last2[0]?.registered === 'kt-skill-shared' && last2[1]?.name === '盘点席（自己报的）' && last2[1]?.registered === 'kt-skill-shared', last2);
+  ok('查的、看的、写的按先后排在一起；搜的原话不在里面', ['search', 'look', 'write', 'move', 'propose', 'recall'].every((act) => book.lines.some((l) => l.act === act))
+    && book.lines.every((l, i) => l.at >= (book.lines[i - 1]?.at ?? 0)) && !JSON.stringify(book.lines).includes('策略组'), book?.lines?.map((l) => l.act));
+  const refused = await rpc(memberSess.token, 'knowledge_tree_get', { trail: {} });
+  ok('绑在普通成员名下的登记看不到流水', refused.isError && !refused.text.includes('"lines"'), refused.text.slice(0, 160));
 
   console.log('三、技能「应答怎么看」逐条实测');
   // 1) 409：旧 version 写回 409 且带当前内容，读出新 version 再写成功

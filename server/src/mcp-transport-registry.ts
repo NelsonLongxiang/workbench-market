@@ -78,6 +78,15 @@ function clientInfoField(value: unknown): string {
   return typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, CLIENT_INFO_MAX) : ''
 }
 
+/** 请求头里的 User-Agent */
+export const agentOf = (req: IncomingMessage): string => header(req, 'user-agent')
+
+/** initialize 里自报的名字和版本（同一张白名单）；没报、形状不对的是空串 */
+export function clientOf(clientInfo: unknown): { name: string; version: string } {
+  const own = clientInfo !== null && typeof clientInfo === 'object' && !Array.isArray(clientInfo) ? clientInfo as Record<string, unknown> : {}
+  return { name: clientInfoField(own.name), version: clientInfoField(own.version) }
+}
+
 /**
  * initialize 时记下这个客户端自报的 clientInfo，挂在这条连接名下。
  * 只留 name / version 两个字段（白名单），其余一律丢弃、不落库。

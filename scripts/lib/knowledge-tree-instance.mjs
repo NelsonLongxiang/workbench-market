@@ -106,6 +106,19 @@ export async function openKnowledgeTree(dataDir) {
       db.prepare('UPDATE mcp_sessions SET is_system = 0, responsible_principal = ? WHERE id = ?').run(pid, sessionId);
       db.close();
     },
+    /** 把会话绑给一个人，给他一个现成的角色 */
+    bind: (sessionId, pid, name, role) => {
+      const db = new DatabaseSync(join(dataDir, 'workbench-market.db'), { timeout: 5000 }), now = Date.now();
+      db.prepare("INSERT INTO principals (id, id_key, kind, display_name, status, owner) VALUES (?, ?, 'person', ?, 'active', '')").run(pid, pid, name);
+      const g = db.prepare("INSERT INTO grants (principal_id, role, scope, expires_at, reason, status, created_by, created_at, updated_at, source) VALUES (?, ?, '*', NULL, 'test', 'draft', 'admin', ?, ?, 'manual') RETURNING id").get(pid, role, now, now);
+      db.prepare("UPDATE grants SET status = 'pending', updated_at = ? WHERE id = ?").run(now, g.id);
+      db.prepare("UPDATE grants SET status = 'active', approved_by = 'admin', updated_at = ? WHERE id = ?").run(now, g.id);
+      db.prepare('UPDATE mcp_sessions SET is_system = 0, responsible_principal = ? WHERE id = ?').run(pid, sessionId);
+      db.close();
+    },
+    /** 直接看一眼库（只有接口看不出来的才用） */
+    inDb: (run) => { const db = new DatabaseSync(join(dataDir, 'workbench-market.db'), { timeout: 5000 }); try { return run(db); } finally { db.close(); } },
+    log: () => log,
     stop: async () => { child.kill('SIGTERM'); await ended(child); },
   };
 }
