@@ -19,7 +19,7 @@ import { createSeatConversationDataSource, type ConversationDataSource } from '.
 import { constant, freshContext, given, plugin, putIcons, wording } from './dsh-plugins.ts';
 import { loadDshUiRenderer } from './dsh-ui-renderer-loader.ts';
 import './dsh-theme.css';
-import { AnswerText, copyPath, CutContext, DraftLine, FILE_OFF_HINT, FileHintContext, FileNoticeContext, FileNoticeToast, FileOpenContext, FoundText, ImageDraftTray, ImagePickButton, Left, LongText, ModelAfter, ModelLine, QueueLine, SayLine, TaskAnswer, Untimed, UserMessageImages, Who, type FileNotice, type FileWritten, type ModelSeat } from './seat-conversation/ChatParts.tsx';
+import { AnswerText, copyPath, CutContext, DraftLine, FILE_OFF_HINT, FileNoticeContext, FileNoticeToast, FileOpenContext, FoundText, ImageDraftTray, ImagePickButton, Left, LongText, ModelAfter, ModelLine, QueueLine, SayLine, TaskAnswer, Untimed, UserMessageImages, Who, type FileNotice, type FileWritten, type ModelSeat } from './seat-conversation/ChatParts.tsx';
 import { ChoiceLine, type Choose } from './seat-conversation/ChoiceCard.tsx';
 import type { Desk } from './seat-conversation/drafts.ts';
 import { fromHere, LEFT_ROW, QUIET_ROW, seqOfRow } from './seat-conversation/events.ts';
@@ -78,9 +78,6 @@ export interface ConversationOptions {
   readonly onRecalled?: () => void;
   /** 这个会话此刻能不能发图（严格按节点报的 can.image） */
   readonly images?: boolean;
-  /** 只给看（聊天室右边那一栏）：排着的几句一个按钮也不摆；fileHint：不在这里开文件，悬停写去哪开 */
-  readonly looking?: boolean;
-  readonly fileHint?: string;
 }
 
 export interface MountedConversation {
@@ -181,7 +178,7 @@ export const prepare = (): Promise<unknown> => packages(TASKS);
 export const mountSeatConversation = (container: HTMLElement, target: SeatTarget): Promise<MountedConversation> =>
   mountConversation(container, { id: target.seat_id, name: '席位', datasource: createSeatConversationDataSource(target) });
 
-export async function mountConversation(container: HTMLElement, { id, name, datasource: source, standing, confirmStop, plan, desk, goals, onAim, tried, onTask, onChoice, onChoose, slow, shelf, models: access, onFile, files, canRecall, cannotRecall, onRecalled, images: imagesAllowed, looking, fileHint = FILE_OFF_HINT }: ConversationOptions): Promise<MountedConversation> {
+export async function mountConversation(container: HTMLElement, { id, name, datasource: source, standing, confirmStop, plan, desk, goals, onAim, tried, onTask, onChoice, onChoose, slow, shelf, models: access, onFile, files, canRecall, cannotRecall, onRecalled, images: imagesAllowed }: ConversationOptions): Promise<MountedConversation> {
   const { renderer, locale, uiSession, contextMenu, conversation, chat, tool, cards } = await packages(onTask ? TASKS : ANSWERS);
 
   const { root, fibers, use, dispose: undo } = freshContext();
@@ -428,8 +425,8 @@ export async function mountConversation(container: HTMLElement, { id, name, data
             const syncTitles = () => {
               for (const btn of rootEl.querySelectorAll('button[class*=fileLink]')) {
                 if (!can) {
-                  if (btn.getAttribute('title') !== fileHint) btn.setAttribute('title', fileHint);
-                } else if (btn.getAttribute('title') === fileHint) {
+                  if (btn.getAttribute('title') !== FILE_OFF_HINT) btn.setAttribute('title', FILE_OFF_HINT);
+                } else if (btn.getAttribute('title') === FILE_OFF_HINT) {
                   btn.removeAttribute('title');
                 }
               }
@@ -440,10 +437,10 @@ export async function mountConversation(container: HTMLElement, { id, name, data
             return () => obs.disconnect();
           }, [can]);
           return React.createElement(CutContext.Provider, { value: cuts }, React.createElement(FileOpenContext.Provider, { value: can ? tell : undefined },
-            React.createElement(FileHintContext.Provider, { value: fileHint }, React.createElement(FileNoticeContext.Provider, { value: showFileNotice },
+            React.createElement(FileNoticeContext.Provider, { value: showFileNotice },
               React.createElement('div', { ref: frameRef, 'data-testid': 'seat-conversation-frame', 'data-files-off': can ? undefined : '1' },
                 renderSlot('main', {}, { entryKey: 'conversation' }),
-                React.createElement(FileNoticeToast, { notice, onClose: clearFileNotice }))))));
+                React.createElement(FileNoticeToast, { notice, onClose: clearFileNotice })))));
         };
         ctx.slots.register({ name: 'root', children: { main: { kind: 'keyed', scope: 'root' } } }, Frame);
         /** 上游留好的插口；同一个口登记了两份，priority 小的那份画出来 */
@@ -457,7 +454,6 @@ export async function mountConversation(container: HTMLElement, { id, name, data
           if (restoredFiles?.length) void intakeImages(restoredFiles);
         };
         put('conversation.input.dock', { id: 'wm.queue', order: 12, inject: () => ({
-          looking,
           recall: (said: string) => seat!.recall(said, read, (words: string) => { write(words); focus(); }, (restoredFiles) => intakeImages(restoredFiles)),
           putDraft,
           again: (said: string) => seat!.again(said),

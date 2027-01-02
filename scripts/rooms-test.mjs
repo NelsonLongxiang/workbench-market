@@ -419,6 +419,17 @@ try {
       line.queue = []; hears(line, b.text, { request_id: b.id });
       assert.deepEqual([(await act('recall', lineRoom, b.id, { own: true })).json.recalled, (await look(lineRoom)).says.map((s) => [s.id, typeof s.trip.got_at])], [false, [[b.id, 'number']]]);
       assert.deepEqual([(await act('recall', lineRoom, a.id, { own: true })).json.recalled, (await act('recall', lineRoom, 'say-nothing', { own: true })).status], [true, 404]);
+      // 从它的会话窗口里撤的：房里那一句跟着收掉，别的几句不动；换过编号送进去的也认得出；来不及撤的照旧留着
+      const outside = (said) => his.go('POST', '/api/node-sessions/messages', { node: 'peer_01', session: line.id, action: 'recall', said, request_id: 'out-' + randomUUID(), own: true }), listed = async () => (await look(lineRoom)).says.map((s) => s.id);
+      const [d, e] = [await say(lineRoom, '从窗口里撤的'), await say(lineRoom, '留着的')];
+      assert.deepEqual([(await outside(d.id)).json.recalled, await listed()], [true, [b.id, e.id]]);
+      assert.equal(srv.db.prepare('UPDATE session_owner_says SET carry_as = ? WHERE request_id = ?').run('carried-e', e.id).changes, 1);
+      srv.db.prepare('INSERT INTO session_owner_says (request_id, principal, node, session, created_at, text) SELECT ?, principal, node, session, created_at, text FROM session_owner_says WHERE request_id = ?').run('carried-e', e.id);
+      line.queue = [{ said: 'carried-e', at: Date.now() }];
+      assert.deepEqual([(await outside('carried-e')).json.recalled, await listed()], [true, [b.id]]);
+      const late = await say(lineRoom, '撤得晚了'); line.queue = [];
+      assert.deepEqual([(await outside(late.id)).json.recalled, await listed()], [false, [b.id, late.id]]);
+      srv.db.prepare('DELETE FROM room_says WHERE id = ?').run(late.id);
       // 页面自动替他送进去的换过一个编号（session-deliver.ts）：认得出是同一句
       const c = await say(lineRoom, '换过编号送进去的'); line.queue = [];
       assert.equal(srv.db.prepare('UPDATE session_owner_says SET carry_as = ? WHERE request_id = ?').run('carried-1', c.id).changes, 1);

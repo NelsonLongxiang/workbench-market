@@ -3,15 +3,16 @@
      node scripts/sessions-browser.mjs scripts/session-rooms-browser.py
   · 从菜单进来，头一间真房间自己打开；十位一屏摆得下，说得进话的四位在前，说不了的六位收在一起，为什么只写一遍；只为直接连着的队收在「其他」里，不和房间混着排；
   · 名字开头大家都一样的那一截不写，留下看得出是谁的；全名悬停就有；
-  · 右边是选中那一位的真实会话，和「会话」页打开它看到的一样：别处说的、它正在做的步骤都在，自己往下走；只看，说话只有中间一个框；藏着的那几位不去读；
+  · 右边是选中那一位的真实会话，和「会话」页打开它是同一块：别处说的、它正在做的步骤都在，自己往下走；会话页上点得了的这里都点得了；藏着的那几位不去读；
+  · 右边直接跟它说、撤回、停下、答它的选择题、换模型、点开它写着的文件，都不离开这一页；两个框没发完的字各存各的；
   · 点左边一位、点「说给」那排，右边跟着换成它；往上翻着看的，来了新的不拉回底下，换了人再回来还在原处；
   · 框里写了一半换了人：字留着，写明是写给谁的、现在会发给谁，点一下换回去；
   · 房里一句话点「看它怎么做的」，右边翻到那一轮、步骤展开、亮一下，以后不再拉他；很早以前的，自己往前读着找；
-  · 那台换上新版、窗口报上来自己是哪个会话的：不用谁动手就看得到、说得了；排着的那句右边看得到，一个按钮也不摆；
-  · 右边那一栏收得起、拖得宽，刷新以后还是那样；窄的屏幕两个页签换着看；还看不到会话的，写明为什么；它停在题上，写明要去会话页答；
+  · 那台换上新版、窗口报上来自己是哪个会话的：不用谁动手就看得到、说得了；排着的那句右边看得到，在那里撤得回来，房里那一句跟着收掉；
+  · 右边那一栏收得起、拖得宽，刷新以后还是那样；窄的屏幕两个页签换着看；还看不到会话的，写明为什么；它停在题上，就在右边答；
   · 说一句：原话一字不差送进那一个会话，只送一次，别的几位不叫醒；看得到已收到、在工作、回执；
   · 它问他定的：清单上、房里都写「等你定」；点一下留几秒收得回，送出去的写明答的是哪一件，看到以后要改只能再说一句；
-  · 它在别处聊的，不进房里的话；从右边去会话页停下它，房里那一句写着没做完；以前单独聊过的，照旧收成一张；
+  · 它在别处聊的，不进房里的话；在右边停下它，房里那一句写着没做完；以前单独聊过的，照旧收成一张；
   · 那台没连上：话留着，写明接下来会怎样；撤得回来，字回到框里；连上以后这一页自己送进去，只进去一次；
   · 别的房里在等他的，页头写着，点一下到那一句；换一间，写了一半的字还在；
   · 一间都没有的写明怎么建；普通员工看不到，自己去问接口也不给；它写的链接、图片、标签不能拿来做别的事；
@@ -80,7 +81,12 @@ def walk(p):
     chip = lambda pg, n: T(pg, 'room-to').filter(has_text=SHORT[n])
     chosen = lambda pg: [k for k in SHORT if chip(pg, k).count() and chip(pg, k).get_attribute('aria-checked') == 'true']
     session = lambda pg: T(pg, 'room-session')
-    whose = lambda pg: session(pg).locator('h2').inner_text()
+    whose = lambda pg: session(pg).locator('.wm-rm-window[data-on] h2').inner_text()
+    pane = lambda pg: session(pg).locator('.wm-rm-window[data-on]')
+    words = lambda pg: pane(pg).locator('[data-composer-input]')
+    def write(pg, text): words(pg).click(); pg.keyboard.press('ControlOrMeta+a'); pg.keyboard.press('Backspace'); pg.wait_for_timeout(100); words(pg).fill(text); pg.wait_for_timeout(150)
+    send = lambda pg: pane(pg).locator('[data-composer-card] [aria-label*=发送]:visible').click()
+    toasts = lambda pg: ' '.join(pg.locator('.ant-message-notice').all_inner_texts())
     rows = lambda pg: pg.locator('[data-testid=session-conversation]:visible [data-chat-node-key]').evaluate_all(ROWS)
     def see(pg, n): member(pg, n).get_by_role('button').click(); return until(pg, lambda: whose(pg) == SHORT[n] and len(rows(pg)) > 0)
     def where(pg):
@@ -90,6 +96,8 @@ def walk(p):
             if at_ == was: break
             was = at_
         return was
+    # 只数房里这几位的：清单在后台看别的会话停在哪，和右边无关
+    ours = lambda pg: [x for x in pg.read if x in {SESSION(n) for n in NAMES}]
     def wheel(pg, by): box = pg.locator('.wm-rm-window[data-on]').bounding_box(); pg.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2); pg.mouse.wheel(0, by); return where(pg)
     said = lambda pg, has: T(pg, 'room-said').filter(has_text=has).last
     trip = lambda pg, has: ' '.join(texts(said(pg, has), 'room-trip'))
@@ -123,9 +131,11 @@ def walk(p):
         one = page(); opened(one); sees = until(one, lambda: whose(one) == name and len(rows(one)) > 0, 20_000); left = flat(T(one, 'room-shut').inner_text())
         check('那台给得出名单、窗口报上了自己是哪个会话的：不用谁动手就说得了，右边就是它的会话；还没报上来的照旧写着为什么', sees and '一切正常，已就绪。' in session(one).inner_text() and left.startswith('另 1 位先说不了：那台换上新版就能说。') and WINS[1][0] in left and [flat(t) for t in one.locator('[data-testid=room-to]').all_inner_texts()] == [f'{name} 牵头', NAMES[75]], [whose(one), left, texts(one, 'room-to')])
         T(one, 'room-words').fill('第 4 层也点一遍。'); T(one, 'room-send').click(); dock = session(one).locator('[data-queue-dock]'); waits = until(one, lambda: dock.count() == 1 and '第 4 层也点一遍。' in dock.inner_text(), 20_000); shot(one, 'queued-1366')
-        check('它忙着，那句还没看到：右边看得到排着的是哪一句，一个按钮也不摆，写明要撤回去哪里；房里那一句写着它做完手上这一步就看到', waits and '要撤回，到它的会话页去。' in flat(dock.inner_text()) and dock.get_by_role('button').count() == 0 and '做完手上这一步就看到' in flat(said(one, '第 4 层也点一遍').inner_text()), [flat(dock.inner_text()) if dock.count() else '', dock.get_by_role('button').count(), flat(said(one, '第 4 层也点一遍').inner_text())])
+        check('它忙着，那句还没看到：右边看得到排着的是哪一句，撤得回；房里那一句写着它做完手上这一步就看到', waits and T(dock, 'seat-conversation-recall').count() == 1 and '做完手上这一步就看到' in flat(said(one, '第 4 层也点一遍').inner_text()), [flat(dock.inner_text()) if dock.count() else '', dock.get_by_role('button').count(), flat(said(one, '第 4 层也点一遍').inner_text())])
         ctl(say=[shelf, 'back', 'shelf-1', '点到第 3 层']); went = until(one, lambda: dock.count() == 0 and any('第 4 层也点一遍' in t for _, t in rows(one)), 30_000); seen = until(one, lambda: '已收到' in trip(one, '第 4 层也点一遍'), 20_000)
-        check('它看到了：排着的那一行收掉，那句进了它的会话，房里写着已收到', went and seen, [went, seen, [t for _, t in rows(one)][-3:]]); ctl(teams=None)
+        check('它看到了：排着的那一行收掉，那句进了它的会话，房里写着已收到', went and seen, [went, seen, [t for _, t in rows(one)][-3:]])
+        T(one, 'room-words').fill('第 5 层先不点。'); T(one, 'room-send').click(); state_ = lambda: ctl(row=['甲', shelf, {'state': 'working', 'mtimeMs': now()}]); state_(); until(one, lambda: dock.count() == 1 and '第 5 层先不点' in dock.inner_text(), 20_000); T(dock, 'seat-conversation-recall').first.click(); off = until(one, lambda: T(one, 'room-said').filter(has_text='第 5 层先不点').count() == 0, 20_000) and until(one, lambda: dock.count() == 0); shot(one, 'recalled-1366')
+        check('从右边撤回刚才从中间说的那一句：那台收掉了，房里的那一句也跟着收掉，不留一句「没送到」', off and '没送到' not in T(one, 'room-flow').inner_text(), [texts(one, 'room-said'), toasts(one)]); ctl(teams=None)
         # 名单市场留十秒：等它照回名片上的，后面几段才看得到那几间
         for _ in range(20):
             opened(one)
@@ -145,11 +155,12 @@ def walk(p):
         check('十位都列着：说得进话的四位在前，能点；六个窗口收在一起，为什么只写一遍，写明牵头的是谁、哪两个不在线', [flat(t) for t in pg.locator('[data-testid=room-member] b').all_inner_texts()] == [SHORT[n] for n in (71, 72, 73, 74)] and shut.startswith('另 6 位先说不了：那台换上新版就能说。') and all(name in shut for name, *_ in WINS.values()) and WINS[1][0] + ' 牵头' in re.sub(r'[· ]+', ' ', shut) and shut.count('不在线') == 2, [texts(pg, 'room-member'), shut])
         picks = [(flat(x.inner_text()), x.get_attribute('aria-checked')) for x in T(pg, 'room-to').all()]; until(pg, lambda: '旧单归档好了' in session(pg).inner_text())
         check('没点名的先给头一位说得进去的，只有这四位能选；右边已经是它的会话，左边也标着它；一个字没写，发不出去', picks == [(SHORT[71], 'true'), *[(SHORT[n], 'false') for n in (72, 73, 74)]] and whose(pg) == SHORT[71] and member(pg, 71).get_by_role('button').get_attribute('aria-current') == 'true' and flat(T(pg, 'room-send').inner_text()) == f'发给{SHORT[71]}' and not T(pg, 'room-send').is_enabled(), [picks, whose(pg)])
-        full = [member(pg, 71).get_by_role('button').get_attribute('title').split('\n')[0], chip(pg, 71).get_attribute('title'), session(pg).locator('h2').get_attribute('title'), T(pg, 'room-send').get_attribute('title')]
+        full = [member(pg, 71).get_by_role('button').get_attribute('title').split('\n')[0], chip(pg, 71).get_attribute('title'), session(pg).locator('.wm-rm-window[data-on] h2').get_attribute('title'), T(pg, 'room-send').get_attribute('title')]
         check('名字只写看得出是谁的那一截，四处一个叫法，全名悬停就有', full == [NAMES[71]] * 4 and '滨海车间' not in T(pg, 'rooms-side').inner_text() + T(pg, 'room').inner_text() + session(pg).locator('.wm-ss-head').inner_text(), full)
         same = rows(pg); door = T(pg, 'room-session-open').get_attribute('href'); two = page(); two.goto(M + door); until(two, lambda: len(rows(two)) >= len(same)); there = rows(two); title = two.locator('.wm-ss-title h2').first.inner_text(); two.context.close()
         check('右边和「会话」页打开它看到的是同一份：别处说的、它做的都在，一条不差；右上角点得过去', len(same) >= 2 and there == same and any('先把去年的旧单归档' in t for _, t in same) and door.startswith('/sessions?') and title == NAMES[71], [same, there, title])
-        check('右边只看：没有输入框，也没有停、撤回、换模型；它在别处聊的，不进房里的话', session(pg).locator('[data-composer-input]:visible, textarea:visible').count() == 0 and not re.search('停|撤回|发送|换模型|重置', ' '.join(buttons(session(pg)))) and '归档' not in T(pg, 'room').inner_text(), buttons(session(pg)))
+        PARTS = "(all) => all.filter((e) => e.checkVisibility({ visibilityProperty: true })).map((e) => e.dataset.testid)"; here = {'session-more', 'session-phrases', 'seat-conversation-model'}; shown = set(pane(pg).locator('[data-testid]').evaluate_all(PARTS)); T(pane(pg), 'session-more').click(); until(pg, lambda: pg.locator('.wm-ss-more:visible').count() == 1); pg.wait_for_timeout(500); more = [flat(t) for t in pg.locator('.wm-ss-more:visible button').all_inner_texts()]; shot(pg, 'more-1366'); T(pane(pg), 'session-more').click(); until(pg, lambda: pg.locator('.wm-ss-more:visible').count() == 0)
+        check('右边就是会话页那一块：说话的框、换模型、现成的话都在，不常用的收在「更多」里；框里写明是直接跟谁说；它在别处聊的，不进房里的话', words(pg).count() == 1 and here <= shown and more == ['帮我盯', '钉住', '重置'] and texts(pane(pg), 'session-hint') == [f'直接跟「{SHORT[71]}」说'] and T(pg, 'room-words').get_attribute('placeholder') == '对房里说' and '归档' not in T(pg, 'room').inner_text(), [sorted(shown), more, T(pg, 'room-words').get_attribute('placeholder')])
         check('写明他们互相说的还看不到、哪台给不出名单；房里没说过话的写着怎么用', texts(pg, 'room-ledger') == ['他们互相说的话还看不到：那台换上新版，这里自己就有。'] and len(texts(pg, 'rooms-silent')) == 1 and '那台的版本还给不出队的名单' in texts(pg, 'rooms-silent')[0] and '在下面说一句' in T(pg, 'room-flow').inner_text(), [texts(pg, 'room-ledger'), texts(pg, 'rooms-silent')])
 
     SAY = '把三号线这次要换的件列成一张单，\n写明哪几样库里没有。'
@@ -187,7 +198,7 @@ def walk(p):
         check('点左边一位：右边换成它的会话，停在最新的；「说给」、发出的按钮、左边标着的、地址里写着的，都是它', moved and tail and chosen(pg) == [72] and flat(T(pg, 'room-send').inner_text()) == f'发给{SHORT[72]}' and member(pg, 72).get_by_role('button').get_attribute('aria-current') == 'true' and 'with=' in pg.url, [whose(pg), chosen(pg), pg.url])
         up = wheel(pg, -700); ctl(say=[72, 'they', '第 15 排的呢？']); answers(72, '第 15 排核过了，和单子对得上。'); more = until(pg, lambda: any('第 15 排核过了' in t for _, t in rows(pg)), 20_000); stays = where(pg)
         check('他往上翻着看，来了新的：眼前那一条不动，不拉回底下', more and up[2] > 300 and stays[:2] == up[:2] and stays[2] > up[2], [more, up, stays])
-        see(pg, 71); del pg.read[:]; pg.wait_for_timeout(5_000); only = set(pg.read); floor = where(pg)[2]; see(pg, 72); again = where(pg)
+        see(pg, 71); del pg.read[:]; pg.wait_for_timeout(5_000); only = set(ours(pg)); floor = where(pg)[2]; see(pg, 72); again = where(pg)
         check('换去看别的一位，再换回来：还停在原来看的地方；藏着的那几位不去读', again[:2] == stays[:2] and only == {SESSION(71)}, [stays, again, sorted(only)])
         see(pg, 71); ctl(say=[71, 'they', '别处说的：把旧单的目录也发我。']); answers(71, '目录发过去了，在附件里。'); follows = until(pg, lambda: any('目录发过去了' in t for _, t in rows(pg)), 20_000); low = where(pg)[2]
         check('停在最底下的，新来的自己露出来；别处说的右边有，房里没有', floor <= 2 and follows and low <= 2 and '别处说的' in session(pg).inner_text() and '目录' not in T(pg, 'room').inner_text(), [floor, low])
@@ -199,7 +210,7 @@ def walk(p):
         check('字留着，写明是写给谁的、现在会发给谁；发出的按钮上那个名字亮一下；右边也换了', quiet == 0 and words.input_value() == '第 3 排再数一遍' and told == f'框里有写给「{SHORT[71]}」的话，现在会发给「{SHORT[72]}」。 换回去' and flat(T(pg, 'room-send').inner_text()) == f'发给{SHORT[72]}' and lit == 'true' and moved, [told, lit, whose(pg)])
         T(pg, 'room-for').get_by_role('button').click(); home = until(pg, lambda: chosen(pg) == [71] and whose(pg) == SHORT[71] and T(pg, 'room-for').count() == 0), words.input_value()
         check('点「换回去」：又说给原来那一位，右边也回来，那一行收掉，字还在', home == (True, '第 3 排再数一遍'), [home, chosen(pg), whose(pg)])
-        words.fill(''); see(pg, 72); none = T(pg, 'room-for').count(); pg.reload(); kept = until(pg, lambda: T(pg, 'room-session').count() == 1 and session(pg).locator('h2').count() == 1 and whose(pg) == SHORT[72] and chosen(pg) == [72] and len(rows(pg)) > 0, 20_000)
+        words.fill(''); see(pg, 72); none = T(pg, 'room-for').count(); pg.reload(); kept = until(pg, lambda: T(pg, 'room-session').count() == 1 and session(pg).locator('.wm-rm-window[data-on] h2').count() == 1 and whose(pg) == SHORT[72] and chosen(pg) == [72] and len(rows(pg)) > 0, 20_000)
         check('框里没字的，换了就换了；刷新以后，还是看着、说给这一位', none == 0 and kept, [none, whose(pg), chosen(pg)])
 
     LIT = "() => { const e = document.querySelector('.wm-rm-window[data-on] [data-wm-looked]'); if (!e) return null; const b = e.closest('[data-conversation-scroll]').getBoundingClientRect(), r = e.getBoundingClientRect(); return [Math.round(r.top - b.top), e.innerText.replace(/\\s+/g, ' ').trim()] }"
@@ -216,7 +227,7 @@ def walk(p):
         check('去过一回就不再动：他翻到别处去了，来了新的也不把他拉回那一轮', more and off[:2] != [lit[0], 0] and still[:2] == off[:2], [more, off, still])
         ctl(work=[71, 70]); [(ctl(say=[71, 'they', f'第 {k} 张单呢？']), ctl(say=[71, 'it', f'第 {k} 张单核过了。'])) for k in range(1, 71)]; state(71, 'idle'); fresh = lambda: (pg.reload(), until(pg, lambda: T(pg, 'room-said').filter(has_text='单子列好了').count() == 1 and any('第 70 张单核过了' in t for _, t in rows(pg)), 20_000), pg.wait_for_timeout(1_000), any('写明哪几样' in t for _, t in rows(pg)))[-1]; before = fresh(); lit = jumps(pg, '单子列好了'); there = until(pg, lambda: step().is_visible())
         check('很早以前的一轮，不在手上：自己往前读着找到它', not before and lit is not None and 0 <= lit[0] <= 40 and '写明哪几样库里没有' in lit[1] and there, [before, lit, there])
-        before = fresh(); pg.route(EARLIER, lambda r: r.fulfill(status=502, json={'error': '合成：没读成'})); T(said(pg, '单子列好了'), 'room-do-how').click(); note = until(pg, lambda: texts(pg, 'room-seek') == ['这里没翻到那一轮。到它的会话页，往前翻就有。']); pg.unroute(EARLIER); lit = jumps(pg, '单子列好了')
+        before = fresh(); pg.route(EARLIER, lambda r: r.fulfill(status=502, json={'error': '合成：没读成'})); T(said(pg, '单子列好了'), 'room-do-how').click(); note = until(pg, lambda: texts(pg, 'room-seek') == ['这里没翻到那一轮，再往前翻就有。']); pg.unroute(EARLIER); lit = jumps(pg, '单子列好了')
         check('没翻到的写明去哪看；再点一次接着找', not before and note and lit is not None and until(pg, lambda: T(pg, 'room-seek').count() == 0), [before, note, lit, texts(pg, 'room-seek')])
 
     @part
@@ -238,17 +249,41 @@ def walk(p):
         '看不到的、停着的'
         one = T(pg, 'room-shut').get_by_role('button').filter(has_text=WINS[3][0]); one.click(); why = until(pg, lambda: T(pg, 'room-session-none').count() == 1) and flat(T(pg, 'room-session-none').inner_text()); T(pg, 'room-words').fill('在吗'); mute = flat(T(pg, 'room-mute-one').inner_text()); shot(pg, 'blind-1366')
         check('窗口那几位点得到：右边写明为什么看不到、几时就有；中间写明先说不了，写了字也发不出去', why == '它还没报上来自己是哪个会话，所以在这里看不到它在做什么。那台换上新版，这里自己就有，不用你做什么。' and whose(pg) == WINS[3][0] and T(pg, 'room-session-open').count() == 0 and mute == f'「{WINS[3][0]}」先说不了：那台换上新版就能说。要说给别人，点上面一位。' and chosen(pg) == [] and not T(pg, 'room-send').is_enabled(), [why, mute, chosen(pg)])
-        ctl(row=['甲', 74, {'status': 'idle', 'waiting': [{'key': 'k-oil', 'what': '用哪一种油？', 'since': now(), 'questions': [{'id': 'oil', 'question': '用哪一种油？', 'options': [{'label': '32 号'}, {'label': '46 号'}]}]}]}]); T(pg, 'room-words').fill(''); chip(pg, 74).click(); halt = until(pg, lambda: T(pg, 'room-session-halt').count() == 1, 40_000) and flat(T(pg, 'room-session-halt').inner_text()); door = T(pg, 'room-session-halt').get_by_role('link').get_attribute('href'); shot(pg, 'halt-1366')
-        check('它停在一道题上：右边写着等他答一件事，点一下到会话页去答', halt == '它停着，等你答一件事。 到会话页去答' and door == T(pg, 'room-session-open').get_attribute('href'), [halt, door]); ctl(row=['甲', 74, {'waiting': []}])
+        ctl(row=['甲', 74, {'status': 'idle', 'waiting': [{'key': 'k-oil', 'what': '用哪一种油？', 'since': now(), 'questions': [{'id': 'oil', 'question': '用哪一种油？', 'options': [{'label': '32 号'}, {'label': '46 号'}]}]}]}]); T(pg, 'room-words').fill(''); chip(pg, 74).click(); ask = T(pane(pg), 'session-todo'); up = until(pg, lambda: T(ask, 'choose-option').count() == 2, 40_000); shot(pg, 'halt-1366'); said_ = flat(ask.inner_text()) if up else ''; n = len(ctl()['made']); T(ask, 'choose-option').nth(1).click(); told = until(pg, lambda: len(ctl()['made']) == n + 1, 15_000); body = ctl()['made'][-1] if told else {}
+        check('它停在一道题上：题目和选项就在右边，点一样就答，送到的是点的那一样、算他本人答的，没离开这一页', up and '用哪一种油？' in said_ and told and [body.get(k) for k in ('id', 'key', 'answers')] == [SESSION(74), 'k-oil', [{'id': 'oil', 'selected': ['46 号']}]] and body['speaker']['kind'] == 'owner' and '/rooms' in pg.url, [said_, body, toasts(pg)]); ctl(row=['甲', 74, {'waiting': []}])
 
     @part
     def stops():
         '停下它手上这一轮'
         say(pg, '把标签按货架重排一遍。', 72); until(pg, lambda: len(to(72)) == 1); state(72, 'running'); until(pg, lambda: '在工作' in trip(pg, '按货架重排'))
-        T(pg, 'room-session-open').click(); T(pg, 'session-stop').wait_for(timeout=20_000); T(pg, 'session-stop').click(); ask = T(pg, 'dsh-conversation-stop-submit')
+        halt = T(pane(pg), 'session-stop'); halt.wait_for(timeout=20_000); shot(pg, 'busy-1366'); halt.click(); ask = T(pg, 'dsh-conversation-stop-submit')
         if until(pg, lambda: ask.count() == 1, 2_000): ask.click()
-        stop = until(pg, lambda: [x['id'] for x in got('stop')] == [SESSION(72)]); state(72, 'idle'); pg.go_back(); T(pg, 'room').wait_for(timeout=20_000); over = until(pg, lambda: '没做完' in trip(pg, '按货架重排'), 20_000)
-        check('从右边去它的会话页，停得下它：那台收到一次；回到房间，还看着这一位，那一句写着没做完、被停下了', stop and over and '被停下了' in trip(pg, '按货架重排') and whose(pg) == SHORT[72], [got('stop'), trip(pg, '按货架重排'), whose(pg)])
+        stop = until(pg, lambda: [x['id'] for x in got('stop')] == [SESSION(72)]); state(72, 'idle'); over = until(pg, lambda: '没做完' in trip(pg, '按货架重排'), 20_000)
+        check('在右边点「停下」：那台收到一次；没离开这一页，房里那一句写着没做完、被停下了', stop and over and '被停下了' in trip(pg, '按货架重排') and whose(pg) == SHORT[72] and '/rooms' in pg.url, [got('stop'), trip(pg, '按货架重排'), whose(pg)])
+
+    @part
+    def direct():
+        '在右边直接跟它说'
+        see(pg, 72); T(pg, 'room-words').fill('房里写了一半'); write(pg, '单独问一句：第 7 排谁数的？'); both = T(pg, 'room-words').input_value(), words(pg).inner_text(); see(pg, 73); other = T(pg, 'room-words').input_value(), words(pg).inner_text().strip(); see(pg, 72); home = words(pg).inner_text()
+        check('两个框没发完的字各存各的：换一位，右边是那一位自己的框，换回来还在', both == ('房里写了一半', '单独问一句：第 7 排谁数的？') and other == ('房里写了一半', '') and home == both[1], [both, other, home])
+        n, m = len(got()), T(pg, 'room-said').count(); send(pg); went = until(pg, lambda: len(got()) == n + 1); one = to(72)[-1]; inside = until(pg, lambda: any('第 7 排谁数的' in t for _, t in rows(pg))); shot(pg, 'direct-1366')
+        check('在右边说一句：原话送进这一个会话，只送一次，算他本人说的；框空了，中间写了一半的还在', went and inside and one['text'] == '单独问一句：第 7 排谁数的？' and one['speaker']['kind'] == 'owner' and words(pg).inner_text().strip() == '' and T(pg, 'room-words').input_value() == '房里写了一半', [one, words(pg).inner_text()]); T(pg, 'room-words').fill(''); answers(72, '夜班数的。')
+
+    @part
+    def models():
+        '在右边换模型'
+        ctl(uses=[72, {'provider': 'workshop', 'model': 'pump-3', 'effort': 'high'}]); one = page(); opened(one, '?' + pg.url.split('?')[1]); trigger = pane(one).locator('[data-composer-card] button[aria-haspopup=menu]'); until(one, lambda: T(pane(one), 'seat-conversation-model').locator('button').count() == 1, 20_000); shot(one, 'grant-1366'); T(pane(one), 'seat-conversation-model').locator('button').click(); ready = until(one, lambda: trigger.count() == 1, 20_000); one.wait_for_timeout(800); menu = one.locator('[role=menu]').first; trigger.click(); menu.wait_for(); shot(one, 'model-1366')
+        for name in ('思考等级', 'Max'): menu.locator('button').filter(has_text=name).first.click(); one.wait_for_timeout(200)
+        note = lambda: ' '.join(T(pane(one), 'seat-conversation-receipt').all_inner_texts()); done = until(one, lambda: '换好了，现在用 Pump 3 · Max。' in note())
+        check('在右边换一档思考等级：写明换成了什么，没离开这一页', ready and done and '/rooms' in one.url, [ready, note(), one.url]); one.context.close()
+
+    @part
+    def files():
+        '点开它写着的文件'
+        ctl(files={'/合成/巡检/备件清单.md': {'text': '# 备件清单\n\n滤芯 6 只，油封 12 只。'}}); ctl(say=[72, 'they', '单子呢？']); answers(72, '写在 `/合成/巡检/备件清单.md` 里了。'); one = page(); opened(one, '?' + pg.url.split('?')[1]); link = pane(one).get_by_text('备件清单.md').last; until(one, lambda: link.count() == 1 and link.is_visible(), 20_000); one.wait_for_timeout(600)
+        spot = lambda: one.evaluate("() => ['.wm-rm-side', '.wm-rm-flow'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)] })"); was = spot(), where(one); link.click(); pane_ = T(one, 'file-pane'); up = until(one, lambda: pane_.count() == 1 and '油封 12 只' in pane_.inner_text(), 20_000); now_ = spot(), where(one); cover = one.evaluate("() => { const f = document.querySelector('.wm-rm-grid > .wm-fp').getBoundingClientRect(), s = document.querySelector('.wm-rm-side').getBoundingClientRect(); return [Math.round(f.width), Math.round(s.left - f.right)] }") if up else None; hidden = lambda: one.evaluate("() => ['[data-testid=room-words]', '[data-testid=room-member]'].filter((s) => document.querySelector(s).checkVisibility({ visibilityProperty: true }))"); until(one, lambda: not hidden(), 3_000); covered = hidden(); shot(one, 'file-1366')
+        check('点开它写着的文件：打开在左边，它的会话不挪、不变宽窄，看着的那一条不动', up and now_ == was and cover[0] >= 560 and 0 <= cover[1] <= 24 and not covered, [up, was, now_, cover, covered]); T(one, 'file-close').click(); shut = until(one, lambda: pane_.count() == 0 and T(one, 'room-words').is_visible())
+        check('关了，清单和房里的话都还在原处', shut and spot() == was[0], [shut, spot(), was]); one.context.close()
 
     @part
     def before():
@@ -301,7 +336,7 @@ def walk(p):
             size_ = boxes(); check(f'{size}：两间房、负责人、十位，一屏都看得到；不横滚，按钮都点得中', seen == 10 and '负责人：你' in T(one, 'rooms-side').inner_text() and wide(one) <= 0 and one.evaluate(SMALL, '.wm-rm') == [], [seen, wide(one), one.evaluate(SMALL, '.wm-rm')])
             if w > 1200: check(f'{size}：三栏并排，房里的话和它的会话都读得舒服，说话的框占满一行', wall == 'open' and tabs.count() == 0 and size_['.wm-rm-room'][0] >= 400 and size_['.wm-rm-side'][0] >= 400 and size_['.wm-rm-flow'][1] >= 420 and size_['.wm-rm-window[data-on]'][1] >= 540 and size_['.wm-rm-say textarea'][0] >= 360, [wall, size_])
             else:
-                del one.read[:]; one.wait_for_timeout(3_000); idle = list(one.read); first = [flat(t) for t in tabs.locator('.ant-segmented-item').all_inner_texts()]; see(one, 72); still('session'); one.wait_for_timeout(500); shot(one, f'session-{tail}'); inside = boxes(); gone = T(one, 'room-words').is_visible(); ends = one.evaluate("() => { const r = (s) => [...document.querySelectorAll(s)].find((e) => e.checkVisibility({ visibilityProperty: true })).getBoundingClientRect(), b = r('.wm-rm-side'), a = r('[data-testid=room-session-open]'); return Math.round(b.right - a.right) }")
+                del one.read[:]; one.wait_for_timeout(3_000); idle = ours(one); first = [flat(t) for t in tabs.locator('.ant-segmented-item').all_inner_texts()]; see(one, 72); still('session'); one.wait_for_timeout(500); shot(one, f'session-{tail}'); inside = boxes(); gone = T(one, 'room-words').is_visible(); ends = one.evaluate("() => { const r = (s) => [...document.querySelectorAll(s)].find((e) => e.checkVisibility({ visibilityProperty: true })).getBoundingClientRect(), b = r('.wm-rm-side'), a = r('[data-testid=room-session-open]'); return Math.round(b.right - a.right) }")
                 check(f'{size}：放不下三栏，中间和右边用两个页签换着看，不挤成窄条；没看着它的会话时不去读', wall == 'says' and first == ['房里的话', f'{SHORT[71]}的会话'] and size_['.wm-rm-room'][0] >= 500 and size_['.wm-rm-flow'][1] >= 260 and idle == [], [wall, first, size_, idle])
                 check(f'{size}：点左边一位，直接换到它的会话那一页，右上角去得了会话页', not gone and inside['.wm-rm-side'][0] >= 500 and inside['.wm-rm-window[data-on]'][1] >= 380 and 0 <= ends <= 24 and wide(one) <= 0 and one.evaluate(SMALL, '.wm-rm') == [], [gone, inside, ends, one.evaluate(SMALL, '.wm-rm')])
                 if not dark: check(f'{size}：它的会话深浅两色都看得清', pale_in_both(one, '.wm-rm') == [], pale_in_both(one, '.wm-rm'))
