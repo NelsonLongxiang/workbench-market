@@ -96,6 +96,8 @@ def walk(p):
             if at_ == was: break
             was = at_
         return was
+    # 只数房里这几位的：清单在后台看别的会话停在哪，和右边无关
+    ours = lambda pg: [x for x in pg.read if x in {SESSION(n) for n in NAMES}]
     def wheel(pg, by): box = pg.locator('.wm-rm-window[data-on]').bounding_box(); pg.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2); pg.mouse.wheel(0, by); return where(pg)
     said = lambda pg, has: T(pg, 'room-said').filter(has_text=has).last
     trip = lambda pg, has: ' '.join(texts(said(pg, has), 'room-trip'))
@@ -196,7 +198,7 @@ def walk(p):
         check('点左边一位：右边换成它的会话，停在最新的；「说给」、发出的按钮、左边标着的、地址里写着的，都是它', moved and tail and chosen(pg) == [72] and flat(T(pg, 'room-send').inner_text()) == f'发给{SHORT[72]}' and member(pg, 72).get_by_role('button').get_attribute('aria-current') == 'true' and 'with=' in pg.url, [whose(pg), chosen(pg), pg.url])
         up = wheel(pg, -700); ctl(say=[72, 'they', '第 15 排的呢？']); answers(72, '第 15 排核过了，和单子对得上。'); more = until(pg, lambda: any('第 15 排核过了' in t for _, t in rows(pg)), 20_000); stays = where(pg)
         check('他往上翻着看，来了新的：眼前那一条不动，不拉回底下', more and up[2] > 300 and stays[:2] == up[:2] and stays[2] > up[2], [more, up, stays])
-        see(pg, 71); del pg.read[:]; pg.wait_for_timeout(5_000); only = set(pg.read); floor = where(pg)[2]; see(pg, 72); again = where(pg)
+        see(pg, 71); del pg.read[:]; pg.wait_for_timeout(5_000); only = set(ours(pg)); floor = where(pg)[2]; see(pg, 72); again = where(pg)
         check('换去看别的一位，再换回来：还停在原来看的地方；藏着的那几位不去读', again[:2] == stays[:2] and only == {SESSION(71)}, [stays, again, sorted(only)])
         see(pg, 71); ctl(say=[71, 'they', '别处说的：把旧单的目录也发我。']); answers(71, '目录发过去了，在附件里。'); follows = until(pg, lambda: any('目录发过去了' in t for _, t in rows(pg)), 20_000); low = where(pg)[2]
         check('停在最底下的，新来的自己露出来；别处说的右边有，房里没有', floor <= 2 and follows and low <= 2 and '别处说的' in session(pg).inner_text() and '目录' not in T(pg, 'room').inner_text(), [floor, low])
@@ -334,7 +336,7 @@ def walk(p):
             size_ = boxes(); check(f'{size}：两间房、负责人、十位，一屏都看得到；不横滚，按钮都点得中', seen == 10 and '负责人：你' in T(one, 'rooms-side').inner_text() and wide(one) <= 0 and one.evaluate(SMALL, '.wm-rm') == [], [seen, wide(one), one.evaluate(SMALL, '.wm-rm')])
             if w > 1200: check(f'{size}：三栏并排，房里的话和它的会话都读得舒服，说话的框占满一行', wall == 'open' and tabs.count() == 0 and size_['.wm-rm-room'][0] >= 400 and size_['.wm-rm-side'][0] >= 400 and size_['.wm-rm-flow'][1] >= 420 and size_['.wm-rm-window[data-on]'][1] >= 540 and size_['.wm-rm-say textarea'][0] >= 360, [wall, size_])
             else:
-                del one.read[:]; one.wait_for_timeout(3_000); idle = list(one.read); first = [flat(t) for t in tabs.locator('.ant-segmented-item').all_inner_texts()]; see(one, 72); still('session'); one.wait_for_timeout(500); shot(one, f'session-{tail}'); inside = boxes(); gone = T(one, 'room-words').is_visible(); ends = one.evaluate("() => { const r = (s) => [...document.querySelectorAll(s)].find((e) => e.checkVisibility({ visibilityProperty: true })).getBoundingClientRect(), b = r('.wm-rm-side'), a = r('[data-testid=room-session-open]'); return Math.round(b.right - a.right) }")
+                del one.read[:]; one.wait_for_timeout(3_000); idle = ours(one); first = [flat(t) for t in tabs.locator('.ant-segmented-item').all_inner_texts()]; see(one, 72); still('session'); one.wait_for_timeout(500); shot(one, f'session-{tail}'); inside = boxes(); gone = T(one, 'room-words').is_visible(); ends = one.evaluate("() => { const r = (s) => [...document.querySelectorAll(s)].find((e) => e.checkVisibility({ visibilityProperty: true })).getBoundingClientRect(), b = r('.wm-rm-side'), a = r('[data-testid=room-session-open]'); return Math.round(b.right - a.right) }")
                 check(f'{size}：放不下三栏，中间和右边用两个页签换着看，不挤成窄条；没看着它的会话时不去读', wall == 'says' and first == ['房里的话', f'{SHORT[71]}的会话'] and size_['.wm-rm-room'][0] >= 500 and size_['.wm-rm-flow'][1] >= 260 and idle == [], [wall, first, size_, idle])
                 check(f'{size}：点左边一位，直接换到它的会话那一页，右上角去得了会话页', not gone and inside['.wm-rm-side'][0] >= 500 and inside['.wm-rm-window[data-on]'][1] >= 380 and 0 <= ends <= 24 and wide(one) <= 0 and one.evaluate(SMALL, '.wm-rm') == [], [gone, inside, ends, one.evaluate(SMALL, '.wm-rm')])
                 if not dark: check(f'{size}：它的会话深浅两色都看得清', pale_in_both(one, '.wm-rm') == [], pale_in_both(one, '.wm-rm'))
