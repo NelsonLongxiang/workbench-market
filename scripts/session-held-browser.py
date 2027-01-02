@@ -141,7 +141,7 @@ def walk(p):
     check('换一个浏览器看，它问的那件还没答过：最上面两件都摆，没进去的那件写明去那边做什么、不想说了在下面撤回', both, texts(two, 'session-todo')); two.context.close()
     T(pg, 'seat-conversation-recall').first.click(); left = until(pg, lambda: lined(pg) == [TWO] and typed(pg) == ONE), each(pg)
     check('不想说了：撤得回来，原文回到输入框；剩下那句排到最前，卡在哪写在它上面', left == (True, [[BOX, '撤回']]), [left, typed(pg)])
-    wipe(pg); n = len(asked()); ctl(blocked=[ID, None]); report(pg, 'idle', can=OPEN); went = until(pg, lambda: lined(pg) == [] and TWO in ' '.join(pg.locator('[data-chat-flow-kind=user]').all_inner_texts())), asked()[n:]; report(pg, 'idle', can=OPEN)
+    wipe(pg); n = len(asked()); ctl(blocked=[ID, None]); report(pg, 'idle', can=OPEN); went = until(pg, lambda: lined(pg) == [] and TWO in ' '.join(pg.locator('[data-chat-flow-kind=user]').all_inner_texts())), asked()[n:]; ctl(say=[ID, 'it', '差的几处列好了，一共三处。']); report(pg, 'idle', can=OPEN)   # 它答了才空下来：没答就停的，照理还叫他
     check('那边的字发掉了：剩下那句自己进去，只进去一次；清单上不再叫他', went == (True, ['recall', 'prompt']) and until(pg, lambda: NAME not in waits(pg)) and asked()[n:] == ['recall', 'prompt'], [went, asked()[n:], waits(pg)])
     # 不由市场替它送的（Pi Web 没有自己的窗口）：排着的那一行还写「排着」，卡在哪、怎么办写在最上面
     say(pg, TWO); ctl(blocked=[ID, 'closed', 4 * 60_000]); report(pg, 'idle', harness='pi-web', can=[c for c in OPEN if c != 'steer']); TOP = '你说的话还没送进去：它的窗口关了', '重新打开这个会话，话自己会进去。不想说了，在下面撤回。'
