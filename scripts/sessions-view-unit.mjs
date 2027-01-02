@@ -1605,11 +1605,13 @@ test('「就按这个」「改」：它最后在问他、又写了建议的那�
   const of = (more, tail) => withTail(listOf(session('s', { at: ago(2), ...more }))[0], { asks: { ...asks, ...tail }, at: ago(2) }, { ...newMarks(NOW), since: ago(100) }, NOW);
   assert.deepEqual([of(), of({ can: ['read'] }), of({}, { past: true }), of({}, { task: undefined }), of({ waiting: [{ what: '停三号泵吗？', since: ago(1) }] })].map((r) => [needsOf(r, NOW).length, taskOn(r, NOW), lineOf(r, look).offers]), [[1, task, true], [1, undefined, false], [1, undefined, false], [1, undefined, false], [2, undefined, false]]);
 });
-test('来源那一行：签没写完的说明、哪台机器、从网页开的在哪个文件夹、排着几句；文件夹就是名字的不写第二遍，动手前问不问只在窗口里写', () => {
+test('来源那一行：签没写完的说明、哪台机器、从网页开的在哪个文件夹、排着几句；文件夹就是名字的不写第二遍，动手前先问他的只在窗口里写，跳过的挂一个签', () => {
   const of = (more) => besideOf(listOf(session('s', more))[0], { now: NOW }), full = (more) => besideOf(listOf(session('s', more))[0], { full: true, now: NOW }).rest;
   assert.deepEqual([of({}), of({ queued: 2, folder: '/合成/台账' }), of({ name: '台账', folder: '/合成/台账' }), of({ state: 'stopped', why: 'error', queued: 1 })],
     [{ words: '', rest: 'peer_a.example' }, { words: '', rest: 'peer_a.example · 台账 · 排着 2 句' }, { words: '', rest: 'peer_a.example' }, { words: '出错', rest: 'peer_a.example · 排着 1 句' }]);
-  assert.deepEqual([full({}), full({ asks_first: true }), full({ asks_first: false }), of({ asks_first: false }).rest], ['peer_a.example', 'peer_a.example · 动手前先问你', 'peer_a.example · 不问你，直接动手', 'peer_a.example']);
+  assert.deepEqual([full({}), full({ asks_first: true }), full({ asks_first: false }), of({ asks_first: false }).rest], ['peer_a.example', 'peer_a.example · 动手前先问你', 'peer_a.example', 'peer_a.example']);
+  const tag = (more) => lineOf(listOf(session('s', more))[0], look).skips;
+  assert.deepEqual([tag({}), tag({ asks_first: true }), tag({ asks_first: false }), tag({ asks_first: false, mute: 'exited' })], [undefined, undefined, true, undefined], '跳过权限的清单上也一直写着；不是从网页开的、每步都问的、关了的不写');
 });
 test('几件等他、还剩多久，都照清单给的那个时刻算，不各看各的钟', () => {
   const asks = { ask: '先发五台？', at: ago(2) }, choice = { what: '用哪种泵？', key: 'k1', since: ago(1), until: NOW + 600_000, questions: [{ question: '用哪种泵？', options: [{ label: '甲' }, { label: '乙' }] }] };

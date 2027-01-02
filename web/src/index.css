@@ -1984,6 +1984,8 @@ button.wm-ss-row { cursor: pointer; }
 .wm-pick-two > span:not(.anticon) { color: var(--wm-color-text-secondary); font-size: var(--wm-font-size-caption); }
 .wm-pick.wm-pick-two .anticon { left: auto; right: 9px; }
 .wm-open-role { min-width: 240px; }
+.wm-open-skip { flex: none; align-items: center; min-height: 32px; white-space: nowrap; }
+.wm-ss-skips { flex: none; padding: 0 6px; border: 1px solid var(--wm-color-border-strong); border-radius: var(--wm-radius-sm); color: var(--wm-color-text); font-size: var(--wm-font-size-caption); font-weight: var(--wm-font-weight-body-strong); line-height: var(--wm-line-height-caption); white-space: nowrap; }
 .wm-ss-phrases { display: flex; flex-wrap: wrap; gap: var(--wm-space-2); margin-bottom: var(--wm-space-2); }
 .wm-ss-foot { flex: none; display: grid; gap: var(--wm-space-2); padding: var(--wm-space-2) var(--wm-space-4) var(--wm-space-3); border-top: 1px solid var(--wm-color-border); }
 .wm-open-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wm-space-2); }

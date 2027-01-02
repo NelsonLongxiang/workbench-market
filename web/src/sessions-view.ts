@@ -344,6 +344,8 @@ export const unread = (r: Row, m: Marks, now = Date.now()): boolean => resting(r
 export const far = (r: Row): boolean => !!r.machine?.seen_at || reportedChat(r);
 /** 从网页上开的：没有自己的窗口，说话、批它要做的一步都在这里 */
 export const fromWeb = ({ asks_first }: Pick<Row, 'asks_first'>): boolean => asks_first !== undefined;
+/** 动手前不停下来问他的：开的时候勾了「跳过权限」 */
+export const skipsAsks = (r: Row): boolean => r.asks_first === false && !isClosed(r);
 /** 话由那台的程序替他打进窗口的 */
 export const typedInto = (r: Row): boolean => !fromWeb(r) && (r.harness === 'claude-code' || r.harness === 'antigravity');
 /** 开在别的电脑自己的窗口里 */
