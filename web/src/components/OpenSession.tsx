@@ -4,7 +4,7 @@
  * 能开在哪、没开成怎么说，判断在 web/src/session-open.ts；开出来的能在那台电脑上改文件、跑命令，每次由服务端核是不是他本人亲手点的。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Alert, Button, Input, Select, Skeleton } from 'antd';
+import { Alert, Button, Checkbox, Input, Select, Skeleton } from 'antd';
 import { openDraft, type OpenDraft } from '../open-draft';
 import { requestId, type SessionProblem, type SessionResult } from '../seat-session';
 import { asksFirst, getOffer, newIn, openSession, OPENERS, pathParts, shutIn, spotsIn, startSession, takeUp, type Offer, type Shut } from '../session-open';
@@ -23,6 +23,10 @@ const PATIENCE = 3_000;
 /** 先摆这么多个，别的点一下再摊开；选中的那个一直摆着 */
 const FEW = 8;
 const few = <T extends object>(all: readonly T[], open: boolean, on?: T): T[] => all.filter((x, i) => open || i < FEW || x === on);
+
+const SKIPS = '勾上，它改文件、跑命令就不每步都问你。它问的选择题，还是等你答。';
+/** 「跳过权限」：不勾，改文件、跑命令每一步都问他 */
+const Skip = ({ on, off, set }: { on: boolean; off: boolean; set: (on: boolean) => void }) => <Checkbox className="wm-open-skip" title={SKIPS} checked={on} disabled={off} onChange={(e) => set(e.target.checked)} data-testid="open-skip">跳过权限</Checkbox>;
 
 const Part = ({ title, children }: { title: string; children: ReactNode }) => <section aria-label={title}><h3>{title}</h3>{children}</section>;
 
@@ -78,7 +82,7 @@ export default function OpenSession({ lists, me, onOpened, onBack }: { lists: re
     return undefined;
   });
   const resume = (s: Shut) => by.run(s.key, async (hand, signal, waits) => {
-    const made = await openSession(s.node, takeUp(s), s.harness, book, hand, signal, waits);
+    const made = await openSession(s.node, takeUp(s, skips.get(s.key)), s.harness, book, hand, signal, waits);
     if (signal.aborted) return undefined;
     if (!made.ok) { if (made.stale) void ask(s.node); return made.text; }
     // 上面写着的第一句不是说给它的，留着
@@ -87,6 +91,8 @@ export default function OpenSession({ lists, me, onOpened, onBack }: { lists: re
     return undefined;
   });
 
+  /** 接着用的那几个，他勾过、取消过「跳过权限」的 */
+  const [skips, setSkips] = useState<ReadonlyMap<string, boolean>>(new Map());
   const near = spot && !spot.desk, folders = few(spot?.folders ?? [], all.folders, folder), closed = few(shut, all.shut), said = !!draft.words.trim();
   return <>
     <header className="wm-state wm-ss-head">
@@ -104,10 +110,7 @@ export default function OpenSession({ lists, me, onOpened, onBack }: { lists: re
         </Part>
         {near ? spot.roles.length > 0 && <Part title="用哪个角色"><Select value={role} disabled={by.busy} popupMatchSelectWidth={false} className="wm-open-role" aria-label="用哪个角色" onChange={(to: string) => put({ role: to })} data-testid="open-role"
           options={[{ value: '', label: '照那台平常的' }, ...spot.roles.map((r) => ({ value: r.id, label: r.name }))]} /></Part>
-          : <Part title="它要改文件、跑命令的时候"><div className="wm-pick-grid wide">
-            <Pick on={asks} name="先问你" more="停下来，你在这里点了才做" off={by.busy} testId="open-asks" onPick={() => put({ asks: true })} />
-            <Pick on={!asks} name="直接做" more="不停下来问" off={by.busy} testId="open-asks" onPick={() => put({ asks: false })} />
-          </div></Part>}
+          : <Part title="它要改文件、跑命令的时候"><Skip on={!asks} off={by.busy} set={(on) => put({ asks: !on })} /> <span className="wm-ss-quiet">{SKIPS}</span></Part>}
         <Part title="第一句话（可以不写，开好了再说）">
           <div className="wm-ss-phrases">{OPENERS.map((p) => <Button key={p} size="small" disabled={by.busy} onClick={() => put({ words: addPhrase(draft.words, p, OPENERS) })} data-testid="open-phrase">{p}</Button>)}</div>
           <Input.TextArea value={draft.words} disabled={by.busy} onChange={(e) => put({ words: e.target.value })} maxLength={8000} autoSize={{ minRows: 3, maxRows: 10 }} aria-label="第一句话" placeholder="想让它先做什么" data-testid="open-words" />
@@ -115,8 +118,10 @@ export default function OpenSession({ lists, me, onOpened, onBack }: { lists: re
       </>}
       {unable.size > 0 && <div>{[...unable].map(([why, names]) => <p key={why} className="wm-ss-quiet" data-testid="open-unable">{names.join('、')}：{why}</p>)}</div>}
       {shut.length > 0 && <div ref={below}><Part title="最近关掉的，接着用">
+        <p className="wm-ss-quiet">「跳过权限」{SKIPS}</p>
         <ul data-testid="open-shut">{closed.map((s) => <li key={s.key} className="wm-state-card wm-state">
           <div className="wm-ss-out"><div className="wm-ss-row"><SessionOrigin row={s} heading={<span className="wm-ss-name"><b title={s.name}>{s.name}</b>{s.at ? <RelTime value={new Date(s.at).toISOString()} /> : null}</span>}>{[s.where, s.folder && pathParts(s.folder).name].filter(Boolean).join(' · ')}</SessionOrigin></div>
+            <Skip on={skips.get(s.key) ?? !asksFirst(s.harness)} off={by.busy} set={(on) => setSkips(new Map(skips).set(s.key, on))} />
             <Button size="small" disabled={by.busy} onClick={() => { void resume(s); }} data-testid="open-resume">接着用</Button></div>
           {by.now?.at === s.key && <div className="wm-open-doing"><Doing by={by} at={s.key}>正在接上…</Doing></div>}
         </li>)}</ul>
@@ -138,7 +143,7 @@ export default function OpenSession({ lists, me, onOpened, onBack }: { lists: re
 
 /** 没开着的：写明去哪打开；还能从这里接着用的，给一个按钮。刚关掉的那台要过半分钟才列出来：没有就再问一次 */
 export function TakeUp({ row, me, onOpened }: { row: Row; me: string; onOpened: (to: Landing) => void }) {
-  const by = useByHand(), [shut, setShut] = useState<ReturnType<typeof shutIn>>();
+  const by = useByHand(), [shut, setShut] = useState<ReturnType<typeof shutIn>>(), [skips, setSkips] = useState<boolean>();
   useEffect(() => {
     const mine = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -154,7 +159,7 @@ export function TakeUp({ row, me, onOpened }: { row: Row; me: string; onOpened: 
   if (!shut) return how;
   return <>{how}<div className="wm-open-doing" data-testid="session-take-up">
     <Button type="primary" disabled={by.busy} onClick={() => { void by.run('', async (hand, signal, waits) => {
-      const book = openDraft(me), made = await openSession(row.node, takeUp(shut), shut.harness, book, hand, signal, waits);
+      const book = openDraft(me), made = await openSession(row.node, takeUp(shut, skips), shut.harness, book, hand, signal, waits);
       if (signal.aborted) return undefined;
       if (!made.ok) return made.text;
       book.set({ sent: undefined });
@@ -162,6 +167,7 @@ export function TakeUp({ row, me, onOpened }: { row: Row; me: string; onOpened: 
       // 接上了。那台报上来以前，清单上还是没开着：这几秒别让他再点一次。报上来，这里就换成输入框
       return new Promise<undefined>((done) => { setTimeout(done, 20_000); });
     }); }}>接着用</Button>
+    <Skip on={skips ?? !asksFirst(shut.harness)} off={by.busy} set={setSkips} />
     <Doing by={by} at="">正在接上…</Doing>
   </div></>;
 }

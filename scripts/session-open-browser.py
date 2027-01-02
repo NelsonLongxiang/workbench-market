@@ -73,6 +73,7 @@ def walk(p):
 
     # —— 从会话页到开好、发出第一句：四下，不碰键盘 ——
     ctl(opening=offer()); pg = page(cfg['owner']); T = pg.get_by_test_id; taps = []
+    skip = T('open-session').locator('section[aria-label="它要改文件、跑命令的时候"] input'); tag = T('session-skips')
     def tap(loc, what): taps.append(what); loc.click()
     new, spot, folder, go, words, code, fault = T('session-new'), T('open-spot'), T('open-folder'), T('open-go'), T('open-words'), T('by-hand-confirm'), T('by-hand-fault')
     pg.goto(M + '/sessions'); said(pg).first.wait_for()
@@ -81,8 +82,8 @@ def walk(p):
     check('在哪开：别的电脑上的在前，一家一个，再是各台 DSH；先选好第一处', flat(spot) == ['Claude Code 合成 Mac', 'Antigravity 合成 Mac', 'DSH ' + near] and pressed(spot) == ['Claude Code 合成 Mac'], [flat(spot), pressed(spot)])
     check('文件夹先摆八个，剩几个写着；没选文件夹不能开，写明还差什么；清单照旧在左边', flat(folder) == ['个人目录 ~', *(f'{n} ~/work' for n in NAMES[:7])] and T('open-more-folders').inner_text() == '再看 3 个' and pressed(folder) == [] and go.is_disabled() and T('open-need').inner_text() == '先选一个文件夹' and row(pg, '点检排班').count() == 1, [flat(folder), pressed(folder), T('open-need').all_inner_texts()])
     check('开不了的几台写明为什么，一个缘故一行；能开什么只问了那一台，问了一次', len(T('open-unable').all_inner_texts()) == 1 and re.fullmatch(r'\.1:\d+、\.1:\d+：市场还不能替你在那台上开，要先配对', T('open-unable').inner_text()) is not None and pg.asked == ['GET'], [T('open-unable').all_inner_texts(), pg.asked])
-    T('open-more-folders').click(); more = flat(folder); spot.nth(1).click(); quick = pressed(T('open-asks')); spot.nth(0).click()
-    check('动手前问不问：Claude Code 先选「先问你」，Antigravity 先选「直接做」；换一处，摊开的文件夹收回去', len(more) == 11 and quick == ['直接做 不停下来问'] and pressed(T('open-asks')) == ['先问你 停下来，你在这里点了才做'] and folder.count() == 8, [len(more), quick, pressed(T('open-asks')), folder.count()])
+    T('open-more-folders').click(); more = flat(folder); spot.nth(1).click(); quick = skip.is_checked(); spot.nth(0).click()
+    check('「跳过权限」先不勾，Antigravity 先勾着（定过的）；写着选择题还是等他答；换一处，摊开的文件夹收回去', len(more) == 11 and quick and not skip.is_checked() and '它问的选择题，还是等你答' in T('open-session').inner_text() and folder.count() == 8, [len(more), quick, skip.is_checked(), folder.count()])
     tap(folder.filter(has_text='巡检看板'), '巡检看板'); tap(T('open-phrase').first, '现成的一句'); FIRST = words.input_value()
     check('现成的一句写进去就能改；按钮跟着写成「开好并发出」', len(FIRST) > 10 and go.inner_text() == '开好并发出' and go.is_enabled() and T('open-need').count() == 0, [FIRST, go.inner_text()])
     tap(go, '开好并发出'); code.wait_for(); shows, first = ' '.join(code.inner_text().split()), made()[-1]
@@ -96,7 +97,7 @@ def walk(p):
     check('他点了「允许」，这里自己接着办：几次都是同一个编号', len(tries) == 2 and len({x['request_id'] for x in tries}) == 1 and tries[0]['request_id'] != first['request_id'], tries)
     sent = told()[t:]; ID = sent[0]['body']['id'] if sent else ''
     check('接着就把第一句发给它，当他本人说的；只发了一次', [(g['body']['text'], g['body']['speaker'], g['by']) for g in sent] == [(FIRST, ME, 1)] and ID.startswith('claude-code:w'), sent)
-    check('到了它的窗口：写着在干活、动手前先问你，名字就是文件夹的不写第二遍；那句话在里面，只有一句，写着是他本人说的', until(pg, lambda: bar(pg)[:2] == ['巡检看板', '在干活']) and about(pg) == '合成 Mac · 动手前先问你' and 'Claude Code' in pg.locator('.wm-ss-head').inner_text() and until(pg, lambda: says(pg, FIRST) == 1) and until(pg, lambda: ME['name'] + '（本人）' in said(pg).last.inner_text()) and urllib.request.quote(ID, safe='') in pg.url and 'new=' not in pg.url, [bar(pg), about(pg), says(pg, FIRST), pg.url])
+    check('到了它的窗口：写着在干活、动手前先问你，名字就是文件夹的不写第二遍；那句话在里面，只有一句，写着是他本人说的', until(pg, lambda: bar(pg)[:2] == ['巡检看板', '在干活']) and about(pg) == '合成 Mac · 动手前先问你' and tag.count() == 0 and 'Claude Code' in pg.locator('.wm-ss-head').inner_text() and until(pg, lambda: says(pg, FIRST) == 1) and until(pg, lambda: ME['name'] + '（本人）' in said(pg).last.inner_text()) and urllib.request.quote(ID, safe='') in pg.url and 'new=' not in pg.url, [bar(pg), about(pg), says(pg, FIRST), pg.url])
     check('从会话页到开好、发出第一句，四下；写过的那份收掉了，选过的地方留着', len(taps) == 4 and kept(pg).get('words') == '' and 'sent' not in kept(pg) and kept(pg)['folder'] == at('巡检看板'), [taps, kept(pg)])
     check('左边的清单上也有它了，在「在干活」里，只有一个', until(pg, lambda: pg.locator('[data-testid=sessions-working] .wm-ss-name b').all_text_contents().count('巡检看板') == 1), pg.locator('[data-testid=sessions-working] .wm-ss-name b').all_text_contents())
     receipt, lined = T('seat-conversation-receipt'), pg.locator('[data-queue-dock] li'); T('session-phrases').get_by_role('button').first.click(); MORE = left_in(pg); pg.locator('[data-composer-card] [aria-label*=发送]:visible').click()
@@ -160,11 +161,13 @@ def walk(p):
     # —— 最近关掉的，接着用 ——
     new.click(); T('open-session').wait_for(); words.fill('这句先放着。'); shut = T('open-shut').locator('li'); jump = T('open-to-shut'); jump.click(); pg.wait_for_timeout(300)
     seen = shut.first.evaluate("(e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight }"); some = shut.count(); T('open-more-shut').click(); names = flat(shut)
-    check('最近关掉的也在这一页，写着在哪台、哪一家、哪个文件夹、几时关的；点上面的按钮直接看到', jump.inner_text() == '最近关掉的 10 个' and seen and some == 8 and len(names) == 10 and re.fullmatch(r'巡检看板：上次改到一半 5 小时前 Claude Code 合成 Mac · 巡检看板 接着用', names[0]) is not None and names[-1].startswith('查一遍日志 '), [jump.inner_text(), seen, some, names[:2], names[-1:]])
+    check('最近关掉的也在这一页，写着在哪台、哪一家、哪个文件夹、几时关的；点上面的按钮直接看到', jump.inner_text() == '最近关掉的 10 个' and seen and some == 8 and len(names) == 10 and re.fullmatch(r'巡检看板：上次改到一半 5 小时前 Claude Code 合成 Mac · 巡检看板 跳过权限 接着用', names[0]) is not None and names[-1].startswith('查一遍日志 '), [jump.inner_text(), seen, some, names[:2], names[-1:]])
     n = len(made()); shut.first.get_by_role('button', name='接着用').click(); T('session-conversation').wait_for()
-    check('点一下接上：那台收到的是接哪一个，不另选文件夹；到它的窗口，原来说过的都在，能接着说', until(pg, lambda: bar(pg)[0] == '巡检看板：上次改到一半') and until(pg, lambda: says(pg, '说到第三页，剩下两页还没核。') == 1) and asked_for(made()[-1]) == {'machine': MAC, 'home': WHO, 'session': 'claude-code:s0', 'asks_first': True} and len(made()) == n + 1 and until(pg, lambda: pg.locator('[data-composer-card] [aria-label*=发送]:visible').count() == 1), [bar(pg), said(pg).all_inner_texts(), made()[n:]])
+    check('点一下接上：那台收到的是接哪一个，不另选文件夹；到它的窗口，原来说过的都在，能接着说', until(pg, lambda: bar(pg)[0] == '巡检看板：上次改到一半') and until(pg, lambda: says(pg, '说到第三页，剩下两页还没核。') == 1) and asked_for(made()[-1]) == {'machine': MAC, 'home': WHO, 'session': 'claude-code:s0', 'asks_first': True} and T('session-skips').count() == 0 and len(made()) == n + 1 and until(pg, lambda: pg.locator('[data-composer-card] [aria-label*=发送]:visible').count() == 1), [bar(pg), said(pg).all_inner_texts(), made()[n:]])
     new.click(); T('open-session').wait_for()
     check('没说完的第一句不是说给它的，还留着；接上了的不再列', words.input_value() == '这句先放着。' and T('open-to-shut').inner_text() == '最近关掉的 9 个', [words.input_value(), T('open-to-shut').all_inner_texts()])
+    jump.click(); one = shut.first; one.get_by_text('跳过权限').click(); picked = [e.is_checked() for e in shut.locator('.wm-open-skip input').all()]; n = len(made()); one.get_by_role('button', name='接着用').click(); T('session-conversation').wait_for(); got = asked_for(made()[-1])
+    check('接着用时勾了「跳过权限」：只勾了这一个，那台收到的是不问；窗口标题和清单上都一直写着', picked[0] and not picked[1] and len(made()) == n + 1 and got['asks_first'] is False and until(pg, lambda: pg.locator('.wm-ss-head').get_by_test_id('session-skips').count() == 1 and T('session-skips').count() == 2), [picked, got, T('session-skips').count()])
     AWAY = 'claude-code:c4'; desk = {'id': MAC, 'name': '合成 Mac', 'seenAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
     heads = lambda: [c for c in flat(T('sessions-many').get_by_role('button')) if re.search('等你|停了|断了|没开着', c)]; pg.goto(M + '/sessions'); until(pg, lambda: len(heads()) == 3); was = heads()
     GONE, BACK = {'machine': desk, 'state': 'stopped', 'why': 'exited', 'mute': 'exited', 'can': ['read'], 'waiting': [{'what': '孔距照总图，还是照部件图？', 'since': desk['seenAt']}]}, {'id': AWAY, 'name': '装配图校对', 'folder': at('图纸归档'), 'at': now()}
@@ -175,9 +178,10 @@ def walk(p):
     check('窗口在那台关掉了的，清单上还在：收在最后一段，按名字找得到；签上写没开着，不上色；它记着等他定的，要等它再打开，首页和「等你」里都不提，页头也不数', folded == ['没开着 1', 0] and last == '没开着 1' and found == ['没开着 1'] and card == ['plain', '没开着', 0] and '装配图校对' not in home and heading == was != [], [folded, last, found, card, '装配图校对' in home, was, heading])
     pg.goto(M + '/sessions?s=' + urllib.request.quote(AWAY)); mute.wait_for(); until(pg, lambda: pg.asked[-1:] == ['GET'] and gone.get_by_test_id('session-row').count() == 1); pg.wait_for_timeout(300); early = [up.count(), mute.inner_text(), bar(pg), gone.get_by_test_id('session-row').count()]
     ctl(opening=offer([BACK])); pg.clock.fast_forward(35_100); up.wait_for()
-    check('点开它：写着没开着、到哪台上重新打开；那台过一会儿才列出来的，自己再问一次，给「接着用」，两条路都写着', early == [0, '它没开着。要接着说，到「合成 Mac」上重新打开。', ['装配图校对', '没开着'], 1] and mute.inner_text() == '它没开着。要接着说，点「接着用」，或者到「合成 Mac」上重新打开。' and up.get_by_role('button').all_inner_texts() == ['接着用'], [early, mute.all_inner_texts(), up.all_inner_texts()])
-    n = len(made()); ctl(lag=3_000); up.get_by_role('button').click(); box = pg.locator('[data-composer-card] [aria-label*=发送]:visible'); until(pg, lambda: len(made()) == n + 1); pg.wait_for_timeout(600)
+    check('点开它：写着没开着、到哪台上重新打开；那台过一会儿才列出来的，自己再问一次，给「接着用」，两条路都写着', early == [0, '它没开着。要接着说，到「合成 Mac」上重新打开。', ['装配图校对', '没开着'], 1] and mute.inner_text() == '它没开着。要接着说，点「接着用」，或者到「合成 Mac」上重新打开。' and up.get_by_role('button').all_inner_texts() == ['接着用'] and not up.get_by_role('checkbox').is_checked(), [early, mute.all_inner_texts(), up.all_inner_texts()])
+    n = len(made()); ctl(lag=3_000); up.get_by_text('跳过权限').click(); up.get_by_role('button').click(); box = pg.locator('[data-composer-card] [aria-label*=发送]:visible'); until(pg, lambda: len(made()) == n + 1); pg.wait_for_timeout(600)
     late = [up.get_by_role('button').is_enabled(), flat(T('by-hand-doing')), box.count()]
+    check('在它自己的窗口里勾了再接，也是不问', made()[-1]['asks_first'] is False, made()[-1])
     check('点一下就地接上：那台晚几秒才报上来，这几秒按钮点不了第二次，写着正在接上；一报上来输入框就回来，不等下一次例行的读', late == [False, ['正在接上…'], 0] and until(pg, lambda: mute.count() == up.count() == 0 and box.count() == 1, 9000) and bar(pg)[0] == '装配图校对' and len(made()) == n + 1, [late, mute.all_inner_texts(), up.count(), box.count(), bar(pg), len(made()) - n]); ctl(lag=0)
 
     # —— 在那台 DSH 上开 ——

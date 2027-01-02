@@ -36,7 +36,7 @@ import { changeModel, readModels } from '../session-model';
 import { OPENERS } from '../session-open';
 import { cleanRenameInput, RENAME_NAME_MAX, renameSession } from '../session-rename';
 import { addPhrase, answeredBy, AT_BOX, barredBy, boxed, choosing, countText, elsewhere, far, harnessText, heldText, inPlace, inRound, isClosed, modelWay, MORE_ROUNDS, moreRounds, muteText, needOfAsk, needsOf, noRecallText, noStopText, pauseFirst, PHRASES, phrasesFor, picks, plain, readsWhen, siteOf, swapPhrase, taskWords, tellsHeld, toneOf, typedInto,
-  WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, watchCanNudge, watchLine, watchRoundLine, type Badge, type Marks, type Need, type NodeRow, type Row, type SessionWatch } from '../sessions-view';
+  WATCH_ADD_ROUNDS_DESC, WATCH_NO_DEPUTY, WATCH_NO_NUDGE, watchCanNudge, watchLine, watchRoundLine, type Badge, type Marks, type Need, type NodeRow, type Row, type SessionWatch, skipsAsks } from '../sessions-view';
 import { letAskGo } from '../todo-send';
 import type { Todo } from '../todo-view';
 import { doneWithUndo } from '../undo-message';
@@ -176,7 +176,7 @@ export default function SessionPane({ row, badge, asks, pinned, onPin, onLetGo, 
   return <>
     <header className={narrow ? 'wm-state wm-ss-head wm-ss-slim' : 'wm-state wm-ss-head'} data-tone={badge.tone}>
       {lead}
-      <SessionOrigin row={row} words={words} windowTitle
+      <SessionOrigin skips={skipsAsks(row)} row={row} words={words} windowTitle
         heading={renaming ? <div className="wm-ss-who">
           <form className="wm-ss-rename" onSubmit={(e) => { e.preventDefault(); void saveRename(); }} data-testid="session-rename-form">
             <Input ref={renameBox} size="small" aria-label="会话新名字" value={draftName} disabled={renaming === 'saving'}

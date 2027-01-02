@@ -82,7 +82,8 @@ await test('最近关掉的：刚关的在前，一个只列一次；哪一家�
   const { shut } = spotsIn(LISTS, new Map([['peer_a', { machines }], ['peer_b', { machines: [desk({ closed: [...closed, { id: 'claude-code:c3', name: '没写几时' }] })] }]]));
   assert.deepEqual(shut.map((s) => [s.id, s.harness, s.name, s.where, s.node, s.folder]), [['antigravity:c2', 'antigravity', '查日志', '办公室', 'peer_b', undefined], ['claude-code:c1', 'claude-code', '改页面', '办公室', 'peer_b', '/Users/synthetic/a'], ['claude-code:c3', 'claude-code', '没写几时', '办公室', 'peer_b', undefined]]);
   assert.deepEqual(takeUp(shut[1]), { machine: 'm-1', home: 'h1', session: 'claude-code:c1', asks_first: true });
-  assert.equal(takeUp(shut[0]).asks_first, false, 'Antigravity 先选直接做，是定过的');
+  assert.equal(takeUp(shut[0]).asks_first, false, 'Antigravity 先勾上「跳过权限」，是定过的');
+  assert.deepEqual([takeUp(shut[1], true), takeUp(shut[1], false), takeUp(shut[0], false)].map((x) => x.asks_first), [false, true, true], '他勾了、取消了，照他的');
 });
 await test('结束了的那一行要接着用，到那台关掉的里面找它：找得到才有，带着哪台、哪个人的目录', () => {
   const offer = { machines: [desk({ closed: [] }), desk({ home: 'h2', closed: [{ id: 'claude-code:c1', name: '改页面' }] }), desk({ home: 'h3' })] };

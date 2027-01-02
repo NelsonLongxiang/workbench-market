@@ -63,7 +63,7 @@ export default function RoomSession({ member, on, told, seek, tabs, hold, before
       {!now && <div className="wm-rm-window" data-on="">
         <header className="wm-ss-head wm-ss-slim wm-state" data-tone={member?.line.tone ?? 'plain'}>
           {tabs}
-          {member && <SessionOrigin windowTitle row={member.line} heading={<div className="wm-ss-who"><div className="wm-ss-title"><h2 title={member.who.full ?? member.who.name}>{member.who.name}</h2></div><Sign text={member.line.sign} tone={member.line.tone} quiet={member.line.quiet} state={member.line.state} /></div>}>{member.line.rest}</SessionOrigin>}
+          {member && <SessionOrigin windowTitle skips={member.line.skips} row={member.line} heading={<div className="wm-ss-who"><div className="wm-ss-title"><h2 title={member.who.full ?? member.who.name}>{member.who.name}</h2></div><Sign text={member.line.sign} tone={member.line.tone} quiet={member.line.quiet} state={member.line.state} /></div>}>{member.line.rest}</SessionOrigin>}
           <div className="wm-ss-tools">{shut}</div>
         </header>
         <div className="wm-ss-pad" data-testid="room-session-none"><p className="wm-ss-quiet">{whyNone(member)}</p></div>

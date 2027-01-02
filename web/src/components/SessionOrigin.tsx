@@ -32,9 +32,9 @@ const widthOf = (text: string): number => [...text].reduce((n, c) => n + (c > '\
 /** 清单上自己占一行也放不下的，折成两行；125% 缩放时那一行放得下这么多 */
 const LINE = 16;
 
-/** 图标跨两行，标题和来源各占一行。长标题不挤占来源，节点只提供纯文本。words：停下的原因这些，粗体，写在机器前面；清单上放不下来源后面的，自己占一行（index.css 的 --wm-words） */
-export default function SessionOrigin({ row, heading, words, children, windowTitle = false }: {
-  row: Pick<Row, 'harness' | 'place' | 'where' | 'folder'>; heading: ReactNode; words?: string; children?: ReactNode; windowTitle?: boolean;
+/** 图标跨两行，标题和来源各占一行。长标题不挤占来源，节点只提供纯文本。words：停下的原因这些，粗体，写在机器前面；清单上放不下来源后面的，自己占一行（index.css 的 --wm-words）。skips：动手前不问他的，挂着「跳过权限」，不跟着后面的字截掉 */
+export default function SessionOrigin({ row, heading, words, children, skips = false, windowTitle = false }: {
+  row: Pick<Row, 'harness' | 'place' | 'where' | 'folder'>; heading: ReactNode; words?: string; children?: ReactNode; skips?: boolean; windowTitle?: boolean;
 }) {
   const Tag = windowTitle ? 'div' : 'span', wide = words ? widthOf(words) : 0;
   return <Tag className="wm-session-identity" data-harness={row.harness}>
@@ -42,6 +42,7 @@ export default function SessionOrigin({ row, heading, words, children, windowTit
     {heading}
     <span className="wm-session-origin">
       <span className="wm-harness">{harnessText(row.harness)}</span>
+      {skips && <b className="wm-ss-skips" title="它改文件、跑命令不停下来问你；它问的选择题还是等你答" data-testid="session-skips">跳过权限</b>}
       <span className="wm-ss-quiet" title={[row.place, row.folder].filter(Boolean).join(' · ')} style={{ '--wm-words': wide } as CSSProperties} data-long={wide > LINE || undefined} data-testid={windowTitle ? 'session-state' : undefined}>{words && <><b>{words}</b> · </>}{children ?? row.where}</span>
     </span>
   </Tag>;

@@ -1051,7 +1051,7 @@ try {
   await check('不是他亲手点的开不了、批不了、答不了，也问不到能开在哪，浏览器编号也不给：没标着亲手的、没登录、管理口令、命令行、智能体的令牌、普通人、系统管理员、别的网站、不是从页面来的', async () => {
     const before = heard(), agentToken = (await srv.call('POST', '/api/mcp/sessions', { body: { name: 'synthetic-opener', responsibility: 'system' }, headers: { ...LOCAL, 'x-admin-token': ADMIN } })).json.token;
     const cross = { ...owner, headers: { origin: 'https://cross-site.invalid', 'sec-fetch-site': 'cross-site' } }, token = { headers: { authorization: 'Bearer ' + agentToken } }, admin = { headers: { 'x-admin-token': ADMIN } };
-    for (const [path, send_, body] of [[OPEN, open, desk()], [OPEN, open, inHost()], [OPEN, open, resume()], [PERMITS, permit, step()], [PERMITS, permit, reply()], [PERMITS, permit, reply({ session })]]) {
+    for (const [path, send_, body] of [[OPEN, open, desk()], [OPEN, open, desk({ asks_first: false })], [OPEN, open, inHost()], [OPEN, open, resume()], [OPEN, open, resume({ asks_first: false })], [PERMITS, permit, step()], [PERMITS, permit, reply()], [PERMITS, permit, reply({ session })]]) {
       const { own: _own, ...bare } = body, no = await send_(bare);
       assert.deepEqual([no.status, no.json.code, keyOf(no)], [403, 'owner_voice_by_hand', undefined], path);
       for (const [opts, status] of [[{}, 403], [admin, 401], [token, 403], [alpha, 403], [{ viewer: SESSIONS.beta }, 403], [cross, 403], [{ ...owner, headers: { origin: null, 'sec-fetch-site': null } }, 403]]) {

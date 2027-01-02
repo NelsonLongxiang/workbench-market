@@ -62,7 +62,7 @@ export function spotsIn(lists: readonly NodeList[], offers: ReadonlyMap<string, 
   return { spots: [...desks.values(), ...hosts.sort((a, b) => a.where.localeCompare(b.where, 'zh', { numeric: true }))], shut: [...shut.values()].sort((a, b) => (b.at ?? 0) - (a.at ?? 0)) };
 }
 
-/** 没改过的时候，动手前问不问他。Antigravity 先选「直接做」（属主定的），别家先选「先问你」 */
+/** 没改过的时候，动手前问不问他。Antigravity 先勾上「跳过权限」（属主定的），别家先不勾 */
 export const asksFirst = (harness: string): boolean => harness !== 'antigravity';
 /** 在这一处开，要交给节点的 */
 export const newIn = ({ harness, desk }: Spot, folder: Folder, { role, asks }: { role?: string; asks: boolean }): object => (desk ? { ...desk, harness, folder: folder.id, asks_first: asks } : { harness, workspace: folder.id, ...(role ? { preset: role } : {}) });
@@ -71,8 +71,8 @@ export function shutIn({ machines }: Offer, id: string): Pick<Shut, 'desk' | 'id
   const from = machines.find(({ closed }) => closed?.some((s) => s.id === id));
   return from && { id, harness: id.split(':')[0], desk: { machine: from.machine.id!, home: from.home } };
 }
-/** 接着用关掉的一个 */
-export const takeUp = ({ desk, id, harness }: Pick<Shut, 'desk' | 'id' | 'harness'>): object => ({ ...desk, session: id, asks_first: asksFirst(harness) });
+/** 接着用关掉的一个。skips：他勾了「跳过权限」，没动过的照这一家平常的 */
+export const takeUp = ({ desk, id, harness }: Pick<Shut, 'desk' | 'id' | 'harness'>, skips = !asksFirst(harness)): object => ({ ...desk, session: id, asks_first: !skips });
 
 export async function getOffer(node: string, signal: AbortSignal): Promise<SessionResult<Offer>> {
   const { status, body } = await call(`${OPEN}?${new URLSearchParams({ node })}`, signal);
