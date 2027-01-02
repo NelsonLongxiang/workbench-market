@@ -16,7 +16,7 @@ export interface Agent { readonly kind: 'agent'; readonly id: string; readonly n
 export interface Host { readonly kind: 'host'; readonly name: string }
 export type Who = Person | Agent | Host;
 
-/** 它停在半路，写为什么。box：停在一件要他点的事上，到它的会话页去答 */
+/** 它停在半路，写为什么。box：停在一件要他点的事上，打开它的会话去答 */
 export interface Halt { readonly text: string; readonly box?: true }
 /** 房里的一位智能体：清单上那一行和「会话」页写的一样（line）；lead：牵头，没点名就归它；busy：手上有一轮没完；rests：停着，没有在做的；can：此刻说得进去，不能的写为什么（no）；mute：那台的版本还报不上它是哪个会话，换了新版就好；
  *  home：它是哪个节点上的哪个会话，to 是它的会话页，web：从网页上开的；还没报上来的没有 */
@@ -78,7 +78,7 @@ export function stepsOf({ got_at, done_at, failed }: Trip, now = Date.now(), hal
 /** 说出去的还撤不撤得回：排着的、等人点的、没送到的撤得回；正在送的、插进去了的、它看到了的撤不回 */
 export const recallable = ({ held, got_at }: Trip): boolean => got_at === undefined && ['round', 'click', 'lost', 'no'].includes(held ?? '');
 
-/** 一句话能办的：back 撤回，again 再送一次，how 看它怎么做的（右边翻到那一轮），see 到它的会话页去，quit 不等他去那台点「允许」了 */
+/** 一句话能办的：back 撤回，again 再送一次，how 看它怎么做的（右边翻到那一轮），see 在右边打开它的会话，quit 不等他去那台点「允许」了 */
 export type Act = 'back' | 'again' | 'how' | 'see' | 'quit';
 export interface Way { readonly steps?: readonly Step[]; readonly text?: string; readonly acts: readonly Act[] }
 /** 隔了这么久还没送到的，不再自己送（服务端也这么判）；排着的那一句，它停下这么久还没进去，才说它卡住了：清单报得慢，刚停的那一下不算 */
@@ -93,7 +93,7 @@ export function wayOf({ at, trip = {} }: Pick<Said, 'at' | 'trip'>, it: Pick<Mem
   if (code !== undefined) return { text: `头一次从这个浏览器对它说话，要你到那台电脑上点一下：那边弹出了一个框，${code ? `短码是「${code}」就点「允许」` : '点「允许」'}，这里自己接着送。`, acts: ['quit'] };
   if (held === 'sending') return { text: '正在送…', acts: [] };
   if (held === 'step') return { text: '插进去了：它在干活，做完手上这一步就看到。', acts: [] };
-  if (held === 'round') return it?.rests && now - Math.max(at, it.line.at ?? 0) > CALM ? { text: '它停下了，这句还没进去：到它的会话页看卡在哪。', acts: ['back', ...see] } : { text: '排着：它那边插不进话，手上这一轮完了就看到。', acts: ['back'] };
+  if (held === 'round') return it?.rests && now - Math.max(at, it.line.at ?? 0) > CALM ? { text: '它停下了，这句还没进去：打开它的会话看卡在哪。', acts: ['back', ...see] } : { text: '排着：它那边插不进话，手上这一轮完了就看到。', acts: ['back'] };
   if (held === 'click') return { text: '排着：要有人在那台的窗口里点一下收下，它才看到。', acts: ['back'] };
   if (held === 'no') return { text: whyNot(failed), acts: ['again', 'back'] };
   if (held === 'lost') {
@@ -103,7 +103,7 @@ export function wayOf({ at, trip = {} }: Pick<Said, 'at' | 'trip'>, it: Pick<Mem
     if (elsewhere) return { text: '还没送到。要在你说这句的那个浏览器里开着市场，才会自己再送；也可以在这里再送一次。', acts: ['again', 'back'] };
     return { text: stuck ? `还没送进去：${stuck.at}，${stuck.go}，这一句自己会进去。` : '还没送到：那台电脑没连上。连上以后，有一个市场的页面开着，就自己送进去，不用再说一遍。', acts: ['back'] };
   }
-  return failed === 'unseen' ? { text: '那边收下了，可它的记录里没有这一句：到它的会话页看一眼。', acts: see } : { steps: stepsOf(trip, now), acts: [] };
+  return failed === 'unseen' ? { text: '那边收下了，可它的记录里没有这一句：打开它的会话看一眼。', acts: see } : { steps: stepsOf(trip, now), acts: [] };
 }
 /** 「看它怎么做的」翻到哪。它看到这一句的那一刻起，就是那一轮；它说的，找得到回的是他哪一句，也从那一句看起，找不到的从它说的这一句往回看。
  *  在网络上交代的几件，还不知道落在哪一轮里：没有 */

@@ -1,6 +1,6 @@
 /**
  * 一个会话的窗口里「读」的那一半：它说过的话、正在做的步骤、排着的话、它写的「当前任务」，隔几秒自己往下走。
- * 「会话」页和聊天室右边那一栏是同一份：这里改了，两处跟着有。能不能说、停、换模型、开文件，用的那一页自己加（own）。
+ * 说话、停、换模型、开文件在 SessionPane.tsx，从 own 加进来。
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MutableRefObject, type RefObject } from 'react';
 import { Alert, Skeleton } from 'antd';
@@ -9,6 +9,7 @@ import TaskLines from './TaskLines';
 import { conversationDataSource, type ConversationDataSource, type SessionChannel } from '../cordis-shell/conversation-datasource';
 import type { ConversationOptions, MountedConversation } from '../cordis-shell/conversation-host';
 import { useConversation } from '../cordis-shell/use-conversation';
+import type { Spot } from '../cordis-shell/seat-conversation/sessions';
 import { onSent } from '../courier';
 import { sessionChannel } from '../node-session';
 import { newerIn, type Doing, type SessionEvent } from '../seat-session';
@@ -108,6 +109,22 @@ export function useSessionWindow({ row, me, asleep = false, on = true, told = 0,
     if (recent.current.at(-1)?.seq !== was || Date.now() - listedAt.current >= 5_000) { listedAt.current = Date.now(); acted.current(); }
   }, 2_000, conversation !== null && on);
   return { box, conversation, problem, opened, task, slow, latest, readAt, saidAt, channel };
+}
+
+/** 翻到那一轮。去过一回就不再动：他翻到别处去了，不把他拉回来。回的是这会儿写着哪一句 */
+export function useSeek({ conversation, opened }: SessionWindow, seek?: { readonly spot: Spot }): string {
+  const [note, setNote] = useState(''), went = useRef<typeof seek>();
+  useEffect(() => {
+    if (!seek || went.current === seek || !conversation || !opened) return;
+    const gone = new AbortController(), slow = setTimeout(() => setNote('正在往前翻，找那一轮…'), 500);
+    void conversation.reveal(seek.spot, gone.signal).then((found) => {
+      if (gone.signal.aborted) return;
+      clearTimeout(slow); went.current = seek;
+      setNote(found ? '' : '这里没翻到那一轮，再往前翻就有。');
+    });
+    return () => { gone.abort(); clearTimeout(slow); };
+  }, [seek, conversation, opened]);
+  return note;
 }
 
 /** 窗口的身子。onPut：「当前任务」上的「改」把话放进输入框；只能看的没有 */

@@ -537,6 +537,12 @@ export class RoomService extends Service {
     return taken(got.recalled === true);
   }
 
+  /** 从房间外面（它的会话窗口里）撤回来了一句：是在哪间房里说的，那里也收掉，不留着等到写成「没送到」。said 是它送进那个会话时的编号 */
+  takenBack(person: string, home: string, session: string, said: string): void {
+    const all = db.prepare("SELECT node, team, id FROM room_says WHERE kind = 'page' AND by_id = ? AND home = ? AND session = ? AND got_at IS NULL AND gone_at IS NULL").all(person, home, session) as unknown as (RoomKey & { id: string })[];
+    for (const r of all) if (this.names(r.id).includes(said)) this.set(r, r.id, { gone_at: Date.now(), held: '' }, 'got_at IS NULL AND gone_at IS NULL');
+  }
+
   /** 他要停这个会话手上的一轮：那以前没送到的，不再自己送。有哪间房看着它的，先看一眼它的记录走到哪了（glance），停的就是那一刻开着的一轮。
    *  回来的这个，那台说真停了再叫：房里还等着那一轮的，写成没做完（room-rounds.ts 的 halts），不等他回到房间才读 */
   async stopped(person: string, home: string, session: string, glance: () => Promise<UserResult<JsonObject>>): Promise<() => void> {

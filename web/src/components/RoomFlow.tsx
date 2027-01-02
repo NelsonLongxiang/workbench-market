@@ -3,7 +3,6 @@
  * 人打的字照原样摆；智能体写的按它的写法排版，只当文字显示，里面的链接和按钮都不算数。
  */
 import { memo, useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
 import { Button } from 'antd';
 import { CheckOutlined, CloseOutlined, CommentOutlined, DesktopOutlined, EyeOutlined, UndoOutlined } from '@ant-design/icons';
 import { matterOf, mattersIn, type Reply } from '../../../server/src/closing-words';
@@ -18,10 +17,10 @@ import { HarnessLabel } from './SessionOrigin';
 import Sign from './Sign';
 import { Matters } from './TodoList';
 
-/** 一句话旁边能点的几样。by：点了以后办到哪，写在那个按钮旁边；it：名单上的那一位此刻怎样；onHow：右边翻到谁的哪一轮 */
+/** 一句话旁边能点的几样。by：点了以后办到哪，写在那个按钮旁边；it：名单上的那一位此刻怎样；onHow：右边翻到谁的哪一轮；onSee：右边打开谁的会话 */
 export interface Acts {
   readonly me: string; readonly chief: string; readonly now: number; readonly says: readonly Said[]; readonly by: ByHand; readonly it: (id: string) => Member | undefined;
-  readonly onLook: (id: string) => void; readonly onHow: (who: string, spot: Spot) => void; readonly onAct: (at: string, act: Act, said: Said) => void;
+  readonly onLook: (id: string) => void; readonly onHow: (who: string, spot: Spot) => void; readonly onSee: (who: string) => void; readonly onAct: (at: string, act: Act, said: Said) => void;
   readonly onSettle: (said: Said, picked: readonly Reply[]) => void; readonly onUndo: (at: string, answer: Answer) => void; readonly onType: (said: Said) => void;
 }
 
@@ -57,17 +56,16 @@ export function SaidRow({ said, acts }: { said: Said; acts: Acts }) {
   </article>;
 }
 
-const BUTTONS: Record<Exclude<Act, 'see'>, { readonly icon?: ReactNode; readonly text: string }> = {
-  back: { icon: <UndoOutlined />, text: '撤回' }, again: { text: '再送一次' }, quit: { text: '不等了' }, how: { icon: <EyeOutlined />, text: '看它怎么做的' },
+const BUTTONS: Record<Act, { readonly icon?: ReactNode; readonly text: string }> = {
+  back: { icon: <UndoOutlined />, text: '撤回' }, again: { text: '再送一次' }, quit: { text: '不等了' }, how: { icon: <EyeOutlined />, text: '看它怎么做的' }, see: { icon: <EyeOutlined />, text: '打开它的会话' },
 };
 /** 说给它的这一句走到哪了：已收到、在工作、回执；还没进去的写为什么、接下来会怎样 */
-export function TripLine({ said, acts: { now, by, says, it, onAct, onHow } }: { said: Said; acts: Acts }) {
+export function TripLine({ said, acts: { now, by, says, it, onAct, onHow, onSee } }: { said: Said; acts: Acts }) {
   const told = says.some((s) => s.receipt && s.re === said.id && spotOf(s, says)), member = it(said.to!.id), { steps, text, acts } = wayOf(said, member, now, whyNot, told), at = `${said.id} trip`;
   return <div className="wm-rm-trip" data-held={steps ? undefined : said.trip!.held} data-testid="room-trip">
     {text && <span>{text}</span>}
     {steps?.map((s) => <span key={s.key} data-on={s.on}><i aria-hidden="true">{s.on === 'done' && <CheckOutlined />}{s.on === 'bad' && <CloseOutlined />}</i>{s.text}</span>)}
-    {acts.map((act) => (act === 'see' ? member?.home && <Link key={act} to={member.home.to}><Button size="small">到它的会话页去</Button></Link>
-      : <Button key={act} size="small" icon={BUTTONS[act].icon} disabled={act !== 'quit' && act !== 'how' && by.busy} onClick={() => (act === 'how' ? onHow(said.to!.id, spotOf(said, says)!) : onAct(at, act, said))} data-testid={`room-do-${act}`}>{BUTTONS[act].text}</Button>))}
+    {acts.map((act) => <Button key={act} size="small" icon={BUTTONS[act].icon} disabled={(act === 'back' || act === 'again') && by.busy} onClick={() => (act === 'how' ? onHow(said.to!.id, spotOf(said, says)!) : act === 'see' ? onSee(said.to!.id) : onAct(at, act, said))} data-testid={`room-do-${act}`}>{BUTTONS[act].text}</Button>)}
     <Doing by={by} at={at}>正在办…</Doing>
   </div>;
 }

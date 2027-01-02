@@ -14,6 +14,7 @@ import { saidOf } from '../web/src/room-says.ts';
 import { aboutIn, answered, atFirst, entriesOf, firstTo, headOf, insteads, isLink, leadOf, quoteHead, recallable, roomSign, shortNames, spanText, spotOf, stepsOf, takesBack, undelivered, waitsOf, wayOf, whoText } from '../web/src/room-view.ts';
 import { deliverSaid, getRooms, getSays, sayAgain, sayIn, takeBack, whyNot } from '../web/src/rooms-api.ts';
 import { RoomsStore, roomId, strayOf } from '../web/src/rooms-store.ts';
+import { allRows } from '../web/src/sessions-view.ts';
 import { replyText } from '../web/src/todo-view.ts';
 
 const checks = [], test = (name, run) => checks.push([name, run]);
@@ -199,7 +200,7 @@ test('名单上的一位：对到会话清单上的那一行，说得进去的�
   assert.deepEqual(at(listed(), undefined, undefined, false).slice(5), ['正在看', '正在看它在哪台上。']);
   assert.deepEqual(at(listed(), undefined, undefined).slice(3), [false, false, '没找到', '哪台的清单上都没有它，先说不了。']);
 });
-test('停在半路的：弹着题、等他批的写「停着等你答」，到它的会话页去；别的写为什么；那台好几分钟没报过的不说停在哪', () => {
+test('停在半路的：弹着题、等他批的写「停着等你答」，打开它的会话去答；别的写为什么；那台好几分钟没报过的不说停在哪', () => {
   const at = (more) => memberOf(listed(), row(more), PEER, true, NOW);
   assert.deepEqual(at({ state: 'stopped', why: 'choice', permits: [{ key: 'k', at: NOW, tool: 'Bash' }] }).halt, { text: '停着等你答', box: true });
   assert.match(at({ state: 'stopped', why: 'limit' }).halt.text, /^停在半路/);
@@ -252,13 +253,20 @@ function world(over = {}) {
   const how = async (kind, ...args) => { w.log.push([kind, ...args]); const x = w[kind]; return typeof x === 'function' ? x(...args) : x; };
   const ok = (data) => ({ ok: true, data }), refuse = { ok: false, text: '合成的不行', unavailable: false };
   w.store = new RoomsStore({
-    me: async () => w.me, nodes: async () => (w.nodes ? ok(w.nodes) : refuse), sessions: async (id) => { const s = w.sessions[id], rows = typeof s === 'function' ? await s() : s; return rows ? ok({ sessions: rows }) : refuse; }, rooms: async (id) => (typeof w.lists[id] === 'function' ? w.lists[id]() : w.lists[id] ? ok(w.lists[id]) : refuse),
+    me: async () => w.me, rooms: async (id) => (typeof w.lists[id] === 'function' ? w.lists[id]() : w.lists[id] ? ok(w.lists[id]) : refuse),
     says: async (_key, ask) => { w.log.push(['says', ask]); const p = w.pages.length > 1 ? w.pages.shift() : w.pages[0]; return typeof p === 'function' ? p(ask) : p.ok === false ? p : ok(p); },
     say: (key, words, hand, _signal, waits, last) => how('say', words, { key, hand, waits, last }), again: (key, id, hand) => how('again', id, { key, hand }), recall: (key, id, hand) => how('recall', id, { key, hand }),
     id: () => `id-${++n}`, live: () => w.lives,
   });
   w.store.onTold((text) => w.told.push(text));
-  w.open = async () => { w.store.enter(); await w.store.readAll(live()); w.store.pick(ID); await w.store.follow(live()); await settle(); return w; };
+  /** 会话清单又读到一回：和「会话」页同一份，读到了就交过来。sessions 里没有的那台，还没读到 */
+  w.urged = [];
+  w.hear = async (more = {}) => {
+    const lists = w.nodes && w.nodes.map((node) => ({ node, sessions: w.sessions[node.id] ?? null, asked: Date.now() }));
+    w.store.hear({ lists, rows: allRows(lists ?? []), known: true, again: (id) => { w.urged.push(id); }, ...more }); await settle();
+  };
+  w.readAll = async () => { await w.hear(); await w.store.readAll(live()); await settle(); };
+  w.open = async () => { w.store.enter(); await w.readAll(); w.store.pick(ID); await w.store.follow(live()); await settle(); return w; };
   w.room = () => w.store.get().rooms.find((r) => r.id === ID);
   w.sent = () => w.log.filter(([k]) => k === 'say').map(([, words]) => words);
   w.read = () => w.log.filter(([k]) => k === 'says').map(([, ask]) => ask);
@@ -273,7 +281,7 @@ timed('读：名单、清单、说过的话各自到了就摆；没变的照旧�
   await pass(6_000); await w.store.follow(live()); await settle();
   assert.deepEqual([w.store.get() === now, drawn, w.read()], [true, 0, [{ since: undefined }, { since: 3 }]], '只问那以后变过的');
   w.lists.peer_a = { rooms: [{ ...w.lists.peer_a.rooms[0], team: 'night', last: page('z', MIN, '刚说的') }, w.lists.peer_a.rooms[0]] };
-  await w.store.readAll(live()); await settle();
+  await w.readAll();
   assert.deepEqual(w.store.get().rooms.map((r) => r.id), [ID, 'peer_a:night'], '新来的接在后面，看着的那一行不跑');
   w.store.enter();
   assert.deepEqual(w.store.get().rooms.map((r) => r.id), ['peer_a:night', ID], '离开再进来，重排一遍');
@@ -284,28 +292,24 @@ timed('换去看别的房：刚才在那一间读到的「等你定」照旧算�
   assert.deepEqual(mine(), [[], undefined]);
   await pass(6_000); await w.store.follow(live()); await settle(); w.store.pick(roomId({ ...KEY, team: 'night' }));
   assert.deepEqual(mine(), [['end:s1:1'], LOCK]);
-  await pass(SECOND); w.lists.peer_a = { rooms: [{ ...one, last: page('z', MIN, '换') }, night] }; await w.store.readAll(live()); await settle();
+  await pass(SECOND); w.lists.peer_a = { rooms: [{ ...one, last: page('z', MIN, '换') }, night] }; await w.readAll();
   assert.deepEqual(mine(), [[], '换']);
 });
 timed('读：哪台慢，等两秒半就先摆别的；给不出名单的、读不到的写明哪台为什么；这一回没读成，留着上回读到的几间', async () => {
   const slow = { ...PEER, id: 'peer_b', address: '198.51.100.7:13080', url: 'http://198.51.100.7:13080/' }, w = world({ nodes: [PEER, slow], lists: { ...world().lists, peer_b: () => new Promise(() => {}) } });
-  w.store.enter(); void w.store.readAll(live()); await settle();
+  w.store.enter(); void w.readAll(); await settle();
   assert.equal(w.store.get().rooms, null);
   await pass(3_000);
   assert.deepEqual([w.store.get().rooms.length, w.store.get().canvases.length], [1, 2]);
-  w.lists.peer_b = { rooms: [], old: true }; await w.store.readAll(live()); await settle();
+  w.lists.peer_b = { rooms: [], old: true }; await w.readAll();
   assert.match(w.store.get().silent[0].text, /^那台的版本还给不出队的名单/);
-  w.lists.peer_a = undefined; await w.store.readAll(live()); await settle();
+  const lists = w.lists.peer_a; w.lists.peer_a = undefined; await w.readAll();
   assert.deepEqual([w.store.get().rooms.length, w.store.get().silent.map((s) => s.text).includes('合成的不行')], [1, true]);
-  w.nodes = null; await w.store.readAll(live()); await settle();
+  await w.hear({ problem: '合成的不行' });
   assert.deepEqual([w.store.get().problem, w.store.get().rooms.length], ['合成的不行', 1]);
-});
-timed('读：两回会话清单都在路上，先问的那一回到得晚：旧的不盖掉新的', async () => {
-  const w = await world().open(), gates = [], busy = () => w.room().members[0].busy;
-  w.sessions.peer_a = () => new Promise((go) => { gates.push(go); });
-  const first = w.store.readAll(live()); await pass(SECOND); const second = w.store.readAll(live()); await settle();
-  gates[1]([row({ state: 'working' })]); await second; await settle(); assert.equal(busy(), true);
-  gates[0]([row()]); await first; await settle(); assert.equal(busy(), true);
+  const { nodes } = w; w.nodes = null; await w.hear({ known: false }); assert.equal(w.store.get().rooms.length, 1, '换一页再回来，还没问清是谁：照旧摆上一回的');
+  await w.hear({ problem: '只给市场属主看。', gone: true }); assert.deepEqual([w.store.get().rooms, w.store.get().problem], [[], '只给市场属主看。'], '不让看了的，一间都不留');
+  w.nodes = nodes; w.lists.peer_a = lists; const back = w.hear(); assert.equal(w.store.get().rooms.length, 0, '又让看了：从头读，不摆以前手上的'); await back; assert.equal(w.store.get().rooms.length, 1);
 });
 timed('读：那边换过一份记录（回数倒退），手上的都不算，从头再读；收走了的去掉；往前翻的不盖掉新的', async () => {
   const w = await world({ pages: [{ rev: 9, says: [page('a', 0, '旧的'), page('b', 1, '要收走的')], asks: [], more: NOW }, { rev: 10, says: [{ id: 'b', gone: true }], asks: [] }, { rev: 10, says: [page('a', 0, '往前翻到的旧样子'), page('o', -50, '更早的')], asks: [] }, { rev: 2, says: [], asks: [] }, { rev: 2, says: [page('n', 5, '新的一份')], asks: [] }] }).open();
@@ -358,23 +362,30 @@ timed('说完还停在这一位；没送过去的那几个字放回来时，他�
   assert.deepEqual([now().words, now().to, now().about, strayOf(now())], ['先别动那一批\n再数一遍', C.id, undefined, B.id], '框里还有写给别人的，照旧写明');
 });
 timed('各台的清单到齐了，才说得准先看着哪一位；哪台太慢，两秒半以后不再等它', async () => {
-  let go; const w = world({ sessions: { peer_a: () => new Promise((yes) => { go = yes; }) } }), done = () => [w.store.get().rooms !== null, w.store.get().settled];
-  w.store.enter(); void w.store.readAll(live()); await settle(); assert.deepEqual(done(), [true, false]);
-  go([row()]); await settle(); assert.deepEqual(done(), [true, true]);
-  const slow = world({ sessions: { peer_a: () => new Promise(() => {}) } }); slow.store.enter(); void slow.store.readAll(live()); await pass(3_000);
+  const w = world({ sessions: {} }), done = () => [w.store.get().rooms !== null, w.store.get().settled];
+  w.store.enter(); await w.readAll(); assert.deepEqual([done(), w.room().members[0].no], [[true, false], '正在看它在哪台上。']);
+  w.sessions.peer_a = [row()]; await w.hear(); assert.deepEqual([done(), w.room().members[0].can], [[true, true], true]);
+  const slow = world({ sessions: {} }); slow.store.enter(); await slow.readAll(); await pass(3_000);
   assert.equal(slow.store.get().settled, true);
 });
-timed('右边那一栏照清单上的那一行读：清单每读一遍就交给它新的，几时读的也算，房间不跟着重画；没再读的，照旧是原来那一个；刚读过的不再读', async () => {
-  const other = world(); other.sessions.peer_a.push(row({ id: 's5', name: '夜班' })); other.lists.peer_a.rooms.push({ ...other.lists.peer_a.rooms[0], team: 'night', members: [listed({ id: 'dsh/00000075', name: '夜班', session: 's5' })] }); await other.open();
-  assert.deepEqual([other.store.seat({ node: 'peer_a', session: 's1' })?.id, other.store.get().rooms.find((r) => r.id === 'peer_a:night').members[0].home?.session, other.store.seat({ node: 'peer_a', session: 's5' })], ['s1', 's5', undefined], '没开着的那间，不替它记');
-  const w = await world().open(), { home } = w.room().members[0], seat = () => w.store.seat(home), first = seat(), room = w.room(); let rung = 0, reads = 0; w.store.subscribe(() => { rung++; });
-  assert.deepEqual([first.id, first.name, w.store.seat(undefined), w.store.seat({ ...home, session: '没有' })], ['s1', '点检-三号线', undefined, undefined]);
-  w.sessions.peer_a = () => { reads++; return [row({ files: 1 })]; };
-  await w.store.peek('peer_a'); assert.deepEqual([reads, seat() === first], [0, true], '刚读过');
-  await pass(4_000); await w.store.peek('peer_a'); await settle();
-  assert.deepEqual([reads, seat() === first, seat().files, w.room() === room, rung], [1, false, 1, true, 1]);
-  const now = seat(); w.store.sent('peer_a', 'overhaul'); await w.store.follow(live()); await settle(); assert.deepEqual([reads, seat() === now], [1, true], '只读了说过的话');
-  await pass(4_000); await w.store.peek('peer_a'); await settle(); assert.deepEqual([reads, seat().asked - now.asked, w.room() === room], [2, 4_000, true]);
+timed('会话清单和「会话」页是同一份：交过来新的，名单上马上是新的；没变的不叫页面重画；头一次见到的那台，房间马上去读', async () => {
+  const w = world(); w.store.enter(); await w.store.readAll(live()); assert.equal(w.store.get().rooms, null, '还不知道有哪几台');
+  await w.hear(); assert.deepEqual(w.store.get().rooms.map((r) => r.id), [ID]);
+  w.store.pick(ID); let rung = 0; w.store.subscribe(() => { rung++; }); const room = w.room();
+  await pass(SECOND); await w.hear(); assert.deepEqual([rung, w.room() === room], [0, true]);
+  w.sessions.peer_a = [row({ state: 'working' })]; await w.hear(); assert.deepEqual([rung, w.room().members[0].busy], [1, true]);
+});
+timed('右边打开的是选中那一位的会话；哪个会话是这间房里谁的，也认得出', async () => {
+  const w = await three().open(), { node, session } = w.room().members[0].home;
+  assert.equal(w.store.seat(), '', '还没点过谁');
+  w.store.aim(ID, A.id); assert.deepEqual([w.store.seat(), w.store.whoIs(node, session), w.store.whoIs(node, '没有'), w.store.whoIs('peer_b', session)], [`${node} ${session}`, A.id, undefined, undefined]);
+  w.store.aim(ID, B.id); assert.equal(w.store.seat(), '', '它还没报上来自己是哪个会话');
+});
+timed('房里有人在做的，那几位在的那台清单看得勤一点；刚读过、刚催过的不再催；都歇着的不催', async () => {
+  const w = await world().open(); await pass(MIN); w.store.homes(); assert.deepEqual(w.urged, []);
+  w.sessions.peer_a = [row({ state: 'working' })]; await w.hear(); w.store.homes(); assert.deepEqual(w.urged, [], '刚读过');
+  await pass(11_000); w.store.homes(); w.store.homes(); assert.deepEqual(w.urged, ['peer_a']);
+  await pass(11_000); w.store.homes(); assert.deepEqual(w.urged, ['peer_a', 'peer_a']);
 });
 timed('名字只留看得出是谁的那一截：名单、说过的话、最近一句都一个叫法，全名带着；已经离开的照那时候记的', async () => {
   const long = (who, name) => ({ ...who, name }), gone = { kind: 'agent', id: 'dsh/00000079', name: '三组--旧岗位', harness: 'dsh' }, [a, b] = ['三组--点检', '三组--盘点'];

@@ -9,7 +9,7 @@ import { fromWeb, isClosed, muteText, needsOf, sessionParams, unheard, type Node
 
 /** 没对上清单的：签上写什么、为什么说不了 */
 const blank = ({ name, harness }: Listed, sign: string): Line => ({ name, harness, where: '', place: '', watched: false, part: 'idle', state: 'idle', sign, tone: 'plain', words: '', rest: '', count: '', offers: false });
-/** 停在半路：弹着题、等他批的，到它的会话页去答；别的写为什么 */
+/** 停在半路：弹着题、等他批的，打开它的会话去答；别的写为什么 */
 function haltOf(row: Row, line: Line, now: number): Halt | undefined {
   if (needsOf(row, now).some((need) => need.stops)) return { text: '停着等你答', box: true };
   return row.state === 'stopped' ? { text: ['停在半路', line.words.split(' · ')[0]].filter(Boolean).join('：') } : undefined;

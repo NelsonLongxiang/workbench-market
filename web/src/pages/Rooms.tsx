@@ -1,7 +1,7 @@
 /**
  * 「聊天室」（/rooms，菜单只给市场属主）：一间房就是 A2A-NET 上的一个队，名单只有网络那一份。
  * 左边是房间和房里的人，中间是这间房里说过的话，右边是选中那一位的真实会话（components/RoomSession.tsx）。选中的只有一个：左边点的、中间「说给」的、右边看的，是同一位。
- * 话都从中间那一个框说。送到、在工作、回执照网络和会话说的摆；要人定的，写明等的是哪一位；还说不了话的，写明为什么、几时就好。怎么算在 web/src/room-view.ts，从哪读、送到哪在 web/src/rooms-store.ts。
+ * 两个框：中间的对房里说，说给谁点上面一位；右边的直接跟选中那一位说，和「会话」页一样能停、能撤回、能答它的选择题、能换模型。两边没发完的字各存各的。送到、在工作、回执照网络和会话说的摆；要人定的，写明等的是哪一位；还说不了话的，写明为什么、几时就好。怎么算在 web/src/room-view.ts，从哪读、送到哪在 web/src/rooms-store.ts。
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MutableRefObject, type ReactNode, type RefObject } from 'react';
 import { Alert, App, Button, Input, Segmented } from 'antd';
@@ -12,7 +12,7 @@ import WmPage from '../components/WmPage';
 import Sign from '../components/Sign';
 import { Doing, useByHand, type ByHand } from '../components/ByHand';
 import { Aside, Face, Mark, SaidRow, type Acts } from '../components/RoomFlow';
-import RoomSession, { type Seek } from '../components/RoomSession';
+import RoomSession, { RoomDesk, RoomFile, type Seek } from '../components/RoomSession';
 import type { Spot } from '../cordis-shell/seat-conversation/sessions';
 import { stayPut } from '../cordis-shell/seat-conversation/stay-put';
 import { aboutIn, atFirst, entriesOf, firstTo, headOf, insteads, isLink, leadOf, quoteHead, roomSign, waitsOf, whoText, type Entry, type Member, type Room, type Said } from '../room-view';
@@ -20,7 +20,7 @@ import { pageShown } from '../page-stalls';
 import { strayOf, type RoomsNow, type RoomsStore } from '../rooms-store';
 import { byHand } from '../seat-session';
 import { addPhrase, clockOf, PHRASES } from '../sessions-view';
-import { useDraft, usePicked, useRooms } from '../use-rooms';
+import { useDraft, usePicked, useRooms, useRoomStore } from '../use-rooms';
 
 /** 先摆最近这么多段，往上翻一回再摆这么多 */
 const FIRST = 40, MORE = 60;
@@ -59,9 +59,15 @@ function useSide(before: () => void) {
   };
 }
 
+/** 右边那一栏手上的包在最外面：它读到新的，只有右边跟着重画 */
 export default function Rooms() {
+  const store = useRoomStore(), see = useRef<(who: string) => void>(() => {}), page = useMemo(() => <Page store={store} toSee={see} />, [store]);
+  return <RoomDesk store={store} onSee={(who) => see.current(who)}>{page}</RoomDesk>;
+}
+
+function Page({ store, toSee }: { store: RoomsStore; toSee: MutableRefObject<(who: string) => void> }) {
   const [params, setParams] = useSearchParams(), { message } = App.useApp();
-  const { store, now: { me, rooms, problem, silent, canvases, settled } } = useRooms(({ rooms: all }) => (all?.find((r) => r.id === params.get('room')) ?? all?.find((r) => !isLink(r)))?.id ?? '');
+  const { me, rooms, problem, silent, canvases, settled } = useRooms(store, ({ rooms: all }) => (all?.find((r) => r.id === params.get('room')) ?? all?.find((r) => !isLink(r)))?.id ?? '');
   const mine = me?.id ?? '', main = rooms?.filter((r) => !isLink(r)) ?? [], links = rooms?.filter(isLink) ?? [], room = rooms?.find((r) => r.id === params.get('room')) ?? main[0];
   const hold = useRef<() => void>(() => {}), sideHold = useRef<() => void>(() => {}), before = () => { hold.current(); sideHold.current(); }, side = useSide(before), { roomy, shown } = side, keep = useSyncExternalStore(store.subscribe, () => store.drafted);
   useEffect(() => store.onTold((text) => void message.warning(text, 8)), [store, message]);
@@ -76,6 +82,7 @@ export default function Rooms() {
   const go = (id: string, who?: string) => setParams({ room: id, ...(who ? { with: who } : {}) }, { replace: true });
   const enter = (id: string, at?: string) => { setLook(at ? { id: at, at: Date.now() } : undefined); setSeek(undefined); if (!roomy) side.turn(false); go(id, store.draft(id).to); };
   const choose = (who: string) => { store.aim(room!.id, who); go(room!.id, who); }, see = (who: string) => { choose(who); side.turn(true); };
+  toSee.current = see;
   /** 开着的这一间，房间上面自己写着；页头只写别的几间 */
   const waits = [...main, ...links].filter((r) => r !== room).flatMap((r) => { const w = waitsOf(r, mine); return w ? [{ ...w, room: r }] : []; });
   const row = (r: Room) => <RoomRow key={r.id} room={r} me={mine} picked={r === room} onPick={() => enter(r.id)} />;
@@ -94,9 +101,10 @@ export default function Rooms() {
           {rooms && silent.map((s) => <p key={s.where} className="wm-ss-quiet" data-testid="rooms-silent">{s.where}：{s.text}</p>)}
         </div>
       </section>
-      {room ? <RoomBox key={room.id} room={room} me={mine} store={store} look={look} hold={hold} tabs={tabs} member={member} onLook={(id) => setLook({ id, at: Date.now() })} onPick={choose} onHow={(who, spot) => { see(who); setSeek({ who, spot }); }} onShow={roomy && !shown ? () => side.turn(true) : undefined} />
+      {room ? <RoomBox key={room.id} room={room} me={mine} store={store} look={look} hold={hold} tabs={tabs} member={member} onLook={(id) => setLook({ id, at: Date.now() })} onPick={choose} onSee={see} onHow={(who, spot) => { see(who); setSeek({ who, spot }); }} onShow={roomy && !shown ? () => side.turn(true) : undefined} />
         : <section className="wm-box wm-rm-room" data-testid="rooms-none">{rooms ? <How canvases={canvases} links={links.length} /> : <p className="wm-ss-pad" role="status">正在读房间…</p>}</section>}
-      {room && <RoomSession member={member} me={mine} store={store} on={shown} told={(member && room.says?.filter((s) => s.to?.id === member.who.id && s.by.kind === 'person').at(-1)?.at) ?? 0} seek={seek} tabs={tabs} hold={sideHold} before={before} onWide={side.wide} onShut={() => side.turn(false)} />}
+      {room && <RoomSession member={member} on={shown} told={(member && room.says?.filter((s) => s.to?.id === member.who.id && s.by.kind === 'person').at(-1)?.at) ?? 0} seek={seek} tabs={tabs} hold={sideHold} before={before} onWide={side.wide} onShut={() => side.turn(false)} />}
+      {room && <RoomFile />}
     </div>}
   </WmPage>;
 }
@@ -175,10 +183,10 @@ function useMinute(): number {
   return Math.max(now, Date.now());
 }
 /** 一句话旁边的几个按钮点了办什么。back：撤回来的话放回哪个框；type：要他自己打字的，回的是哪一句 */
-function useActs(room: Room, me: string, store: RoomsStore, by: ByHand, { back, type, onLook, onHow }: { back: (words: string, to: { to?: string; about?: string | null }) => void; type: (said: Said) => void; onLook: (id: string) => void; onHow: (who: string, spot: Spot) => void }): Acts {
+function useActs(room: Room, me: string, store: RoomsStore, by: ByHand, { back, type, onLook, onHow, onSee }: { back: (words: string, to: { to?: string; about?: string | null }) => void; type: (said: Said) => void; onLook: (id: string) => void; onHow: (who: string, spot: Spot) => void; onSee: (who: string) => void }): Acts {
   const now = useMinute();
   return {
-    me, chief: room.chief.id, now, says: room.says ?? [], by, it: (id) => room.members.find((m) => m.who.id === id), onLook, onHow, onType: type,
+    me, chief: room.chief.id, now, says: room.says ?? [], by, it: (id) => room.members.find((m) => m.who.id === id), onLook, onHow, onSee, onType: type,
     onSettle: (said, picked) => store.settle(room.id, said, picked, byHand(true)),
     onUndo: (at, answer) => { if (answer.soon) void store.undo(room.id, answer, {}); else void by.run(at, (hand) => store.undo(room.id, answer, hand)); },
     onAct: (at, act, said) => {
@@ -190,10 +198,10 @@ function useActs(room: Room, me: string, store: RoomsStore, by: ByHand, { back, 
 }
 
 /** onPick：换成看着、说给哪一位；onShow：右边那一栏收着，点了打开 */
-function RoomBox({ room, me, store, look, hold, tabs, member, onLook, onPick, onHow, onShow }: { room: Room; me: string; store: RoomsStore; look?: Look; hold: MutableRefObject<() => void>; tabs?: ReactNode; member?: Member; onLook: (id: string) => void; onPick: (id: string) => void; onHow: (who: string, spot: Spot) => void; onShow?: () => void }) {
+function RoomBox({ room, me, store, look, hold, tabs, member, onLook, onPick, onHow, onSee, onShow }: { room: Room; me: string; store: RoomsStore; look?: Look; hold: MutableRefObject<() => void>; tabs?: ReactNode; member?: Member; onLook: (id: string) => void; onPick: (id: string) => void; onHow: (who: string, spot: Spot) => void; onSee: (who: string) => void; onShow?: () => void }) {
   const flow = useRef<HTMLDivElement>(null), box = useRef<TextAreaRef>(null), by = useByHand(), lead = leadOf(room.members), waits = waitsOf(room, me), { says } = room;
   const acts = useActs(room, me, store, by, {
-    onLook, onHow, back: (words, to) => store.giveBack(room.id, { ...to, words }),
+    onLook, onHow, onSee, back: (words, to) => store.giveBack(room.id, { ...to, words }),
     type: (said) => { if (said.by.kind === 'agent') onPick(said.by.id); store.write(room.id, { ...store.draft(room.id), about: said.id }); box.current?.focus(); },
   });
   const day = new Date(acts.now).toDateString(), entries = useMemo(() => entriesOf(says ?? [], Date.now(), room.loose), [says, room.loose, day]), [shown, setShown] = useState(FIRST), all = useRef(entries), low = useRef<number>();
@@ -254,7 +262,7 @@ function SayBox({ room, me, store, box, onPick }: { room: Room; me: string; stor
     {at && !to && <p className="wm-ss-quiet" data-testid="room-mute-one">「{at.who.name}」先说不了：{at.no}要说给别人，点上面一位。</p>}
     {stray && <p className="wm-state wm-rm-stray" data-tone="waiting" data-testid="room-for"><span>框里有写给「{stray.who.name}」的话{to && `，现在会发给「${to.who.name}」`}。</span><Button onClick={() => onPick(stray.who.id)} title={`换回「${stray.who.name}」`}>换回去</Button></p>}
     {draft.why && <Alert showIcon type="warning" message={draft.why} data-testid="room-why" />}
-    <Input.TextArea ref={box} value={draft.words} onChange={(e) => write({ words: e.target.value })} autoSize={{ minRows: 1, maxRows: 5 }} placeholder={to ? `对 ${to.who.name} 说` : '先点上面一位'} aria-label="说的话" data-testid="room-words" />
+    <Input.TextArea ref={box} value={draft.words} onChange={(e) => write({ words: e.target.value })} autoSize={{ minRows: 1, maxRows: 5 }} placeholder={to ? '对房里说' : '先点上面一位'} aria-label="说的话" data-testid="room-words" />
     <div className="wm-rm-go">
       <div className="wm-rm-ready">{(every || again ? ready : ready.slice(0, 2)).map((p) => <Button key={p.button} title={p.words} onClick={() => write({ words: addPhrase(draft.words, p.words, ready.map((r) => r.words)) })}>{p.button}</Button>)}
         {!again && <Button onClick={() => setEvery(!every)} data-testid="room-ready-more">{every ? '收起' : '更多'}</Button>}</div>

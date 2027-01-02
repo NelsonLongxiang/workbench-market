@@ -2393,15 +2393,25 @@ body .ant-table-wrapper .ant-table-row-expand-icon::after { inset-block: 4px; in
 .wm-rm-grid:not([data-side=says], [data-side=session]) .wm-rm-name > time { display: none; }
 /* 右边那一栏（components/RoomSession.tsx）：选中那一位的真实会话。边上那条能拖，所以它自己不裁，里面各自裁 */
 .wm-ss-two > .wm-rm-side { overflow: visible; }
-.wm-rm-side > .wm-ss-head { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 0 var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-3); border-radius: calc(var(--wm-radius-lg) - 1px) calc(var(--wm-radius-lg) - 1px) 0 0; }
-.wm-rm-side > .wm-ss-head :is(.wm-session-identity, .wm-ss-who) { display: contents; }
-.wm-rm-side > .wm-ss-head .wm-session-identity > :is(svg, img) { margin: 0; }
-.wm-rm-side > .wm-ss-head .wm-ss-title { grid-area: 1 / 2 / 2 / 4; }
-.wm-rm-side > .wm-ss-head .wm-ss-sign { grid-area: 2 / 2; }
-.wm-rm-side > .wm-ss-head .wm-session-origin { grid-area: 2 / 3 / 3 / 5; }
-.wm-rm-side > .wm-ss-head > .wm-ss-acts { grid-area: 1 / 4; min-height: 32px; }
-.wm-rm-side .wm-ss-acts .ant-btn { padding-inline: var(--wm-space-2); }
-.wm-rm-halt { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--wm-space-3); margin: 0; padding: var(--wm-space-1) var(--wm-space-3); border-bottom: 1px solid var(--wm-state); background: var(--wm-state-bg); color: var(--wm-state-ink); font-size: var(--wm-font-size-body-sm); }
+/* 标题栏窄：头一行名字、停下、更多、收起；第二行状态、在哪台、到会话页去。别的按钮都收在「更多」里 */
+.wm-ss-head.wm-ss-slim { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 0 var(--wm-space-2); padding: var(--wm-space-1) var(--wm-space-3); border-radius: calc(var(--wm-radius-lg) - 1px) calc(var(--wm-radius-lg) - 1px) 0 0; }
+.wm-ss-slim :is(.wm-session-identity, .wm-ss-who) { display: contents; }
+.wm-ss-slim .wm-session-identity > :is(svg, img) { margin: 0; }
+.wm-ss-slim :is(.wm-ss-title, .wm-ss-rename) { grid-area: 1 / 2 / 2 / 4; }
+.wm-ss-slim .wm-ss-sign { grid-area: 2 / 2; }
+.wm-ss-slim .wm-session-origin { grid-area: 2 / 3; overflow: hidden; }
+.wm-ss-slim .wm-session-origin .wm-harness { flex: none; }
+.wm-ss-slim .wm-session-origin .wm-ss-quiet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wm-ss-slim > .wm-ss-tools { grid-area: 1 / 4; }
+.wm-ss-slim > .wm-rm-door { grid-area: 2 / 4; justify-self: end; }
+.wm-ss-tools { display: flex; align-items: center; justify-content: flex-end; gap: var(--wm-space-1); min-height: 32px; }
+.wm-ss-tools .ant-btn { min-height: 32px; padding-inline: var(--wm-space-2); }
+.wm-ss-slim .wm-ss-wide { display: none; }
+/* 等他的有几件：自己占一行，收起、摊开都在这里 */
+.wm-ss-slim > :is(.wm-ss-n, .wm-ss-watch-line, .wm-ss-rename-note, .wm-ss-rename-err) { grid-row: auto; grid-column: 1 / -1; justify-self: start; }
+.wm-rm-door { display: inline-flex; align-items: center; gap: var(--wm-space-1); min-height: 32px; font-size: var(--wm-font-size-body-sm); white-space: nowrap; }
+.wm-ss-more { display: grid; gap: var(--wm-space-1); max-width: 240px; }
+.wm-ss-more .ant-btn { justify-content: flex-start; min-height: 32px; }
 /* 看过的几位叠在一处，露着的只有一个：藏着的照样有大小，换回来还停在原来看的地方 */
 .wm-rm-windows { position: relative; flex: 1; min-height: 0; overflow: hidden; border-radius: 0 0 calc(var(--wm-radius-lg) - 1px) calc(var(--wm-radius-lg) - 1px); }
 .wm-rm-window { position: absolute; inset: 0; display: flex; flex-direction: column; visibility: hidden; }
@@ -2417,9 +2427,26 @@ body .ant-table-wrapper .ant-table-row-expand-icon::after { inset-block: 4px; in
 .wm-rm-grid:is([data-side=says], [data-side=session]) { grid-template-columns: 264px minmax(0, 1fr); }
 .wm-rm-grid:is([data-side=says], [data-side=session]) > :is(.wm-rm-room, .wm-rm-side) { grid-area: 1 / 2; }
 .wm-rm-grid[data-side=says] > .wm-rm-side, .wm-rm-grid[data-side=session] > .wm-rm-room { visibility: hidden; }
-.wm-rm-side > .wm-ss-head > .ant-segmented { grid-area: 1 / 1 / 2 / 4; justify-self: start; max-width: 100%; }
-.wm-rm-side > .wm-ss-head:has(> .ant-segmented) { grid-template-rows: 36px auto; row-gap: 2px; padding-inline: var(--wm-space-4); }
+.wm-ss-slim > .ant-segmented { grid-area: 1 / 1 / 2 / 4; justify-self: start; max-width: 100%; }
+.wm-ss-slim:has(> .ant-segmented) { grid-template-rows: 36px auto; row-gap: 2px; padding-inline: var(--wm-space-4); }
 .wm-rm-grid:is([data-side=says], [data-side=session]) .wm-rm-head { min-height: 36px; }
-.wm-rm-side > .wm-ss-head:has(> .ant-segmented) .wm-session-identity { --wm-mark-size: 20px; }
-.wm-rm-side > .wm-ss-head:has(> .ant-segmented) .wm-session-identity > :is(svg, img) { grid-area: 2 / 1; }
-.wm-rm-side > .wm-ss-head:has(> .ant-segmented) .wm-ss-title { display: none; }
+.wm-ss-slim:has(> .ant-segmented) .wm-session-identity { --wm-mark-size: 20px; }
+.wm-ss-slim:has(> .ant-segmented) .wm-session-identity > :is(svg, img) { grid-area: 2 / 1; }
+.wm-ss-slim:has(> .ant-segmented) .wm-ss-title { display: none; }
+/* 会话里写着的文件，打开在左边：盖着房间清单和房里的话，它们还占着原来的地方，关了就在刚才看的那里。它的会话不挪、不变宽窄；三栏放不下的，文件和会话各一半 */
+.wm-rm-grid:has(> .wm-fp) > :is(:first-child, .wm-rm-room) { display: flex; visibility: hidden; }
+.wm-rm-grid:has(> .wm-fp) > :first-child { grid-area: 1 / 1; }
+.wm-rm-grid[data-side=open]:has(> .wm-fp) > .wm-rm-room { grid-area: 1 / 2; }
+.wm-rm-grid[data-side=open]:has(> .wm-fp) > .wm-rm-side { grid-area: 1 / 3; }
+.wm-rm-grid:has(> .wm-fp) > .wm-fp:not(.full) { grid-area: 1 / 1 / 2 / 3; }
+.wm-rm-grid[data-side=session]:has(> .wm-fp) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.wm-rm-grid[data-side=session]:has(> .wm-fp) > .wm-fp:not(.full) { grid-area: 1 / 1; }
+.wm-rm-grid > .wm-fp > .wm-fp-edge { display: none; }
+/* 在这里说的话去哪，写在框下面，一行 */
+.wm-ss-hint { flex: none; margin: 0; padding: 0 var(--wm-space-4); font-size: var(--wm-font-size-body-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 发话框旁边：现成的话只摆头两句，别的点「更多」 */
+.wm-rm-window .wm-ss-say { padding-inline: var(--wm-space-3); }
+.wm-rm-window .wm-ss-say > .wm-ss-say-more { display: inline-flex; }
+.wm-rm-window .wm-ss-say:not(.every) > :nth-child(n + 3):not(.wm-ss-say-more, .ant-segmented, .wm-ss-when) { display: none; }
+/* 它忙着，旁边还要摆「排在后面 / 现在插话」：只摆头一句，并成一行 */
+.wm-rm-window .wm-ss-say:not(.every):has(> .ant-segmented) > :nth-child(2):not(.wm-ss-say-more, .ant-segmented, .wm-ss-when) { display: none; }

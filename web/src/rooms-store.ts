@@ -1,25 +1,27 @@
 /**
  * 「聊天室」手上的东西放在一处：哪几间房、房里说过什么、正在送的、点了还没送出去的。换一页再回来还在，正在送的照样送完。
- * 从哪读、送到哪都经 Doors；不碰 React，scripts/rooms-unit.mjs 拿假的直接测。一句话到了哪一步由读回来的记录说，这里不先替它写；没读到的写没读到，不写成没有。
+ * 各台的会话清单和「会话」页读的是同一份（use-session-desk.tsx），读到了就交过来（hear），这里不另去读。别的从哪读、送到哪都经 Doors；不碰 React，scripts/rooms-unit.mjs 拿假的直接测。一句话到了哪一步由读回来的记录说，这里不先替它写；没读到的写没读到，不写成没有。
  */
 import type { Reply } from '../../server/src/closing-words.ts';
 import { quotedIn } from '../../server/src/closing-words.ts';
 import type { Waits } from './cordis-shell/conversation-datasource.ts';
-import type { getNodes, getSessions } from './node-session.ts';
 import { memberOf } from './room-members.ts';
 import { saidOf, whoOf, type Open, type Row } from './room-says.ts';
-import { shortNames, type Answer, type Member, type Person, type Room, type Said, type Who } from './room-view.ts';
+import { shortNames, type Answer, type Person, type Room, type Said, type Who } from './room-view.ts';
 import type { getRooms, getSays, Listed, RoomKey, RoomRow, sayAgain, sayIn, takeBack, Told } from './rooms-api.ts';
-import { allRows, inPlace, nextRead, placesOf, type NodeList, type NodeRow, type Row as SessionRow } from './sessions-view.ts';
+import { inPlace, nextRead, placesOf, type NodeList, type NodeRow, type Row as SessionRow } from './sessions-view.ts';
 import { replyText } from './todo-view.ts';
 
 /** 读写各走哪个门（use-rooms.ts 给真的）。me：登录着的是谁，没登录是 null；id：一句话的编号；live：登录的还是不是原来那一位 */
 export interface Doors {
-  readonly me: () => Promise<Person | null>; readonly nodes: typeof getNodes; readonly sessions: typeof getSessions; readonly rooms: typeof getRooms; readonly says: typeof getSays;
+  readonly me: () => Promise<Person | null>; readonly rooms: typeof getRooms; readonly says: typeof getSays;
   readonly say: typeof sayIn; readonly again: typeof sayAgain; readonly recall: typeof takeBack;
   readonly id: () => string; readonly live: () => boolean;
 }
 
+/** 各台的会话清单。lists：还没读到是 null；rows：清单上的一行行，等他的、停在哪都补上了；known：问清了是谁在看；problem：没读成，gone：不让看了；again：那一台马上再读一遍 */
+export interface Heard { readonly lists: readonly NodeList[] | null; readonly rows: readonly SessionRow[]; readonly known: boolean; readonly problem?: string; readonly gone?: boolean; readonly again: (node: string) => unknown }
+const SILENT: Heard = { lists: null, rows: [], known: false, again: () => {} };
 /** 一间房读来的。rows 照编号放，后读到的换掉先读到的；n：动过几回 */
 interface Book { rev: number; readonly rows: Map<string, Row>; asks: readonly Open[]; more?: number; ledger?: false; reading?: true; at: number; n: number }
 interface Roster { readonly rooms: readonly RoomRow[]; readonly old?: true; readonly problem?: string; readonly at: number }
@@ -48,10 +50,10 @@ const never = (): AbortSignal => new AbortController().signal;
 export class RoomsStore {
   private readonly doors: Doors;
   private me: Person | null = null;
-  private nodes: readonly NodeRow[] | null = null;
-  private problem: string | undefined;
-  private readonly lists = new Map<string, NodeList>();
+  private heard: Heard = SILENT;
   private readonly rosters = new Map<string, Roster>();
+  /** 头一次去读房间、还在路上的几台 */
+  private readonly fetching = new Set<string>();
   private readonly books = new Map<string, Book>();
   private readonly troubles = new Map<string, string>();
   /** 自己手上的几句：正在送的、点了还没送出去的（soon）。服务端的记录里有了，就照记录的 */
@@ -64,11 +66,9 @@ export class RoomsStore {
   private readonly drafts = new Map<string, Draft>();
   /** 摆好的一句句，没动过的不重算 */
   private readonly laid = new Map<string, { readonly stamp: string; readonly says: readonly Said[] }>();
-  /** 正开着的这一间，几位在会话清单上的那一行；seated：有哪一行变了 */
-  private readonly seats = new Map<string, SessionRow>();
-  private seated = false;
   private readonly going = new Map<string, Promise<void>>();
-  private readonly asked = new Map<string, number>();
+  /** 替正开着的这一间催过哪台再读，几时催的 */
+  private readonly urged = new Map<string, number>();
   private order: readonly string[] = [];
   private open = '';
   private due = 0;
@@ -89,26 +89,20 @@ export class RoomsStore {
 
   /** 进到这一页：次序重新排一遍，以后就不动了，正看着的那一行不跑 */
   enter(): () => void { this.order = []; this.late = false; const t = setTimeout(() => { this.late = true; this.draw(); }, PATIENCE); this.draw(); return () => clearTimeout(t); }
-  /** 各台的会话清单和房间，一台一台到了就摆 */
-  async readAll(signal: AbortSignal): Promise<void> {
-    const [me, nodes] = await Promise.all([this.doors.me(), this.doors.nodes(signal)]);
-    if (signal.aborted) return;
-    this.me = me; this.problem = nodes.ok ? undefined : nodes.text;
-    if (!nodes.ok) { if (nodes.unavailable) this.forget(); this.draw(); return; }
-    this.nodes = nodes.data;
-    const on = new Set(nodes.data.filter((n) => n.paired).map((n) => n.id));
-    for (const all of [this.lists, this.rosters]) for (const id of [...all.keys()]) if (!on.has(id)) all.delete(id);
+  /** 各台的会话清单读到了新的。头一次见到的那台，房间马上去读 */
+  hear(heard: Heard): void {
+    // 还没问清是谁在看的，照旧摆上一回读到的
+    this.heard = heard.known || heard.gone ? heard : { ...this.heard, again: heard.again };
+    if (heard.gone) this.forget();
+    const on = this.paired().map((n) => n.id);
+    if (this.heard.lists) for (const id of [...this.rosters.keys()]) if (!on.includes(id)) this.rosters.delete(id);
     this.draw();
-    await Promise.all([...on].flatMap((id) => [this.readList(id, signal), this.readRoster(id, signal)]));
+    for (const id of on) if (!this.rosters.has(id) && !this.fetching.has(id)) { this.fetching.add(id); void this.readRoster(id, never()).finally(() => this.fetching.delete(id)); }
   }
-  private async readList(id: string, signal: AbortSignal): Promise<void> {
-    const at = Date.now(), r = await this.doors.sessions(id, signal), node = this.nodes?.find((n) => n.id === id);
-    // 后问的先到了：先问的那一份旧了，不拿来盖掉
-    if (signal.aborted || !node || (this.asked.get(id) ?? 0) > at) return;
-    this.asked.set(id, at);
-    const was = this.lists.get(id);
-    this.lists.set(id, r.ok ? { node, asked: at, ...r.data } : { ...(was ?? { sessions: null }), node, problem: r.text });
-    this.draw();
+  private paired(): NodeRow[] { return (this.heard.lists ?? []).flatMap(({ node }) => (node.paired ? [node] : [])); }
+  /** 是谁在看，各台有哪几间房 */
+  async readAll(signal: AbortSignal): Promise<void> {
+    await Promise.all([this.doors.me().then((me) => { if (!signal.aborted) { this.me = me; this.draw(); } }), ...this.paired().map((n) => this.readRoster(n.id, signal))]);
   }
   private async readRoster(id: string, signal: AbortSignal): Promise<void> {
     const at = Date.now(), r = await this.doors.rooms(id, signal);
@@ -121,14 +115,12 @@ export class RoomsStore {
     this.draw();
   }
   /** 正开着的这一间，房里几位的清单：他们有在做的，看得勤一点 */
-  async homes(signal: AbortSignal): Promise<void> {
-    const room = this.room(this.nowOpen()), going = room?.members.some((m) => m.busy) || room?.says?.some((s) => s.trip && s.trip.done_at === undefined && !s.trip.failed);
-    if (!room || !(going || Date.now() - this.spoke < 60_000)) return;
-    const old = Date.now() - (Date.now() - this.spoke < 20_000 ? 4_000 : 10_000);
-    await Promise.all([...new Set(room.members.flatMap((m) => (m.home ? [m.home.node] : [])))].filter((id) => (this.asked.get(id) ?? 0) < old).map((id) => this.readList(id, signal)));
+  homes(): void {
+    const room = this.room(this.nowOpen()), going = room?.members.some((m) => m.busy) || room?.says?.some((s) => s.trip && s.trip.done_at === undefined && !s.trip.failed), now = Date.now();
+    if (!room || !(going || now - this.spoke < 60_000)) return;
+    const old = now - (now - this.spoke < 20_000 ? 4_000 : 10_000), read = (id: string) => Math.max(this.urged.get(id) ?? 0, this.heard.lists?.find((l) => l.node.id === id)?.asked ?? 0);
+    for (const id of new Set(room.members.flatMap((m) => (m.home ? [m.home.node] : [])))) if (read(id) < old) { this.urged.set(id, now); this.heard.again(id); }
   }
-  /** 右边那一栏读到了新的，那台的清单也跟着再读；刚读过的不再读 */
-  async peek(node: string): Promise<void> { if (Date.now() - (this.asked.get(node) ?? 0) >= 4_000) await this.readList(node, never()); }
   /** 正开着的这一间说过的话：到时候了才读，只要变过的 */
   async follow(signal: AbortSignal): Promise<void> { const id = this.nowOpen(); if (id && Date.now() >= this.due) await this.read(id, signal); }
   private nowOpen(): string { return this.rowOf(this.open) ? this.open : ''; }
@@ -176,7 +168,7 @@ export class RoomsStore {
   }
   /** 看着哪一间 */
   pick(id: string): void { if (id === this.open) return; this.open = id; this.due = 0; this.draw(); }
-  private forget(): void { for (const all of [this.lists, this.rosters, this.books, this.troubles]) all.clear(); this.nodes = null; }
+  private forget(): void { for (const all of [this.rosters, this.books, this.troubles]) all.clear(); }
 
   // —— 说 ——
 
@@ -278,42 +270,41 @@ export class RoomsStore {
 
   // —— 摆成页面看的 ——
 
-  /** 正开着的这一间里，这一位在会话清单上的那一行：右边那一栏照它读 */
-  seat(home: Member['home']): SessionRow | undefined { return home && this.seats.get(`${home.node} ${home.session}`); }
+  /** 正看着的那一位的会话：「哪台 哪个会话」，还没有的是空的。右边那一栏打开的就是它 */
+  readonly seat = (): string => { const to = this.draft(this.open).to, home = this.room(this.open)?.members.find((m) => m.who.id === to)?.home; return home ? `${home.node} ${home.session}` : ''; };
+  /** 正开着的这一间里，这个会话是谁的 */
+  whoIs(node: string, session: string): string | undefined { return this.room(this.open)?.members.find((m) => m.home?.node === node && m.home.session === session)?.who.id; }
   private rowOf(id: string): RoomRow | undefined { const { node, team } = keyOf(id); return this.rosters.get(node)?.rooms.find((r) => r.team === team); }
   private room(id: string): Room | undefined { return this.now.rooms?.find((r) => r.id === id); }
   private tell(): void { for (const on of [...this.ears]) on(); }
   /** 没变的照旧是原来那一个：一秒一遍地读，画面不跟着重画 */
   private draw(): void {
-    const next = this.make(), was = this.now, seated = this.seated;
-    this.seated = false;
+    const next = this.make(), was = this.now;
     const rooms = next.rooms && was.rooms && next.rooms.length === was.rooms.length && next.rooms.every((r, i) => r === was.rooms![i]) ? was.rooms : next.rooms;
-    if (rooms === was.rooms && same({ ...next, rooms: null }, { ...was, rooms: null })) { if (seated) this.tell(); return; }
+    if (rooms === was.rooms && same({ ...next, rooms: null }, { ...was, rooms: null })) return;
     this.now = { ...next, rooms };
     this.tell();
   }
   private make(): RoomsNow {
-    const { me, nodes, problem } = this, paired = (nodes ?? []).filter((n) => n.paired), lists = paired.map((node): NodeList => this.lists.get(node.id) ?? { node, sessions: null }), places = placesOf(lists);
+    const { me, heard: { lists: heard, rows: listed, known, problem } } = this, lists = (heard ?? []).filter((l) => l.node.paired), paired = this.paired(), places = placesOf(lists);
     const more = problem === undefined ? {} : { problem }, silent = paired.flatMap((n) => { const { old, problem: why } = this.rosters.get(n.id) ?? {}; return old || why ? [{ where: places.get(n.id)!.where, text: why ?? '那台的版本还给不出队的名单，换上新版，这里自己就有。' }] : []; });
     const canvases = paired.flatMap((n) => { const root = /^https?:\/\/[^/]+/.exec(n.url)?.[0]; return root ? [{ where: places.get(n.id)!.where, href: `${root}/__dsh_a2a_nexus/` }] : []; });
-    if (!me || !nodes || !(this.now.rooms || this.late || paired.every((n) => this.rosters.has(n.id)))) return { me, rooms: problem && !nodes ? [] : null, settled: false, silent, canvases, ...more };
-    const rows = new Map<string, SessionRow[]>(), all = lists.every((l) => l.sessions !== null), several = paired.filter((n) => this.rosters.get(n.id)?.rooms.length).length > 1, codes = this.codes;
-    for (const row of allRows(lists)) rows.set(row.id, [...rows.get(row.id) ?? [], row]);
+    if (!me || !heard || !(this.now.rooms || this.late || paired.every((n) => this.rosters.has(n.id)))) return { me, rooms: problem && !heard ? [] : null, settled: false, silent, canvases, ...more };
+    const rows = new Map<string, SessionRow[]>(), all = known && lists.every((l) => l.sessions !== null), several = paired.filter((n) => this.rosters.get(n.id)?.rooms.length).length > 1, codes = this.codes;
+    for (const row of listed) rows.set(row.id, [...rows.get(row.id) ?? [], row]);
     const made = paired.flatMap((n) => (this.rosters.get(n.id)?.rooms ?? []).map((row) => this.make1(n, row, { rows, all, me, codes, ...(several ? { place: places.get(n.id)!.where } : {}) })));
     const waits = (r: Room): number => (r.chief.id === me.id && r.asks.length ? 1 : 0), first = this.order.length ? made : [...made].sort((a, b) => waits(b) - waits(a) || (b.last?.at ?? 0) - (a.last?.at ?? 0));
     const rooms = inPlace(this.order, first.map((room) => ({ key: room.id, room }))).map(({ room }) => room);
     this.order = rooms.map((r) => r.id);
     return { me, rooms, settled: all || this.late, silent, canvases, ...more };
   }
-  private sit(row: SessionRow): void { const key = `${row.node} ${row.id}`; if (!same(this.seats.get(key) ?? null, row)) { this.seats.set(key, row); this.seated = true; } }
   private make1(node: NodeRow, row: RoomRow, { rows, all, me, codes, place }: { readonly rows: ReadonlyMap<string, readonly SessionRow[]>; readonly all: boolean; readonly me: Person; readonly codes: ReadonlyMap<string, string>; readonly place?: string }): Room {
     // 换去看别的房了，刚才在这一间读到的照旧算数，等清单上有比它新的
     const id = roomId({ node: node.id, team: row.team }), kept = this.books.get(id), book = id === this.open || (kept && kept.at > (this.rosters.get(node.id)?.at ?? 0)) ? kept : undefined, was = this.room(id), now = Date.now();
     const chief: Person = { kind: 'person', id: row.chief.id, name: row.chief.name || (row.chief.id === me.id ? me.name : '') || '负责人' };
     const names = shortNames(row.members.map((m) => m.name)), members = row.members.map((m: Listed, i) => {
       const of = m.session ? rows.get(m.session) ?? [] : [], it = of.find((r) => r.node === node.id) ?? of[0];
-      if (it && id === this.open) this.sit(it);
-      return memberOf({ ...m, name: names[i], ...(names[i] === m.name ? {} : { full: m.name }) }, it, it && this.nodes?.find((n) => n.id === it.node), all, now);
+      return memberOf({ ...m, name: names[i], ...(names[i] === m.name ? {} : { full: m.name }) }, it, it && this.heard.lists?.find((l) => l.node.id === it.node)?.node, all, now);
     });
     // 名单上有的，叫名单上的名字；已经离开的，照那时候记的
     const known = new Map(members.map((m) => [m.who.id, m.who])), call = <W extends Who>(who: W): W => (who.kind === 'agent' ? (known.get(who.id) as W | undefined) ?? who : who);

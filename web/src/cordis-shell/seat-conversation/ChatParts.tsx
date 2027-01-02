@@ -54,8 +54,6 @@ export const FileOpenContext = createContext<((file: FileWritten, from: Element 
 
 /** 这台还没开通从网页看文件时，悬停在文件名上的提示 */
 export const FILE_OFF_HINT = '这台电脑还没开通从网页看文件，点击复制路径';
-/** 用这个窗口的那一页本来就不在这里开文件的，悬停写它自己的一句 */
-export const FileHintContext = createContext(FILE_OFF_HINT);
 
 export interface FileNotice {
   readonly words: string;
@@ -120,7 +118,7 @@ export function FileNoticeToast({ notice, onClose }: { notice: FileNotice | null
 /** 它写的正文：还是官方的 MarkdownText 画，写法先经 answer-text.ts 改过。写着的文件（链接、反引号里、正文里的都算）点一下就在旁边打开；
  *  这台的文件不能从这里看的，只有链接能点，文件名画得和能看的不一样并带悬停说明，点了在手边弹出提示并把路径放进剪贴板。quoted：不是它说的，是工具查回来的 */
 export const AnswerText = memo(function AnswerText({ text, quoted, ...rest }: ComponentProps<typeof MarkdownText> & { quoted?: boolean }) {
-  const onFile = useContext(FileOpenContext), onNotice = useContext(FileNoticeContext), hint = useContext(FileHintContext), files = !!onFile, said = !quoted && rest.variant !== 'compact';
+  const onFile = useContext(FileOpenContext), onNotice = useContext(FileNoticeContext), files = !!onFile, said = !quoted && rest.variant !== 'compact';
   const drawn = useMemo(() => answerText(text, { files }), [text, files]);
   // 它说的话里可能夹着别处来的字。画好了、浏览器还没去取的这一刻，把不该有的摘掉，写法再怎么绕都一样：
   // 图一律不取（一取，就把谁在看、图址里带的东西送出去了）；链接照站里的规矩只认完整的网址，别的（会叫起这台电脑上的程序的、夹着账号密码的）只留字
@@ -131,8 +129,8 @@ export const AnswerText = memo(function AnswerText({ text, quoted, ...rest }: Co
     for (const img of root.querySelectorAll('img')) img.removeAttribute('src');
     for (const a of root.querySelectorAll('a')) if (!safeLink(a.getAttribute('href'))) a.removeAttribute('href');
     for (const btn of root.querySelectorAll('button')) {
-      if (!files) btn.setAttribute('title', hint);
-      else if (btn.getAttribute('title') === hint) btn.removeAttribute('title');
+      if (!files) btn.setAttribute('title', FILE_OFF_HINT);
+      else if (btn.getAttribute('title') === FILE_OFF_HINT) btn.removeAttribute('title');
     }
   });
   const [localNotice, setLocalNotice] = useState<FileNotice | null>(null);
@@ -190,10 +188,8 @@ export function Left({ node: { data }, useSession }: { node: { readonly data: Le
 
 /** 输入框上方排队区：画还在排着（或没送进去）的几句，带「撤回」/「放回输入框」/「不要了」；2 句以上默认折叠可展开，出现没送进去的自动展开，他点过「收起」「展开」的照他点的。
  *  窗口空着、由市场替他送的（sends）不写「排着」：写正在送；没自动送的（kept）写为什么，由他点「还要」；那个窗口没收的写为什么、要他做什么。
- *  没有输入框的窗口（shut）：到这里来就是看这几句的，也先展开；每句只有一个按钮，收走的同时原文留进草稿；下面写着几时才送。
- *  looking：这里只给看，走到哪、为什么照写，一个按钮也不摆，要办的去会话页（cannotRecall 写着） */
-export function QueueLine({ looking, useSession, recall, again, putDraft, clearRecall }: {
-  looking?: boolean;
+ *  没有输入框的窗口（shut）：到这里来就是看这几句的，也先展开；每句只有一个按钮，收走的同时原文留进草稿；下面写着几时才送。 */
+export function QueueLine({ useSession, recall, again, putDraft, clearRecall }: {
   useSession: UseSession;
   recall: (said: string) => Promise<void>;
   again: (said: string) => Promise<void>;
@@ -213,7 +209,7 @@ export function QueueLine({ looking, useSession, recall, again, putDraft, clearR
   if (!items.length && !notice) return null;
   const expanded = busyAny || (picked ?? (hasLost || !!shut));
   const listVisible = items.length === 1 || expanded;
-  const hasNormal = items.some((x) => !x.lost), whyNot = looking ? items.some((x) => x.mine) : hasNormal;
+  const hasNormal = items.some((x) => !x.lost);
   return <div className="wm-chat-queue-wrap">
     {items.length > 0 && <div className="wm-chat-queue" data-queue-dock="" data-wm-queue="">
       {items.length > 1 && <button type="button" className="wm-chat-queue-toggle" aria-expanded={expanded} disabled={busyAny}
@@ -244,7 +240,7 @@ export function QueueLine({ looking, useSession, recall, again, putDraft, clearR
               <span className={no ? 'wm-chat-queue-status is-lost' : 'wm-chat-queue-status'} data-unsure={lost?.unsure ? '1' : undefined} role="status">
                 {no || (barred(item) ? '等前面那句' : sends ? (item.mine ? '正在送进去' : '那台还没送进去') : item.serverBacked ? '排着' : '已加入队列')}
               </span>
-              {looking ? null : lost ? <span className="wm-chat-queue-acts">
+              {lost ? <span className="wm-chat-queue-acts">
                 {item.text && item.mine && !shut && <button type="button" className="wm-chat-more" data-testid="seat-conversation-lost-put" disabled={busyAny} onClick={() => putDraft(item.text)}>放回输入框</button>}
                 {canRecall && item.serverBacked && item.mine && item.requestId && <button type="button" className="wm-chat-more" data-testid="seat-conversation-lost-drop" disabled={busyAny} onClick={() => { void recall(item.requestId!); }}>{busyThis ? '处理中…' : shut ? '收起' : '不要了'}</button>}
               </span> : kept && kept !== 'images' ? <span className="wm-chat-queue-acts">
@@ -257,7 +253,7 @@ export function QueueLine({ looking, useSession, recall, again, putDraft, clearR
           </li>;
         })}
       </ul>
-      {!canRecall && cannotRecall && whyNot && <p className="wm-chat-queue-why" data-testid="seat-conversation-no-recall">{cannotRecall}</p>}
+      {!canRecall && cannotRecall && hasNormal && <p className="wm-chat-queue-why" data-testid="seat-conversation-no-recall">{cannotRecall}</p>}
       {shut && hasNormal && <p className="wm-chat-queue-why" data-testid="seat-conversation-queue-shut">{shut}</p>}
     </div>}
     {notice && <div className="wm-chat-line">

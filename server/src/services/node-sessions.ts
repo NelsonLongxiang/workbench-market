@@ -792,6 +792,7 @@ export class NodeSessionService extends NodeDelegateService {
   async recall(principal: string, peerId: string, session: string, said: string, requestId: string, browser?: Browser): Promise<UserResult<JsonObject>> {
     const finish = (outcome: string, res: UserResult<JsonObject>): UserResult<JsonObject> => {
       this.auditRecall(principal, peerId, session, said, requestId, outcome, res.ok ? 200 : res.status);
+      if (outcome === 'recalled') (this.ctx.get('rooms') as RoomService | undefined)?.takenBack(principal, peerId, session, said);
       return res;
     };
     const may = this.permit(principal);
